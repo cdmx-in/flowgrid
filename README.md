@@ -53,6 +53,8 @@ and click Run, or connect GitHub.
   session cookie is `Secure`, and a runner refuses plain `http` except on loopback. For a
   private CA register with `--ca-file`. `HTTPS_PROXY` is honoured.
 - Behind a proxy set `--external-url`.
+- A step's image is pulled before every step. To use images that exist only on the runner
+  host, start the runner with `--allow-local-images`: any pipeline can then use any of them.
 - **As services:** copy the binary to `/usr/local/bin`, the unit from [packaging/](packaging)
   to `/etc/systemd/system`, register the runner with `sudo` (default directory
   `/var/lib/millgate-runner`), then `systemctl enable --now`. The units have not been run

@@ -21,7 +21,7 @@ GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. N
 | Service units | [packaging/](../packaging): **never started under systemd** |
 | CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub for Phases 0 and 1. **Phase 2 not pushed, so not run there**, including the nightly fuzz job |
 | Performance numbers | Only the measurements below. [PLAN.md](PLAN.md#4-targets-not-measured) holds targets |
-| Security review | Diff audit of Phase 1 done. **None of Phase 2 yet**, although it changes polling, the parser and the executor |
+| Security review | Diff audits of Phases 1 and 2 done, see the log below. The fixes to the Phase 2 findings are not re-audited |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
 
 ## Phase 2: what was verified
@@ -33,7 +33,7 @@ anonymous clones of `github.com/octocat/Hello-World`.
 
 | Check | Result |
 |---|---|
-| fmt, clippy `-D warnings`, `cargo test --locked` (27 unit, 9 integration), `cargo deny check` | Pass |
+| fmt, clippy `-D warnings`, `cargo test --locked` (29 unit, 10 integration), `cargo deny check` | Pass |
 | Baseline, one run per change, restart, lost record, two pushes, tag, pull request, fork, bad and missing file | Pass, against the fake |
 | Rate limit: nothing sent while waiting, UI note, runs made afterwards | Pass, against the fake |
 | Connect flow, state forgery and reuse, form policy, no webhook in the manifest | Pass, against the fake. **The form was never submitted to GitHub** |
@@ -43,7 +43,7 @@ anonymous clones of `github.com/octocat/Hello-World`.
 
 | Measurement | Result | How |
 |---|---|---|
-| Requests, 50 idle repositories | 150 per cycle (18,000 an hour at the 30 s default), 0 counted against the limit | Test `unchanged_repositories_cost_no_budget` against the fake, which answers `304`. **That GitHub does the same with our tokens is its documentation, not observed** |
+| Requests, 50 idle repositories | 200 per cycle (24,000 an hour at the 30 s default), 0 counted against the limit | Test `unchanged_repositories_cost_no_budget` against the fake, which answers `304`. **That GitHub does the same with our tokens is its documentation, not observed** |
 | Push to run | 1.0 s at `--poll-secs 1` | End-to-end test against the fake: the interval plus little. Not the 60 s p95 target |
 | Sample project: `pip install boto3 sqlalchemy cryptography pandas` with `PIP_CACHE_DIR` in a cached directory | Empty cache 22.3, 24.3, 21.7 s. Restored 19.4, 20.9, 21.1 s. Downloads came from cache | A temporary edit of the end-to-end test, run three times. Install time dominates on this network |
 | Same test with a step that sleeps 5 s on a cache miss | 7.3 to 8.3 s, then 2.7 to 3.9 s | The committed test |
@@ -121,7 +121,9 @@ internet traffic blocked at a firewall.
   repositories, not measured against GitHub.
 - A run whose claim reply is lost on the way ends as `lost`.
 - The extra CA file is used for the server only, not for cloning from a forge with a private CA.
-- Images are never pulled again once present, and private registries are not supported.
+- Private registries are not supported. Step images are pulled before every step (registry rate
+  limits apply, and an offline runner needs `--allow-local-images`, which lets any pipeline run
+  any image on that host). The pull check was tried on one Docker daemon only, not Podman.
 - One database connection, and each open run page polls every 300 ms.
 
 ## Phase 0: what was verified

@@ -285,8 +285,10 @@ be edited by the pipeline:
 
 - No plugin marketplace, so no plugin supply chain. "Plugins" are container images, isolated
   like any step.
-- Image references by digest are encouraged, and an instance can require them or restrict
-  registries. That policy is server-side.
+- A runner pulls a step's image before every step, so a pipeline cannot run an image that only
+  happens to be on the host. `--allow-local-images` turns that off.
+- **Not built:** requiring digests or restricting registries. A pipeline may name any image the
+  runner's container daemon can pull without credentials.
 
 ## 11. How and when the security-review skill runs
 
