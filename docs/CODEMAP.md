@@ -17,12 +17,13 @@ millgate/
 ├── .gitignore  .dockerignore   ✓
 ├── compose.yaml                server and one container runner, for small installs
 ├── packaging/
-│   └── millgate-runner.service systemd unit for a native runner
-├── migrations/                 forward-only SQL
+│   ├── millgate-server.service ✓ systemd unit for the server
+│   └── millgate-runner.service ✓ systemd unit for a native runner
+├── migrations/                 ✓ forward-only SQL
+├── .sqlx/                      ✓ checked query data, so builds need no database
 ├── src/
-│   ├── main.rs                 ✓ subcommands: server, runner (register, run), lint, backup (none does anything yet)
-│   ├── config.rs               flags and environment into one typed Config
-│   ├── db.rs                   pool, migrations, transaction helper
+│   ├── main.rs                 ✓ subcommands: server, runner (register, run), lint and backup (not implemented)
+│   ├── protocol.rs             ✓ messages between server and runner, protocol version, size caps
 │   ├── pipeline.rs          ★  YAML into a typed Pipeline (steps, deploy), validation, errors with line numbers
 │   ├── secrets.rs           ★  seal and open, key loading, exposure rules
 │   ├── mask.rs              ★  log masking, used by runner and server
@@ -32,26 +33,26 @@ millgate/
 │   │   ├── github.rs        ★  App auth through the browser flow, conditional requests
 │   │   └── bitbucket.rs     ★  access token, request budget (Phase 5)
 │   ├── server/
-│   │   ├── mod.rs              router, middleware: limits, headers, origin check
-│   │   ├── auth.rs          ★  sessions, local login, API tokens, role extractors
+│   │   ├── mod.rs              ✓ options, database, router, limits, headers, origin check, route-table test
+│   │   ├── auth.rs          ★  ✓ passwords, tokens, sessions, the Admin and Runner extractors
 │   │   ├── poll.rs          ★  poll loop, diff against last-seen refs, one run per change, back-off
-│   │   ├── ui.rs               HTML handlers
+│   │   ├── ui.rs               ✓ HTML handlers and the log event stream
 │   │   ├── api.rs              /api/v1 JSON handlers
-│   │   ├── runner_api.rs    ★  register, claim, logs, status, artifact upload and download, version check
-│   │   ├── queue.rs         ★  run state machine, leases, which runner may take which job
+│   │   ├── runner_api.rs    ★  ✓ register, claim, heartbeat, logs, status, version check
+│   │   ├── queue.rs         ★  ✓ run states, leases, which runner may take which run
 │   │   ├── deploy.rs        ★  environments, allowed branches, approvals, deployment records
 │   │   ├── artifacts.rs        artifact files and digests
-│   │   ├── logs.rs             log files, SSE fan-out, retention pruning
+│   │   ├── logs.rs             ✓ log files and their cap
 │   │   └── audit.rs            append-only audit events
 │   └── runner/
-│       ├── mod.rs              register, claim loop, lease renewal, drain, removal of leftovers
-│       ├── docker.rs        ★  container executor: network, workspace and cache volumes, limits
+│       ├── mod.rs              ✓ register, claim loop, heartbeat, drain
+│       ├── docker.rs        ★  ✓ container executor: network, workspace volume, limits, cleanup
 │       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
-│       └── clone.rs         ★  the fixed, hardened clone step
-├── templates/                  HTML templates
-├── static/                     htmx (vendored, hash recorded), one stylesheet
+│       └── clone.rs         ★  ✓ the fixed, hardened clone step
+├── templates/                  ✓ HTML templates
+├── static/                     ✓ one script (live log) and one stylesheet
 ├── fuzz/                       fuzz targets: pipeline, forge answers, archive, mask
-├── tests/                      integration: real containers, inbound blocked, role matrix, deploy flow
+├── tests/                      ✓ e2e.rs: real containers. Planned: role matrix, deploy flow
 ├── .github/workflows/          ✓ ci (scans, canary, images; also nightly). Planned: fuzz, release
 └── docs/                       ✓ these documents (listed below)
 ```

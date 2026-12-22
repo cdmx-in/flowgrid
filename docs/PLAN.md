@@ -1,6 +1,6 @@
 # Plan
 
-Planning document. Nothing here is built.
+Planning document. What is built is ticked in section 5 and described in [STATUS.md](STATUS.md).
 
 ## 1. Goal
 
@@ -134,23 +134,23 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 - [ ] On a second Linux host with no inbound port open: install the binary, register with a
       token, enable the service. The runner shows as online. Repeated through an HTTP proxy
       and against a server certificate from a private CA.
-- [ ] Add a public repo by URL, click Run on a fixed two-step pipeline. Both steps run in
+- [x] Add a public repo by URL, click Run on a fixed two-step pipeline. Both steps run in
       containers, logs stream live, status is right for a passing and a failing step.
-- [ ] Labels and capacity: a run goes only to a runner with every requested label, and a
+- [x] Labels and capacity: a run goes only to a runner with every requested label, and a
       runner never holds more runs than its capacity.
-- [ ] Pause a runner: it gets no new runs. Revoke it: its credential stops working at once.
-- [ ] A runner speaking an unsupported protocol version is refused with a clear message and
+- [x] Pause a runner: it gets no new runs. Revoke it: its credential stops working at once.
+- [x] A runner speaking an unsupported protocol version is refused with a clear message and
       shown as outdated. Documented rule: upgrade the server first.
-- [ ] Kill the runner mid-run: the run becomes `lost` within the lease timeout. Start it again:
+- [x] Kill the runner mid-run: the run becomes `lost` within the lease timeout. Start it again:
       no container, network or volume of the lost run remains.
 - [ ] Stop the runner service with a grace period: it finishes its current run first (drain).
-- [ ] Restart the server mid-run: the run finishes with a complete log.
-- [ ] Cancel stops a step that ignores the stop signal, by killing it after the grace period.
-- [ ] With no runner online, the run page says why the run is waiting.
-- [ ] A step whose image runs as a non-root user can write to the workspace.
-- [ ] Integration test inspects a step container: not privileged, all capabilities dropped,
+- [x] Restart the server mid-run: the run finishes with a complete log.
+- [x] Cancel stops a step that ignores the stop signal, by killing it after the grace period.
+- [x] With no runner online, the run page says why the run is waiting.
+- [x] A step whose image runs as a non-root user can write to the workspace.
+- [x] Integration test inspects a step container: not privileged, all capabilities dropped,
       `no-new-privileges`, no host mounts, no container-runtime socket.
-- [ ] Route-table test: every non-public route answers 401 or 403 without a session.
+- [x] Route-table test: every non-public route answers 401 or 403 without a session.
 
 ### Phase 2: pipelines as code + GitHub by polling (L). Completes M1.
 

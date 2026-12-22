@@ -4,22 +4,70 @@ Last updated: 2026-12-22
 
 ## One line
 
-**Phase 0 done: a skeleton binary with no features, and CI. No release.**
+**Phase 1 mostly done: a server and a native container runner that run a fixed two-step job. Three
+checks need a second host or systemd and are not verified. No release.**
 
 ## What exists
 
 | Item | State |
 |---|---|
-| Planning documents (this folder) | Third pass done: firewall, native runners, Bitbucket and deployment requirements are in |
-| Jenkins feature inventory | [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md), from source, with a verdict per feature |
-| Product name | millgate |
-| Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
-| Source code | Skeleton only: subcommands `server`, `runner register`, `runner run`, `lint`, `backup` parse and exit 1 with "not implemented". `--version` prints `millgate 0.0.0` |
-| CI | [ci.yml](../.github/workflows/ci.yml) passing on GitHub ([first run](https://github.com/cdmx-in/millgate/actions/runs/50993925304)) |
-| Builds, images, releases | Local builds only, sizes below. No release |
-| Tests | One: the command-line definition is valid |
+| Server | First-run setup, login and logout, projects (public repo URL, one image, two shell steps, labels), Run, run page with live logs and cancel, runners page (registration token, pause, revoke), optional TLS |
+| Runner | `register` and `run`, Docker (or a compatible socket), checkout and two steps in containers, labels, capacity, drain, cancel, cleanup of leftovers, HTTP proxy, private CA |
+| Not built | Pipeline file, forge connection, polling (Phase 2). Secrets, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). `lint` and `backup` exit 1. Runners are not yet assigned to projects: any runner with the labels takes any run |
+| Service units | [packaging/](../packaging): pass `systemd-analyze verify` apart from the binary not being installed. **Never started under systemd** |
+| Tests | 8 unit and 6 integration tests. The integration tests run the built binary against the real Docker daemon and clone `github.com/octocat/Hello-World` |
+| CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub for Phase 0. **Not yet run there for Phase 1** |
 | Performance numbers | None. Everything in [PLAN.md](PLAN.md#4-targets-not-measured) is a target |
-| Security review of the product | Not possible yet, there is nothing to scan |
+| Security review of the product | `/security-audit` **not run** for Phase 1. It is due before the phase ends |
+| Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
+
+## Phase 1: what was verified
+
+On 2026-12-22, on one Linux amd64 host, Rust 1.100.1, Docker 29.10.2.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, clippy `-D warnings`, `cargo test --locked`, `cargo deny check` | Pass |
+| Semgrep, osv-scanner, Trivy config, Hadolint, gitleaks | No findings. Commands as in ci.yml |
+| Setup, login, add project, Run and live log in a headless Chromium | Pass: text appeared without a reload, markup in the log stayed text |
+| Image, amd64: setup and login over HTTP, user 65532, stops in about 1 s, static binary | Pass. The image holds the server, no runner can run in it |
+| Private CA and HTTP proxy | Pass **on one host** over loopback, not from a second host |
+| Drain | Pass with `SIGTERM` to the process, not through systemd |
+
+| Size, amd64 | Bytes | Measured with |
+|---|---|---|
+| Binary | 12,889,520 (5,567,311 `gzip -9`) | `stat -c %s` on the binary copied out of the image |
+| Image | 6,451,970 `gzip -9` | `docker save` piped to gzip |
+
+**Open Phase 1 checks** (unticked in PLAN.md):
+
+1. Server under systemd (the image half is verified).
+2. A second host with no inbound port: install, register, enable the service, proxy, private CA.
+3. Drain by stopping the runner **service**.
+
+Also not tried: arm64 since the skeleton, rootless Docker or Podman, and a run with inbound
+internet traffic blocked at a firewall.
+
+## Deviations from the design documents
+
+- `askama` pages use a small script of our own for live logs. htmx is not vendored.
+- A runner's labels and capacity are fixed at `register`, not set in the service unit.
+- `register` does not install the service unit. Copy it from `packaging/`.
+- The checkout step also runs `chmod -R a+rwX` on the workspace, and steps run with `umask 000`,
+  so that images with a non-root user can write. The volume is private to the run.
+
+## Known weaknesses
+
+- No login rate limit (Phase 3). Password hashing is limited to four at a time.
+- The session cookie is `Secure`, so over plain HTTP login works only on `localhost`.
+- Every run takes a Docker network. A host with many networks can exhaust the daemon's default
+  address pool (about 31), and runs then fail with that error.
+- Step containers can reach whatever the runner host can (no egress control).
+- The workspace volume has no size limit.
+- A run whose claim reply is lost on the way ends as `lost`.
+- The extra CA file is used for the server only, not for cloning from a forge with a private CA.
+- Images are never pulled again once present, and private registries are not supported.
+- One database connection, and each open run page polls every 300 ms.
 
 ## Phase 0: what was verified
 
@@ -155,7 +203,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 | Phase | Name | Milestone | State |
 |---|---|---|---|
 | 0 | Repository and guardrails | M1 | **Done** 2026-12-22 |
-| 1 | Server and native runner | M1 | Not started |
+| 1 | Server and native runner | M1 | In progress: 11 of 14 checks, see above |
 | 2 | Pipelines as code + GitHub by polling | M1 | Not started |
 | 3 | Secrets, roles, fork trust | M2 | Not started |
 | 4 | Deploy to end systems | M3 | Not started |

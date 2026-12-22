@@ -1,7 +1,8 @@
 # millgate
 
-> **Status: skeleton only.** The binary has no features yet. Every feature below is a
-> plan, not a claim. See [docs/STATUS.md](docs/STATUS.md).
+> **Status: early development, Phase 1.** A server and a native runner can run a fixed
+> two-step job on a public repository. The feature list under "What it will be" is a plan.
+> See [Run what exists](#run-what-exists) and [docs/STATUS.md](docs/STATUS.md).
 
 A small, fast, self-hosted CI/CD server and job runner, written in Rust. It aims at what teams
 actually keep Jenkins for (build on push, deploy to their own hosts, manual and scheduled
@@ -24,6 +25,46 @@ jobs) without the JVM, the plugin sprawl or the click-ops.
   into shell commands.
 - **Integrations without plugins.** Built in where trust is needed (forge, login,
   notifications). Everything else is a container step or a webhook.
+
+## Run what exists
+
+Needs Rust (the version in `rust-toolchain.toml`) and, on the runner host, Docker.
+
+```sh
+cargo build --release
+
+# Server. It prints a one-time setup token in its log.
+./target/release/millgate server --data-dir ./data
+# Open http://localhost:8080/setup, create the admin, log in,
+# then Runners > New registration token.
+
+# Runner, in another shell
+./target/release/millgate runner register --server http://127.0.0.1:8080 \
+  --token <token> --data-dir ./runner-data
+./target/release/millgate runner run --data-dir ./runner-data
+```
+
+Then add a public repository under Projects (URL, an image with `/bin/sh`, two shell steps)
+and click Run.
+
+- **From another machine, use TLS** (`--tls-cert`, `--tls-key`, or a proxy in front). The
+  session cookie is `Secure`, and a runner refuses plain `http` except on loopback. For a
+  private CA register with `--ca-file`. `HTTPS_PROXY` is honoured.
+- Behind a proxy set `--external-url`.
+- **As services:** copy the binary to `/usr/local/bin`, the unit from [packaging/](packaging)
+  to `/etc/systemd/system`, register the runner with `sudo` (default directory
+  `/var/lib/millgate-runner`), then `systemctl enable --now`. The units have not been run
+  under systemd yet.
+- **Server as an image:** `docker build -t millgate . && docker run -p 127.0.0.1:8080:8080
+  -v millgate-data:/data millgate`. It runs jobs only through a runner elsewhere.
+- **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal
+  cancels them.
+- **Upgrade the server first, then the runners.** The server accepts the current and previous
+  runner protocol and refuses others.
+
+Tests: `cargo test` (needs Docker and access to github.com). After changing SQL, regenerate
+`.sqlx/` with [sqlx-cli](https://crates.io/crates/sqlx-cli):
+`DATABASE_URL=sqlite://dev.db sqlx database setup && DATABASE_URL=sqlite://dev.db cargo sqlx prepare -- --all-targets`.
 
 ## What it will not be
 
@@ -54,7 +95,8 @@ is needed on any of them from the internet, and none at all on a runner.
 # on each runner host, after verifying the download's checksum
 sudo install -m 0755 millgate /usr/local/bin/millgate
 sudo millgate runner register --server https://millgate.example.internal --token <token>
-sudo systemctl enable --now millgate-runner   # register also installs the service unit
+sudo install -m 0644 packaging/millgate-runner.service /etc/systemd/system/
+sudo systemctl enable --now millgate-runner
 ```
 
 Layouts and their risks are in
@@ -86,7 +128,7 @@ deploy:
 
 | Read | To learn | Minutes |
 |---|---|---|
-| [docs/STATUS.md](docs/STATUS.md) | What exists (a skeleton), what is decided, what is pending | 1 |
+| [docs/STATUS.md](docs/STATUS.md) | What exists, what is verified, what is pending | 1 |
 | [docs/PLAN.md](docs/PLAN.md) | Scope, four milestones, phases with acceptance checks, open questions | 4 |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model and the controls each phase must ship | 3 |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Each choice, its reason, the rejected alternative | 1 |

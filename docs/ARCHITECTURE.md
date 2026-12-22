@@ -1,6 +1,6 @@
 # Architecture
 
-**Planned.** Nothing here is built. It exists so a reviewer can see the shape in one page.
+**Design.** Only part is built, see [STATUS.md](STATUS.md). It exists so a reviewer can see the shape in one page.
 
 ## Components
 
@@ -130,7 +130,8 @@ docker run -d --name millgate -p 443:8443 -v millgate-data:/data \
 # each runner host: no inbound port needed
 sudo install -m 0755 millgate /usr/local/bin/millgate        # after verifying the checksum
 sudo millgate runner register --server https://millgate.example.internal --token <token>
-sudo systemctl enable --now millgate-runner   # register also installs the service unit
+sudo install -m 0644 packaging/millgate-runner.service /etc/systemd/system/
+sudo systemctl enable --now millgate-runner
 ```
 
 Why each risk exists, and what reduces it, is in [SECURITY.md](SECURITY.md#4-job-isolation).

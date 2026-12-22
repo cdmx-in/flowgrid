@@ -1,7 +1,7 @@
 # Security design
 
-**Status: design only.** No control below exists yet. Each one names the phase that must ship
-it and how it is verified. To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
+**Status: design, with the Phase 1 controls built.** Each control names the phase that must ship
+it and how it is verified. What is verified so far is in [STATUS.md](STATUS.md). To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
 
 A CI server is a remote-code-execution service by design: it runs code from repositories, holds
 the secrets that deploy to production, and in millgate it also places runners on production

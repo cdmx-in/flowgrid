@@ -1,6 +1,6 @@
 # Tech stack
 
-Planned choices. Only the toolchain, `clap`, `cargo-deny` and the image are in use. Crates are named
+Choices for v0.1. Not all are in use yet: `Cargo.toml` is the list of what is. Crates are named
 without versions on purpose: `Cargo.lock` fixes them when they are added.
 
 Rule for this file: one line of reason, one rejected alternative. If a choice needs a paragraph
@@ -16,7 +16,7 @@ to defend it, it is the wrong choice.
 | Storage | **SQLite** (WAL) through `sqlx`, forward-only SQL migrations | Zero-ops, one file, queries checked at compile time and always parameterised | Postgres (an extra container), `rusqlite` (sync, needs its own pooling glue), an ORM |
 | Queue | A table in the same SQLite file, with leases | No broker to run | Redis, NATS, RabbitMQ |
 | Logs and artifacts | Append-only files under the data directory | Logs are large and sequential, they do not belong in SQLite | Rows in the database, S3 (deferred) |
-| Web UI | Server-rendered HTML with `askama`, plus htmx (one vendored file) and SSE for live logs | Auto-escaping by default, no Node toolchain, no npm supply chain | React or Svelte single-page app |
+| Web UI | Server-rendered HTML with `askama`, plus one small script of our own and SSE for live logs | Auto-escaping by default, no Node toolchain, no npm supply chain | React or Svelte single-page app. htmx: add it if pages need more than a live log |
 | Static assets | Compiled in with `include_bytes!` | Standard library, a handful of files | An asset-embedding crate |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
 | YAML parser | `serde-saphyr` | Maintained, pure Rust | `serde_yaml` (deprecated upstream), `serde_yml` |
@@ -52,12 +52,15 @@ workspace of many crates, feature flags, a config file.
 - **`askama` needs `default-features = false, features = ["std", "derive"]`.** The default
   `config` feature pulls in unmaintained `basic-toml` (RUSTSEC-2026-0374).
 - **Feature sets `cargo deny` passed with:** `sqlx` without defaults (`runtime-tokio`, `sqlite`,
-  `macros`, `migrate`), `reqwest` without defaults (`rustls`, `json`, `http2`, `system-proxy`).
+  `macros`, `migrate`), `reqwest` without defaults (`rustls`, `json`, `system-proxy`).
 - **YAML crate confirmed** (2026-12-22): `serde-saphyr` 3.1.0, released 2026-12-13, repository not
   archived. Whether it can enforce the strict subset is for Phase 2.
 - **Maintenance check (crates.io, 2026-12-22):** `tokio`, `axum`, `sqlx`, `bollard`, `askama`,
   `openidconnect`, `rustls`, `aws-lc-rs`, `argon2`, `reqwest`, `clap` and `serde-saphyr` each
   had a release in 2026. `serde_yaml` is marked deprecated by its author.
+- **`axum-server`** serves HTTP and, with `tls-rustls`, TLS. Rejected: our own accept loop.
+- **`bollard`, `futures-util`, `tower` (tests) and `rcgen` (tests)** are the other additions of
+  Phase 1. `rcgen` makes the private CA the runner test needs.
 - **SQLite has one writer.** That is fine at the size assumed in PLAN.md (question 8). Postgres
   is the answer only if a real installation outgrows it.
 - **Bitbucket polling may need the git endpoint.** Bitbucket Cloud allows 1,000 API requests
