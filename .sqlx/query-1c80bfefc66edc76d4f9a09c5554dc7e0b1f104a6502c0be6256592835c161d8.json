@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!\", a.at, a.actor, a.action, a.detail,\n                  u.username AS \"user?: String\", p.name AS \"project?: String\",\n                  r.name AS \"runner?: String\"\n           FROM audit a\n             LEFT JOIN users u ON u.id = a.user_id\n             LEFT JOIN projects p ON p.id = a.project_id\n             LEFT JOIN runners r ON r.id = a.runner_id\n           WHERE a.id < ? ORDER BY a.id DESC LIMIT 100",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "audit",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "audit",
+            "name": "at"
+          }
+        }
+      },
+      {
+        "name": "actor",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit",
+            "name": "actor"
+          }
+        }
+      },
+      {
+        "name": "action",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "name": "detail",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "audit",
+            "name": "detail"
+          }
+        }
+      },
+      {
+        "name": "user?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "name": "project?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "runner?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1c80bfefc66edc76d4f9a09c5554dc7e0b1f104a6502c0be6256592835c161d8"
+}

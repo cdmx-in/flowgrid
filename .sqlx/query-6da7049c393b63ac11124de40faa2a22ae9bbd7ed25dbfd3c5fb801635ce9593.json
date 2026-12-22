@@ -1,27 +1,27 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", password_hash FROM users WHERE username = ?",
+  "query": "SELECT is_admin AS \"admin!: bool\", disabled AS \"disabled!: bool\"\n           FROM users WHERE id = ?",
   "describe": {
     "columns": [
       {
-        "name": "id!",
+        "name": "admin!: bool",
         "ordinal": 0,
         "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "users",
-            "name": "id"
+            "name": "is_admin"
           }
         }
       },
       {
-        "name": "password_hash",
+        "name": "disabled!: bool",
         "ordinal": 1,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "users",
-            "name": "password_hash"
+            "name": "disabled"
           }
         }
       }
@@ -34,5 +34,5 @@
       false
     ]
   },
-  "hash": "cc9f9704535dc197b14df81768784d11aafed223f259a4874cc4b8b5a5cbda0d"
+  "hash": "6da7049c393b63ac11124de40faa2a22ae9bbd7ed25dbfd3c5fb801635ce9593"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.id AS \"id!\", r.job, r.kind, r.ref_name, r.branch, r.sha, r.number,\n                  p.id AS \"project_id!\", p.labels, p.repo_url, p.github_installation,\n                  p.github_repo_id\n           FROM runs r JOIN projects p ON p.id = r.project_id\n           WHERE r.state = 'queued' AND r.not_before <= ? ORDER BY r.id",
+  "query": "SELECT r.id AS \"id!\", r.job, r.kind, r.ref_name, r.branch, r.sha, r.number,\n                  p.id AS \"project_id!\", p.labels, p.repo_url, p.github_installation,\n                  p.github_repo_id\n           FROM runs r JOIN projects p ON p.id = r.project_id\n           WHERE r.state = 'queued' AND r.not_before <= ?1\n             AND ((SELECT restricted FROM runners WHERE id = ?2) = 0\n               OR EXISTS (SELECT 1 FROM runner_projects rp\n                          WHERE rp.runner_id = ?2 AND rp.project_id = r.project_id))\n           ORDER BY r.id",
   "describe": {
     "columns": [
       {
@@ -137,7 +137,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -154,5 +154,5 @@
       true
     ]
   },
-  "hash": "4f99d094ed68e92d0361ec08b523753307cbd13f3b7e69f469fe912732e1c12f"
+  "hash": "967f7aedfa289a179aa9b05ca6d362d9db4cec1cf95605e44c70effbaf9c63d9"
 }

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CASE WHEN ?1 THEN 'admin'\n                  ELSE (SELECT role FROM members WHERE project_id = p.id AND user_id = ?2)\n                  END AS \"role?: String\"\n           FROM projects p WHERE p.id = ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "role?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5c6bd65b459d487badfa0a82fd0128d95581f2b103f37e30176204ef8c1be9c7"
+}

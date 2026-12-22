@@ -1,14 +1,18 @@
-//! Passwords, tokens, sessions and the extractors that handlers name to require them.
+//! Passwords, tokens, sessions, and the one place that decides who may call what.
 
 use super::{App, Fail, now};
 use crate::protocol;
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use aws_lc_rs::{digest, rand};
-use axum::extract::FromRequestParts;
-use axum::http::request::Parts;
+use axum::RequestExt;
+use axum::extract::{RawPathParams, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use serde::Serialize;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
+use std::sync::Mutex;
 
 const SESSION_SECS: i64 = 12 * 60 * 60;
 const COOKIE: &str = "millgate_session";
@@ -62,9 +66,14 @@ pub async fn hash_password(app: &App, password: String) -> Result<String, Fail> 
 }
 
 /// Returns the `Set-Cookie` value of a new session, or `None` for a wrong name or password.
-pub async fn login(app: &App, username: &str, password: String) -> Result<Option<String>, Fail> {
+pub async fn login(
+    app: &App,
+    username: &str,
+    password: String,
+) -> Result<Option<(i64, String)>, Fail> {
+    // A disabled user is as unknown as a name nobody has: same work, same answer.
     let user = sqlx::query!(
-        r#"SELECT id AS "id!", password_hash FROM users WHERE username = ?"#,
+        r#"SELECT id AS "id!", password_hash FROM users WHERE username = ? AND disabled = 0"#,
         username
     )
     .fetch_optional(&app.db)
@@ -78,19 +87,23 @@ pub async fn login(app: &App, username: &str, password: String) -> Result<Option
         Some(u) => (Some(u.id), u.password_hash),
         None => (None, decoy.clone()),
     };
-    let right = hashing(app, move || {
-        Argon2::default()
-            .verify_password(password.as_bytes(), hash.as_str())
-            .is_ok()
-    })
-    .await?;
+    let right = verify(app, password, hash).await?;
     match id {
-        Some(id) if right => Ok(Some(new_session(app, id).await?)),
+        Some(id) if right => Ok(Some((id, new_session(app, id).await?))),
         _ => Ok(None),
     }
 }
 
-async fn new_session(app: &App, user_id: i64) -> Result<String, Fail> {
+pub async fn verify(app: &App, password: String, hash: String) -> Result<bool, Fail> {
+    hashing(app, move || {
+        Argon2::default()
+            .verify_password(password.as_bytes(), hash.as_str())
+            .is_ok()
+    })
+    .await
+}
+
+pub async fn new_session(app: &App, user_id: i64) -> Result<String, Fail> {
     let token = random_token("mgs")?;
     let hash = hash_token(&token);
     let time = now();
@@ -121,18 +134,6 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
         .map(|(_, value)| value)
 }
 
-pub async fn session_valid(app: &App, session_hash: &str) -> Result<bool, sqlx::Error> {
-    let time = now();
-    let found = sqlx::query!(
-        r#"SELECT user_id AS "user_id!" FROM sessions WHERE token_hash = ? AND expires_at >= ?"#,
-        session_hash,
-        time
-    )
-    .fetch_optional(&app.db)
-    .await?;
-    Ok(found.is_some())
-}
-
 /// Ends the session the request came with, so that logging in again leaves none behind.
 pub async fn end_session(app: &App, headers: &HeaderMap) -> Result<(), sqlx::Error> {
     if let Some(token) = session_token(headers) {
@@ -148,78 +149,309 @@ pub fn cookie(value: &str, max_age: i64) -> String {
     format!("{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax")
 }
 
-/// A logged-in admin, the only role until Phase 3. A UI handler without this is public.
-pub struct Admin {
-    pub session_hash: String,
+/// What a user may do in one project. `Admin` is the instance-wide flag and passes all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Viewer,
+    Operator,
+    Maintainer,
+    Admin,
 }
 
-/// Whether the request carries a live session.
-pub async fn signed_in(app: &App, headers: &HeaderMap) -> Result<bool, sqlx::Error> {
-    match session_token(headers) {
-        Some(token) => session_valid(app, &hash_token(token)).await,
-        None => Ok(false),
-    }
-}
-
-fn login_required() -> Response {
-    Fail::Status(StatusCode::UNAUTHORIZED, "log in first").into_response()
-}
-
-impl FromRequestParts<App> for Admin {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Response> {
-        let Some(token) = session_token(&parts.headers) else {
-            return Err(login_required());
-        };
-        let session_hash = hash_token(token);
-        let valid = session_valid(app, &session_hash)
-            .await
-            .map_err(|e| Fail::from(e).into_response())?;
-        if valid {
-            Ok(Admin { session_hash })
-        } else {
-            Err(login_required())
+impl Role {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "viewer" => Some(Role::Viewer),
+            "operator" => Some(Role::Operator),
+            "maintainer" => Some(Role::Maintainer),
+            "admin" => Some(Role::Admin),
+            _ => None,
         }
     }
 }
 
+/// What a route asks of its caller. Every route in `routes()` names one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    Public,
+    /// A runner credential. A user's session is no use here.
+    Runner,
+    /// Any signed-in user.
+    User,
+    Admin,
+    /// At least this role in the project `{id}`.
+    Project(Role),
+    /// At least this role in the project of the run `{id}`.
+    Run(Role),
+}
+
+/// A signed-in, enabled user. Looked up on every request, so nothing about it goes stale.
+#[derive(Clone, Serialize)]
+pub struct Caller {
+    pub id: i64,
+    pub username: String,
+    pub admin: bool,
+    #[serde(skip)]
+    pub session_hash: String,
+}
+
+/// Proof that the caller may act on this project.
+#[derive(Clone, Copy)]
+pub struct ProjectAccess {
+    pub project_id: i64,
+    pub role: Role,
+}
+
+/// Proof that the caller may act on this run.
+#[derive(Clone, Copy)]
+pub struct RunAccess {
+    pub run_id: i64,
+    pub role: Role,
+}
+
 /// An authenticated, unrevoked runner that speaks a supported protocol version.
+#[derive(Clone, Copy)]
 pub struct Runner {
     pub id: i64,
 }
 
-impl FromRequestParts<App> for Runner {
-    type Rejection = Fail;
+async fn session_user(app: &App, session_hash: String) -> Result<Option<Caller>, sqlx::Error> {
+    let time = now();
+    let row = sqlx::query!(
+        r#"SELECT u.id AS "id!", u.username, u.is_admin AS "admin!: bool"
+           FROM sessions s JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = ? AND s.expires_at >= ? AND u.disabled = 0"#,
+        session_hash,
+        time
+    )
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(row.map(|u| Caller {
+        id: u.id,
+        username: u.username,
+        admin: u.admin,
+        session_hash,
+    }))
+}
 
-    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Fail> {
-        let refused = Fail::Status(StatusCode::UNAUTHORIZED, "unknown or revoked runner");
-        let Some(credential) = parts
-            .headers
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-        else {
-            return Err(refused);
+/// Who sent the request, if it carries a live session.
+pub async fn caller(app: &App, headers: &HeaderMap) -> Result<Option<Caller>, sqlx::Error> {
+    match session_token(headers) {
+        Some(token) => session_user(app, hash_token(token)).await,
+        None => Ok(None),
+    }
+}
+
+/// A project that does not exist and one the caller is no member of answer the same.
+fn check(role: Option<String>, min: Role) -> Result<Role, Fail> {
+    let Some(role) = role.as_deref().and_then(Role::parse) else {
+        return Err(Fail::Status(StatusCode::NOT_FOUND, "not found"));
+    };
+    if role < min {
+        return Err(refused());
+    }
+    Ok(role)
+}
+
+fn refused() -> Fail {
+    Fail::Status(StatusCode::FORBIDDEN, "you do not have permission for this")
+}
+
+async fn project_access(
+    app: &App,
+    user: &Caller,
+    id: i64,
+    min: Role,
+) -> Result<ProjectAccess, Fail> {
+    let row = sqlx::query!(
+        r#"SELECT CASE WHEN ?1 THEN 'admin'
+                  ELSE (SELECT role FROM members WHERE project_id = p.id AND user_id = ?2)
+                  END AS "role?: String"
+           FROM projects p WHERE p.id = ?3"#,
+        user.admin,
+        user.id,
+        id
+    )
+    .fetch_optional(&app.db)
+    .await?;
+    let role = check(row.and_then(|r| r.role), min)?;
+    Ok(ProjectAccess {
+        project_id: id,
+        role,
+    })
+}
+
+async fn run_access(app: &App, user: &Caller, id: i64, min: Role) -> Result<RunAccess, Fail> {
+    let row = sqlx::query!(
+        r#"SELECT CASE WHEN ?1 THEN 'admin'
+                  ELSE (SELECT role FROM members m
+                        WHERE m.project_id = r.project_id AND m.user_id = ?2)
+                  END AS "role?: String"
+           FROM runs r WHERE r.id = ?3"#,
+        user.admin,
+        user.id,
+        id
+    )
+    .fetch_optional(&app.db)
+    .await?;
+    let role = check(row.and_then(|r| r.role), min)?;
+    Ok(RunAccess { run_id: id, role })
+}
+
+/// Whether the session may still read this run. The log stream asks again as it goes.
+pub async fn still_reads(app: &App, session_hash: &str, run_id: i64) -> bool {
+    let Ok(Some(user)) = session_user(app, session_hash.to_owned()).await else {
+        return false;
+    };
+    run_access(app, &user, run_id, Role::Viewer).await.is_ok()
+}
+
+async fn runner(app: &App, headers: &HeaderMap) -> Result<Runner, Fail> {
+    let unknown = Fail::Status(StatusCode::UNAUTHORIZED, "unknown or revoked runner");
+    let Some(credential) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+    else {
+        return Err(unknown);
+    };
+    let hash = hash_token(credential);
+    let version = version(headers);
+    let time = now();
+    // The version is recorded even when refused, so the UI can show "outdated".
+    let row = sqlx::query!(
+        r#"UPDATE runners SET last_seen = ?, protocol = ?
+           WHERE credential_hash = ? AND revoked = 0 RETURNING id AS "id!""#,
+        time,
+        version,
+        hash
+    )
+    .fetch_optional(&app.db)
+    .await?;
+    let Some(row) = row else {
+        return Err(unknown);
+    };
+    check_version(version)?;
+    Ok(Runner { id: row.id })
+}
+
+/// Lets the request through, with what was proven about it in its extensions, or answers.
+/// Handlers take those values; one that asks for a proof its route does not give is a 500.
+async fn admit(app: &App, need: Need, request: &mut Request) -> Result<(), Fail> {
+    if need == Need::Public {
+        return Ok(());
+    }
+    if need == Need::Runner {
+        let runner = runner(app, request.headers()).await?;
+        request.extensions_mut().insert(runner);
+        return Ok(());
+    }
+    let Some(user) = caller(app, request.headers()).await? else {
+        return Err(Fail::Status(StatusCode::UNAUTHORIZED, "log in first"));
+    };
+    // The `{id}` of the path. Anything but a number names nothing.
+    let id = match need {
+        Need::Project(_) | Need::Run(_) => request
+            .extract_parts::<RawPathParams>()
+            .await
+            .ok()
+            .and_then(|p| p.iter().find(|(k, _)| *k == "id")?.1.parse().ok())
+            .ok_or(Fail::Status(StatusCode::NOT_FOUND, "not found"))?,
+        _ => 0,
+    };
+    match need {
+        Need::Admin if !user.admin => return Err(refused()),
+        Need::Project(min) => {
+            let access = project_access(app, &user, id, min).await?;
+            request.extensions_mut().insert(access);
+        }
+        Need::Run(min) => {
+            let access = run_access(app, &user, id, min).await?;
+            request.extensions_mut().insert(access);
+        }
+        _ => {}
+    }
+    request.extensions_mut().insert(user);
+    Ok(())
+}
+
+pub async fn authorize(
+    State((app, need)): State<(App, Need)>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match admit(&app, need, &mut request).await {
+        Ok(()) => next.run(request).await,
+        Err(fail) => {
+            if let Fail::Status(code, _) = fail
+                && code != StatusCode::UNAUTHORIZED
+            {
+                tracing::info!(code = code.as_u16(), ?need, "request refused");
+            }
+            fail.into_response()
+        }
+    }
+}
+
+/// Failed logins per account and per address. A success is forgiven.
+// ponytail: in memory, so a restart clears it, and behind a proxy every client shares its address.
+#[derive(Default)]
+pub struct Limiter(Mutex<HashMap<String, (u32, i64)>>);
+
+const WINDOW_SECS: i64 = 600;
+const PER_ACCOUNT: u32 = 10;
+const PER_ADDRESS: u32 = 50;
+const MAX_KEYS: usize = 10_000;
+
+fn keys(account: &str, address: &str) -> [(String, u32); 2] {
+    let account: String = account.to_lowercase().chars().take(64).collect();
+    [
+        (format!("a:{account}"), PER_ACCOUNT),
+        (format!("p:{address}"), PER_ADDRESS),
+    ]
+}
+
+impl Limiter {
+    /// Counts an attempt, before any password is checked so that parallel requests cannot
+    /// slip past. `Err` carries the seconds to wait.
+    pub fn attempt(&self, account: &str, address: &str, now: i64) -> Result<(), i64> {
+        let Ok(mut map) = self.0.lock() else {
+            return Err(WINDOW_SECS);
         };
-        let hash = hash_token(credential);
-        let version = version(&parts.headers);
-        let time = now();
-        // The version is recorded even when refused, so the UI can show "outdated".
-        let row = sqlx::query!(
-            r#"UPDATE runners SET last_seen = ?, protocol = ?
-               WHERE credential_hash = ? AND revoked = 0 RETURNING id AS "id!""#,
-            time,
-            version,
-            hash
-        )
-        .fetch_optional(&app.db)
-        .await?;
-        let Some(row) = row else {
-            return Err(refused);
-        };
-        check_version(version)?;
-        Ok(Runner { id: row.id })
+        if map.len() >= MAX_KEYS {
+            map.retain(|_, (_, start)| now - *start < WINDOW_SECS);
+        }
+        let keys = keys(account, address);
+        for (key, limit) in &keys {
+            if let Some((count, start)) = map.get(key)
+                && now - start < WINDOW_SECS
+                && count >= limit
+            {
+                return Err(start + WINDOW_SECS - now);
+            }
+        }
+        for (key, _) in keys {
+            if map.len() >= MAX_KEYS && !map.contains_key(&key) {
+                return Err(WINDOW_SECS);
+            }
+            let entry = map.entry(key).or_insert((0, now));
+            if now - entry.1 >= WINDOW_SECS {
+                *entry = (0, now);
+            }
+            entry.0 += 1;
+        }
+        Ok(())
+    }
+
+    pub fn forgive(&self, account: &str, address: &str) {
+        let [(account, _), (address, _)] = keys(account, address);
+        if let Ok(mut map) = self.0.lock() {
+            map.remove(&account);
+            if let Some(entry) = map.get_mut(&address) {
+                entry.0 = entry.0.saturating_sub(1);
+            }
+        }
     }
 }
 
@@ -239,5 +471,26 @@ pub fn check_version(version: u32) -> Result<(), Fail> {
             StatusCode::UPGRADE_REQUIRED,
             "unsupported runner protocol version: upgrade the server first, then the runner",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_logins_are_counted_per_account_and_address() {
+        let limiter = Limiter::default();
+        for _ in 0..PER_ACCOUNT {
+            assert_eq!(limiter.attempt("Bob", "1", 100), Ok(()));
+        }
+        assert_eq!(limiter.attempt("bob", "2", 160), Err(540));
+        assert_eq!(limiter.attempt("alice", "1", 160), Ok(()));
+        assert_eq!(limiter.attempt("bob", "2", 700), Ok(()));
+        limiter.forgive("bob", "2");
+        for name in 0..PER_ADDRESS {
+            assert_eq!(limiter.attempt(&name.to_string(), "3", 700), Ok(()));
+        }
+        assert!(limiter.attempt("carol", "3", 700).is_err());
     }
 }

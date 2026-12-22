@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", name, labels, capacity, paused AS \"paused!: bool\",\n                  revoked AS \"revoked!: bool\", protocol, last_seen\n           FROM runners ORDER BY id",
+  "query": "SELECT id AS \"id!\", name, labels, capacity, paused AS \"paused!: bool\",\n                  revoked AS \"revoked!: bool\", protocol, last_seen,\n                  restricted AS \"restricted!: bool\"\n           FROM runners ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "last_seen"
           }
         }
+      },
+      {
+        "name": "restricted!: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "restricted"
+          }
+        }
       }
     ],
     "parameters": {
@@ -103,8 +114,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "6c72fc192cb36ef54a110b7935726e2cf5ca17809e81469cf3d9935a3ce4ff4f"
+  "hash": "dfb65d72c98a94fe6562ebd94f347eb7f158401ca1e3341f105c39494bb5a0b7"
 }

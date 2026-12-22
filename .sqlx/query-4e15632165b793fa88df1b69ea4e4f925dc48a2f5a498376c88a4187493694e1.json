@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT runner_id AS \"runner_id!\", project_id AS \"project_id!\" FROM runner_projects",
+  "describe": {
+    "columns": [
+      {
+        "name": "runner_id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runner_projects",
+            "name": "runner_id"
+          }
+        }
+      },
+      {
+        "name": "project_id!",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runner_projects",
+            "name": "project_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "4e15632165b793fa88df1b69ea4e4f925dc48a2f5a498376c88a4187493694e1"
+}

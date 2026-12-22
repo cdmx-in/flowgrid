@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT labels, paused AS \"paused!: bool\", protocol, last_seen\n           FROM runners WHERE revoked = 0",
+  "query": "SELECT labels, paused AS \"paused!: bool\", protocol, last_seen,\n                  (restricted = 0 OR EXISTS (SELECT 1 FROM runner_projects rp\n                     WHERE rp.runner_id = runners.id AND rp.project_id = ?)) AS \"serves!: bool\"\n           FROM runners WHERE revoked = 0",
   "describe": {
     "columns": [
       {
@@ -46,17 +46,24 @@
             "name": "last_seen"
           }
         }
+      },
+      {
+        "name": "serves!: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
+      false,
       false,
       false,
       false,
       false
     ]
   },
-  "hash": "7a2637854b05f88d370e7c60334f9148fb6a8bce7ed1e896917b8f5bc1b3e97c"
+  "hash": "2d54edec020cbe862dfe5bb22ef0c1c95b104543ca471e5c3f6e13df658c5e5a"
 }

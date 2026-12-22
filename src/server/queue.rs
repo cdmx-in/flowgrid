@@ -158,8 +158,13 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
                   p.id AS "project_id!", p.labels, p.repo_url, p.github_installation,
                   p.github_repo_id
            FROM runs r JOIN projects p ON p.id = r.project_id
-           WHERE r.state = 'queued' AND r.not_before <= ? ORDER BY r.id"#,
-        time
+           WHERE r.state = 'queued' AND r.not_before <= ?1
+             AND ((SELECT restricted FROM runners WHERE id = ?2) = 0
+               OR EXISTS (SELECT 1 FROM runner_projects rp
+                          WHERE rp.runner_id = ?2 AND rp.project_id = r.project_id))
+           ORDER BY r.id"#,
+        time,
+        runner_id
     )
     .fetch_all(&app.db)
     .await?;
@@ -176,7 +181,10 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
         "UPDATE runs SET state = 'running', runner_id = ?1, lease_expires = ?2, error = ''
          WHERE id = ?3 AND state = 'queued'
            AND (SELECT COUNT(*) FROM runs WHERE runner_id = ?1 AND state = 'running')
-             < (SELECT capacity FROM runners WHERE id = ?1 AND paused = 0 AND revoked = 0)",
+             < (SELECT capacity FROM runners WHERE id = ?1 AND paused = 0 AND revoked = 0)
+           AND ((SELECT restricted FROM runners WHERE id = ?1) = 0
+             OR EXISTS (SELECT 1 FROM runner_projects rp
+                        WHERE rp.runner_id = ?1 AND rp.project_id = runs.project_id))",
         runner_id,
         lease,
         run.id
@@ -340,16 +348,20 @@ pub async fn expire(app: &App) -> anyhow::Result<()> {
 }
 
 /// Why a queued run has not started, for the run page.
-pub async fn waiting_reason(app: &App, labels: &str) -> anyhow::Result<String> {
+pub async fn waiting_reason(app: &App, project_id: i64, labels: &str) -> anyhow::Result<String> {
     // A runner counts as online while a lease it renewed would still be valid.
     let cutoff = now() - app.lease_secs.cast_signed();
     let runners = sqlx::query!(
-        r#"SELECT labels, paused AS "paused!: bool", protocol, last_seen
-           FROM runners WHERE revoked = 0"#
+        r#"SELECT labels, paused AS "paused!: bool", protocol, last_seen,
+                  (restricted = 0 OR EXISTS (SELECT 1 FROM runner_projects rp
+                     WHERE rp.runner_id = runners.id AND rp.project_id = ?)) AS "serves!: bool"
+           FROM runners WHERE revoked = 0"#,
+        project_id
     )
     .fetch_all(&app.db)
     .await?;
-    let online: Vec<_> = runners
+    let serving: Vec<_> = runners.iter().filter(|r| r.serves).collect();
+    let online: Vec<_> = serving
         .iter()
         .filter(|r| {
             r.last_seen >= cutoff && u32::try_from(r.protocol).is_ok_and(crate::protocol::supported)
@@ -361,6 +373,8 @@ pub async fn waiting_reason(app: &App, labels: &str) -> anyhow::Result<String> {
         .collect();
     Ok(if runners.is_empty() {
         "no runner is registered".into()
+    } else if serving.is_empty() {
+        "no runner serves this project".into()
     } else if online.is_empty() {
         "no runner is online".into()
     } else if matching.is_empty() {

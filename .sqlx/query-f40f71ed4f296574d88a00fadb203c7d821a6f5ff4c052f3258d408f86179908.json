@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE runners SET last_seen = ?, protocol = ?\n               WHERE credential_hash = ? AND revoked = 0 RETURNING id AS \"id!\"",
+  "query": "SELECT id AS \"id!\" FROM users WHERE username = ?",
   "describe": {
     "columns": [
       {
@@ -9,18 +9,18 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "runners",
+            "table": "users",
             "name": "id"
           }
         }
       }
     ],
     "parameters": {
-      "Right": 3
+      "Right": 1
     },
     "nullable": [
       false
     ]
   },
-  "hash": "e0ea7690f4e4d59bc539ade4e111794f7e2dcf19077f6bee77d495bd56c9c9e8"
+  "hash": "f40f71ed4f296574d88a00fadb203c7d821a6f5ff4c052f3258d408f86179908"
 }

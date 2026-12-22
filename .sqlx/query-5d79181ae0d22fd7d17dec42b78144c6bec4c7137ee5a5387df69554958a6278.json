@@ -1,0 +1,28 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT COUNT(*) FROM users WHERE id = ?) AS \"users!: i64\",\n                  (SELECT COUNT(*) FROM projects WHERE id = ?) AS \"projects!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "users!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "projects!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5d79181ae0d22fd7d17dec42b78144c6bec4c7137ee5a5387df69554958a6278"
+}

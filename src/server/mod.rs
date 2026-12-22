@@ -1,6 +1,9 @@
 //! Router, request limits and headers, startup.
 
+#[cfg(test)]
+mod access_tests;
 mod api;
+mod audit;
 mod auth;
 mod github_ui;
 mod logs;
@@ -9,11 +12,13 @@ mod poll;
 mod poll_tests;
 mod queue;
 mod runner_api;
+mod users;
 mod web;
 
 use crate::forge::github;
 use crate::secrets::Key;
 use anyhow::Context;
+use auth::{Need, Role};
 use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -93,6 +98,7 @@ pub struct Inner {
     hashing: Arc<Semaphore>,
     /// Verified against when the user does not exist.
     decoy_hash: OnceCell<String>,
+    limiter: auth::Limiter,
 }
 
 impl Inner {
@@ -145,59 +151,107 @@ pub fn now() -> i64 {
         .map_or(0, |d| d.as_secs().cast_signed())
 }
 
-/// Every route, so that the route test cannot miss one. Add routes here and nowhere else.
-fn routes() -> Vec<(Method, &'static str, MethodRouter<App>)> {
-    let g = |path, router| (Method::GET, path, router);
-    let p = |path, router| (Method::POST, path, router);
+type Route = (Method, &'static str, Need, MethodRouter<App>);
+
+/// Every route and what it asks of its caller. Add routes here and nowhere else: the gate
+/// in `router` is the only thing that lets a request reach a handler.
+fn routes() -> Vec<Route> {
+    use Need::{Admin, Public, Runner, User};
+    use Role::{Operator, Viewer};
+    let g = |path, need, router| (Method::GET, path, need, router);
+    let p = |path, need, router| (Method::POST, path, need, router);
+    let project = Need::Project;
+    let run = Need::Run;
     vec![
-        g("/", get(web::shell)),
-        g("/login", get(web::shell)),
-        g("/setup", get(web::shell)),
-        g("/projects/{id}", get(web::shell)),
-        g("/runs/{id}", get(web::shell)),
-        g("/runners", get(web::shell)),
-        g("/github", get(web::github_shell)),
-        g("/assets/{file}", get(web::asset)),
-        g("/github/created", get(github_ui::created)),
-        g("/api/v1/session", get(api::session)),
-        p("/api/v1/login", post(api::login)),
-        p("/api/v1/logout", post(api::logout)),
-        p("/api/v1/setup", post(api::setup)),
-        g("/api/v1/projects", get(api::projects)),
-        p("/api/v1/projects", post(api::add_project)),
-        g("/api/v1/projects/{id}", get(api::project)),
-        p("/api/v1/projects/{id}/runs", post(api::start_run)),
-        g("/api/v1/runs/{id}", get(api::run)),
-        g("/api/v1/runs/{id}/events", get(api::events)),
-        p("/api/v1/runs/{id}/cancel", post(api::cancel)),
-        g("/api/v1/runners", get(api::runners)),
-        p("/api/v1/runners/token", post(api::registration_token)),
-        p("/api/v1/runners/{id}/pause", post(api::pause)),
-        p("/api/v1/runners/{id}/resume", post(api::resume)),
-        p("/api/v1/runners/{id}/revoke", post(api::revoke)),
-        g("/api/v1/github", get(github_ui::show)),
-        p("/api/v1/github/connect", post(github_ui::connect)),
-        p("/api/v1/github/projects", post(github_ui::add_project)),
-        p("/api/v1/runner/register", post(runner_api::register)),
-        p("/api/v1/runner/claim", post(runner_api::claim)),
-        p("/api/v1/runner/heartbeat", post(runner_api::heartbeat)),
+        g("/", Public, get(web::shell)),
+        g("/login", Public, get(web::shell)),
+        g("/setup", Public, get(web::shell)),
+        g("/projects/{id}", Public, get(web::shell)),
+        g("/runs/{id}", Public, get(web::shell)),
+        g("/runners", Public, get(web::shell)),
+        g("/settings", Public, get(web::shell)),
+        g("/settings/users", Public, get(web::shell)),
+        g("/settings/audit", Public, get(web::shell)),
+        g("/github", Public, get(web::github_shell)),
+        g("/assets/{file}", Public, get(web::asset)),
+        g("/github/created", Admin, get(github_ui::created)),
+        g("/api/v1/session", Public, get(api::session)),
+        p("/api/v1/login", Public, post(api::login)),
+        p("/api/v1/logout", User, post(api::logout)),
+        p("/api/v1/setup", Public, post(api::setup)),
+        p("/api/v1/password", User, post(users::password)),
+        g("/api/v1/users", Admin, get(users::list)),
+        p("/api/v1/users", Admin, post(users::add)),
+        p("/api/v1/users/{id}", Admin, post(users::change)),
+        p("/api/v1/users/{id}/access", Admin, post(users::set_access)),
+        g("/api/v1/audit", Admin, get(users::audit_log)),
+        g("/api/v1/projects", User, get(api::projects)),
+        p("/api/v1/projects", Admin, post(api::add_project)),
+        g("/api/v1/projects/{id}", project(Viewer), get(api::project)),
+        p(
+            "/api/v1/projects/{id}/runs",
+            project(Operator),
+            post(api::start_run),
+        ),
+        g("/api/v1/runs/{id}", run(Viewer), get(api::run)),
+        g("/api/v1/runs/{id}/events", run(Viewer), get(api::events)),
+        p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
+        g("/api/v1/runners", Admin, get(api::runners)),
+        p(
+            "/api/v1/runners/token",
+            Admin,
+            post(api::registration_token),
+        ),
+        p("/api/v1/runners/{id}/pause", Admin, post(api::pause)),
+        p("/api/v1/runners/{id}/resume", Admin, post(api::resume)),
+        p("/api/v1/runners/{id}/revoke", Admin, post(api::revoke)),
+        p(
+            "/api/v1/runners/{id}/projects",
+            Admin,
+            post(api::runner_scope),
+        ),
+        g("/api/v1/github", Admin, get(github_ui::show)),
+        p("/api/v1/github/connect", Admin, post(github_ui::connect)),
+        p(
+            "/api/v1/github/projects",
+            Admin,
+            post(github_ui::add_project),
+        ),
+        p(
+            "/api/v1/runner/register",
+            Public,
+            post(runner_api::register),
+        ),
+        p("/api/v1/runner/claim", Runner, post(runner_api::claim)),
+        p(
+            "/api/v1/runner/heartbeat",
+            Runner,
+            post(runner_api::heartbeat),
+        ),
         p(
             "/api/v1/runner/runs/{id}/steps/{idx}/log",
+            Runner,
             post(runner_api::log).layer(DefaultBodyLimit::max(crate::protocol::LOG_CHUNK)),
         ),
         p(
             "/api/v1/runner/runs/{id}/steps/{idx}",
+            Runner,
             post(runner_api::step),
         ),
-        p("/api/v1/runner/runs/{id}/finish", post(runner_api::finish)),
+        p(
+            "/api/v1/runner/runs/{id}/finish",
+            Runner,
+            post(runner_api::finish),
+        ),
     ]
 }
 
 fn router(app: App) -> Router {
     routes()
         .into_iter()
-        .fold(Router::new(), |router, (_, path, method)| {
-            router.route(path, method)
+        .fold(Router::new(), |router, (_, path, need, method)| {
+            let gate = middleware::from_fn_with_state((app.clone(), need), auth::authorize);
+            router.route(path, method.layer(gate))
         })
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
@@ -316,6 +370,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         setup_token: Mutex::new(setup_token),
         hashing: Arc::new(Semaphore::new(4)),
         decoy_hash: OnceCell::new(),
+        limiter: Default::default(),
     });
 
     // Time the server was down does not count against a lease.
@@ -332,7 +387,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 
     poll::start(app.clone(), Duration::from_secs(options.poll_secs));
 
-    let service = router(app).into_make_service();
+    let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
     let listen = options.listen;
     let serve = async move {
         match (options.tls_cert, options.tls_key) {
@@ -385,6 +440,9 @@ mod tests {
         ("GET", "/projects/{id}"),
         ("GET", "/runs/{id}"),
         ("GET", "/runners"),
+        ("GET", "/settings"),
+        ("GET", "/settings/users"),
+        ("GET", "/settings/audit"),
         ("GET", "/github"),
         ("GET", "/assets/{file}"),
         // Says only whether this request is logged in and whether an admin exists.
@@ -394,7 +452,7 @@ mod tests {
         ("POST", "/api/v1/runner/register"),
     ];
 
-    async fn test_app() -> anyhow::Result<(App, PathBuf)> {
+    pub async fn test_app() -> anyhow::Result<(App, PathBuf)> {
         test_app_at(github::API).await
     }
 
@@ -418,6 +476,7 @@ mod tests {
             setup_token: Mutex::new(Some(auth::hash_token("t"))),
             hashing: Arc::new(Semaphore::new(4)),
             decoy_hash: OnceCell::new(),
+            limiter: Default::default(),
         });
         Ok((app, dir))
     }
@@ -429,7 +488,7 @@ mod tests {
     #[tokio::test]
     async fn every_non_public_route_refuses_anonymous_requests() -> anyhow::Result<()> {
         let (app, dir) = test_app().await?;
-        for (method, path, _) in routes() {
+        for (method, path, _, _) in routes() {
             if PUBLIC.contains(&(method.as_str(), path)) {
                 continue;
             }
@@ -478,7 +537,7 @@ mod tests {
             );
         }
         // Every other state change too, the ones without a body included.
-        for (method, path, _) in routes() {
+        for (method, path, _, _) in routes() {
             if method == Method::GET || path.starts_with("/api/v1/runner/") {
                 continue;
             }
@@ -512,14 +571,18 @@ mod tests {
         Ok(())
     }
 
-    pub fn form(uri: &str, cookie: &str, body: &'static str) -> Result<Request, axum::http::Error> {
+    pub fn form(
+        uri: &str,
+        cookie: &str,
+        body: impl Into<Body>,
+    ) -> Result<Request, axum::http::Error> {
         Request::builder()
             .method("POST")
             .uri(uri)
             .header("origin", "https://ci.example")
             .header("cookie", cookie)
             .header("content-type", "application/json")
-            .body(Body::from(body))
+            .body(body.into())
     }
 
     /// Creates the admin and returns a function's worth of login: the new session cookie.

@@ -1,16 +1,18 @@
 //! The JSON API the web UI calls. Only what the UI needs.
 
-use super::auth::{self, Admin};
-use super::{App, Fail, logs, now, queue};
+use super::auth::{self, Caller, ProjectAccess, Role, RunAccess};
+use super::{App, Fail, audit, logs, now, queue};
 use crate::pipeline::valid_image;
 use crate::protocol;
-use axum::extract::{Json, Path, Query, State};
+use axum::Extension;
+use axum::extract::{ConnectInfo, Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 const REGISTRATION_SECS: i64 = 60 * 60;
@@ -32,13 +34,39 @@ pub struct Id {
 pub struct Session {
     authenticated: bool,
     needs_setup: bool,
+    user: Option<Caller>,
+}
+
+pub fn password_ok(password: &str) -> Result<(), Fail> {
+    if (12..=256).contains(&password.len()) {
+        Ok(())
+    } else {
+        Err(bad("Password: 12 to 256 characters."))
+    }
+}
+
+/// The client's address, as the connection shows it.
+pub fn address(peer: Option<Extension<ConnectInfo<SocketAddr>>>) -> String {
+    peer.map_or_else(|| "unknown".to_owned(), |p| p.0.0.ip().to_string())
+}
+
+pub fn too_many(wait: i64) -> Response {
+    let error = serde_json::json!({ "error": "Too many attempts. Try again later." });
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, wait.to_string())],
+        Json(error),
+    )
+        .into_response()
 }
 
 /// Public: the UI asks this to choose between setup, login and the app.
 pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<Session>, Fail> {
+    let user = auth::caller(&app, &headers).await?;
     Ok(Json(Session {
-        authenticated: auth::signed_in(&app, &headers).await?,
+        authenticated: user.is_some(),
         needs_setup: !auth::has_users(&app.db).await?,
+        user,
     }))
 }
 
@@ -61,25 +89,25 @@ pub async fn setup(State(app): State<App>, Json(form): Json<Setup>) -> Result<St
     if form.username.is_empty() || form.username.len() > 64 {
         return refuse(StatusCode::BAD_REQUEST, "Username: 1 to 64 characters.");
     }
-    if !(12..=256).contains(&form.password.len()) {
-        return refuse(StatusCode::BAD_REQUEST, "Password: 12 to 256 characters.");
-    }
+    password_ok(&form.password)?;
     let hash = auth::hash_password(&app, form.password).await?;
+    let mut tx = app.db.begin().await?;
     let made = sqlx::query!(
-        "INSERT INTO users (username, password_hash)
-         SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)",
+        r#"INSERT INTO users (username, password_hash, is_admin)
+           SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id AS "id!""#,
         form.username,
         hash
     )
-    .execute(&app.db)
+    .fetch_optional(&mut *tx)
     .await?;
-    if made.rows_affected() == 0 {
+    let Some(made) = made else {
         return refuse(StatusCode::FORBIDDEN, "An admin already exists.");
-    }
+    };
+    audit::record(&mut tx, None, "setup", audit::user(made.id), "").await?;
+    tx.commit().await?;
     if let Ok(mut token) = app.setup_token.lock() {
         *token = None;
     }
-    tracing::info!("admin created");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -93,14 +121,31 @@ pub struct Login {
 pub async fn login(
     State(app): State<App>,
     headers: HeaderMap,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(form): Json<Login>,
 ) -> Result<Response, Fail> {
-    // ponytail: no rate limit beyond the hashing semaphore. Per account and address in Phase 3.
+    let address = address(peer);
+    if let Err(wait) = app.limiter.attempt(&form.username, &address, now()) {
+        tracing::warn!(address, "too many logins");
+        return Ok(too_many(wait));
+    }
+    let name = form.username.clone();
     if form.password.len() <= 256
-        && let Some(cookie) = auth::login(&app, &form.username, form.password).await?
+        && let Some((id, cookie)) = auth::login(&app, &name, form.password).await?
     {
+        app.limiter.forgive(&name, &address);
         auth::end_session(&app, &headers).await?;
+        let mut db = app.db.acquire().await?;
+        audit::record(&mut db, Some((id, &name)), "login", audit::user(id), "").await?;
         return Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response());
+    }
+    // Only a name that exists is kept: people type passwords into the username field.
+    let known = sqlx::query!(r#"SELECT id AS "id!" FROM users WHERE username = ?"#, name)
+        .fetch_optional(&app.db)
+        .await?;
+    if let Some(user) = known {
+        let mut db = app.db.acquire().await?;
+        audit::record(&mut db, None, "login_failed", audit::user(user.id), "").await?;
     }
     Err(Fail::Status(
         StatusCode::UNAUTHORIZED,
@@ -108,10 +153,13 @@ pub async fn login(
     ))
 }
 
-pub async fn logout(admin: Admin, State(app): State<App>) -> Result<Response, Fail> {
+pub async fn logout(
+    State(app): State<App>,
+    Extension(user): Extension<Caller>,
+) -> Result<Response, Fail> {
     sqlx::query!(
         "DELETE FROM sessions WHERE token_hash = ?",
-        admin.session_hash
+        user.session_hash
     )
     .execute(&app.db)
     .await?;
@@ -126,15 +174,25 @@ pub struct ProjectRow {
     repo_url: String,
     /// State of the newest run, if there is one.
     last_state: Option<String>,
+    role: String,
 }
 
-pub async fn projects(_: Admin, State(app): State<App>) -> Result<Json<Vec<ProjectRow>>, Fail> {
+/// The projects the caller may see: all of them for an admin, else those with a membership.
+pub async fn projects(
+    State(app): State<App>,
+    Extension(user): Extension<Caller>,
+) -> Result<Json<Vec<ProjectRow>>, Fail> {
     let projects = sqlx::query_as!(
         ProjectRow,
-        r#"SELECT id AS "id!", name, repo_url,
+        r#"SELECT p.id AS "id!", p.name, p.repo_url,
                   (SELECT state FROM runs r WHERE r.project_id = p.id ORDER BY id DESC LIMIT 1)
-                    AS "last_state?: String"
-           FROM projects p ORDER BY name"#
+                    AS "last_state?: String",
+                  CASE WHEN ?1 THEN 'admin' ELSE m.role END AS "role!: String"
+           FROM projects p
+             LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ?2
+           WHERE ?1 OR m.role IS NOT NULL ORDER BY p.name"#,
+        user.admin,
+        user.id
     )
     .fetch_all(&app.db)
     .await?;
@@ -165,8 +223,8 @@ fn valid_repo_url(url: &str) -> bool {
 }
 
 pub async fn add_project(
-    _: Admin,
     State(app): State<App>,
+    Extension(user): Extension<Caller>,
     Json(form): Json<NewProject>,
 ) -> Result<Json<Id>, Fail> {
     if form.name.trim().is_empty() || form.name.len() > 64 {
@@ -189,6 +247,7 @@ pub async fn add_project(
     // A shell does not accept CRLF line ends.
     let step1 = form.step1.replace("\r\n", "\n");
     let step2 = form.step2.replace("\r\n", "\n");
+    let mut tx = app.db.begin().await?;
     let row = sqlx::query!(
         r#"INSERT INTO projects (name, repo_url, image, step1, step2, labels)
            VALUES (?, ?, ?, ?, ?, ?) RETURNING id AS "id!""#,
@@ -199,8 +258,11 @@ pub async fn add_project(
         step2,
         labels
     )
-    .fetch_one(&app.db)
+    .fetch_one(&mut *tx)
     .await?;
+    let target = audit::project(row.id);
+    audit::record(&mut tx, audit::by(&user), "project_added", target, "").await?;
+    tx.commit().await?;
     Ok(Json(Id { id: row.id }))
 }
 
@@ -247,13 +309,14 @@ pub struct Project {
     poll_error: String,
     paused: String,
     runs: Vec<RunRow>,
+    role: Role,
 }
 
 pub async fn project(
-    _: Admin,
     State(app): State<App>,
-    Path(id): Path<i64>,
+    Extension(access): Extension<ProjectAccess>,
 ) -> Result<Json<Project>, Fail> {
+    let id = access.project_id;
     let p = sqlx::query!(
         r#"SELECT name, repo_url, image, step1, step2, labels, poll_error,
                   github_repo_id IS NOT NULL AS "github!: bool", baselined AS "baselined!: bool"
@@ -296,18 +359,30 @@ pub async fn project(
             String::new()
         },
         runs,
+        role: access.role,
     }))
 }
 
 pub async fn start_run(
-    _: Admin,
     State(app): State<App>,
-    Path(id): Path<i64>,
+    Extension(user): Extension<Caller>,
+    Extension(access): Extension<ProjectAccess>,
 ) -> Result<Json<Id>, Fail> {
+    let id = access.project_id;
     let run = queue::create(&app, id).await?.ok_or(Fail::Status(
         StatusCode::CONFLICT,
-        "no such project, or the queue is full",
+        "this project builds from GitHub, or the queue is full",
     ))?;
+    let mut db = app.db.acquire().await?;
+    let detail = format!("run {run}");
+    audit::record(
+        &mut db,
+        audit::by(&user),
+        "run_started",
+        audit::project(id),
+        &detail,
+    )
+    .await?;
     Ok(Json(Id { id: run }))
 }
 
@@ -338,6 +413,7 @@ pub struct Run {
     steps: Vec<StepView>,
     signature: String,
     offsets: String,
+    role: Role,
 }
 
 /// Changes when anything but log text changes, which tells the open page to reload.
@@ -379,11 +455,11 @@ fn parse_offsets(text: &str) -> Vec<u64> {
 }
 
 pub async fn run(
-    _: Admin,
     State(app): State<App>,
-    Path(id): Path<i64>,
+    Extension(access): Extension<RunAccess>,
     Query(from): Query<From>,
 ) -> Result<Json<Run>, Fail> {
+    let id = access.run_id;
     let from = parse_offsets(&from.offsets);
     // Read first: a change after this reloads the page rather than being missed.
     let (signature, live) = signature(&app, id).await?;
@@ -418,7 +494,7 @@ pub async fn run(
         });
     }
     let note = if run.state == "queued" {
-        let reason = queue::waiting_reason(&app, &run.labels).await?;
+        let reason = queue::waiting_reason(&app, run.project_id, &run.labels).await?;
         if run.error.is_empty() {
             format!("Waiting: {reason}.")
         } else {
@@ -443,6 +519,7 @@ pub async fn run(
         steps,
         signature,
         offsets: offsets.join(","),
+        role: access.role,
     }))
 }
 
@@ -461,19 +538,19 @@ struct Chunk {
 /// Live log text over server-sent events. The event ID carries the offsets, so a
 /// reconnecting browser resumes where it was.
 pub async fn events(
-    admin: Admin,
     State(app): State<App>,
-    Path(id): Path<i64>,
+    Extension(user): Extension<Caller>,
+    Extension(access): Extension<RunAccess>,
     Query(since): Query<Since>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Fail> {
-    signature(&app, id).await?;
+    let id = access.run_id;
     let from = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or(&since.offsets);
     let offsets = parse_offsets(from);
-    let session = admin.session_hash;
+    let session = user.session_hash;
     let state = (app, since.signature, offsets, Vec::<Event>::new(), false);
     // ponytail: each open page polls the files and the database. Fan out from one
     // watcher per run if many people watch.
@@ -489,8 +566,8 @@ pub async fn events(
                     return None;
                 }
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                // The stream outlives the request that opened it, but not the session.
-                if !auth::session_valid(app, &session).await.unwrap_or(false) {
+                // The stream outlives the request that opened it, but not the right to read.
+                if !auth::still_reads(app, &session, id).await {
                     return None;
                 }
                 // State before logs, so that a final reload never skips the last lines.
@@ -530,11 +607,26 @@ pub async fn events(
 }
 
 pub async fn cancel(
-    _: Admin,
     State(app): State<App>,
-    Path(id): Path<i64>,
+    Extension(user): Extension<Caller>,
+    Extension(access): Extension<RunAccess>,
 ) -> Result<StatusCode, Fail> {
+    let id = access.run_id;
     queue::cancel(&app, id).await?;
+    let project = sqlx::query!("SELECT project_id FROM runs WHERE id = ?", id)
+        .fetch_one(&app.db)
+        .await?
+        .project_id;
+    let mut db = app.db.acquire().await?;
+    let detail = format!("run {id}");
+    audit::record(
+        &mut db,
+        audit::by(&user),
+        "run_cancelled",
+        audit::project(project),
+        &detail,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -547,14 +639,22 @@ pub struct RunnerView {
     status: &'static str,
     paused: bool,
     revoked: bool,
+    restricted: bool,
+    projects: Vec<i64>,
 }
 
-pub async fn runners(_: Admin, State(app): State<App>) -> Result<Json<Vec<RunnerView>>, Fail> {
+pub async fn runners(State(app): State<App>) -> Result<Json<Vec<RunnerView>>, Fail> {
     let cutoff = now() - app.lease_secs.cast_signed();
     let rows = sqlx::query!(
         r#"SELECT id AS "id!", name, labels, capacity, paused AS "paused!: bool",
-                  revoked AS "revoked!: bool", protocol, last_seen
+                  revoked AS "revoked!: bool", protocol, last_seen,
+                  restricted AS "restricted!: bool"
            FROM runners ORDER BY id"#
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let listed = sqlx::query!(
+        r#"SELECT runner_id AS "runner_id!", project_id AS "project_id!" FROM runner_projects"#
     )
     .fetch_all(&app.db)
     .await?;
@@ -578,6 +678,12 @@ pub async fn runners(_: Admin, State(app): State<App>) -> Result<Json<Vec<Runner
             capacity: r.capacity,
             paused: r.paused,
             revoked: r.revoked,
+            restricted: r.restricted,
+            projects: listed
+                .iter()
+                .filter(|l| l.runner_id == r.id)
+                .map(|l| l.project_id)
+                .collect(),
         })
         .collect();
     Ok(Json(runners))
@@ -588,57 +694,99 @@ pub struct Token {
     token: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewToken {
+    /// The runner registered with it serves no project until it is given some.
+    #[serde(default)]
+    restricted: bool,
+}
+
 /// Shown once. Only its hash is stored.
-pub async fn registration_token(_: Admin, State(app): State<App>) -> Result<Json<Token>, Fail> {
+pub async fn registration_token(
+    State(app): State<App>,
+    Extension(user): Extension<Caller>,
+    form: Option<Json<NewToken>>,
+) -> Result<Json<Token>, Fail> {
+    let restricted = form.unwrap_or_default().restricted;
     let token = auth::random_token("mgreg")?;
     let hash = auth::hash_token(&token);
     let time = now();
     let expires = time + REGISTRATION_SECS;
+    let mut tx = app.db.begin().await?;
     sqlx::query!("DELETE FROM registration_tokens WHERE expires_at < ?", time)
-        .execute(&app.db)
+        .execute(&mut *tx)
         .await?;
     sqlx::query!(
-        "INSERT INTO registration_tokens (token_hash, expires_at) VALUES (?, ?)",
+        "INSERT INTO registration_tokens (token_hash, expires_at, restricted) VALUES (?, ?, ?)",
         hash,
-        expires
+        expires,
+        restricted
     )
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
+    let detail = if restricted { "dedicated" } else { "shared" };
+    let target = audit::Target::default();
+    audit::record(
+        &mut tx,
+        audit::by(&user),
+        "runner_token_created",
+        target,
+        detail,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(Json(Token { token }))
 }
 
-async fn set_paused(app: &App, id: i64, paused: bool) -> Result<StatusCode, Fail> {
-    sqlx::query!("UPDATE runners SET paused = ? WHERE id = ?", paused, id)
-        .execute(&app.db)
+async fn set_paused(app: &App, user: &Caller, id: i64, paused: bool) -> Result<StatusCode, Fail> {
+    let mut tx = app.db.begin().await?;
+    let done = sqlx::query!("UPDATE runners SET paused = ? WHERE id = ?", paused, id)
+        .execute(&mut *tx)
         .await?;
+    if done.rows_affected() > 0 {
+        let action = if paused {
+            "runner_paused"
+        } else {
+            "runner_resumed"
+        };
+        audit::record(&mut tx, audit::by(user), action, audit::runner(id), "").await?;
+    }
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn pause(
-    _: Admin,
     State(app): State<App>,
+    Extension(user): Extension<Caller>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, Fail> {
-    set_paused(&app, id, true).await
+    set_paused(&app, &user, id, true).await
 }
 
 pub async fn resume(
-    _: Admin,
     State(app): State<App>,
+    Extension(user): Extension<Caller>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, Fail> {
-    set_paused(&app, id, false).await
+    set_paused(&app, &user, id, false).await
 }
 
 /// The credential stops working with this request, and the runner's runs are lost.
 pub async fn revoke(
-    _: Admin,
     State(app): State<App>,
+    Extension(user): Extension<Caller>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, Fail> {
-    sqlx::query!("UPDATE runners SET revoked = 1 WHERE id = ?", id)
-        .execute(&app.db)
+    let mut tx = app.db.begin().await?;
+    let done = sqlx::query!("UPDATE runners SET revoked = 1 WHERE id = ?", id)
+        .execute(&mut *tx)
         .await?;
+    if done.rows_affected() > 0 {
+        let target = audit::runner(id);
+        audit::record(&mut tx, audit::by(&user), "runner_revoked", target, "").await?;
+    }
+    tx.commit().await?;
     let held = sqlx::query!(
         r#"SELECT id AS "id!" FROM runs WHERE runner_id = ? AND state = 'running'"#,
         id
@@ -648,6 +796,66 @@ pub async fn revoke(
     for run in held {
         queue::end(&app, run.id, "lost", "the runner was revoked").await?;
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    restricted: bool,
+    #[serde(default)]
+    projects: Vec<i64>,
+}
+
+/// Which projects' runs a runner may take.
+pub async fn runner_scope(
+    State(app): State<App>,
+    Extension(user): Extension<Caller>,
+    Path(id): Path<i64>,
+    Json(form): Json<Scope>,
+) -> Result<StatusCode, Fail> {
+    let mut tx = app.db.begin().await?;
+    let done = sqlx::query!(
+        "UPDATE runners SET restricted = ? WHERE id = ?",
+        form.restricted,
+        id
+    )
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(missing());
+    }
+    sqlx::query!("DELETE FROM runner_projects WHERE runner_id = ?", id)
+        .execute(&mut *tx)
+        .await?;
+    for project in &form.projects {
+        let added = sqlx::query!(
+            "INSERT OR IGNORE INTO runner_projects (runner_id, project_id)
+             SELECT ?, id FROM projects WHERE id = ?",
+            id,
+            project
+        )
+        .execute(&mut *tx)
+        .await?;
+        if added.rows_affected() == 0 {
+            return Err(bad("projects: each one once, and existing"));
+        }
+    }
+    let detail = if form.restricted {
+        format!("projects {:?}", form.projects)
+    } else {
+        "shared".to_owned()
+    };
+    let target = audit::runner(id);
+    audit::record(
+        &mut tx,
+        audit::by(&user),
+        "runner_scope_set",
+        target,
+        &detail,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

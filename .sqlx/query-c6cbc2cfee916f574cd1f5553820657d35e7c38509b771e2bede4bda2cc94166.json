@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO members (user_id, project_id, role) VALUES (?1, ?2, ?3)\n                 ON CONFLICT (user_id, project_id) DO UPDATE SET role = ?3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c6cbc2cfee916f574cd1f5553820657d35e7c38509b771e2bede4bda2cc94166"
+}

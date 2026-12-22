@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", name, repo_url,\n                  (SELECT state FROM runs r WHERE r.project_id = p.id ORDER BY id DESC LIMIT 1)\n                    AS \"last_state?: String\"\n           FROM projects p ORDER BY name",
+  "query": "SELECT id AS \"id!\", username, is_admin AS \"admin!: bool\",\n                  disabled AS \"disabled!: bool\"\n           FROM users ORDER BY username",
   "describe": {
     "columns": [
       {
@@ -9,41 +9,41 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "projects",
+            "table": "users",
             "name": "id"
           }
         }
       },
       {
-        "name": "name",
+        "name": "username",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "projects",
-            "name": "name"
+            "table": "users",
+            "name": "username"
           }
         }
       },
       {
-        "name": "repo_url",
+        "name": "admin!: bool",
         "ordinal": 2,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "projects",
-            "name": "repo_url"
+            "table": "users",
+            "name": "is_admin"
           }
         }
       },
       {
-        "name": "last_state?: String",
+        "name": "disabled!: bool",
         "ordinal": 3,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "runs",
-            "name": "state"
+            "table": "users",
+            "name": "disabled"
           }
         }
       }
@@ -55,8 +55,8 @@
       false,
       false,
       false,
-      true
+      false
     ]
   },
-  "hash": "bfecc264fa362ef4fecfd1b83f6bddf181593fb22ef7d282725f293bf6ec46f0"
+  "hash": "3a7aaece36ea5d53ae7e5aacc59e351f02ba010ae5d200124dab3e3f9f521c2b"
 }

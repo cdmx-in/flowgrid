@@ -1,11 +1,12 @@
-//! The endpoints runners call. Every one but `register` takes [`Runner`].
+//! The endpoints runners call. Every one but `register` needs a runner credential.
 
 use super::auth::{self, Runner};
-use super::{App, Fail, logs, now, poll, queue};
+use super::{App, Fail, audit, logs, now, poll, queue};
 use crate::protocol::{
     self, Finish, Heartbeat, HeartbeatReply, LogReply, Register, Registered, State as Run,
     StepReport,
 };
+use axum::Extension;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -35,40 +36,48 @@ pub async fn register(
     }
     let token = auth::hash_token(&body.token);
     let time = now();
+    let mut tx = app.db.begin().await?;
     let used = sqlx::query!(
-        "DELETE FROM registration_tokens WHERE token_hash = ? AND expires_at >= ?",
+        r#"DELETE FROM registration_tokens WHERE token_hash = ? AND expires_at >= ?
+           RETURNING restricted AS "restricted!: bool""#,
         token,
         time
     )
-    .execute(&app.db)
+    .fetch_optional(&mut *tx)
     .await?;
-    if used.rows_affected() == 0 {
+    let Some(used) = used else {
         return Err(Fail::Status(
             StatusCode::UNAUTHORIZED,
             "registration token is wrong, used or expired",
         ));
-    }
+    };
     let credential = auth::random_token("mgr")?;
     let hash = auth::hash_token(&credential);
     let row = sqlx::query!(
-        r#"INSERT INTO runners (name, labels, capacity, credential_hash, protocol)
-           VALUES (?, ?, ?, ?, ?) RETURNING id AS "id!""#,
+        r#"INSERT INTO runners (name, labels, capacity, credential_hash, protocol, restricted)
+           VALUES (?, ?, ?, ?, ?, ?) RETURNING id AS "id!""#,
         body.name,
         labels,
         body.capacity,
         hash,
-        version
+        version,
+        used.restricted
     )
-    .fetch_one(&app.db)
+    .fetch_one(&mut *tx)
     .await?;
-    tracing::info!(runner_id = row.id, "runner registered");
+    let target = audit::runner(row.id);
+    audit::record(&mut tx, None, "runner_registered", target, &body.name).await?;
+    tx.commit().await?;
     Ok(Json(Registered {
         id: row.id,
         credential,
     }))
 }
 
-pub async fn claim(runner: Runner, State(app): State<App>) -> Result<Response, Fail> {
+pub async fn claim(
+    Extension(runner): Extension<Runner>,
+    State(app): State<App>,
+) -> Result<Response, Fail> {
     let until = tokio::time::Instant::now() + CLAIM_WAIT;
     loop {
         if let Some(mut claimed) = queue::claim(&app, runner.id).await? {
@@ -97,7 +106,7 @@ pub async fn claim(runner: Runner, State(app): State<App>) -> Result<Response, F
 }
 
 pub async fn heartbeat(
-    runner: Runner,
+    Extension(runner): Extension<Runner>,
     State(app): State<App>,
     Json(body): Json<Heartbeat>,
 ) -> Result<Json<HeartbeatReply>, Fail> {
@@ -128,7 +137,7 @@ pub struct LogQuery {
 }
 
 pub async fn log(
-    runner: Runner,
+    Extension(runner): Extension<Runner>,
     State(app): State<App>,
     Path((run_id, idx)): Path<(i64, i64)>,
     Query(query): Query<LogQuery>,
@@ -150,7 +159,7 @@ pub async fn log(
 }
 
 pub async fn step(
-    runner: Runner,
+    Extension(runner): Extension<Runner>,
     State(app): State<App>,
     Path((run_id, idx)): Path<(i64, i64)>,
     Json(body): Json<StepReport>,
@@ -171,7 +180,7 @@ pub async fn step(
 }
 
 pub async fn finish(
-    runner: Runner,
+    Extension(runner): Extension<Runner>,
     State(app): State<App>,
     Path(run_id): Path<i64>,
     Json(body): Json<Finish>,

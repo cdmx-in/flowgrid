@@ -2,9 +2,10 @@
 //! repositories.
 
 use super::api::{Id, bad, paused_note};
-use super::auth::{self, Admin};
-use super::{App, Fail, now, poll};
+use super::auth::{self, Caller};
+use super::{App, Fail, audit, now, poll};
 use crate::protocol;
+use axum::Extension;
 use axum::extract::{Json, Query, State};
 use axum::http::StatusCode;
 use axum::response::Redirect;
@@ -52,7 +53,7 @@ async fn available(app: &App) -> anyhow::Result<Vec<Available>> {
     Ok(out)
 }
 
-pub async fn show(_: Admin, State(app): State<App>) -> Result<Json<Github>, Fail> {
+pub async fn show(State(app): State<App>) -> Result<Json<Github>, Fail> {
     let row = sqlx::query!("SELECT slug FROM github_app")
         .fetch_optional(&app.db)
         .await?;
@@ -86,7 +87,6 @@ pub struct Manifest {
 }
 
 pub async fn connect(
-    _: Admin,
     State(app): State<App>,
     Json(form): Json<Connect>,
 ) -> Result<Json<Manifest>, Fail> {
@@ -137,7 +137,6 @@ pub struct Created {
 /// Where GitHub sends the browser back. It changes state on a GET, because GitHub's redirect
 /// is one: the single-use `state` is what stops a forged visit.
 pub async fn created(
-    _: Admin,
     State(app): State<App>,
     Query(query): Query<Created>,
 ) -> Result<Redirect, Fail> {
@@ -194,8 +193,8 @@ pub struct NewRepo {
 }
 
 pub async fn add_project(
-    _: Admin,
     State(app): State<App>,
+    Extension(user): Extension<Caller>,
     Json(form): Json<NewRepo>,
 ) -> Result<Json<Id>, Fail> {
     let labels = protocol::labels(&[form.labels])
@@ -216,6 +215,7 @@ pub async fn add_project(
         .find(|r| r.id == form.repo)
         .ok_or_else(|| bad("the app cannot see that repository"))?;
     let url = format!("https://github.com/{}", repo.full_name);
+    let mut tx = app.db.begin().await?;
     let row = sqlx::query!(
         r#"INSERT INTO projects
              (name, repo_url, image, step1, step2, labels, full_name, github_repo_id,
@@ -227,8 +227,18 @@ pub async fn add_project(
         repo.id,
         form.installation
     )
-    .fetch_one(&app.db)
+    .fetch_one(&mut *tx)
     .await?;
+    let target = audit::project(row.id);
+    audit::record(
+        &mut tx,
+        audit::by(&user),
+        "project_added",
+        target,
+        &repo.full_name,
+    )
+    .await?;
+    tx.commit().await?;
     app.poll_now.notify_one();
     Ok(Json(Id { id: row.id }))
 }
