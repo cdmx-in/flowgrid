@@ -1,0 +1,379 @@
+//! Polling, statuses and the GitHub connection, against a local fake API.
+
+use super::tests::{form, log_in, page, test_app_at};
+use super::*;
+use anyhow::Context;
+use axum::body::Body;
+use std::collections::BTreeMap;
+use tower::ServiceExt;
+
+#[path = "../../tests/fake_github/mod.rs"]
+mod fake;
+
+use fake::Fake;
+
+const FILE: &str = "steps:\n  - name: test\n    image: alpine\n    run: 'true'\n";
+
+fn sha(c: char) -> String {
+    c.to_string().repeat(40)
+}
+
+fn edit(fake: &Fake, change: impl FnOnce(&mut fake::Data)) {
+    change(&mut fake.data.lock().unwrap());
+}
+
+/// An app connected to the fake, with `repos` projects.
+async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)> {
+    let fake = fake::start().await?;
+    edit(&fake, |d| {
+        d.token = "ghs_installation_sekrit".into();
+        d.branches = BTreeMap::from([("main".into(), sha('1'))]);
+        d.tags = BTreeMap::from([("v1".into(), sha('1'))]);
+        d.pulls = BTreeMap::from([(1, (sha('2'), "topic".into(), "old".into(), false))]);
+        for c in '1'..='9' {
+            d.files.insert(sha(c), FILE.into());
+        }
+    });
+    let (app, dir) = test_app_at(&fake.url).await?;
+    let sealed = app.key.seal(poll::KEY_PURPOSE, fake.pem.as_bytes())?;
+    sqlx::query("INSERT INTO github_app VALUES (1, 7, 'millgate-fake', ?, ?)")
+        .bind(fake::CLIENT_ID)
+        .bind(sealed)
+        .execute(&app.db)
+        .await?;
+    for id in 1..=repos {
+        sqlx::query(
+            "INSERT INTO projects (name, repo_url, image, step1, step2, labels, full_name,
+               github_repo_id, github_installation)
+             VALUES (?1, 'https://github.com/' || ?1, '', '', '', '', ?1, ?2, 9)",
+        )
+        .bind(format!("o/r{id}"))
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    }
+    Ok((app, dir, fake))
+}
+
+/// Kind, name, commit first letter and state of every run.
+async fn runs(app: &App) -> anyhow::Result<Vec<(String, String, String, String)>> {
+    Ok(
+        sqlx::query_as("SELECT kind, ref_name, substr(sha, 1, 1), state FROM runs ORDER BY id")
+            .fetch_all(&app.db)
+            .await?,
+    )
+}
+
+async fn cycle(app: &App) -> anyhow::Result<()> {
+    poll::cycle(app).await?;
+    poll::statuses(app).await
+}
+
+fn run(kind: &str, name: &str, c: char, state: &str) -> (String, String, String, String) {
+    (kind.into(), name.into(), c.into(), state.into())
+}
+
+#[tokio::test]
+async fn each_change_makes_one_run() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    // Connecting builds nothing of what is already there.
+    cycle(&app).await?;
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?, []);
+
+    // Two pushes between two polls: the newest commit only.
+    edit(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+        d.branches.insert("main".into(), sha('4'));
+    });
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?, [run("branch", "main", '4', "queued")]);
+    assert_eq!(
+        fake.data.lock().unwrap().statuses,
+        [(sha('4'), "pending".to_owned(), "millgate/branch".to_owned())]
+    );
+
+    // Seen again: next cycle, after a restart with an empty cache, and after a crash
+    // that lost the record of having seen it.
+    cycle(&app).await?;
+    let fresh = test_app_at(&fake.url).await?;
+    let restarted = Arc::new(Inner {
+        db: app.db.clone(),
+        key: crate::secrets::Key::load(&dir, None)?,
+        github: crate::forge::github::Client::new(&fake.url)?,
+        ..Arc::into_inner(fresh.0).context("one owner")?
+    });
+    cycle(&restarted).await?;
+    assert_eq!(runs(&app).await?.len(), 1);
+    std::fs::remove_dir_all(fresh.1)?;
+    sqlx::query("UPDATE refs SET sha = ? WHERE kind = 'branch'")
+        .bind(sha('1'))
+        .execute(&app.db)
+        .await?;
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?.len(), 1);
+
+    // A new tag, on an old commit too, and a moved pull request.
+    edit(&fake, |d| {
+        d.tags.insert("v2".into(), sha('1'));
+        d.pulls
+            .insert(1, (sha('5'), "topic".into(), "new".into(), false));
+    });
+    cycle(&app).await?;
+    assert_eq!(
+        runs(&app).await?[1..],
+        [
+            run("tag", "v2", '1', "queued"),
+            run("pr", "1", '5', "queued")
+        ]
+    );
+
+    // The run finishes, and the status follows, once.
+    sqlx::query("UPDATE runs SET state = 'success' WHERE kind = 'branch'")
+        .execute(&app.db)
+        .await?;
+    sqlx::query("UPDATE runs SET state = 'timed_out' WHERE kind = 'tag'")
+        .execute(&app.db)
+        .await?;
+    cycle(&app).await?;
+    cycle(&app).await?;
+    let statuses = fake.data.lock().unwrap().statuses.clone();
+    let last: Vec<_> = statuses[3..].iter().map(|s| s.1.as_str()).collect();
+    assert_eq!(last, ["success", "failure"]);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn forks_bad_files_and_missing_files() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.pulls
+            .insert(2, (sha('6'), "evil".into(), "from a fork".into(), true));
+        d.files
+            .insert(sha('7'), format!("{FILE}privileged: true\n"));
+        d.files.remove(&sha('8'));
+        d.branches.insert("bad".into(), sha('7'));
+        d.branches.insert("none".into(), sha('8'));
+        d.requests.clear();
+    });
+    cycle(&app).await?;
+    assert_eq!(
+        runs(&app).await?,
+        [
+            run("branch", "bad", '7', "failure"),
+            run("pr", "2", '6', "skipped")
+        ]
+    );
+    let error: String = sqlx::query_scalar("SELECT error FROM runs WHERE kind = 'branch'")
+        .fetch_one(&app.db)
+        .await?;
+    assert!(error.starts_with(".millgate.yml:5: "), "{error}");
+    let data = fake.data.lock().unwrap().clone();
+    // Nothing of the fork was asked for, and it has no status.
+    assert!(!data.requests.iter().any(|r| r.contains(&sha('6'))));
+    assert_eq!(
+        data.statuses,
+        [(sha('7'), "failure".to_owned(), "millgate/branch".to_owned())]
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rate_limit_waits_and_loses_nothing() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(2).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+        d.limited = Some(2);
+        d.requests.clear();
+    });
+    cycle(&app).await?;
+    assert!(app.github.blocked_until().is_some());
+    cycle(&app).await?;
+    // One request found out, and nothing was sent while waiting.
+    assert_eq!(fake.data.lock().unwrap().requests.len(), 1);
+    assert!(ui::paused_note(&app).contains("paused for"));
+    let cookie = log_in(&app, "").await?;
+    let response = router(app.clone())
+        .oneshot(page("/projects/1", &cookie)?)
+        .await?;
+    let html = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    assert!(String::from_utf8_lossy(&html).contains("GitHub rate limit"));
+    assert_eq!(runs(&app).await?, []);
+
+    edit(&fake, |d| d.limited = None);
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?.len(), 2);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn unchanged_repositories_cost_no_budget() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(50).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.requests.clear();
+        d.billed = 0;
+    });
+    cycle(&app).await?;
+    let data = fake.data.lock().unwrap().clone();
+    // Branches, tags and pull requests of each, all answered `304`.
+    println!(
+        "50 repositories, idle: {} requests, {} counted",
+        data.requests.len(),
+        data.billed
+    );
+    assert_eq!((data.requests.len(), data.billed), (150, 0));
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn tokens_are_narrow_and_secrets_stay_out_of_the_database() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+    });
+    cycle(&app).await?;
+    assert_eq!(
+        poll::clone_token(&app, fake::INSTALLATION, 1).await?,
+        "ghs_installation_sekrit"
+    );
+    let asked = fake.data.lock().unwrap().tokens.clone();
+    assert_eq!(
+        asked.last().context("no token asked")?,
+        &serde_json::json!({"repository_ids": [1], "permissions": {"contents": "read"}})
+    );
+    let mut stored = std::fs::read(dir.join("millgate.db"))?;
+    stored.extend(std::fs::read(dir.join("millgate.db-wal")).unwrap_or_default());
+    let stored = String::from_utf8_lossy(&stored);
+    let key_line = fake.pem.lines().nth(1).context("pem")?;
+    assert!(!stored.contains("ghs_installation_sekrit"));
+    assert!(!stored.contains(&key_line[..40]) && !stored.contains("PRIVATE KEY"));
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(dir.join("master.key"))?.permissions(),
+    );
+    assert_eq!(mode & 0o777, 0o600);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn hostile_names_stay_values() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    let branch = "x$(id);'\"<script>";
+    edit(&fake, |d| {
+        d.pulls.insert(
+            3,
+            (sha('3'), branch.into(), "<img src=x>\n`id`".into(), false),
+        );
+    });
+    cycle(&app).await?;
+    sqlx::query(
+        "INSERT INTO runners (name, labels, capacity, credential_hash, protocol)
+         VALUES ('r', '', 1, 'h', 2)",
+    )
+    .execute(&app.db)
+    .await?;
+    let job = queue::claim(&app, 1).await?.context("no job")?.job;
+    let env: BTreeMap<_, _> = job.env.into_iter().collect();
+    assert_eq!(env["MILLGATE_BRANCH"], branch);
+    assert_eq!(env["MILLGATE_PR_NUMBER"], "3");
+    assert_eq!(env["MILLGATE_COMMIT"], sha('3'));
+    assert_eq!(env["MILLGATE_RUN_NUMBER"], "1");
+    assert_eq!(env["MILLGATE_RUN_URL"], "https://ci.example/runs/1");
+    // The scripts are what the file says.
+    assert_eq!(job.steps[0].script, "true");
+    let cookie = log_in(&app, "").await?;
+    for uri in ["/runs/1", "/projects/1"] {
+        let response = router(app.clone()).oneshot(page(uri, &cookie)?).await?;
+        let html = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        let html = String::from_utf8_lossy(&html);
+        assert!(
+            !html.contains("<script>") && !html.contains("<img"),
+            "{html}"
+        );
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+async fn body_of(
+    app: &App,
+    request: Request,
+) -> anyhow::Result<(StatusCode, header::HeaderMap, String)> {
+    let response = router(app.clone()).oneshot(request).await?;
+    let (status, headers) = (response.status(), response.headers().clone());
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((status, headers, String::from_utf8_lossy(&body).into_owned()))
+}
+
+#[tokio::test]
+async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
+    let fake = fake::start().await?;
+    edit(&fake, |d| {
+        d.repos.insert(1, "o/r1".into());
+    });
+    let (app, dir) = test_app_at(&fake.url).await?;
+    let cookie = log_in(&app, "").await?;
+    let (status, headers, html) =
+        body_of(&app, form("/github/connect", &cookie, "organization=acme")?).await?;
+    assert_eq!(status, StatusCode::OK);
+    let policy = headers["content-security-policy"].to_str()?;
+    assert!(
+        policy.ends_with("form-action 'self' https://github.com"),
+        "{policy}"
+    );
+    assert!(html.contains(
+        "action=\"https://github.com/organizations/acme/settings/apps/new?state=mgstate_"
+    ));
+    assert!(html.contains("redirect_url") && !html.contains("hook_attributes"));
+    let state = html
+        .split_once("?state=")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .context("state")?
+        .0
+        .to_owned();
+
+    let back = |state: &str| {
+        page(
+            &format!("/github/created?code=goodcode&state={state}"),
+            &cookie,
+        )
+    };
+    let (status, ..) = body_of(&app, back("mgstate_forged")?).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, ..) = body_of(&app, back(&state)?).await?;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    // Single use.
+    let (status, ..) = body_of(&app, back(&state)?).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (_, _, html) = body_of(&app, page("/github", &cookie)?).await?;
+    assert!(
+        html.contains("millgate-fake") && html.contains("o/r1"),
+        "{html}"
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri("/github/projects")
+        .header("origin", "https://ci.example")
+        .header("cookie", &cookie)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from("installation=9&repo=1&labels=linux"))?;
+    let (status, ..) = body_of(&app, request).await?;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let stored: (String, String) = sqlx::query_as("SELECT full_name, repo_url FROM projects")
+        .fetch_one(&app.db)
+        .await?;
+    assert_eq!(stored, ("o/r1".into(), "https://github.com/o/r1".into()));
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

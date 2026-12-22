@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, repo_url, image, step1, step2, labels FROM projects WHERE id = ?",
+  "query": "SELECT name, repo_url, image, step1, step2, labels, poll_error,\n                  github_repo_id IS NOT NULL AS \"github!: bool\", baselined AS \"baselined!: bool\"\n           FROM projects WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,34 @@
             "name": "labels"
           }
         }
+      },
+      {
+        "name": "poll_error",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "poll_error"
+          }
+        }
+      },
+      {
+        "name": "github!: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "baselined!: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "baselined"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +107,11 @@
       false,
       false,
       false,
+      false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "fdfd844c7765c503ed06e1327f98f038c0d97b880d94db15a51d975755712b56"
+  "hash": "4b3c5b08aff089eeaad4e86b9bc396e89b0b1a207a5b0d7f8e1cc0fc190789b9"
 }

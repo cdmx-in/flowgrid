@@ -1,7 +1,7 @@
 //! The endpoints runners call. Every one but `register` takes [`Runner`].
 
 use super::auth::{self, Runner};
-use super::{App, Fail, logs, now, queue};
+use super::{App, Fail, logs, now, poll, queue};
 use crate::protocol::{
     self, Finish, Heartbeat, HeartbeatReply, LogReply, Register, Registered, State as Run,
     StepReport,
@@ -71,9 +71,20 @@ pub async fn register(
 pub async fn claim(runner: Runner, State(app): State<App>) -> Result<Response, Fail> {
     let until = tokio::time::Instant::now() + CLAIM_WAIT;
     loop {
-        if let Some(job) = queue::claim(&app, runner.id).await? {
-            tracing::info!(run_id = job.run_id, runner_id = runner.id, "run claimed");
-            return Ok(Json(job).into_response());
+        if let Some(mut claimed) = queue::claim(&app, runner.id).await? {
+            let run_id = claimed.job.run_id;
+            if let Some((installation, repo)) = claimed.github {
+                match poll::clone_token(&app, installation, repo).await {
+                    Ok(token) => claimed.job.clone_token = token,
+                    Err(error) => {
+                        tracing::warn!(error = format!("{error:#}"), run_id, "no clone token");
+                        queue::give_back(&app, run_id, &format!("no clone token: {error}")).await?;
+                        return Ok(StatusCode::NO_CONTENT.into_response());
+                    }
+                }
+            }
+            tracing::info!(run_id, runner_id = runner.id, "run claimed");
+            return Ok(Json(claimed.job).into_response());
         }
         if tokio::time::Instant::now() >= until {
             return Ok(StatusCode::NO_CONTENT.into_response());
@@ -121,7 +132,14 @@ pub async fn log(
     body: Bytes,
 ) -> Result<Json<LogReply>, Fail> {
     holds(&app, &runner, run_id).await?;
-    if !(0..=2).contains(&idx) {
+    let step = sqlx::query!(
+        "SELECT idx FROM steps WHERE run_id = ? AND idx = ?",
+        run_id,
+        idx
+    )
+    .fetch_optional(&app.db)
+    .await?;
+    if step.is_none() {
         return Err(Fail::Status(StatusCode::NOT_FOUND, "no such step"));
     }
     let next = logs::append(&app, run_id, idx, query.offset, &body).await?;

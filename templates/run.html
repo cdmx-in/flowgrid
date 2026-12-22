@@ -1,7 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Run {{ id }}{% endblock %}
+{% block title %}Run {{ number }}{% endblock %}
 {% block body %}
-<h1>Run {{ id }} of <a href="/projects/{{ project_id }}">{{ project }}</a></h1>
+<h1>Run {{ number }} of <a href="/projects/{{ project_id }}">{{ project }}</a></h1>
+<p>{{ trigger }}{% if !commit.is_empty() %} · commit <code>{{ commit }}</code>{% endif %}{% if !author.is_empty() %} · by {{ author }}{% endif %}</p>
+{% if !message.is_empty() %}<p>{{ message }}</p>{% endif %}
 <p>Status: <strong id="state">{{ state }}</strong>{% if cancelling %} (cancelling){% endif %}</p>
 {% if !note.is_empty() %}<p>{{ note }}</p>{% endif %}
 {% if live && !cancelling %}<form method="post" action="/runs/{{ id }}/cancel"><button>Cancel</button></form>{% endif %}

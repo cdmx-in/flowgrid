@@ -1,7 +1,9 @@
 //! Run states, leases and which runner may take which run.
 
 use super::{App, now};
-use crate::protocol::{Job, State};
+use crate::pipeline::{Pipeline, Step};
+use crate::protocol::{Job, JobStep, State};
+use sqlx::SqliteConnection;
 
 /// Most runs that may wait at once.
 const QUEUE_CAP: i64 = 1000;
@@ -10,36 +12,126 @@ fn lease_end(app: &App) -> i64 {
     now() + app.lease_secs.cast_signed()
 }
 
-/// Returns the new run, or `None` if the project does not exist or the queue is full.
-pub async fn create(app: &App, project_id: i64) -> anyhow::Result<Option<i64>> {
+/// A run to be made. `kind` is `manual`, `branch`, `tag` or `pr`.
+#[derive(Default)]
+pub struct NewRun {
+    pub project_id: i64,
+    pub kind: &'static str,
+    /// Branch, tag or pull request number. With the commit, what makes a change unique.
+    pub ref_name: String,
+    /// The branch built: of the push, or of the pull request's head.
+    pub branch: String,
+    pub sha: String,
+    pub author: String,
+    pub message: String,
+}
+
+pub enum Plan {
+    Run(Pipeline),
+    /// The pipeline file is not acceptable.
+    Invalid(String),
+    /// Recognised and deliberately not run.
+    Skipped(&'static str),
+}
+
+/// Inside a transaction, so that a change is recorded and its run made, or neither.
+/// `None` if the change already has a run.
+pub async fn insert(
+    tx: &mut SqliteConnection,
+    run: &NewRun,
+    plan: &Plan,
+) -> anyhow::Result<Option<i64>> {
+    let (state, error, job) = match plan {
+        Plan::Run(p) => ("queued", "", serde_json::to_string(p)?),
+        Plan::Invalid(e) => ("failure", e.as_str(), String::new()),
+        Plan::Skipped(why) => ("skipped", *why, String::new()),
+    };
     let time = now();
-    let mut tx = app.db.begin().await?;
-    let run = sqlx::query!(
-        r#"INSERT INTO runs (project_id, state, created_at)
-           SELECT id, 'queued', ? FROM projects
-           WHERE id = ? AND (SELECT COUNT(*) FROM runs WHERE state = 'queued') < ?
+    let row = sqlx::query!(
+        r#"INSERT OR IGNORE INTO runs
+             (project_id, state, created_at, error, job, kind, ref_name, branch, sha, author,
+              message, number)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+             (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE project_id = ?1))
            RETURNING id AS "id!""#,
+        run.project_id,
+        state,
         time,
-        project_id,
-        QUEUE_CAP
+        error,
+        job,
+        run.kind,
+        run.ref_name,
+        run.branch,
+        run.sha,
+        run.author,
+        run.message
     )
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(run) = run else {
+    let Some(row) = row else {
         return Ok(None);
     };
-    for (idx, name) in [(0i64, "checkout"), (1, "step 1"), (2, "step 2")] {
-        sqlx::query!(
-            "INSERT INTO steps (run_id, idx, name, state) VALUES (?, ?, ?, 'queued')",
-            run.id,
-            idx,
-            name
-        )
-        .execute(&mut *tx)
-        .await?;
+    if let Plan::Run(pipeline) = plan {
+        let names =
+            std::iter::once("checkout").chain(pipeline.steps.iter().map(|s| s.name.as_str()));
+        for (idx, name) in (0i64..).zip(names) {
+            sqlx::query!(
+                "INSERT INTO steps (run_id, idx, name, state) VALUES (?, ?, ?, 'queued')",
+                row.id,
+                idx,
+                name
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
     }
+    Ok(Some(row.id))
+}
+
+pub async fn full(tx: &mut SqliteConnection) -> sqlx::Result<bool> {
+    let row = sqlx::query!(r#"SELECT COUNT(*) AS "n!: i64" FROM runs WHERE state = 'queued'"#)
+        .fetch_one(tx)
+        .await?;
+    Ok(row.n >= QUEUE_CAP)
+}
+
+/// A manual run of a project added by URL. `None` if there is no such project, or the
+/// queue is full.
+pub async fn create(app: &App, project_id: i64) -> anyhow::Result<Option<i64>> {
+    let mut tx = app.db.begin().await?;
+    let project = sqlx::query!(
+        "SELECT image, step1, step2 FROM projects WHERE id = ? AND github_repo_id IS NULL",
+        project_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(p) = project else {
+        return Ok(None);
+    };
+    if full(&mut tx).await? {
+        return Ok(None);
+    }
+    let steps = [("step 1", p.step1), ("step 2", p.step2)]
+        .map(|(name, run)| Step {
+            name: name.to_owned(),
+            image: p.image.clone(),
+            run,
+            timeout_secs: None,
+        })
+        .into();
+    let run = NewRun {
+        project_id,
+        kind: "manual",
+        ..NewRun::default()
+    };
+    let pipeline = Pipeline {
+        depth: 1,
+        cache: Vec::new(),
+        steps,
+    };
+    let id = insert(&mut tx, &run, &Plan::Run(pipeline)).await?;
     tx.commit().await?;
-    Ok(Some(run.id))
+    Ok(id)
 }
 
 fn has_all(have: &str, want: &str) -> bool {
@@ -48,15 +140,26 @@ fn has_all(have: &str, want: &str) -> bool {
         .all(|w| have.split(',').any(|h| h == w))
 }
 
+/// A job taken from the queue, and what is needed to mint its clone token.
+pub struct Claimed {
+    pub job: Job,
+    /// Installation and repository ID, for a GitHub project.
+    pub github: Option<(i64, i64)>,
+}
+
 /// Gives the oldest run this runner may take to it, if it has room.
-pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Job>> {
+pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>> {
     let runner = sqlx::query!("SELECT labels FROM runners WHERE id = ?", runner_id)
         .fetch_one(&app.db)
         .await?;
+    let time = now();
     let queued = sqlx::query!(
-        r#"SELECT r.id AS "id!", p.labels, p.repo_url, p.image, p.step1, p.step2
+        r#"SELECT r.id AS "id!", r.job, r.kind, r.ref_name, r.branch, r.sha, r.number,
+                  p.id AS "project_id!", p.labels, p.repo_url, p.github_installation,
+                  p.github_repo_id
            FROM runs r JOIN projects p ON p.id = r.project_id
-           WHERE r.state = 'queued' ORDER BY r.id"#
+           WHERE r.state = 'queued' AND r.not_before <= ? ORDER BY r.id"#,
+        time
     )
     .fetch_all(&app.db)
     .await?;
@@ -66,10 +169,11 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Job>> {
     else {
         return Ok(None);
     };
+    let pipeline: Pipeline = serde_json::from_str(&run.job)?;
     // One statement, so that pause, revoke, cancel and capacity cannot race with the claim.
     let lease = lease_end(app);
     let taken = sqlx::query!(
-        "UPDATE runs SET state = 'running', runner_id = ?1, lease_expires = ?2
+        "UPDATE runs SET state = 'running', runner_id = ?1, lease_expires = ?2, error = ''
          WHERE id = ?3 AND state = 'queued'
            AND (SELECT COUNT(*) FROM runs WHERE runner_id = ?1 AND state = 'running')
              < (SELECT capacity FROM runners WHERE id = ?1 AND paused = 0 AND revoked = 0)",
@@ -79,12 +183,62 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Job>> {
     )
     .execute(&app.db)
     .await?;
-    Ok((taken.rows_affected() == 1).then(|| Job {
-        run_id: run.id,
-        repo_url: run.repo_url,
-        image: run.image,
-        steps: vec![run.step1, run.step2],
+    if taken.rows_affected() != 1 {
+        return Ok(None);
+    }
+    let mut env = vec![("MILLGATE_RUN_NUMBER", run.number.to_string())];
+    if let Some(url) = &app.external_url {
+        env.push(("MILLGATE_RUN_URL", format!("{url}/runs/{}", run.id)));
+    }
+    if !run.sha.is_empty() {
+        env.push(("MILLGATE_COMMIT", run.sha.clone()));
+    }
+    match run.kind.as_str() {
+        "branch" => env.push(("MILLGATE_BRANCH", run.branch)),
+        "tag" => env.push(("MILLGATE_TAG", run.ref_name)),
+        "pr" => {
+            env.push(("MILLGATE_BRANCH", run.branch));
+            env.push(("MILLGATE_PR_NUMBER", run.ref_name));
+        }
+        _ => {}
+    }
+    Ok(Some(Claimed {
+        github: run.github_installation.zip(run.github_repo_id),
+        job: Job {
+            run_id: run.id,
+            project_id: run.project_id,
+            repo_url: run.repo_url,
+            commit: run.sha,
+            depth: pipeline.depth,
+            clone_token: String::new(),
+            cache: pipeline.cache,
+            env: env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            steps: pipeline
+                .steps
+                .into_iter()
+                .map(|s| JobStep {
+                    image: s.image,
+                    script: s.run,
+                    timeout_secs: s.timeout_secs,
+                })
+                .collect(),
+        },
     }))
+}
+
+/// Puts a claimed run back, to be tried again in a minute.
+pub async fn give_back(app: &App, run_id: i64, why: &str) -> anyhow::Result<()> {
+    let later = now() + 60;
+    sqlx::query!(
+        "UPDATE runs SET state = 'queued', runner_id = NULL, not_before = ?, error = ?
+         WHERE id = ? AND state = 'running'",
+        later,
+        why,
+        run_id
+    )
+    .execute(&app.db)
+    .await?;
+    Ok(())
 }
 
 /// Extends the leases of the runs the runner says it holds, and returns those it must stop.

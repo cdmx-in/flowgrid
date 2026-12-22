@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO refs (project_id, kind, name, sha) VALUES (?, ?, ?, ?)\n         ON CONFLICT (project_id, kind, name) DO UPDATE SET sha = excluded.sha",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "66da214a7ae8d34ae86364fff9226842e148da0f22285721d35c94c6e4afd887"
+}

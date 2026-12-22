@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO projects\n             (name, repo_url, image, step1, step2, labels, full_name, github_repo_id,\n              github_installation)\n           VALUES (?1, ?2, '', '', '', ?3, ?1, ?4, ?5) RETURNING id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "81458ab87c40114614a6ace242a15d99d2928a0e77f2bfee0e670a2db25b9684"
+}

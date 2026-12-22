@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}GitHub{% endblock %}
+{% block body %}
+<h1>GitHub</h1>
+{% if !paused.is_empty() %}<p>{{ paused }}</p>{% endif %}
+{% if !note.is_empty() %}<p>{{ note }}</p>{% endif %}
+{% if slug.is_empty() %}
+<p>millgate registers a GitHub App of its own through your browser. It has no webhook: the server asks GitHub, and nothing connects to it.</p>
+<form method="post" action="/github/connect">
+  <label>Organization, or empty for your own account <input name="organization" maxlength="39"></label>
+  <button>Connect GitHub</button>
+</form>
+{% else %}
+<p>Connected as the app <code>{{ slug }}</code>.
+<a href="https://github.com/apps/{{ slug }}/installations/new" rel="noreferrer">Install it on repositories</a>, then reload this page.</p>
+<h2>Repositories</h2>
+{% for r in repos %}
+<form method="post" action="/github/projects">
+  {{ r.full_name }}
+  <input type="hidden" name="installation" value="{{ r.installation }}">
+  <input type="hidden" name="repo" value="{{ r.id }}">
+  <label>Runner labels, optional <input name="labels"></label>
+  <button>Connect</button>
+</form>
+{% else %}<p>No repository left to connect.</p>{% endfor %}
+{% endif %}
+{% endblock %}

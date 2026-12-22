@@ -2,6 +2,7 @@
 
 use super::auth::{self, Admin};
 use super::{App, Fail, logs, now, queue};
+use crate::pipeline::valid_image;
 use crate::protocol;
 use askama::Template;
 use axum::extract::{Form, Path, Query, State};
@@ -15,11 +16,11 @@ use std::time::Duration;
 
 const REGISTRATION_SECS: i64 = 60 * 60;
 
-fn page(template: &impl Template) -> Result<Html<String>, Fail> {
+pub fn page(template: &impl Template) -> Result<Html<String>, Fail> {
     Ok(Html(template.render()?))
 }
 
-fn bad(message: &'static str) -> Fail {
+pub fn bad(message: &'static str) -> Fail {
     Fail::Status(StatusCode::BAD_REQUEST, message)
 }
 
@@ -186,14 +187,6 @@ fn valid_repo_url(url: &str) -> bool {
         })
 }
 
-fn valid_image(image: &str) -> bool {
-    image.len() <= 256
-        && image.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && image
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"./:_-@".contains(&b))
-}
-
 pub async fn add_project(
     _: Admin,
     State(app): State<App>,
@@ -236,7 +229,30 @@ pub async fn add_project(
 
 struct RunRow {
     id: i64,
+    number: i64,
     state: String,
+    trigger: String,
+    message: String,
+}
+
+/// What started a run, in words.
+fn trigger(kind: &str, ref_name: &str) -> String {
+    match kind {
+        "branch" => format!("push to branch {ref_name}"),
+        "tag" => format!("tag {ref_name}"),
+        "pr" => format!("pull request #{ref_name}"),
+        _ => "started by hand".to_owned(),
+    }
+}
+
+/// "Polling is paused", while a rate limit holds.
+pub fn paused_note(app: &App) -> String {
+    app.github.blocked_until().map_or_else(String::new, |until| {
+        format!(
+            "GitHub rate limit: polling and commit statuses are paused for {} more seconds. Nothing is lost.",
+            (until - now()).max(0)
+        )
+    })
 }
 
 #[derive(Template)]
@@ -249,6 +265,10 @@ struct ProjectPage {
     step1: String,
     step2: String,
     labels: String,
+    github: bool,
+    baselined: bool,
+    poll_error: String,
+    paused: String,
     runs: Vec<RunRow>,
 }
 
@@ -258,19 +278,30 @@ pub async fn project(
     Path(id): Path<i64>,
 ) -> Result<Html<String>, Fail> {
     let p = sqlx::query!(
-        "SELECT name, repo_url, image, step1, step2, labels FROM projects WHERE id = ?",
+        r#"SELECT name, repo_url, image, step1, step2, labels, poll_error,
+                  github_repo_id IS NOT NULL AS "github!: bool", baselined AS "baselined!: bool"
+           FROM projects WHERE id = ?"#,
         id
     )
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(missing)?;
-    let runs = sqlx::query_as!(
-        RunRow,
-        r#"SELECT id AS "id!", state FROM runs WHERE project_id = ? ORDER BY id DESC LIMIT 50"#,
+    let runs = sqlx::query!(
+        r#"SELECT id AS "id!", number, state, kind, ref_name, message
+           FROM runs WHERE project_id = ? ORDER BY id DESC LIMIT 50"#,
         id
     )
     .fetch_all(&app.db)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|r| RunRow {
+        id: r.id,
+        number: r.number,
+        state: r.state,
+        trigger: trigger(&r.kind, &r.ref_name),
+        message: r.message,
+    })
+    .collect();
     page(&ProjectPage {
         id,
         name: p.name,
@@ -279,6 +310,14 @@ pub async fn project(
         step1: p.step1,
         step2: p.step2,
         labels: p.labels,
+        github: p.github,
+        baselined: p.baselined,
+        poll_error: p.poll_error,
+        paused: if p.github {
+            paused_note(&app)
+        } else {
+            String::new()
+        },
         runs,
     })
 }
@@ -307,6 +346,11 @@ struct StepView {
 #[template(path = "run.html")]
 struct RunPage {
     id: i64,
+    number: i64,
+    trigger: String,
+    commit: String,
+    author: String,
+    message: String,
     project_id: i64,
     project: String,
     state: String,
@@ -350,7 +394,8 @@ pub async fn run(
     // Read first: a change after this reloads the page rather than being missed.
     let (signature, live) = signature(&app, id).await?;
     let run = sqlx::query!(
-        r#"SELECT r.state, r.error, r.cancel_requested AS "cancel!: bool",
+        r#"SELECT r.state, r.error, r.cancel_requested AS "cancel!: bool", r.number, r.kind,
+                  r.ref_name, r.sha, r.author, r.message,
                   p.id AS "project_id!", p.name, p.labels
            FROM runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ?"#,
         id
@@ -378,15 +423,22 @@ pub async fn run(
         });
     }
     let note = if run.state == "queued" {
-        format!(
-            "Waiting: {}.",
-            queue::waiting_reason(&app, &run.labels).await?
-        )
+        let reason = queue::waiting_reason(&app, &run.labels).await?;
+        if run.error.is_empty() {
+            format!("Waiting: {reason}.")
+        } else {
+            format!("Waiting: {}.", run.error)
+        }
     } else {
         run.error
     };
     page(&RunPage {
         id,
+        number: run.number,
+        trigger: trigger(&run.kind, &run.ref_name),
+        commit: run.sha,
+        author: run.author,
+        message: run.message,
         project_id: run.project_id,
         project: run.name,
         cancelling: run.cancel && run.state == "running",
@@ -427,7 +479,7 @@ pub async fn events(
         .unwrap_or(&since.offsets);
     let offsets: Vec<u64> = from
         .split(',')
-        .take(3)
+        .take(crate::pipeline::MAX_STEPS + 1)
         .map(|o| o.parse().unwrap_or(0))
         .collect();
     let session = admin.session_hash;

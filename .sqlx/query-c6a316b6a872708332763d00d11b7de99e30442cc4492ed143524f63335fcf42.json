@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT idx FROM steps WHERE run_id = ? AND idx = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "idx",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "steps",
+            "name": "idx"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c6a316b6a872708332763d00d11b7de99e30442cc4492ed143524f63335fcf42"
+}

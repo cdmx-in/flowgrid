@@ -3,6 +3,8 @@
 //! Needs Docker and outbound access (it clones a small public repository). Every container,
 //! network and volume it causes is named `millgate-…`, and it removes only its own.
 
+mod fake_github;
+
 use anyhow::{Context, bail, ensure};
 use reqwest::{Certificate, Client, StatusCode, redirect};
 use std::io::{BufRead, BufReader};
@@ -143,7 +145,20 @@ impl Drop for Harness {
     fn drop(&mut self) {
         // Only what this test's own runners created.
         for owner in &self.owners {
-            for (kind, id) in resources(owner).unwrap_or_default() {
+            let caches = docker(&[
+                "volume",
+                "ls",
+                "-q",
+                "--filter",
+                &format!("label=millgate.cache={owner}"),
+            ]);
+            let found = resources(owner).unwrap_or_default();
+            let caches = caches
+                .unwrap_or_default()
+                .lines()
+                .map(|v| ("volume", v.to_owned()))
+                .collect::<Vec<_>>();
+            for (kind, id) in found.into_iter().chain(caches) {
                 let _ = match kind {
                     "container" => docker(&["rm", "-fv", &id]),
                     kind => docker(&[kind, "rm", &id]),
@@ -228,6 +243,9 @@ impl Harness {
             "http"
         };
         let url = format!("{scheme}://{host}:{port}");
+        for arg in &mut args {
+            *arg = arg.replace("{url}", &url);
+        }
         let server = Process::start(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[])?;
         let mut harness = Self {
             dir,
@@ -907,5 +925,204 @@ async fn unsupported_protocol_is_refused_and_shown() -> anyhow::Result<()> {
         ensure!(!stored.contains(secret), "a secret is stored in clear");
     }
     ensure!(stored.contains("$argon2id$"));
+    Ok(())
+}
+
+const MASTER: &str = "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d";
+const TEST_BRANCH: &str = "b3cbd5bbd7e81436d2eee04537ea2b4c0cad4cdf";
+const PATCH: &str = "b1b3f9723831141a31a1a7252a213e216ea76e56";
+
+/// The run page of the newest run of the project, once there are `count` runs.
+async fn newest(h: &Harness, project: &str, count: usize) -> anyhow::Result<String> {
+    until(&format!("run {count} of {project}"), 30, async || {
+        let page = h.get(project).await?;
+        let runs: Vec<&str> = page.split("<li><a href=\"").skip(1).collect();
+        ensure!(runs.len() <= count, "more runs than changes:\n{page}");
+        Ok((runs.len() == count).then(|| runs[0].split('"').next().unwrap_or_default().to_owned()))
+    })
+    .await
+}
+
+/// GitHub is a local fake. The clones are real, anonymous ones of a public repository,
+/// at the commits the fake reports.
+#[tokio::test]
+async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
+    let fake = fake_github::start().await?;
+    let set = |change: &dyn Fn(&mut fake_github::Data)| {
+        change(&mut fake.data.lock().unwrap());
+    };
+    set(&|d| {
+        d.repos.insert(1, "octocat/Hello-World".into());
+        d.branches.insert("master".into(), MASTER.into());
+    });
+    let extra = [
+        "--github-api-url",
+        &fake.url,
+        "--external-url",
+        "{url}",
+        "--poll-secs",
+        "1",
+    ];
+    let mut h = Harness::start_with("127.0.0.1", &extra, None).await?;
+    let image = format!("millgate-e2e-git:{}", std::process::id());
+    let context = h.dir.join("image");
+    std::fs::create_dir_all(&context)?;
+    // git in a step image that runs as an ordinary user.
+    std::fs::write(
+        context.join("Dockerfile"),
+        "FROM alpine/git@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26\nUSER 1000:1000\n",
+    )?;
+    docker(&["build", "-q", "-t", &image, &context.display().to_string()])?;
+    h.images.push(image.clone());
+
+    let (_, form_page) = h.post("/github/connect", &[("organization", "")]).await?;
+    let state = between(&form_page, "?state=", "\"").context("state")?;
+    let back = h
+        .http
+        .get(format!(
+            "{}/github/created?code=goodcode&state={state}",
+            h.url
+        ))
+        .header("cookie", &h.cookie)
+        .send()
+        .await?;
+    ensure!(back.status() == StatusCode::SEE_OTHER, "{}", back.status());
+    let (status, project) = h
+        .post(
+            "/github/projects",
+            &[("installation", "9"), ("repo", "1"), ("labels", "")],
+        )
+        .await?;
+    ensure!(status == StatusCode::SEE_OTHER, "{status} {project}");
+
+    let pipeline = format!(
+        "cache: [.deps]\nsteps:\n  - name: vars\n    image: {image}\n    run: |\n      env | grep -E '^(CI|MILLGATE_)' | sort\n      echo head=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD)\n  - name: deps\n    image: {image}\n    run: |\n      if [ -f .deps/done ]; then echo cache-hit; else echo cache-miss; sleep 5; touch .deps/done; fi\n"
+    );
+    let full = format!(
+        "clone: {{ depth: 0 }}\nsteps:\n  - name: full\n    image: {image}\n    run: |\n      env | grep ^MILLGATE_ | sort\n      echo commits=$(git rev-list --count HEAD)\n  - name: slow\n    image: {image}\n    timeout: 2s\n    run: sleep 60\n"
+    );
+    set(&|d| {
+        for sha in [MASTER, TEST_BRANCH] {
+            d.files.insert(sha.into(), pipeline.clone());
+        }
+        d.files.insert(PATCH.into(), full.clone());
+    });
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    until("the first poll", 20, async || {
+        Ok((!h.get(&project).await?.contains("first poll")).then_some(()))
+    })
+    .await?;
+    ensure!(
+        h.get(&project).await?.contains("None yet."),
+        "the existing branch ran"
+    );
+
+    let pushed = Instant::now();
+    set(&|d| {
+        d.branches.insert("feature".into(), TEST_BRANCH.into());
+    });
+    let run = newest(&h, &project, 1).await?;
+    println!("push to run: {:?} at --poll-secs 1", pushed.elapsed());
+    let started = Instant::now();
+    let page = h.wait_state(&run, "success", 90).await?;
+    let first = started.elapsed();
+    for expected in [
+        "CI=true\nMILLGATE_BRANCH=feature\n".to_owned(),
+        format!("MILLGATE_COMMIT={TEST_BRANCH}\n"),
+        "MILLGATE_RUN_NUMBER=1\n".to_owned(),
+        format!("MILLGATE_RUN_URL={}{run}\n", h.url),
+        // Shallow by default.
+        format!("head={TEST_BRANCH} commits=1\n"),
+        "cache-miss".to_owned(),
+        "push to branch feature".to_owned(),
+        "by Ada".to_owned(),
+    ] {
+        ensure!(page.contains(&expected), "no {expected:?} in\n{page}");
+    }
+    ensure!(!page.contains("MILLGATE_PR_NUMBER") && !page.contains("MILLGATE_TAG"));
+
+    // A tag, a pull request, and the cache of the runs before.
+    set(&|d| {
+        d.tags.insert("v1".into(), MASTER.into());
+    });
+    let run = newest(&h, &project, 2).await?;
+    let started = Instant::now();
+    let page = h.wait_state(&run, "success", 90).await?;
+    println!(
+        "run with empty cache {first:?}, with restored cache {:?}",
+        started.elapsed()
+    );
+    ensure!(
+        page.contains("MILLGATE_TAG=v1\n") && page.contains("cache-hit"),
+        "{page}"
+    );
+
+    set(&|d| {
+        d.pulls.insert(
+            4,
+            (PATCH.into(), "octocat-patch-1".into(), "a PR".into(), false),
+        );
+    });
+    let run = newest(&h, &project, 3).await?;
+    let page = h.wait_state(&run, "timed_out", 90).await?;
+    ensure!(page.contains("commits=4"), "full history:\n{page}");
+    for expected in [
+        "MILLGATE_BRANCH=octocat-patch-1\n",
+        "MILLGATE_PR_NUMBER=4\n",
+        "pull request #4",
+    ] {
+        ensure!(page.contains(expected), "no {expected:?} in\n{page}");
+    }
+    ensure!(page.contains("slow: timed_out"), "{page}");
+
+    let expected = [
+        (TEST_BRANCH, "pending", "millgate/branch"),
+        (TEST_BRANCH, "success", "millgate/branch"),
+        (MASTER, "pending", "millgate/tag"),
+        (MASTER, "success", "millgate/tag"),
+        (PATCH, "pending", "millgate/pr"),
+        (PATCH, "failure", "millgate/pr"),
+    ]
+    .map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()));
+    until("the commit statuses", 20, async || {
+        let got = fake
+            .data
+            .lock()
+            .map(|d| d.statuses.clone())
+            .unwrap_or_default();
+        Ok((got == expected).then_some(()))
+    })
+    .await?;
+    Ok(())
+}
+
+#[test]
+fn lint_reports_what_a_run_would() -> anyhow::Result<()> {
+    let file = std::env::temp_dir().join(format!("millgate-lint-{}.yml", std::process::id()));
+    std::fs::write(
+        &file,
+        "steps:\n  - name: a\n    image: alpine\n    run: x\nwhen: always\n",
+    )?;
+    let out = Command::new(BIN).arg("lint").arg(&file).output()?;
+    ensure!(!out.status.success());
+    let error = String::from_utf8_lossy(&out.stderr);
+    ensure!(
+        error.contains(".millgate.yml:5: ") && error.contains("when"),
+        "{error}"
+    );
+    std::fs::write(
+        &file,
+        "steps:\n  - name: a\n    image: alpine\n    run: x\n",
+    )?;
+    ensure!(
+        Command::new(BIN)
+            .arg("lint")
+            .arg(&file)
+            .output()?
+            .status
+            .success()
+    );
+    std::fs::remove_file(file)?;
     Ok(())
 }

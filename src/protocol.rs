@@ -2,9 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Bump on any incompatible change. The server accepts this version and the previous one,
-/// so upgrade the server first.
-pub const VERSION: u32 = 1;
+/// Bump on any incompatible change. Upgrade the server first. Until the first release the
+/// server speaks only this version, afterwards this one and the previous one.
+pub const VERSION: u32 = 2;
 pub const VERSION_HEADER: &str = "millgate-protocol";
 
 /// Largest log body in one request, and largest stored log of one step.
@@ -12,7 +12,7 @@ pub const LOG_CHUNK: usize = 256 * 1024;
 pub const LOG_CAP: u64 = 10 * 1024 * 1024;
 
 pub fn supported(version: u32) -> bool {
-    version >= 1 && (version == VERSION || version + 1 == VERSION)
+    version == VERSION
 }
 
 #[derive(Serialize, Deserialize)]
@@ -33,10 +33,27 @@ pub struct Registered {
 #[derive(Serialize, Deserialize)]
 pub struct Job {
     pub run_id: i64,
+    pub project_id: i64,
     pub repo_url: String,
+    /// The commit to check out. Empty for the default branch.
+    pub commit: String,
+    /// Commits to fetch. `0` is the full history.
+    pub depth: u32,
+    /// Read-only token for this one repository. Empty for a public repository by URL.
+    pub clone_token: String,
+    /// Directories below the workspace kept between runs.
+    pub cache: Vec<String>,
+    /// Added to every step's environment.
+    pub env: Vec<(String, String)>,
+    /// The steps after the checkout, which is step 0.
+    pub steps: Vec<JobStep>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct JobStep {
     pub image: String,
-    /// Shell scripts of the steps after the checkout, which is step 0.
-    pub steps: Vec<String>,
+    pub script: String,
+    pub timeout_secs: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -120,6 +137,7 @@ mod tests {
         assert!(supported(VERSION));
         assert!(!supported(0));
         assert!(!supported(VERSION + 1));
+        assert!(!supported(VERSION - 1));
         assert_eq!(
             labels(&["b, a b".into()]),
             Some(vec!["a".into(), "b".into()])

@@ -23,6 +23,8 @@ const WORKSPACE: &str = "/workspace";
 const PIDS_LIMIT: i64 = 1024;
 const RUNNER_LABEL: &str = "millgate.runner";
 const RUN_LABEL: &str = "millgate.run";
+/// Caches outlive runs, so they do not carry [`RUNNER_LABEL`].
+const CACHE_LABEL: &str = "millgate.cache";
 
 pub struct Executor {
     docker: Docker,
@@ -96,6 +98,9 @@ struct Container<'a> {
     image: &'a str,
     command: Vec<String>,
     env: Vec<String>,
+    /// Cache volumes and where they go.
+    caches: Vec<(String, String)>,
+    timeout: Duration,
 }
 
 impl Executor {
@@ -108,14 +113,7 @@ impl Executor {
         // The runner ID is unique per server only, so the daemon's runners are told apart
         // by the data directory as well.
         let dir = std::fs::canonicalize(&options.data_dir)?;
-        let digest = aws_lc_rs::digest::digest(
-            &aws_lc_rs::digest::SHA256,
-            dir.as_os_str().as_encoded_bytes(),
-        );
-        let suffix: String = digest.as_ref()[..4]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let suffix = short_hash(dir.as_os_str().as_encoded_bytes());
         Ok(Self {
             docker,
             owner: format!("{runner_id}-{suffix}"),
@@ -247,14 +245,56 @@ impl Executor {
             .await
             .context("cannot create the run's workspace")?;
 
+        // One volume per project and directory, on this runner only.
+        let mut volumes = Vec::new();
+        for path in &job.cache {
+            let name = format!(
+                "millgate-cache-{}-{}-{}",
+                self.owner,
+                job.project_id,
+                short_hash(path.as_bytes())
+            );
+            self.docker
+                .create_volume(VolumeCreateRequest {
+                    name: Some(name.clone()),
+                    labels: Some(HashMap::from([(
+                        CACHE_LABEL.to_owned(),
+                        self.owner.clone(),
+                    )])),
+                    ..Default::default()
+                })
+                .await
+                .context("cannot create a cache")?;
+            volumes.push((name, path));
+        }
+
+        let mut env = clone::env();
+        env.extend(clone::credential(&job.repo_url, &job.clone_token));
         let mut containers = vec![Container {
             image: clone::IMAGE,
-            command: clone::command(&job.repo_url),
-            env: clone::env(),
+            command: clone::command(&job.repo_url, &job.commit, job.depth),
+            env,
+            // Elsewhere, so that the checkout starts from an empty workspace.
+            caches: volumes
+                .iter()
+                .enumerate()
+                .map(|(i, (name, _))| (name.clone(), format!("/cache/{i}")))
+                .collect(),
+            timeout: self.step_timeout,
         }];
-        for script in &job.steps {
+        for step in &job.steps {
+            let mut env: Vec<String> = [
+                "CI=true",
+                "GIT_CONFIG_COUNT=1",
+                "GIT_CONFIG_KEY_0=safe.directory",
+                "GIT_CONFIG_VALUE_0=/workspace",
+            ]
+            .map(String::from)
+            .to_vec();
+            // Values from the repository, such as a branch name, are only ever values.
+            env.extend(job.env.iter().map(|(k, v)| format!("{k}={v}")));
             containers.push(Container {
-                image: &job.image,
+                image: &step.image,
                 // The script is an argument, never spliced into the wrapper. The umask lets
                 // later steps of another user change what this one wrote.
                 command: [
@@ -262,18 +302,18 @@ impl Executor {
                     "-c",
                     r#"umask 000; exec /bin/sh -e -c "$1""#,
                     "sh",
-                    script,
+                    &step.script,
                 ]
                 .map(String::from)
                 .to_vec(),
-                env: [
-                    "CI=true",
-                    "GIT_CONFIG_COUNT=1",
-                    "GIT_CONFIG_KEY_0=safe.directory",
-                    "GIT_CONFIG_VALUE_0=/workspace",
-                ]
-                .map(String::from)
-                .to_vec(),
+                env,
+                caches: volumes
+                    .iter()
+                    .map(|(name, path)| (name.clone(), format!("{WORKSPACE}/{path}")))
+                    .collect(),
+                timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
+                    self.step_timeout.min(Duration::from_secs(s))
+                }),
             });
         }
 
@@ -360,13 +400,22 @@ impl Executor {
         log: &mut Log,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(State, Option<i64>)> {
-        let deadline = Instant::now() + self.step_timeout;
+        let deadline = Instant::now() + container.timeout;
         tokio::select! {
             result = self.pull(container.image) => result?,
             () = cancelled(cancel) => return Ok((State::Cancelled, None)),
             () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
         }
         let mut command = container.command.into_iter();
+        let mounts = std::iter::once((scope.name.clone(), WORKSPACE.to_owned()))
+            .chain(container.caches)
+            .map(|(source, target)| Mount {
+                typ: Some(MountType::VOLUME),
+                source: Some(source),
+                target: Some(target),
+                ..Default::default()
+            })
+            .collect();
         let body = ContainerCreateBody {
             image: Some(container.image.to_owned()),
             entrypoint: Some(command.by_ref().take(1).collect()),
@@ -380,12 +429,7 @@ impl Executor {
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 security_opt: Some(vec!["no-new-privileges".to_owned()]),
                 network_mode: Some(scope.name.clone()),
-                mounts: Some(vec![Mount {
-                    typ: Some(MountType::VOLUME),
-                    source: Some(scope.name.clone()),
-                    target: Some(WORKSPACE.to_owned()),
-                    ..Default::default()
-                }]),
+                mounts: Some(mounts),
                 memory: Some(self.memory),
                 memory_swap: Some(self.memory),
                 nano_cpus: Some(self.nano_cpus),
@@ -460,6 +504,14 @@ impl Executor {
         };
         Ok((state, exit_code))
     }
+}
+
+fn short_hash(data: &[u8]) -> String {
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
+    digest.as_ref()[..4]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The server no longer wants this run from us.

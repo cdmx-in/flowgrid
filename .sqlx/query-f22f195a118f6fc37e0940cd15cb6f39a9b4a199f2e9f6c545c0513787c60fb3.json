@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT r.id AS \"id!\", p.labels, p.repo_url, p.image, p.step1, p.step2\n           FROM runs r JOIN projects p ON p.id = r.project_id\n           WHERE r.state = 'queued' ORDER BY r.id",
+  "query": "SELECT id AS \"id!\", full_name, github_installation AS \"installation!\",\n                  github_repo_id AS \"repo_id!\", baselined AS \"baselined!: bool\"\n           FROM projects WHERE github_repo_id IS NOT NULL ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -9,63 +9,52 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "runs",
+            "table": "projects",
             "name": "id"
           }
         }
       },
       {
-        "name": "labels",
+        "name": "full_name",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "projects",
-            "name": "labels"
+            "name": "full_name"
           }
         }
       },
       {
-        "name": "repo_url",
+        "name": "installation!",
         "ordinal": 2,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "projects",
-            "name": "repo_url"
+            "name": "github_installation"
           }
         }
       },
       {
-        "name": "image",
+        "name": "repo_id!",
         "ordinal": 3,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "projects",
-            "name": "image"
+            "name": "github_repo_id"
           }
         }
       },
       {
-        "name": "step1",
+        "name": "baselined!: bool",
         "ordinal": 4,
-        "type_info": "Text",
+        "type_info": "Integer",
         "origin": {
           "Table": {
             "table": "projects",
-            "name": "step1"
-          }
-        }
-      },
-      {
-        "name": "step2",
-        "ordinal": 5,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "projects",
-            "name": "step2"
+            "name": "baselined"
           }
         }
       }
@@ -76,11 +65,10 @@
     "nullable": [
       false,
       false,
-      false,
-      false,
-      false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "29a2eb27e5e4d9c5dd943e7a8969128fe01f384a4a9376a968337ac679777cfd"
+  "hash": "f22f195a118f6fc37e0940cd15cb6f39a9b4a199f2e9f6c545c0513787c60fb3"
 }

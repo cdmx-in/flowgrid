@@ -2,10 +2,17 @@
 {% block title %}{{ name }}{% endblock %}
 {% block body %}
 <h1>{{ name }}</h1>
+{% if github %}
+<p>{{ repo_url }} · steps from <code>.millgate.yml</code>{% if !labels.is_empty() %} · labels {{ labels }}{% endif %}</p>
+{% if !baselined %}<p>Waiting for the first poll. What exists now will not be built.</p>{% endif %}
+{% if !paused.is_empty() %}<p>{{ paused }}</p>{% endif %}
+{% if !poll_error.is_empty() %}<p>Last poll failed: {{ poll_error }}</p>{% endif %}
+{% else %}
 <p>{{ repo_url }} · image <code>{{ image }}</code>{% if !labels.is_empty() %} · labels {{ labels }}{% endif %}</p>
 <h2>Step 1</h2><pre>{{ step1 }}</pre>
 <h2>Step 2</h2><pre>{{ step2 }}</pre>
 <form method="post" action="/projects/{{ id }}/run"><button>Run</button></form>
+{% endif %}
 <h2>Runs</h2>
-<ul>{% for r in runs %}<li><a href="/runs/{{ r.id }}">Run {{ r.id }}</a> {{ r.state }}</li>{% else %}<li>None yet.</li>{% endfor %}</ul>
+<ul>{% for r in runs %}<li><a href="/runs/{{ r.id }}">Run {{ r.number }}</a> {{ r.state }} · {{ r.trigger }}{% if !r.message.is_empty() %} · {{ r.message }}{% endif %}</li>{% else %}<li>None yet.</li>{% endfor %}</ul>
 {% endblock %}

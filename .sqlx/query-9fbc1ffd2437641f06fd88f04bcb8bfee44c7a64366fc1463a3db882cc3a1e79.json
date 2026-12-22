@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT image, step1, step2 FROM projects WHERE id = ? AND github_repo_id IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "image",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "image"
+          }
+        }
+      },
+      {
+        "name": "step1",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "step1"
+          }
+        }
+      },
+      {
+        "name": "step2",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "step2"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9fbc1ffd2437641f06fd88f04bcb8bfee44c7a64366fc1463a3db882cc3a1e79"
+}

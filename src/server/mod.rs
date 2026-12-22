@@ -1,11 +1,17 @@
 //! Router, request limits and headers, startup.
 
 mod auth;
+mod github_ui;
 mod logs;
+mod poll;
+#[cfg(test)]
+mod poll_tests;
 mod queue;
 mod runner_api;
 mod ui;
 
+use crate::forge::github;
+use crate::secrets::Key;
 use anyhow::Context;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -46,13 +52,35 @@ pub struct Options {
     #[arg(long, env = "MILLGATE_LEASE_SECS", default_value_t = 60,
           value_parser = clap::value_parser!(u64).range(3..=3600))]
     lease_secs: u64,
+    /// File with the master key, 64 hex characters. Default: `master.key` in the data
+    /// directory, created on first start
+    #[arg(long, env = "MILLGATE_MASTER_KEY_FILE")]
+    master_key_file: Option<PathBuf>,
+    /// Seconds between two polls of the connected repositories
+    #[arg(long, env = "MILLGATE_POLL_SECS", default_value_t = 30,
+          value_parser = clap::value_parser!(u64).range(1..=3600))]
+    poll_secs: u64,
+    /// Longest `timeout:` a pipeline file may set, in seconds
+    #[arg(long, env = "MILLGATE_MAX_STEP_TIMEOUT", default_value_t = crate::pipeline::DEFAULT_MAX_TIMEOUT)]
+    max_step_timeout: u64,
+    /// For tests: another GitHub API. Only `http` on loopback is accepted
+    #[arg(long, env = "MILLGATE_GITHUB_API_URL", default_value = github::API, hide = true)]
+    github_api_url: String,
 }
 
 pub struct Inner {
     db: SqlitePool,
     data_dir: PathBuf,
     lease_secs: u64,
-    external_origin: Option<String>,
+    /// Without a trailing slash. Links are built from this, never from a request.
+    external_url: Option<String>,
+    key: Key,
+    github: github::Client,
+    max_step_timeout: u64,
+    /// Wakes the poller, after a repository is connected.
+    poll_now: tokio::sync::Notify,
+    /// The `state` of a manifest flow in progress, and when it stops counting.
+    manifest_state: Mutex<Option<(String, i64)>>,
     /// Hash of the one-time setup token. `None` once an admin exists.
     setup_token: Mutex<Option<String>>,
     /// Argon2 takes memory and time by design, so only a few run at once.
@@ -111,6 +139,10 @@ fn routes() -> Vec<(Method, &'static str, MethodRouter<App>)> {
         g("/runs/{id}/events", get(ui::events)),
         p("/runs/{id}/cancel", post(ui::cancel)),
         g("/runners", get(ui::runners)),
+        g("/github", get(github_ui::show)),
+        p("/github/connect", post(github_ui::connect)),
+        g("/github/created", get(github_ui::created)),
+        p("/github/projects", post(github_ui::add_project)),
         p("/runners/token", post(ui::registration_token)),
         p("/runners/{id}/pause", post(ui::pause)),
         p("/runners/{id}/resume", post(ui::resume)),
@@ -163,7 +195,10 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
         (header::REFERRER_POLICY, "same-origin"),
         (header::CACHE_CONTROL, "no-store"),
     ] {
-        headers.insert(name, HeaderValue::from_static(value));
+        // A handler may set its own policy, as the page that posts to GitHub does.
+        headers
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
     }
     response
 }
@@ -176,7 +211,7 @@ fn same_origin(app: &Inner, request: &Request) -> bool {
     let Some(origin) = get("origin") else {
         return false;
     };
-    match (&app.external_origin, get("host")) {
+    match (&app.external_url, get("host")) {
         (Some(expected), _) => origin == expected,
         (None, Some(host)) => origin.split_once("://").is_some_and(|(_, o)| o == host),
         (None, None) => false,
@@ -232,11 +267,18 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         tracing::info!(setup_token = %token, "no admin yet: open /setup and enter this one-time token");
         Some(auth::hash_token(&token))
     };
+    let key = Key::load(&options.data_dir, options.master_key_file.as_deref())?;
+    let github = github::Client::new(&options.github_api_url)?;
     let app: App = Arc::new(Inner {
         db,
+        key,
+        github,
+        max_step_timeout: options.max_step_timeout,
+        poll_now: tokio::sync::Notify::new(),
+        manifest_state: Mutex::new(None),
         data_dir: options.data_dir,
         lease_secs: options.lease_secs,
-        external_origin: options
+        external_url: options
             .external_url
             .map(|u| u.trim_end_matches('/').to_owned()),
         setup_token: Mutex::new(setup_token),
@@ -255,6 +297,8 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             }
         }
     });
+
+    poll::start(app.clone(), Duration::from_secs(options.poll_secs));
 
     let service = router(app).into_make_service();
     let listen = options.listen;
@@ -312,6 +356,10 @@ mod tests {
     ];
 
     async fn test_app() -> anyhow::Result<(App, PathBuf)> {
+        test_app_at(github::API).await
+    }
+
+    pub async fn test_app_at(api: &str) -> anyhow::Result<(App, PathBuf)> {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-data")
             .join(auth::random_token("d")?);
@@ -320,7 +368,12 @@ mod tests {
             db: open_db(&dir).await?,
             data_dir: dir.clone(),
             lease_secs: 60,
-            external_origin: Some("https://ci.example".into()),
+            external_url: Some("https://ci.example".into()),
+            key: Key::load(&dir, None)?,
+            github: github::Client::new(api)?,
+            max_step_timeout: 3600,
+            poll_now: tokio::sync::Notify::new(),
+            manifest_state: Mutex::new(None),
             setup_token: Mutex::new(Some(auth::hash_token("t"))),
             hashing: Arc::new(Semaphore::new(4)),
             decoy_hash: OnceCell::new(),
@@ -402,7 +455,7 @@ mod tests {
         Ok(())
     }
 
-    fn form(uri: &str, cookie: &str, body: &'static str) -> Result<Request, axum::http::Error> {
+    pub fn form(uri: &str, cookie: &str, body: &'static str) -> Result<Request, axum::http::Error> {
         Request::builder()
             .method("POST")
             .uri(uri)
@@ -413,7 +466,7 @@ mod tests {
     }
 
     /// Creates the admin and returns a function's worth of login: the new session cookie.
-    async fn log_in(app: &App, old_cookie: &str) -> anyhow::Result<String> {
+    pub async fn log_in(app: &App, old_cookie: &str) -> anyhow::Result<String> {
         const USER: &str = "username=admin&password=correct+horse+battery";
         const SETUP: &str = "token=t&username=admin&password=correct+horse+battery";
         router(app.clone())
@@ -427,7 +480,7 @@ mod tests {
         Ok(set.split(';').next().unwrap_or_default().to_owned())
     }
 
-    fn page(uri: &str, cookie: &str) -> Result<Request, axum::http::Error> {
+    pub fn page(uri: &str, cookie: &str) -> Result<Request, axum::http::Error> {
         Request::builder()
             .uri(uri)
             .header("cookie", cookie)
@@ -452,7 +505,8 @@ mod tests {
         let (app, dir) = test_app().await?;
         let cookie = log_in(&app, "").await?;
         sqlx::raw_sql(
-            "INSERT INTO projects VALUES (1, 'p', 'https://h/r', 'i', 'a', 'b', '');
+            "INSERT INTO projects (id, name, repo_url, image, step1, step2, labels)
+               VALUES (1, 'p', 'https://h/r', 'i', 'a', 'b', '');
              INSERT INTO runs (id, project_id, state, created_at) VALUES (1, 1, 'queued', 0);",
         )
         .execute(&app.db)
