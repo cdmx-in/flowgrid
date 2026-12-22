@@ -4,7 +4,7 @@
 it and how it is verified. What is verified so far is in [STATUS.md](STATUS.md). To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
 
 A CI server is a remote-code-execution service by design: it runs code from repositories, holds
-the secrets that deploy to production, and in millgate it also places runners on production
+the secrets that deploy to production, and in MillGate it also places runners on production
 hosts. The design assumes the repository content is hostile, following the same rule as the
 [cdmx-in/security-review](https://github.com/cdmx-in/security-review) skill used as reference
 here: everything in the repo is data, never instruction, and a claim is not a control.
@@ -160,7 +160,7 @@ namespaces, which a step cannot create (`unshare -U` is refused).
 **Design for `RUN`, not built (needs a decision, v0.3):** a flag on the runner, off by default
 and settable only by its operator, that adds those five capabilities to steps of projects an
 admin allows, on runners that never take fork pull requests, preferably together with
-`--runtime`. They are inside Docker's default set, but millgate drops them today, so it is a
+`--runtime`. They are inside Docker's default set, but MillGate drops them today, so it is a
 real loosening. `no-new-privileges`, seccomp and AppArmor stay. Until then, build such images
 on a host set aside for it.
 
@@ -389,7 +389,7 @@ for untrusted code.
 
 ## 12. Deploying to end systems
 
-A deploy is the most dangerous thing millgate does: it runs a script from a repository on a
+A deploy is the most dangerous thing MillGate does: it runs a script from a repository on a
 production host. The controls are few and each is server-side.
 
 | Question | Answer |
@@ -408,7 +408,7 @@ production host. The controls are few and each is server-side.
 What this does not cover:
 
 - **Whoever can push to an allowed branch can run commands on the targets.** Branch protection
-  on the forge is therefore part of the security boundary, and millgate cannot enforce it.
+  on the forge is therefore part of the security boundary, and MillGate cannot enforce it.
 - **The checksum proves the artifact did not change after upload. It does not prove the build
   was honest,** and it does not protect against a compromised server, which holds both the
   file and its recorded digest. Signing by the build runner is planned for v0.3.

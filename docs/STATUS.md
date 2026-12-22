@@ -198,7 +198,7 @@ piped to `gzip -9` 1,230,135 / 1,208,377 bytes. The arm64 image was run there.
 
 ## Decided
 
-- Name: millgate. Build rather than adopt Woodpecker. Licence: Apache-2.0.
+- Name: MillGate. Build rather than adopt Woodpecker. Licence: Apache-2.0.
 - Language: stable Rust, with mature crates. See [TECH_STACK.md](TECH_STACK.md).
 - Shape: one binary for server and runner, SQLite, no in-process plugins, no Jenkinsfile runtime.
 - **The server is behind a firewall.** Polling is the main path. Nothing connects in.

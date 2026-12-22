@@ -283,7 +283,7 @@ build status needs no more than read access.
 Realistic version: **there is no drop-in path.** Jenkinsfiles are Groovy programs that call
 plugins. We will not run them.
 
-| Jenkins | millgate | Moves how |
+| Jenkins | MillGate | Moves how |
 |---|---|---|
 | Pipeline job (Jenkinsfile) | `.millgate.yml` | Rewrite. Mostly `sh` steps become `run:` lines |
 | Multibranch project | Nothing to create | Every branch, PR and tag of a connected repo runs |
@@ -312,7 +312,7 @@ The full feature-by-feature comparison is in [JENKINS_REFERENCE.md](JENKINS_REFE
 
 ## 7. Open questions
 
-**Decided:** the name is millgate. Build rather than adopt. Apache-2.0. The server is behind a
+**Decided:** the name is MillGate. Build rather than adopt. Apache-2.0. The server is behind a
 firewall, so polling is the main path (question 9). Runners install natively. GitHub and
 Bitbucket Cloud in v0.1. Deployment to end systems in v0.1.
 

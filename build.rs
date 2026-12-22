@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-const PLACEHOLDER: &str = "<!doctype html><title>millgate</title><p>This binary was built without \
+const PLACEHOLDER: &str = "<!doctype html><title>MillGate</title><p>This binary was built without \
     the web UI. Run <code>npm ci --ignore-scripts &amp;&amp; npm run build</code> in <code>web/</code>, \
     then <code>cargo build</code> again.</p>";
 

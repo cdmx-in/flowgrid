@@ -1,5 +1,5 @@
 [Unit]
-Description=millgate server
+Description=MillGate server
 After=network-online.target
 Wants=network-online.target
 

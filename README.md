@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🏭 millgate
+# 🏭 MillGate
 
 **A small, fast, self-hosted CI/CD server and job runner, written in Rust.**
 
@@ -103,8 +103,8 @@ Start the server with `--external-url`, the address you open in the browser (for
 `--external-url http://localhost:8080`). Nothing on GitHub connects to it.
 
 1. **GitHub** in the menu, then *Connect GitHub* (give an organization name, or leave it
-   empty), then *Continue to GitHub*. Create the app. You are sent back to millgate.
-2. Follow *Install it on repositories*, choose a test repository, reload the millgate page and
+   empty), then *Continue to GitHub*. Create the app. You are sent back to MillGate.
+2. Follow *Install it on repositories*, choose a test repository, reload the MillGate page and
    click *Connect*.
 3. Add `.millgate.yml` (below) to the repository. What exists at the first poll is not built.
 
@@ -120,7 +120,7 @@ Start the server with `--external-url`, the address you open in the browser (for
 | Leave it idle for more than an hour and watch the server log | No `GitHub rate limit` lines, and pushes are still picked up |
 
 Delete the test app on GitHub afterwards (Settings, Developer settings, GitHub Apps).
-millgate has no button to disconnect yet.
+MillGate has no button to disconnect yet.
 
 Keep `master.key` from the data directory (or pass `--master-key-file` with 64 hex
 characters kept elsewhere). Without it the stored app key cannot be read.
@@ -207,7 +207,7 @@ deploy:                           # Phase 4
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, network, runners, life of a run and a deploy | 1 |
 
 Coming from Jenkins? [docs/JENKINS_REFERENCE.md](docs/JENKINS_REFERENCE.md) lists Jenkins
-features, taken from its source, with what millgate will do about each.
+features, taken from its source, with what MillGate will do about each.
 
 Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md) ·
 [INTEGRATIONS](docs/INTEGRATIONS.md) · [LESSONS](docs/LESSONS.md)
@@ -217,7 +217,7 @@ Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md)
 1. **Job isolation.** A CI server runs other people's code. Step containers drop all
    capabilities but share the host kernel. `millgate runner run --runtime <name>` puts them under
    gVisor or Kata once the daemon has it, and the runner does not start if it is missing.
-   **It is off by default, and neither sandbox has been tried with millgate.** The shell
+   **It is off by default, and neither sandbox has been tried with MillGate.** The shell
    executor planned for deploys is no boundary at all: a deploy job is a shell on that host.
    See [docs/SECURITY.md](docs/SECURITY.md#4-job-isolation).
 2. **Scope.** v0.1 is about twice the size of the first plan. It ships as four milestones, and
@@ -231,7 +231,7 @@ Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md)
 4. **Building container images inside jobs** is limited. Without added privileges, a step can
    only package files into a `FROM scratch` image (or change a base image's metadata):
    [recipe](docs/SECURITY.md#building-images-in-a-step). A Dockerfile with `RUN` needs a Linux
-   capability that millgate does not grant.
+   capability that MillGate does not grant.
 
 ## ⚖️ Licence
 

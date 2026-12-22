@@ -105,7 +105,7 @@ pub async fn connect(
     }
     // No `hook_attributes` and no events: the app has no webhook.
     let manifest = json!({
-        "name": format!("millgate-{}", &state[state.len() - 8..]),
+        "name": format!("MillGate-{}", &state[state.len() - 8..]),
         "url": url,
         "redirect_url": format!("{url}/github/created"),
         "public": false,

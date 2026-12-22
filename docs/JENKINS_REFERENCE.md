@@ -1,10 +1,10 @@
 # Jenkins reference
 
 A feature inventory taken from Jenkins source, with a verdict for each feature. Its purpose is
-to stop millgate from missing something Jenkins users rely on, and to make every "no" a
+to stop MillGate from missing something Jenkins users rely on, and to make every "no" a
 decision instead of an accident.
 
-Nothing was built or run, and no code was copied. millgate still does not exist: every verdict
+Nothing was built or run, and no code was copied. MillGate still does not exist: every verdict
 is a plan.
 
 ## What was read, and what was not
@@ -284,9 +284,9 @@ deploys), `build` (Later), `lock` and
 
 ## 15. What Jenkins users would miss most
 
-Ranked by how often it comes up, with where millgate lands.
+Ranked by how often it comes up, with where MillGate lands.
 
-| # | Convenience | millgate |
+| # | Convenience | MillGate |
 |---|---|---|
 | 1 | Warm workspace, so the second build is fast | v0.1: dependency cache and shallow clone |
 | 2 | "Build with Parameters" form | v0.2 |

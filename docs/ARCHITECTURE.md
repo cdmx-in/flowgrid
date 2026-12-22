@@ -99,7 +99,7 @@ A pull request run builds the PR's head commit. Building the merge result is a v
 
 Jenkins resumes pipelines after a restart and its shell step outlives both controller and
 agent restarts ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#14-durability-and-resume)).
-millgate v0.1 is simpler and says so:
+MillGate v0.1 is simpler and says so:
 
 | Event | v0.1 behaviour |
 |---|---|
