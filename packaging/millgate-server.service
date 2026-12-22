@@ -1,0 +1,26 @@
+[Unit]
+Description=millgate server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Settings are flags or MILLGATE_* variables; see `millgate server --help`. Put them in a
+# drop-in (`systemctl edit millgate-server`), for example:
+#   Environment=MILLGATE_LISTEN=0.0.0.0:8443
+#   Environment=MILLGATE_TLS_CERT=/etc/millgate/cert.pem MILLGATE_TLS_KEY=/etc/millgate/key.pem
+#   Environment=MILLGATE_EXTERNAL_URL=https://millgate.example.internal:8443
+ExecStart=/usr/local/bin/millgate server
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+StateDirectory=millgate
+StateDirectoryMode=0700
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

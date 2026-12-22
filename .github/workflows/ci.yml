@@ -35,7 +35,7 @@ jobs:
       - run: rustup toolchain install # version and components from rust-toolchain.toml
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked # includes tests against the Docker daemon of the runner
 
   scan:
     runs-on: ubuntu-24.04

@@ -1,0 +1,25 @@
+[Unit]
+Description=millgate runner
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+# Register first: sudo millgate runner register --server <url> --token <token>
+# A proxy goes in a drop-in (`systemctl edit millgate-runner`):
+#   Environment=HTTPS_PROXY=http://proxy.example.internal:3128
+# It runs as root because access to the container runtime is root on this host anyway.
+ExecStart=/usr/local/bin/millgate runner run
+Restart=on-failure
+RestartSec=10
+# Stop sends SIGTERM: no new runs, and this long to finish the current ones.
+TimeoutStopSec=1h
+KillMode=mixed
+StateDirectory=millgate-runner
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

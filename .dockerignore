@@ -2,3 +2,7 @@
 !Cargo.toml
 !Cargo.lock
 !src
+!migrations
+!templates
+!static
+!.sqlx
