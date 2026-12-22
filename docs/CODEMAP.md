@@ -1,25 +1,26 @@
 # Code map
 
-**PLANNED LAYOUT. None of these files exist.** Remove the "planned" mark from a line in the
-same pull request that creates the file. If a file moves, this map moves with it.
+**Lines marked ✓ exist. Everything else is planned.** Add the mark in the same pull request that
+creates the file. If a file moves, this map moves with it.
 
 One Cargo package, one binary. Modules stay single files until one passes roughly 500 lines.
 
 ```
 millgate/
-├── README.md
-├── SECURITY.md                 disclosure policy, points to docs/SECURITY.md
-├── LICENSE
-├── Cargo.toml  Cargo.lock      one package, lockfile committed
-├── rust-toolchain.toml         pinned stable toolchain
-├── deny.toml                   cargo-deny policy
-├── Dockerfile                  multi-stage, static binary on distroless
+├── README.md                   ✓
+├── SECURITY.md                 ✓ disclosure policy, points to docs/SECURITY.md
+├── LICENSE                     ✓
+├── Cargo.toml  Cargo.lock      ✓ one package, lockfile committed
+├── rust-toolchain.toml         ✓ pinned stable toolchain
+├── deny.toml                   ✓ cargo-deny policy
+├── Dockerfile                  ✓ multi-stage, static binary on distroless
+├── .gitignore  .dockerignore   ✓
 ├── compose.yaml                server and one container runner, for small installs
 ├── packaging/
 │   └── millgate-runner.service systemd unit for a native runner
 ├── migrations/                 forward-only SQL
 ├── src/
-│   ├── main.rs                 subcommands: server, runner (register, run), lint, backup
+│   ├── main.rs                 ✓ subcommands: server, runner (register, run), lint, backup (none does anything yet)
 │   ├── config.rs               flags and environment into one typed Config
 │   ├── db.rs                   pool, migrations, transaction helper
 │   ├── pipeline.rs          ★  YAML into a typed Pipeline (steps, deploy), validation, errors with line numbers
@@ -51,8 +52,8 @@ millgate/
 ├── static/                     htmx (vendored, hash recorded), one stylesheet
 ├── fuzz/                       fuzz targets: pipeline, forge answers, archive, mask
 ├── tests/                      integration: real containers, inbound blocked, role matrix, deploy flow
-├── .github/workflows/          ci, nightly (canary, fuzz, re-scan), release
-└── docs/                       these documents (listed below)
+├── .github/workflows/          ✓ ci (scans, canary, images; also nightly). Planned: fuzz, release
+└── docs/                       ✓ these documents (listed below)
 ```
 
 Not in v0.1: `server/webhook.rs` (v0.2, it will only call into `poll.rs`) and OIDC in

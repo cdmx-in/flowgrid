@@ -1,6 +1,6 @@
 # millgate
 
-> **Status: planning only.** Nothing is built and nothing is measured. Every feature below is a
+> **Status: skeleton only.** The binary has no features yet. Every feature below is a
 > plan, not a claim. See [docs/STATUS.md](docs/STATUS.md).
 
 A small, fast, self-hosted CI/CD server and job runner, written in Rust. It aims at what teams
@@ -86,7 +86,7 @@ deploy:
 
 | Read | To learn | Minutes |
 |---|---|---|
-| [docs/STATUS.md](docs/STATUS.md) | What exists (nothing), what is decided, what is pending | 1 |
+| [docs/STATUS.md](docs/STATUS.md) | What exists (a skeleton), what is decided, what is pending | 1 |
 | [docs/PLAN.md](docs/PLAN.md) | Scope, four milestones, phases with acceptance checks, open questions | 4 |
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model and the controls each phase must ship | 3 |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Each choice, its reason, the rejected alternative | 1 |

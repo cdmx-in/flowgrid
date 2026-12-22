@@ -4,7 +4,7 @@ Last updated: 2026-12-22
 
 ## One line
 
-**Planning only. No code, no release, no measurements.**
+**Phase 0 in progress: a skeleton binary with no features. No release.**
 
 ## What exists
 
@@ -14,11 +14,42 @@ Last updated: 2026-12-22
 | Jenkins feature inventory | [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md), from source, with a verdict per feature |
 | Product name | millgate |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
-| Source code | None |
-| Builds, images, releases | None |
-| Tests | None |
+| Source code | Skeleton only: subcommands `server`, `runner register`, `runner run`, `lint`, `backup` parse and exit 1 with "not implemented". `--version` prints `millgate 0.0.0` |
+| CI | [ci.yml](../.github/workflows/ci.yml) written. **Not yet run on GitHub** |
+| Builds, images, releases | Local builds only, sizes below. No release |
+| Tests | One: the command-line definition is valid |
 | Performance numbers | None. Everything in [PLAN.md](PLAN.md#4-targets-not-measured) is a target |
 | Security review of the product | Not possible yet, there is nothing to scan |
+
+## Phase 0: what was verified
+
+On 2026-12-22, on one Linux amd64 host, Rust 1.100.1, Docker 29.10.2, against a throwaway commit
+of the working tree.
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, clippy with `-D warnings`, `cargo test`, `cargo deny check` | Pass |
+| gitleaks over full history, osv-scanner, Semgrep, Trivy config, Hadolint, zizmor (`--offline`) | No findings. The commands are the ones in ci.yml |
+| Canary | gitleaks reported the key generated at run time. `cargo deny` and osv-scanner reported RUSTSEC-2021-0003 |
+| Static binary, amd64 and arm64 (musl) | Both statically linked, no `INTERP` header. The arm64 one was cross-linked with `rust-lld` and **not executed** |
+| Image, amd64 | Builds, runs, user 65532 |
+| Image, arm64 | **Not built** (no arm64 emulation here). ci.yml builds it on an arm64 runner |
+| `cargo deny check` on the TECH_STACK.md crates, in a scratch project, musl targets | Pass **without `openidconnect`**. See below |
+
+| Size, skeleton only | Bytes | Compressed (`gzip -9`) | Measured with |
+|---|---|---|---|
+| Binary, amd64 | 717,496 | 345,930 | `stat -c %s` on the release build |
+| Binary, arm64 | 614,128 | 326,443 | same, cross-linked |
+| Image, amd64 | 3,092,078 | 1,229,861 | `docker image inspect -f '{{.Size}}'`, `docker save` piped to gzip |
+
+These say nothing about the size of the finished product.
+
+**Open: `openidconnect` 4.1.0 (OIDC, planned for v0.2) fails `cargo deny`.** It requires
+`rsa` 0.9 (RUSTSEC-2023-0071, timing side channel, no fix it can use) and pulls in `chrono`
+(RUSTSEC-2026-0543, unmaintained). Not needed for v0.1. Decide before OIDC work starts.
+
+**Repository settings (GitHub API):** private vulnerability reporting and push protection are on.
+**`main` is not protected**, so the first PLAN.md Phase 0 box stays open.
 
 ## Decided
 
@@ -59,8 +90,7 @@ The ones that change the order of work:
   name search sorted by stars, and one web search per group of names for a CI product of that
   name. Not checked: trademarks, domains, PyPI, Homebrew. Docker Hub lookups were inconclusive.
 - **Crate maintenance (2026-12-22):** latest release date on crates.io for the main crates
-  named in TECH_STACK.md. Not checked: RustSec advisories, licences, transitive dependency
-  counts, and the crates added in this pass (`tar`, `flate2`). Phase 0 does that with `cargo deny`.
+  named in TECH_STACK.md. Advisories and licences were checked in Phase 0, above.
 - **Security skill:** [cdmx-in/security-review](https://github.com/cdmx-in/security-review)
   was read as design reference. It has **not been run** against this project.
 - **Jenkins source (2026-12-22):** shallow clones of Jenkins core and 12 plugins, read by
@@ -119,7 +149,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 
 | Phase | Name | Milestone | State |
 |---|---|---|---|
-| 0 | Repository and guardrails | M1 | In progress: docs published. Skeleton and CI not started |
+| 0 | Repository and guardrails | M1 | In progress: skeleton and CI written and checked locally. CI not yet run on GitHub |
 | 1 | Server and native runner | M1 | Not started |
 | 2 | Pipelines as code + GitHub by polling | M1 | Not started |
 | 3 | Secrets, roles, fork trust | M2 | Not started |

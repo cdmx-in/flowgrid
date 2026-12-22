@@ -1,7 +1,7 @@
 # Tech stack
 
-Planned choices. Nothing is built. Crates are named without versions on purpose: versions are
-fixed in `Cargo.lock` at Phase 0 after `cargo deny check` passes.
+Planned choices. Only the toolchain, `clap`, `cargo-deny` and the image are in use. Crates are named
+without versions on purpose: `Cargo.lock` fixes them when they are added.
 
 Rule for this file: one line of reason, one rejected alternative. If a choice needs a paragraph
 to defend it, it is the wrong choice.
@@ -19,7 +19,7 @@ to defend it, it is the wrong choice.
 | Web UI | Server-rendered HTML with `askama`, plus htmx (one vendored file) and SSE for live logs | Auto-escaping by default, no Node toolchain, no npm supply chain | React or Svelte single-page app |
 | Static assets | Compiled in with `include_bytes!` | Standard library, a handful of files | An asset-embedding crate |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
-| YAML parser | `serde-saphyr` (to be confirmed in Phase 0) | Maintained, pure Rust | `serde_yaml` (deprecated upstream), `serde_yml` |
+| YAML parser | `serde-saphyr` | Maintained, pure Rust | `serde_yaml` (deprecated upstream), `serde_yml` |
 | Change detection | Polling each forge over HTTPS, with conditional requests where the forge supports them | Needs outbound access only | Webhooks as the only path (needs the forge to reach the server) |
 | Forges | One small interface, two implementations: GitHub (App) and Bitbucket Cloud (access token) | Two real cases justify the interface | A generic "any git host" abstraction |
 | Container executor | Docker Engine API through `bollard`. Works with Podman's compatible socket | Typed API, no shell-out | Calling the `docker` CLI (argument injection, output parsing). Kubernetes (deferred) |
@@ -29,7 +29,7 @@ to defend it, it is the wrong choice.
 | Git checkout | A pinned clone image running `git` inside the job container. On a shell runner, the host's `git` as the job user, with the same hardened settings | Hostile repositories are never parsed by the server or by the runner process | Git in the server or runner process |
 | Crypto | `aws-lc-rs` for HMAC, AEAD and random bytes. `argon2` for passwords | Same library `rustls` already links, so no extra crypto dependency. Never hand-written | `ring` (no release since 2025-03), OpenSSL |
 | HTTP client | `reqwest` with `rustls` | Forge APIs and notifications | Hand-rolled on `hyper` |
-| Login | Local users in v0.1. `openidconnect` crate for OIDC in v0.2. Opaque server-side sessions | Protocol checks are easy to get wrong by hand. No JWT sessions means no JWT bugs | Hand-rolled OAuth, JWT cookies |
+| Login | Local users in v0.1. OIDC in v0.2, crate open: `openidconnect` fails `cargo deny` (see notes). Opaque server-side sessions | Protocol checks are easy to get wrong by hand. No JWT sessions means no JWT bugs | Hand-rolled OAuth, JWT cookies |
 | CLI and config | `clap`, flags and environment variables only | Container-friendly, no config-file parser | A config file format |
 | Logging | `tracing`, JSON to stdout | Ships to any log system | Custom logging |
 | Errors | `thiserror` in modules, `anyhow` at the binary edge | Conventional | String errors |
@@ -47,10 +47,17 @@ workspace of many crates, feature flags, a config file.
 
 - **Two C libraries sit under the safe Rust:** SQLite (bundled by `sqlx`) and AWS-LC (under
   `aws-lc-rs`). Our own code forbids `unsafe`. These two are tracked by `cargo deny`.
+- **`openidconnect` 4.1.0 is blocked** (2026-12-22): `rsa` 0.9 (RUSTSEC-2023-0071) and unmaintained
+  `chrono` (RUSTSEC-2026-0543). Decide before OIDC work: a fixed release, or another crate.
+- **`askama` needs `default-features = false, features = ["std", "derive"]`.** The default
+  `config` feature pulls in unmaintained `basic-toml` (RUSTSEC-2026-0374).
+- **Feature sets `cargo deny` passed with:** `sqlx` without defaults (`runtime-tokio`, `sqlite`,
+  `macros`, `migrate`), `reqwest` without defaults (`rustls`, `json`, `http2`, `system-proxy`).
+- **YAML crate confirmed** (2026-12-22): `serde-saphyr` 3.1.0, released 2026-12-13, repository not
+  archived. Whether it can enforce the strict subset is for Phase 2.
 - **Maintenance check (crates.io, 2026-12-22):** `tokio`, `axum`, `sqlx`, `bollard`, `askama`,
   `openidconnect`, `rustls`, `aws-lc-rs`, `argon2`, `reqwest`, `clap` and `serde-saphyr` each
-  had a release in 2026. `serde_yaml` is marked deprecated by its author. Not checked: RustSec
-  advisories, licences, transitive dependency count. Phase 0 checks those before anything is final.
+  had a release in 2026. `serde_yaml` is marked deprecated by its author.
 - **SQLite has one writer.** That is fine at the size assumed in PLAN.md (question 8). Postgres
   is the answer only if a real installation outgrows it.
 - **Bitbucket polling may need the git endpoint.** Bitbucket Cloud allows 1,000 API requests
