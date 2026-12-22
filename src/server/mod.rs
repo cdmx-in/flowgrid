@@ -77,6 +77,8 @@ pub struct Inner {
     key: Key,
     github: github::Client,
     max_step_timeout: u64,
+    /// Repositories whose last status failed, and when to try them again.
+    status_retry: Mutex<std::collections::HashMap<i64, i64>>,
     /// Wakes the poller, after a repository is connected.
     poll_now: tokio::sync::Notify,
     /// The `state` of a manifest flow in progress, and when it stops counting.
@@ -87,6 +89,20 @@ pub struct Inner {
     hashing: Arc<Semaphore>,
     /// Verified against when the user does not exist.
     decoy_hash: OnceCell<String>,
+}
+
+impl Inner {
+    fn status_paused(&self, repo: i64) -> bool {
+        self.status_retry
+            .lock()
+            .is_ok_and(|m| m.get(&repo).is_some_and(|&until| until > now()))
+    }
+
+    fn pause_status(&self, repo: i64) {
+        if let Ok(mut m) = self.status_retry.lock() {
+            m.insert(repo, now() + 30);
+        }
+    }
 }
 
 pub type App = Arc<Inner>;
@@ -276,6 +292,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         max_step_timeout: options.max_step_timeout,
         poll_now: tokio::sync::Notify::new(),
         manifest_state: Mutex::new(None),
+        status_retry: Mutex::default(),
         data_dir: options.data_dir,
         lease_secs: options.lease_secs,
         external_url: options
@@ -374,6 +391,7 @@ mod tests {
             max_step_timeout: 3600,
             poll_now: tokio::sync::Notify::new(),
             manifest_state: Mutex::new(None),
+            status_retry: Mutex::default(),
             setup_token: Mutex::new(Some(auth::hash_token("t"))),
             hashing: Arc::new(Semaphore::new(4)),
             decoy_hash: OnceCell::new(),

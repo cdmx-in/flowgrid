@@ -29,6 +29,10 @@ pub struct Data {
     pub files: BTreeMap<String, String>,
     /// Repository ID to `owner/name`.
     pub repos: BTreeMap<i64, String>,
+    /// Repository 1 takes this name as soon as its branches are listed.
+    pub rename_on_list: Option<String>,
+    /// Installations that no longer give out tokens.
+    pub uninstalled: Vec<i64>,
     /// `retry-after` to answer everything with.
     pub limited: Option<u64>,
     /// Commit, state and context of each status.
@@ -139,7 +143,10 @@ async fn answer(
             "client_secret": "not-kept", "webhook_secret": null,
         }),
         ("GET", ["app", "installations"]) if app => json!([{"id": INSTALLATION}]),
-        ("POST", ["app", "installations", _, "access_tokens"]) if app => {
+        ("POST", ["app", "installations", id, "access_tokens"]) if app => {
+            if id.parse().is_ok_and(|id| data.uninstalled.contains(&id)) {
+                return StatusCode::NOT_FOUND.into_response();
+            }
             let asked: Value = serde_json::from_slice(&body).unwrap_or_default();
             data.tokens.push(asked);
             data.billed += 1;
@@ -158,7 +165,12 @@ async fn answer(
                 .map(|(id, name)| json!({"id": id, "full_name": name}))
                 .collect::<Vec<_>>()
         }),
-        ("GET", ["repos", _, _, "branches"]) => refs(&data.branches),
+        ("GET", ["repos", _, _, "branches"]) => {
+            if let Some(name) = data.rename_on_list.take() {
+                data.repos.insert(1, name);
+            }
+            refs(&data.branches)
+        }
         ("GET", ["repos", _, _, "tags"]) => refs(&data.tags),
         ("GET", ["repos", _, _, "pulls"]) => data
             .pulls

@@ -32,6 +32,7 @@ pub struct Executor {
     owner: String,
     stop_grace: i32,
     step_timeout: Duration,
+    allow_local_images: bool,
     memory: i64,
     nano_cpus: i64,
 }
@@ -119,6 +120,7 @@ impl Executor {
             owner: format!("{runner_id}-{suffix}"),
             stop_grace: i32::try_from(options.stop_grace).unwrap_or(i32::MAX),
             step_timeout: Duration::from_secs(options.step_timeout),
+            allow_local_images: options.allow_local_images,
             memory: i64::from(options.memory_mb) * 1024 * 1024,
             nano_cpus: i64::from(options.cpus) * 1_000_000_000,
         })
@@ -361,15 +363,19 @@ impl Executor {
         Ok(State::Success)
     }
 
+    /// A step's image must be pullable, so that a pipeline cannot run whatever happens to
+    /// be on the host, such as an image built there for another project. Only our pinned
+    /// clone image, or `--allow-local-images`, uses a local copy unasked.
     async fn pull(&self, image: &str) -> anyhow::Result<()> {
-        if self
-            .docker
-            .inspect_image(
-                image,
-                None::<bollard::query_parameters::InspectImageOptions>,
-            )
-            .await
-            .is_ok()
+        if (self.allow_local_images || image == clone::IMAGE)
+            && self
+                .docker
+                .inspect_image(
+                    image,
+                    None::<bollard::query_parameters::InspectImageOptions>,
+                )
+                .await
+                .is_ok()
         {
             return Ok(());
         }

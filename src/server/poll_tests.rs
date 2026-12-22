@@ -30,6 +30,7 @@ async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)> {
         d.branches = BTreeMap::from([("main".into(), sha('1'))]);
         d.tags = BTreeMap::from([("v1".into(), sha('1'))]);
         d.pulls = BTreeMap::from([(1, (sha('2'), "topic".into(), "old".into(), false))]);
+        d.repos = (1..=repos).map(|id| (id, format!("o/r{id}"))).collect();
         for c in '1'..='9' {
             d.files.insert(sha(c), FILE.into());
         }
@@ -222,13 +223,13 @@ async fn unchanged_repositories_cost_no_budget() -> anyhow::Result<()> {
     });
     cycle(&app).await?;
     let data = fake.data.lock().unwrap().clone();
-    // Branches, tags and pull requests of each, all answered `304`.
+    // The name, branches, tags and pull requests of each, all answered `304`.
     println!(
         "50 repositories, idle: {} requests, {} counted",
         data.requests.len(),
         data.billed
     );
-    assert_eq!((data.requests.len(), data.billed), (150, 0));
+    assert_eq!((data.requests.len(), data.billed), (200, 0));
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -242,8 +243,11 @@ async fn tokens_are_narrow_and_secrets_stay_out_of_the_database() -> anyhow::Res
     });
     cycle(&app).await?;
     assert_eq!(
-        poll::clone_token(&app, fake::INSTALLATION, 1).await?,
-        "ghs_installation_sekrit"
+        poll::clone_access(&app, fake::INSTALLATION, 1).await?,
+        (
+            "ghs_installation_sekrit".to_owned(),
+            "https://github.com/o/r1".to_owned()
+        )
     );
     let asked = fake.data.lock().unwrap().tokens.clone();
     assert_eq!(
@@ -374,6 +378,73 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
         .fetch_one(&app.db)
         .await?;
     assert_eq!(stored, ("o/r1".into(), "https://github.com/o/r1".into()));
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repository_is_followed_by_id_not_by_name() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    // Renamed between the check and the listing: whoever has the name now is not built.
+    edit(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+        d.rename_on_list = Some("o/moved".into());
+    });
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?, []);
+    edit(&fake, |d| d.requests.clear());
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?.len(), 1);
+    let project: (String, String, String) =
+        sqlx::query_as("SELECT name, full_name, repo_url FROM projects")
+            .fetch_one(&app.db)
+            .await?;
+    let url = "https://github.com/o/moved";
+    assert_eq!(project, ("o/moved".into(), "o/moved".into(), url.into()));
+    let requests = fake.data.lock().unwrap().requests.clone();
+    assert!(
+        !requests.iter().any(|r| r.contains("/o/r1/")),
+        "{requests:?}"
+    );
+
+    // A run queued before a further rename clones from where the ID is now.
+    edit(&fake, |d| {
+        d.repos.insert(1, "p/again".into());
+    });
+    let (_, url) = poll::clone_access(&app, fake::INSTALLATION, 1).await?;
+    assert_eq!(url, "https://github.com/p/again");
+    // No longer visible to the app: refused.
+    edit(&fake, |d| d.repos.clear());
+    assert!(
+        poll::clone_access(&app, fake::INSTALLATION, 1)
+            .await
+            .is_err()
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_uninstalled_app_does_not_stall_other_statuses() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(2).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+    });
+    poll::cycle(&app).await?;
+    // The first project's installation is gone, and so is its cached token.
+    sqlx::query("UPDATE projects SET github_installation = 8 WHERE github_repo_id = 1")
+        .execute(&app.db)
+        .await?;
+    app.github.forget_token(1);
+    edit(&fake, |d| d.uninstalled = vec![8]);
+    poll::statuses(&app).await?;
+    assert_eq!(fake.data.lock().unwrap().statuses.len(), 1);
+    let unsent: Vec<i64> = sqlx::query_scalar("SELECT project_id FROM runs WHERE status_sent = ''")
+        .fetch_all(&app.db)
+        .await?;
+    assert_eq!(unsent, [1]);
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }

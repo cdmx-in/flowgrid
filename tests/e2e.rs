@@ -391,12 +391,15 @@ impl Harness {
         Ok(())
     }
 
+    /// May use images this host has, as tests that build their own need to.
     fn start_runner(&self, name: &str) -> anyhow::Result<Process> {
+        self.start_runner_with(name, &["--allow-local-images"])
+    }
+
+    fn start_runner_with(&self, name: &str, extra: &[&str]) -> anyhow::Result<Process> {
         let dir = self.runner_dir(name).display().to_string();
-        Process::start(
-            &["runner", "run", "--data-dir", &dir, "--stop-grace", "2"],
-            &[],
-        )
+        let args = ["runner", "run", "--data-dir", &dir, "--stop-grace", "2"];
+        Process::start(&[&args[..], extra].concat(), &[])
     }
 
     async fn project(
@@ -1124,5 +1127,26 @@ fn lint_reports_what_a_run_would() -> anyhow::Result<()> {
             .success()
     );
     std::fs::remove_file(file)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_image_only_this_host_has_is_refused_by_default() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let image = format!("millgate-e2e-local:{}", std::process::id());
+    let context = h.dir.join("image");
+    std::fs::create_dir_all(&context)?;
+    std::fs::write(
+        context.join("Dockerfile"),
+        format!("FROM {ALPINE}\nLABEL private=1\n"),
+    )?;
+    docker(&["build", "-q", "-t", &image, &context.display().to_string()])?;
+    h.images.push(image.clone());
+    let project = h.project(&image, "true", "true", "").await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner_with("r", &[])?;
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "failure", 90).await?;
+    ensure!(page.contains("cannot pull"), "{page}");
     Ok(())
 }

@@ -264,9 +264,10 @@ impl Client {
         ))
     }
 
-    /// A conditional request: what has not changed costs no rate-limit budget.
-    async fn page(&self, url: &str, token: &str) -> Result<Cached, Error> {
-        let cached = self.etags.lock().ok().and_then(|c| c.get(url).cloned());
+    /// A conditional request: what has not changed costs no rate-limit budget. `key` is the
+    /// URL, and the repository where one URL answers differently per token.
+    async fn page(&self, url: &str, key: &str, token: &str) -> Result<Cached, Error> {
+        let cached = self.etags.lock().ok().and_then(|c| c.get(key).cloned());
         let etag = cached.as_ref().map(|c| c.etag.as_str());
         let accept = "application/vnd.github+json";
         let (status, answer) = self
@@ -283,7 +284,7 @@ impl Client {
         if !fresh.etag.is_empty()
             && let Ok(mut cache) = self.etags.lock()
         {
-            cache.insert(url.to_owned(), fresh.clone());
+            cache.insert(key.to_owned(), fresh.clone());
         }
         Ok(fresh)
     }
@@ -301,7 +302,7 @@ impl Client {
             let Some(current) = url else {
                 return Ok(all);
             };
-            let page = self.page(&current, token).await?;
+            let page = self.page(&current, &current, token).await?;
             let items = parse(&page.body).map_err(|e| other(anyhow::anyhow!(e)))?;
             // A full last page can gain a successor without its own content changing, so it
             // is not asked for conditionally: a `304` would hide the new page.
@@ -419,6 +420,23 @@ impl Client {
             .get("/installation/repositories?per_page=100", token)
             .await?;
         answers::repos(&body).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
+    /// What the repository with this ID is called now. Names can be given up and claimed by
+    /// someone else, the ID cannot. `token` must be limited to `id`.
+    pub async fn name_of(&self, id: i64, token: &str) -> Result<String, Error> {
+        let url = format!("{}/installation/repositories?per_page=100", self.api);
+        let page = self.page(&url, &format!("{url}#{id}"), token).await?;
+        answers::repos(&page.body)
+            .map_err(|e| other(anyhow::anyhow!(e)))?
+            .into_iter()
+            .find(|r| r.id == id)
+            .map(|r| r.full_name)
+            .ok_or_else(|| {
+                other(anyhow::anyhow!(
+                    "the app cannot see this repository any more"
+                ))
+            })
     }
 
     /// A new installation token, limited to what is asked for.

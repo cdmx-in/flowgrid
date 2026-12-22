@@ -72,6 +72,10 @@ pub struct RunOptions {
     /// CPU limit of a step container
     #[arg(long, default_value_t = 2)]
     cpus: u32,
+    /// Let steps use an image this host already has without pulling it. Any pipeline that
+    /// can name such an image can then run it
+    #[arg(long, env = "MILLGATE_ALLOW_LOCAL_IMAGES")]
+    allow_local_images: bool,
 }
 
 /// What registration leaves on disk, mode 0600.

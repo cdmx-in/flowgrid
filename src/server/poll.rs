@@ -23,14 +23,21 @@ pub async fn jwt(app: &App) -> anyhow::Result<String> {
     github::jwt(&row.client_id, &pem)
 }
 
-/// For one checkout: this repository, reading its content, nothing else.
-pub async fn clone_token(app: &App, installation: i64, repo: i64) -> anyhow::Result<String> {
+/// For one checkout: a token for this repository, reading its content, nothing else, and
+/// where the repository is now. The URL a run was queued under is not trusted.
+pub async fn clone_access(
+    app: &App,
+    installation: i64,
+    repo: i64,
+) -> anyhow::Result<(String, String)> {
     let jwt = jwt(app).await?;
     let read = json!({"contents": "read"});
-    Ok(app
+    let token = app
         .github
         .mint(&jwt, installation, Some(repo), read)
-        .await?)
+        .await?;
+    let name = app.github.name_of(repo, &token).await?;
+    Ok((token, format!("https://github.com/{name}")))
 }
 
 pub struct Project {
@@ -96,6 +103,7 @@ async fn remember(tx: &mut sqlx::SqliteConnection, project: i64, seen: &Seen) ->
 async fn plan(
     app: &App,
     project: &Project,
+    repo: &str,
     seen: &Seen,
     token: &str,
 ) -> Result<Option<(queue::NewRun, queue::Plan)>, Error> {
@@ -121,7 +129,6 @@ async fn plan(
             return Ok(Some((run, queue::Plan::Skipped(why))));
         }
     }
-    let repo = &project.full_name;
     let Some(file) = app
         .github
         .file(repo, pipeline::FILE, &seen.sha, token)
@@ -146,7 +153,22 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
         .github
         .poll_token(&jwt, project.installation, project.repo_id)
         .await?;
-    let seen = list(app, &project.full_name, &token).await?;
+    // By ID, every time: a freed name may belong to somebody else by now.
+    let name = app.github.name_of(project.repo_id, &token).await?;
+    if name != project.full_name {
+        let url = format!("https://github.com/{name}");
+        sqlx::query!(
+            "UPDATE projects SET name = CASE name WHEN full_name THEN ?1 ELSE name END,
+               full_name = ?1, repo_url = ?2 WHERE id = ?3",
+            name,
+            url,
+            project.id
+        )
+        .execute(&app.db)
+        .await?;
+        tracing::info!(project_id = project.id, "repository renamed");
+    }
+    let seen = list(app, &name, &token).await?;
     let known: HashMap<(String, String), String> = sqlx::query!(
         "SELECT kind, name, sha FROM refs WHERE project_id = ?",
         project.id
@@ -156,6 +178,17 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
     .into_iter()
     .map(|r| ((r.kind, r.name), r.sha))
     .collect();
+
+    // The lists were asked for by name. Nothing in them counts unless the name still is
+    // this repository's.
+    let differs = !project.baselined
+        || seen.len() != known.len()
+        || seen
+            .iter()
+            .any(|s| known.get(&(s.kind.to_owned(), s.name.clone())) != Some(&s.sha));
+    if differs && app.github.name_of(project.repo_id, &token).await? != name {
+        anyhow::bail!("the repository was renamed during the poll");
+    }
 
     if !project.baselined {
         // What is already there is recorded and not built.
@@ -178,7 +211,7 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
         if known.get(&key) == Some(&item.sha) {
             continue;
         }
-        let planned = match plan(app, project, item, &token).await {
+        let planned = match plan(app, project, &name, item, &token).await {
             Ok(planned) => planned,
             Err(error @ Error::RateLimited(_)) => return Err(error.into()),
             // One change that cannot be read must not hold back the others. It is not
@@ -280,11 +313,16 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
                WHEN r.state = 'success' THEN 'success'
                WHEN r.state IN ('failure', 'timed_out') THEN 'failure'
                ELSE 'error' END
-           ORDER BY r.id LIMIT 20"#
+           ORDER BY r.id"#
     )
     .fetch_all(&app.db)
     .await?;
     for row in rows {
+        // One repository that cannot be reached, such as after the app was uninstalled,
+        // must not hold back the statuses of the others.
+        if app.status_paused(row.repo_id) {
+            continue;
+        }
         let status = status_of(&row.state);
         let mut body = json!({
             "state": status,
@@ -295,29 +333,43 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
             body["target_url"] = json!(format!("{url}/runs/{}", row.id));
         }
         let jwt = jwt(app).await?;
-        let token = app
-            .github
-            .poll_token(&jwt, row.installation, row.repo_id)
-            .await?;
-        match app
-            .github
-            .status(&row.full_name, &row.sha, &token, &body)
-            .await
-        {
-            Ok(()) => {}
-            // Refused for good, such as a commit that is gone: do not ask for ever.
-            Err(Error::Status(code @ (403 | 404 | 422))) => {
-                tracing::warn!(code, run_id = row.id, "commit status refused");
-            }
-            Err(error) => return Err(error.into()),
+        let sent = async {
+            let token = app
+                .github
+                .poll_token(&jwt, row.installation, row.repo_id)
+                .await?;
+            app.github
+                .status(&row.full_name, &row.sha, &token, &body)
+                .await
+                // Refused for good, such as a commit that is gone: do not ask for ever.
+                .or_else(|error| match error {
+                    Error::Status(code @ (403 | 404 | 422)) => {
+                        tracing::warn!(code, run_id = row.id, "commit status refused");
+                        Ok(())
+                    }
+                    error => Err(error),
+                })
         }
-        sqlx::query!(
-            "UPDATE runs SET status_sent = ? WHERE id = ?",
-            status,
-            row.id
-        )
-        .execute(&app.db)
-        .await?;
+        .await;
+        match sent {
+            Ok(()) => {
+                sqlx::query!(
+                    "UPDATE runs SET status_sent = ? WHERE id = ?",
+                    status,
+                    row.id
+                )
+                .execute(&app.db)
+                .await?;
+            }
+            Err(error @ Error::RateLimited(_)) => return Err(error.into()),
+            Err(error) => {
+                if let Error::Status(401) = error {
+                    app.github.forget_token(row.repo_id);
+                }
+                tracing::warn!(error = %error, run_id = row.id, "commit status failed");
+                app.pause_status(row.repo_id);
+            }
+        }
     }
     Ok(())
 }

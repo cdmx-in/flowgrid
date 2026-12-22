@@ -74,8 +74,11 @@ pub async fn claim(runner: Runner, State(app): State<App>) -> Result<Response, F
         if let Some(mut claimed) = queue::claim(&app, runner.id).await? {
             let run_id = claimed.job.run_id;
             if let Some((installation, repo)) = claimed.github {
-                match poll::clone_token(&app, installation, repo).await {
-                    Ok(token) => claimed.job.clone_token = token,
+                match poll::clone_access(&app, installation, repo).await {
+                    Ok((token, url)) => {
+                        claimed.job.clone_token = token;
+                        claimed.job.repo_url = url;
+                    }
                     Err(error) => {
                         tracing::warn!(error = format!("{error:#}"), run_id, "no clone token");
                         queue::give_back(&app, run_id, &format!("no clone token: {error}")).await?;
