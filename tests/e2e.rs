@@ -1,0 +1,879 @@
+//! The server and runner binaries against the real container runtime.
+//!
+//! Needs Docker and outbound access (it clones a small public repository). Every container,
+//! network and volume it causes is named `millgate-…`, and it removes only its own.
+
+use anyhow::{Context, bail, ensure};
+use reqwest::{Certificate, Client, StatusCode, redirect};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{Semaphore, SemaphorePermit};
+
+const BIN: &str = env!("CARGO_BIN_EXE_millgate");
+const REPO: &str = "https://github.com/octocat/Hello-World";
+const ALPINE: &str =
+    "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f";
+const PASSWORD: &str = "correct horse battery";
+
+/// Each run takes a network, and the daemon's address pool is not large.
+static SLOTS: Semaphore = Semaphore::const_new(3);
+
+struct Process {
+    child: Child,
+    output: Arc<Mutex<String>>,
+}
+
+impl Process {
+    fn start(args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<Self> {
+        let mut command = Command::new(BIN);
+        command
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let mut child = command.spawn()?;
+        let output = Arc::new(Mutex::new(String::new()));
+        let out: Box<dyn std::io::Read + Send> = Box::new(child.stdout.take().context("stdout")?);
+        let err: Box<dyn std::io::Read + Send> = Box::new(child.stderr.take().context("stderr")?);
+        for pipe in [out, err] {
+            let output = output.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+                    if let Ok(mut all) = output.lock() {
+                        all.push_str(&line);
+                        all.push('\n');
+                    }
+                }
+            });
+        }
+        Ok(Self { child, output })
+    }
+
+    fn output(&self) -> String {
+        self.output.lock().map(|o| o.clone()).unwrap_or_default()
+    }
+
+    fn signal(&self, signal: &str) -> anyhow::Result<()> {
+        let status = Command::new("kill")
+            .args([signal, &self.child.id().to_string()])
+            .status()?;
+        ensure!(status.success(), "kill failed");
+        Ok(())
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+fn docker(args: &[&str]) -> anyhow::Result<String> {
+    let out = Command::new("docker").args(args).output()?;
+    ensure!(
+        out.status.success(),
+        "docker {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+/// Containers, networks and volumes carrying this runner's label.
+fn resources(owner: &str) -> anyhow::Result<Vec<(&'static str, String)>> {
+    let filter = format!("label=millgate.runner={owner}");
+    let mut found = Vec::new();
+    for (kind, args) in [
+        ("container", ["ps", "-aq"]),
+        ("network", ["network", "ls"]),
+        ("volume", ["volume", "ls"]),
+    ] {
+        let mut args = args.to_vec();
+        args.extend(["--filter", &filter]);
+        if kind != "container" {
+            args.push("-q");
+        }
+        for id in docker(&args)?.lines() {
+            found.push((kind, id.to_owned()));
+        }
+    }
+    Ok(found)
+}
+
+/// The label value the runner derives from its ID and data directory.
+fn owner_of(dir: &Path) -> anyhow::Result<String> {
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("runner.json"))?)?;
+    let digest = aws_lc_rs::digest::digest(
+        &aws_lc_rs::digest::SHA256,
+        std::fs::canonicalize(dir)?.as_os_str().as_encoded_bytes(),
+    );
+    let suffix: String = digest.as_ref()[..4]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!("{}-{suffix}", config["id"]))
+}
+
+struct Harness {
+    dir: PathBuf,
+    url: String,
+    port: u16,
+    server: Process,
+    server_args: Vec<String>,
+    http: Client,
+    cookie: String,
+    owners: Vec<String>,
+    /// Images the test built.
+    images: Vec<String>,
+    _slot: SemaphorePermit<'static>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        // Only what this test's own runners created.
+        for owner in &self.owners {
+            for (kind, id) in resources(owner).unwrap_or_default() {
+                let _ = match kind {
+                    "container" => docker(&["rm", "-fv", &id]),
+                    kind => docker(&[kind, "rm", &id]),
+                };
+            }
+        }
+        for image in &self.images {
+            let _ = docker(&["rmi", image]);
+        }
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn free_port() -> anyhow::Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port())
+}
+
+async fn until<T>(
+    what: &str,
+    seconds: u64,
+    mut check: impl AsyncFnMut() -> anyhow::Result<Option<T>>,
+) -> anyhow::Result<T> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(value) = check().await? {
+            return Ok(value);
+        }
+        if Instant::now() > deadline {
+            bail!("timed out waiting for {what}");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The text between `before` and the next `after`.
+fn between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str> {
+    text.split_once(before)?.1.split_once(after).map(|x| x.0)
+}
+
+impl Harness {
+    async fn start() -> anyhow::Result<Self> {
+        Self::start_with(&[], None).await
+    }
+
+    /// `tls` is the CA, certificate and key in PEM.
+    async fn start_with(
+        extra: &[&str],
+        tls: Option<(String, String, String)>,
+    ) -> anyhow::Result<Self> {
+        let slot = SLOTS.acquire().await?;
+        let port = free_port()?;
+        let dir = std::env::temp_dir().join(format!("millgate-e2e-{}-{port}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let mut args: Vec<String> = [
+            "server",
+            "--data-dir",
+            &dir.join("server").display().to_string(),
+            "--listen",
+            &format!("127.0.0.1:{port}"),
+            "--lease-secs",
+            "6",
+        ]
+        .map(String::from)
+        .to_vec();
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        let mut client = Client::builder()
+            .redirect(redirect::Policy::none())
+            .no_proxy();
+        let scheme = if let Some((ca, cert, key)) = tls {
+            for (name, pem) in [("ca.pem", &ca), ("cert.pem", &cert), ("key.pem", &key)] {
+                std::fs::write(dir.join(name), pem)?;
+            }
+            for (flag, name) in [("--tls-cert", "cert.pem"), ("--tls-key", "key.pem")] {
+                args.extend([flag.to_owned(), dir.join(name).display().to_string()]);
+            }
+            client = client.tls_certs_only([Certificate::from_pem(ca.as_bytes())?]);
+            "https"
+        } else {
+            "http"
+        };
+        let url = format!("{scheme}://127.0.0.1:{port}");
+        let server = Process::start(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[])?;
+        let mut harness = Self {
+            dir,
+            url,
+            port,
+            server,
+            server_args: args,
+            http: client.build()?,
+            cookie: String::new(),
+            owners: Vec::new(),
+            images: Vec::new(),
+            _slot: slot,
+        };
+        harness.wait_for_server().await?;
+
+        let token = until("the setup token", 10, async || {
+            Ok(between(&harness.server.output(), "\"setup_token\":\"", "\"").map(str::to_owned))
+        })
+        .await?;
+        let wrong = [
+            ("token", "nope"),
+            ("username", "admin"),
+            ("password", PASSWORD),
+        ];
+        ensure!(harness.post("/setup", &wrong).await?.0 == StatusCode::FORBIDDEN);
+        let right = [
+            ("token", token.as_str()),
+            ("username", "admin"),
+            ("password", PASSWORD),
+        ];
+        ensure!(harness.post("/setup", &right).await?.0 == StatusCode::SEE_OTHER);
+        // The token works once.
+        ensure!(harness.post("/setup", &right).await?.0 == StatusCode::FORBIDDEN);
+
+        let response = harness
+            .http
+            .post(format!("{}/login", harness.url))
+            .header("origin", &harness.url)
+            .form(&[("username", "admin"), ("password", PASSWORD)])
+            .send()
+            .await?;
+        ensure!(response.status() == StatusCode::SEE_OTHER, "login failed");
+        let set = response.headers()["set-cookie"].to_str()?;
+        for flag in ["HttpOnly", "Secure", "SameSite=Lax"] {
+            ensure!(set.contains(flag), "cookie without {flag}");
+        }
+        harness.cookie = set.split(';').next().context("cookie")?.to_owned();
+        Ok(harness)
+    }
+
+    async fn wait_for_server(&self) -> anyhow::Result<()> {
+        until("the server", 20, async || {
+            Ok(self
+                .http
+                .get(format!("{}/login", self.url))
+                .send()
+                .await
+                .ok()
+                .map(drop))
+        })
+        .await
+    }
+
+    async fn restart_server(&mut self) -> anyhow::Result<()> {
+        self.server.kill();
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        let args: Vec<&str> = self.server_args.iter().map(String::as_str).collect();
+        self.server = Process::start(&args, &[])?;
+        self.wait_for_server().await
+    }
+
+    async fn get(&self, path: &str) -> anyhow::Result<String> {
+        let response = self
+            .http
+            .get(format!("{}{path}", self.url))
+            .header("cookie", &self.cookie)
+            .send()
+            .await?;
+        ensure!(
+            response.status().is_success(),
+            "GET {path}: {}",
+            response.status()
+        );
+        Ok(response.text().await?)
+    }
+
+    /// Returns the status and, for a redirect, the location, otherwise the body.
+    async fn post(
+        &self,
+        path: &str,
+        form: &[(&str, &str)],
+    ) -> anyhow::Result<(StatusCode, String)> {
+        let response = self
+            .http
+            .post(format!("{}{path}", self.url))
+            .header("origin", &self.url)
+            .header("cookie", &self.cookie)
+            .form(form)
+            .send()
+            .await?;
+        let status = response.status();
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        Ok((
+            status,
+            match location {
+                Some(location) => location,
+                None => response.text().await?,
+            },
+        ))
+    }
+
+    async fn registration_token(&self) -> anyhow::Result<String> {
+        let (_, page) = self.post("/runners/token", &[]).await?;
+        Ok(between(&page, "<code id=\"token\">", "</code>")
+            .context("no token on the page")?
+            .to_owned())
+    }
+
+    fn runner_dir(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    async fn register(&mut self, name: &str, extra: &[&str]) -> anyhow::Result<()> {
+        let token = self.registration_token().await?;
+        let dir = self.runner_dir(name).display().to_string();
+        let out = Command::new(BIN)
+            .args([
+                "runner", "register", "--server", &self.url, "--token", &token,
+            ])
+            .args(["--name", name, "--data-dir", &dir])
+            .args(extra)
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "register: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        self.owners.push(owner_of(&self.runner_dir(name))?);
+        Ok(())
+    }
+
+    fn start_runner(&self, name: &str) -> anyhow::Result<Process> {
+        let dir = self.runner_dir(name).display().to_string();
+        Process::start(
+            &["runner", "run", "--data-dir", &dir, "--stop-grace", "2"],
+            &[],
+        )
+    }
+
+    async fn project(
+        &self,
+        image: &str,
+        step1: &str,
+        step2: &str,
+        labels: &str,
+    ) -> anyhow::Result<String> {
+        let form = [
+            ("name", "p"),
+            ("repo_url", REPO),
+            ("image", image),
+            ("step1", step1),
+            ("step2", step2),
+            ("labels", labels),
+        ];
+        let (status, location) = self.post("/projects", &form).await?;
+        ensure!(
+            status == StatusCode::SEE_OTHER,
+            "add project: {status} {location}"
+        );
+        Ok(location)
+    }
+
+    /// Starts a run and returns its page path.
+    async fn run(&self, project: &str) -> anyhow::Result<String> {
+        let (status, location) = self.post(&format!("{project}/run"), &[]).await?;
+        ensure!(status == StatusCode::SEE_OTHER, "run: {status} {location}");
+        Ok(location)
+    }
+
+    async fn state(&self, run: &str) -> anyhow::Result<String> {
+        let page = self.get(run).await?;
+        Ok(between(&page, "<strong id=\"state\">", "</strong>")
+            .context("no state")?
+            .to_owned())
+    }
+
+    /// Waits for the run to reach `state` and returns its page.
+    async fn wait_state(&self, run: &str, state: &str, seconds: u64) -> anyhow::Result<String> {
+        let result = until(&format!("{run} to be {state}"), seconds, async || {
+            let now = self.state(run).await?;
+            if now == state {
+                return Ok(Some(()));
+            }
+            ensure!(
+                now == "queued" || now == "running",
+                "{run} ended as {now}, not {state}:\n{}",
+                self.get(run).await?
+            );
+            Ok(None)
+        })
+        .await;
+        match result {
+            Ok(()) => self.get(run).await,
+            Err(error) => Err(error.context(self.get(run).await?)),
+        }
+    }
+
+    async fn wait_log(&self, run: &str, text: &str) -> anyhow::Result<()> {
+        until(&format!("{text} in {run}"), 120, async || {
+            Ok(self.get(run).await?.contains(text).then_some(()))
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    // A step image that runs as an ordinary user.
+    let image = format!("millgate-e2e-nonroot:{}", std::process::id());
+    let context = h.dir.join("image");
+    std::fs::create_dir_all(&context)?;
+    std::fs::write(
+        context.join("Dockerfile"),
+        format!("FROM {ALPINE}\nUSER 1000:1000\n"),
+    )?;
+    docker(&["build", "-q", "-t", &image, &context.display().to_string()])?;
+
+    h.images.push(image.clone());
+
+    let passing = h
+        .project(
+            &image,
+            "id -u\necho '<script>alert(1)</script>'\ntest -f README\necho new > made\necho more >> README\nsleep 6\necho step-one-done",
+            "cat made\necho again >> made\n",
+            "",
+        )
+        .await?;
+    let failing = h.project(ALPINE, "exit 3", "echo must-not-run", "").await?;
+    let missing = h
+        .project("millgate-e2e-no-such-image:none", "true", "true", "")
+        .await?;
+
+    let run = h.run(&passing).await?;
+    ensure!(h.get(&run).await?.contains("no runner is registered"));
+    h.register("r", &[]).await?;
+    ensure!(h.get(&run).await?.contains("no runner is online"));
+    let _runner = h.start_runner("r")?;
+
+    h.wait_log(&run, "&#60;script&#62;").await?;
+    ensure!(h.state(&run).await? == "running");
+    let page = h.get(&run).await?;
+    ensure!(
+        !page.contains("<script>alert"),
+        "log text reached the page unescaped"
+    );
+    // Live: the open stream delivers output while the step runs, then says to reload.
+    let signature = between(&page, "?signature=", "&").context("no event URL")?;
+    let events = format!("{}{run}/events?signature={signature}&offsets=0,0,0", h.url);
+    let stream = h
+        .http
+        .get(events)
+        .header("cookie", &h.cookie)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await?;
+    let stream = tokio::spawn(stream.text());
+
+    // Hardening, read back from the daemon for the step that is running now.
+    let owner = h.owners[0].clone();
+    let container = docker(&[
+        "ps",
+        "-q",
+        "--filter",
+        &format!("label=millgate.runner={owner}"),
+    ])?;
+    ensure!(!container.is_empty(), "no step container");
+    let inspect: serde_json::Value = serde_json::from_str(&docker(&["inspect", &container])?)?;
+    let host = &inspect[0]["HostConfig"];
+    ensure!(host["Privileged"] == false);
+    ensure!(
+        host["CapDrop"] == serde_json::json!(["ALL"]),
+        "{}",
+        host["CapDrop"]
+    );
+    ensure!(host["CapAdd"].is_null());
+    ensure!(host["SecurityOpt"] == serde_json::json!(["no-new-privileges"]));
+    ensure!(
+        host["Binds"].is_null(),
+        "host path bound: {}",
+        host["Binds"]
+    );
+    ensure!(host["PidsLimit"].as_i64().is_some_and(|n| n > 0));
+    ensure!(host["Memory"].as_i64().is_some_and(|n| n > 0));
+    ensure!(host["NanoCpus"].as_i64().is_some_and(|n| n > 0));
+    ensure!(host["PidMode"] == "" && host["UsernsMode"] == "");
+    ensure!(
+        host["NetworkMode"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("millgate-"))
+    );
+    for mount in inspect[0]["Mounts"].as_array().context("mounts")? {
+        ensure!(mount["Type"] == "volume", "not a volume: {mount}");
+        ensure!(mount["Destination"] == "/workspace", "{mount}");
+    }
+    ensure!(!inspect.to_string().contains("docker.sock"));
+
+    let events = stream.await??;
+    ensure!(events.contains("event: log") && events.contains("<script>alert(1)</script>"));
+    ensure!(
+        events.contains("event: reload"),
+        "the page is told when the state changes"
+    );
+
+    let page = h.wait_state(&run, "success", 90).await?;
+    ensure!(page.contains("1000") && page.contains("step-one-done"));
+    ensure!(page.contains("step 2: success (exit 0)"));
+    ensure!(
+        resources(&owner)?.is_empty(),
+        "left behind: {:?}",
+        resources(&owner)?
+    );
+
+    let run = h.run(&failing).await?;
+    let page = h.wait_state(&run, "failure", 90).await?;
+    ensure!(page.contains("step 1: failure (exit 3)") && page.contains("step 2: skipped"));
+    ensure!(!page.contains("must-not-run\n"));
+
+    // Output beyond the cap is cut and marked, and the run is not held up.
+    let noisy = h
+        .project(
+            ALPINE,
+            "head -c 11000000 /dev/zero | tr '\\0' a",
+            "true",
+            "",
+        )
+        .await?;
+    let run = h.run(&noisy).await?;
+    let page = h.wait_state(&run, "success", 90).await?;
+    ensure!(page.contains("[log truncated]"));
+    ensure!(page.len() < 11_000_000, "{}", page.len());
+
+    let run = h.run(&missing).await?;
+    let page = h.wait_state(&run, "failure", 90).await?;
+    ensure!(
+        page.contains("cannot pull"),
+        "the reason is in the log:\n{page}"
+    );
+    ensure!(resources(&owner)?.is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    // Ignores the stop signal, so only a kill ends it.
+    let stubborn = h
+        .project(
+            ALPINE,
+            "trap '' TERM INT\necho started\nsleep 300",
+            "true",
+            "linux,x",
+        )
+        .await?;
+    let quick = h.project(ALPINE, "true", "true", "linux").await?;
+
+    h.register("plain", &["--labels", "linux"]).await?;
+    h.register("special", &["--labels", "linux,x", "--capacity", "1"])
+        .await?;
+    let _plain = h.start_runner("plain")?;
+
+    let first = h.run(&stubborn).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    ensure!(
+        h.state(&first).await? == "queued",
+        "a runner without the label took it"
+    );
+    ensure!(
+        h.get(&first)
+            .await?
+            .contains("no online runner has every label: linux,x")
+    );
+
+    let mut special = h.start_runner("special")?;
+    h.wait_log(&first, "started\n").await?;
+    // The other runner is paused, so the second run can only go to the full one.
+    h.post("/runners/1/pause", &[]).await?;
+    let second = h.run(&stubborn).await?;
+    let third = h.run(&quick).await?;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    ensure!(
+        h.state(&second).await? == "queued",
+        "capacity 1 was exceeded"
+    );
+    ensure!(
+        h.get(&second)
+            .await?
+            .contains("every matching runner is busy")
+    );
+    ensure!(
+        h.state(&third).await? == "queued",
+        "a paused runner took a run"
+    );
+
+    h.post("/runners/1/resume", &[]).await?;
+    h.wait_state(&third, "success", 90).await?;
+
+    let asked = Instant::now();
+    h.post(&format!("{first}/cancel"), &[]).await?;
+    h.wait_state(&first, "cancelled", 30).await?;
+    ensure!(
+        asked.elapsed() < Duration::from_secs(20),
+        "took {:?}",
+        asked.elapsed()
+    );
+
+    // Cancelling a queued run needs no runner.
+    h.wait_log(&second, "started\n").await?;
+    let waiting = h.run(&stubborn).await?;
+    h.post(&format!("{waiting}/cancel"), &[]).await?;
+    ensure!(h.state(&waiting).await? == "cancelled");
+
+    // Revoke while busy: the run is lost at once, the credential is dead, nothing remains.
+    h.post("/runners/2/revoke", &[]).await?;
+    ensure!(h.state(&second).await? == "lost");
+    let status = until("the revoked runner to exit", 30, async || {
+        Ok(special.child.try_wait()?)
+    })
+    .await?;
+    ensure!(!status.success(), "{}", special.output());
+    ensure!(resources(&h.owners[1])?.is_empty());
+    let mut again = h.start_runner("special")?;
+    let status = until("the second start to fail", 30, async || {
+        Ok(again.child.try_wait()?)
+    })
+    .await?;
+    ensure!(!status.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn killed_runner_loses_the_run_and_cleans_up_on_restart() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let slow = h
+        .project(ALPINE, "echo started\nsleep 300", "true", "")
+        .await?;
+    h.register("r", &[]).await?;
+    let mut runner = h.start_runner("r")?;
+    let run = h.run(&slow).await?;
+    h.wait_log(&run, "started\n").await?;
+    runner.kill();
+    ensure!(!resources(&h.owners[0])?.is_empty());
+    let page = h.wait_state(&run, "lost", 20).await?;
+    ensure!(page.contains("the runner stopped responding"));
+
+    let _runner = h.start_runner("r")?;
+    let owner = h.owners[0].clone();
+    until("leftovers to be removed", 30, async || {
+        Ok(resources(&owner)?.is_empty().then_some(()))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn server_restart_keeps_the_log_and_stop_drains_the_runner() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let counting = h
+        .project(
+            ALPINE,
+            "for i in $(seq 1 20); do echo line-$i; sleep 1; done",
+            "echo second-step",
+            "",
+        )
+        .await?;
+    h.register("r", &[]).await?;
+    let mut runner = h.start_runner("r")?;
+
+    let run = h.run(&counting).await?;
+    h.wait_log(&run, "line-2\n").await?;
+    // Down for longer than the lease: that time does not count against the runner.
+    h.restart_server().await?;
+    let page = h.wait_state(&run, "success", 90).await?;
+    let expected: String = (1..=20).map(|i| format!("line-{i}\n")).collect();
+    ensure!(page.contains(&expected), "log is not complete:\n{page}");
+    ensure!(page.contains("second-step"));
+
+    let run = h.run(&counting).await?;
+    h.wait_log(&run, "line-2\n").await?;
+    runner.signal("-TERM")?;
+    let next = h.run(&counting).await?;
+    h.wait_state(&run, "success", 90).await?;
+    let status = until("the drained runner to exit", 30, async || {
+        Ok(runner.child.try_wait()?)
+    })
+    .await?;
+    ensure!(status.success(), "{}", runner.output());
+    ensure!(
+        h.state(&next).await? == "queued",
+        "a draining runner took new work"
+    );
+    ensure!(resources(&h.owners[0])?.is_empty());
+    Ok(())
+}
+
+/// Just enough of an HTTP proxy for `CONNECT`. Records what it was asked for.
+async fn proxy() -> anyhow::Result<(String, Arc<Mutex<Vec<String>>>)> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") && head.len() < 8192 {
+                    head.push(client.read_u8().await?);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let Some(target) = between(&head, "CONNECT ", " ") else {
+                    return anyhow::Ok(());
+                };
+                if let Ok(mut log) = log.lock() {
+                    log.push(target.to_owned());
+                }
+                let mut server = tokio::net::TcpStream::connect(target).await?;
+                client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+                tokio::io::copy_bidirectional(&mut client, &mut server).await?;
+                Ok(())
+            });
+        }
+    });
+    Ok((url, seen))
+}
+
+#[tokio::test]
+async fn runner_works_with_a_private_ca_and_through_a_proxy() -> anyhow::Result<()> {
+    let ca_key = rcgen::KeyPair::generate()?;
+    let mut params = rcgen::CertificateParams::new(Vec::new())?;
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "millgate test CA");
+    let ca = params.self_signed(&ca_key)?;
+    let issuer = rcgen::Issuer::new(params, ca_key);
+    let key = rcgen::KeyPair::generate()?;
+    let cert =
+        rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned()])?.signed_by(&key, &issuer)?;
+    let tls = (ca.pem(), cert.pem(), key.serialize_pem());
+    let h = Harness::start_with(&[], Some(tls)).await?;
+    let (proxy, seen) = proxy().await?;
+    let env = [("HTTPS_PROXY", proxy.as_str()), ("NO_PROXY", "")];
+    let dir = h.runner_dir("r").display().to_string();
+    let ca_file = h.dir.join("ca.pem").display().to_string();
+
+    let register = async |ca: &[&str]| -> anyhow::Result<std::process::Output> {
+        let token = h.registration_token().await?;
+        let mut command = Command::new(BIN);
+        command
+            .args(["runner", "register", "--server", &h.url, "--token", &token])
+            .args(["--data-dir", &dir])
+            .args(ca)
+            .envs(env);
+        Ok(tokio::task::spawn_blocking(move || command.output()).await??)
+    };
+    ensure!(
+        !register(&[]).await?.status.success(),
+        "an unknown CA was accepted"
+    );
+    let out = register(&["--ca-file", &ca_file]).await?;
+    ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mode = std::os::unix::fs::PermissionsExt::mode(
+        &std::fs::metadata(h.dir.join("r/runner.json"))?.permissions(),
+    );
+    ensure!(mode & 0o777 == 0o600, "credential file mode {mode:o}");
+
+    let _runner = Process::start(&["runner", "run", "--data-dir", &dir], &env)?;
+    until("the runner to be online", 30, async || {
+        Ok(h.get("/runners")
+            .await?
+            .contains("<td>online</td>")
+            .then_some(()))
+    })
+    .await?;
+    // One process per runner directory.
+    let mut twin = Process::start(&["runner", "run", "--data-dir", &dir], &env)?;
+    let status = until("the twin to exit", 30, async || {
+        Ok(twin.child.try_wait()?)
+    })
+    .await?;
+    ensure!(!status.success(), "two processes on one runner directory");
+    let asked = seen.lock().map(|s| s.clone()).unwrap_or_default();
+    ensure!(
+        asked.iter().any(|t| *t == format!("127.0.0.1:{}", h.port)),
+        "the runner did not use the proxy: {asked:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unsupported_protocol_is_refused_and_shown() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    h.register("r", &[]).await?;
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(h.dir.join("r/runner.json"))?)?;
+    let response = h
+        .http
+        .post(format!("{}/api/v1/runner/claim", h.url))
+        .bearer_auth(config["credential"].as_str().context("credential")?)
+        .header("millgate-protocol", "99")
+        .send()
+        .await?;
+    ensure!(response.status() == StatusCode::UPGRADE_REQUIRED);
+    ensure!(response.text().await?.contains("upgrade the server first"));
+    ensure!(h.get("/runners").await?.contains("<td>outdated</td>"));
+
+    // A registration token works once, and the database holds no usable secret.
+    let token = h.registration_token().await?;
+    let register = |dir: &str| {
+        Command::new(BIN)
+            .args(["runner", "register", "--server", &h.url, "--token", &token])
+            .args(["--data-dir", &h.dir.join(dir).display().to_string()])
+            .output()
+    };
+    ensure!(register("one")?.status.success());
+    ensure!(!register("two")?.status.success(), "the token worked twice");
+    ensure!(!h.dir.join("two/runner.json").exists());
+    let mut stored = std::fs::read(h.dir.join("server/millgate.db"))?;
+    stored.extend(std::fs::read(h.dir.join("server/millgate.db-wal")).unwrap_or_default());
+    let stored = String::from_utf8_lossy(&stored);
+    for secret in [
+        token.as_str(),
+        config["credential"].as_str().context("credential")?,
+        h.cookie.split_once('=').context("cookie")?.1,
+        PASSWORD,
+    ] {
+        ensure!(!stored.contains(secret), "a secret is stored in clear");
+    }
+    ensure!(stored.contains("$argon2id$"));
+    Ok(())
+}

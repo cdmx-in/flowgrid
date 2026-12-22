@@ -1,0 +1,466 @@
+//! The container executor: a network and a workspace volume per run, a container per step.
+
+use super::{Refused, RunOptions, Server, clone};
+use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
+use anyhow::{Context, bail};
+use bollard::Docker;
+use bollard::models::{
+    ContainerCreateBody, HostConfig, Mount, MountType, NetworkCreateRequest, VolumeCreateRequest,
+};
+use bollard::query_parameters::{
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
+    ListNetworksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+};
+use futures_util::{StreamExt, TryStreamExt};
+use std::collections::HashMap;
+use std::time::Duration;
+use tokio::sync::watch;
+use tokio::time::Instant;
+
+const WORKSPACE: &str = "/workspace";
+const PIDS_LIMIT: i64 = 1024;
+const RUNNER_LABEL: &str = "millgate.runner";
+const RUN_LABEL: &str = "millgate.run";
+
+pub struct Executor {
+    docker: Docker,
+    /// Value of the label that marks what this runner created, and may remove.
+    owner: String,
+    stop_grace: i32,
+    step_timeout: Duration,
+    memory: i64,
+    nano_cpus: i64,
+}
+
+/// A step's output on its way to the server. Kept until the server has it.
+struct Log {
+    path: String,
+    bytes: Vec<u8>,
+    sent: usize,
+}
+
+impl Log {
+    fn push(&mut self, data: &[u8]) {
+        let cap = LOG_CAP as usize;
+        // One byte past the cap is kept, so that the server sees it and marks the cut.
+        let room = (cap + 1).saturating_sub(self.bytes.len());
+        self.bytes.extend_from_slice(&data[..data.len().min(room)]);
+    }
+
+    /// Sends what it can. `Ok(true)` when the server has everything.
+    async fn flush(&mut self, server: &Server) -> Result<bool, Refused> {
+        while self.sent < self.bytes.len() {
+            let end = self.bytes.len().min(self.sent + LOG_CHUNK);
+            let request = server
+                .post(&format!("{}?offset={}", self.path, self.sent))
+                .body(self.bytes[self.sent..end].to_vec());
+            let Some(response) = server.send(request).await? else {
+                return Ok(false);
+            };
+            let Ok(reply) = response.json::<LogReply>().await else {
+                return Ok(false);
+            };
+            self.sent = usize::try_from(reply.next)
+                .unwrap_or(usize::MAX)
+                .min(self.bytes.len());
+        }
+        Ok(true)
+    }
+}
+
+/// Sends until the server has it, however long the server is away.
+async fn deliver(
+    server: &Server,
+    request: impl Fn() -> reqwest::RequestBuilder,
+) -> Result<(), Refused> {
+    while server.send(request()).await?.is_none() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Ok(())
+}
+
+/// Resolves when the run has to stop. The watch guard is not held across the caller's awaits.
+async fn cancelled(switch: &mut watch::Receiver<bool>) {
+    let _ = switch.wait_for(|stop| *stop).await;
+}
+
+/// What the steps of one run share. The network and the workspace volume both bear `name`.
+struct Scope {
+    name: String,
+    labels: HashMap<String, String>,
+}
+
+struct Container<'a> {
+    image: &'a str,
+    command: Vec<String>,
+    env: Vec<String>,
+}
+
+impl Executor {
+    pub async fn connect(runner_id: i64, options: &RunOptions) -> anyhow::Result<Self> {
+        // `DOCKER_HOST` selects another socket, such as a rootless Docker or Podman.
+        let docker = Docker::connect_with_defaults()?
+            .negotiate_version()
+            .await
+            .context("cannot reach the container runtime")?;
+        // The runner ID is unique per server only, so the daemon's runners are told apart
+        // by the data directory as well.
+        let dir = std::fs::canonicalize(&options.data_dir)?;
+        let digest = aws_lc_rs::digest::digest(
+            &aws_lc_rs::digest::SHA256,
+            dir.as_os_str().as_encoded_bytes(),
+        );
+        let suffix: String = digest.as_ref()[..4]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Ok(Self {
+            docker,
+            owner: format!("{runner_id}-{suffix}"),
+            stop_grace: i32::try_from(options.stop_grace).unwrap_or(i32::MAX),
+            step_timeout: Duration::from_secs(options.step_timeout),
+            memory: i64::from(options.memory_mb) * 1024 * 1024,
+            nano_cpus: i64::from(options.cpus) * 1_000_000_000,
+        })
+    }
+
+    /// Removes containers, networks and volumes this runner created, for one run or all.
+    pub async fn remove_leftovers(&self, run_id: Option<i64>) -> anyhow::Result<()> {
+        let mut labels = vec![format!("{RUNNER_LABEL}={}", self.owner)];
+        if let Some(run_id) = run_id {
+            labels.push(format!("{RUN_LABEL}={run_id}"));
+        }
+        let filters = HashMap::from([("label", labels)]);
+        let containers = self
+            .docker
+            .list_containers(Some(
+                ListContainersOptionsBuilder::new()
+                    .all(true)
+                    .filters(&filters)
+                    .build(),
+            ))
+            .await?;
+        for id in containers.into_iter().filter_map(|c| c.id) {
+            self.remove_container(&id).await;
+        }
+        let networks = self
+            .docker
+            .list_networks(Some(
+                ListNetworksOptionsBuilder::new().filters(&filters).build(),
+            ))
+            .await?;
+        for name in networks.into_iter().filter_map(|n| n.name) {
+            if let Err(error) = self.docker.remove_network(&name).await {
+                tracing::warn!(%error, %name, "cannot remove network");
+            }
+        }
+        let volumes = self
+            .docker
+            .list_volumes(Some(
+                ListVolumesOptionsBuilder::new().filters(&filters).build(),
+            ))
+            .await?;
+        for volume in volumes.volumes.unwrap_or_default() {
+            if let Err(error) = self
+                .docker
+                .remove_volume(
+                    &volume.name,
+                    None::<bollard::query_parameters::RemoveVolumeOptions>,
+                )
+                .await
+            {
+                tracing::warn!(%error, name = volume.name, "cannot remove volume");
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_container(&self, id: &str) {
+        // `v` also removes the anonymous volumes an image declares.
+        let options = RemoveContainerOptionsBuilder::new()
+            .force(true)
+            .v(true)
+            .build();
+        if let Err(error) = self.docker.remove_container(id, Some(options)).await {
+            tracing::warn!(%error, id, "cannot remove container");
+        }
+    }
+
+    /// Runs the job and reports it. Nothing is left behind, whatever happens.
+    pub async fn execute(&self, server: &Server, job: Job, mut cancel: watch::Receiver<bool>) {
+        let run_id = job.run_id;
+        let outcome = self.steps(server, &job, &mut cancel).await;
+        if let Err(error) = self.remove_leftovers(Some(run_id)).await {
+            tracing::error!(error = format!("{error:#}"), run_id, "cleanup failed");
+        }
+        let finish = match outcome {
+            Ok(state) => Finish {
+                state,
+                error: String::new(),
+            },
+            Err(error) if error.downcast_ref::<Gone>().is_some() => return,
+            Err(error) => {
+                tracing::warn!(error = format!("{error:#}"), run_id, "run failed");
+                Finish {
+                    state: State::Failure,
+                    error: format!("{error:#}"),
+                }
+            }
+        };
+        let path = format!("runs/{run_id}/finish");
+        if deliver(server, || server.post(&path).json(&finish))
+            .await
+            .is_err()
+        {
+            tracing::warn!(run_id, "the server no longer wants the result");
+        }
+    }
+
+    async fn steps(
+        &self,
+        server: &Server,
+        job: &Job,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<State> {
+        let name = format!("millgate-{}-{}", self.owner, job.run_id);
+        let labels = HashMap::from([
+            (RUNNER_LABEL.to_owned(), self.owner.clone()),
+            (RUN_LABEL.to_owned(), job.run_id.to_string()),
+        ]);
+        let scope = Scope { name, labels };
+        self.docker
+            .create_network(NetworkCreateRequest {
+                name: scope.name.clone(),
+                labels: Some(scope.labels.clone()),
+                ..Default::default()
+            })
+            .await
+            .context("cannot create the run's network")?;
+        self.docker
+            .create_volume(VolumeCreateRequest {
+                name: Some(scope.name.clone()),
+                labels: Some(scope.labels.clone()),
+                ..Default::default()
+            })
+            .await
+            .context("cannot create the run's workspace")?;
+
+        let mut containers = vec![Container {
+            image: clone::IMAGE,
+            command: clone::command(&job.repo_url),
+            env: clone::env(),
+        }];
+        for script in &job.steps {
+            containers.push(Container {
+                image: &job.image,
+                // The script is an argument, never spliced into the wrapper. The umask lets
+                // later steps of another user change what this one wrote.
+                command: [
+                    "/bin/sh",
+                    "-c",
+                    r#"umask 000; exec /bin/sh -e -c "$1""#,
+                    "sh",
+                    script,
+                ]
+                .map(String::from)
+                .to_vec(),
+                env: [
+                    "CI=true",
+                    "GIT_CONFIG_COUNT=1",
+                    "GIT_CONFIG_KEY_0=safe.directory",
+                    "GIT_CONFIG_VALUE_0=/workspace",
+                ]
+                .map(String::from)
+                .to_vec(),
+            });
+        }
+
+        for (idx, container) in containers.into_iter().enumerate() {
+            if *cancel.borrow() {
+                return Ok(State::Cancelled);
+            }
+            let path = format!("runs/{}/steps/{idx}", job.run_id);
+            let report = |state, exit_code| StepReport { state, exit_code };
+            let running = report(State::Running, None);
+            deliver(server, || server.post(&path).json(&running))
+                .await
+                .map_err(|_| Gone)?;
+
+            let mut log = Log {
+                path: format!("{path}/log"),
+                bytes: Vec::new(),
+                sent: 0,
+            };
+            let step_name = format!("{}-{idx}", scope.name);
+            let result = self
+                .step(server, &step_name, &scope, container, &mut log, cancel)
+                .await;
+            let (state, exit_code) = match &result {
+                Err(error) if error.downcast_ref::<Gone>().is_some() => return Err(Gone.into()),
+                Ok(done) => *done,
+                Err(error) => {
+                    // The reason, such as an image that does not exist, belongs in the log.
+                    log.push(format!("millgate: {error:#}\n").as_bytes());
+                    (State::Failure, None)
+                }
+            };
+            // The whole log arrives before the step is reported done.
+            while !log.flush(server).await.map_err(|_| Gone)? {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            let done = report(state, exit_code);
+            deliver(server, || server.post(&path).json(&done))
+                .await
+                .map_err(|_| Gone)?;
+            if state != State::Success {
+                return Ok(state);
+            }
+        }
+        Ok(State::Success)
+    }
+
+    async fn pull(&self, image: &str) -> anyhow::Result<()> {
+        if self
+            .docker
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        // Without a tag or digest the API would pull every tag.
+        let name = image.rsplit('/').next().unwrap_or(image);
+        let reference = if name.contains([':', '@']) {
+            image.to_owned()
+        } else {
+            format!("{image}:latest")
+        };
+        let options = CreateImageOptionsBuilder::new()
+            .from_image(&reference)
+            .build();
+        self.docker
+            .create_image(Some(options), None, None)
+            .try_collect::<Vec<_>>()
+            .await
+            .with_context(|| format!("cannot pull {image}"))?;
+        Ok(())
+    }
+
+    async fn step(
+        &self,
+        server: &Server,
+        name: &str,
+        scope: &Scope,
+        container: Container<'_>,
+        log: &mut Log,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<(State, Option<i64>)> {
+        let deadline = Instant::now() + self.step_timeout;
+        tokio::select! {
+            result = self.pull(container.image) => result?,
+            () = cancelled(cancel) => return Ok((State::Cancelled, None)),
+            () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
+        }
+        let mut command = container.command.into_iter();
+        let body = ContainerCreateBody {
+            image: Some(container.image.to_owned()),
+            entrypoint: Some(command.by_ref().take(1).collect()),
+            cmd: Some(command.collect()),
+            env: Some(container.env),
+            working_dir: Some(WORKSPACE.to_owned()),
+            labels: Some(scope.labels.clone()),
+            // Nothing here comes from the repository or the project. No step can ask for more.
+            host_config: Some(HostConfig {
+                privileged: Some(false),
+                cap_drop: Some(vec!["ALL".to_owned()]),
+                security_opt: Some(vec!["no-new-privileges".to_owned()]),
+                network_mode: Some(scope.name.clone()),
+                mounts: Some(vec![Mount {
+                    typ: Some(MountType::VOLUME),
+                    source: Some(scope.name.clone()),
+                    target: Some(WORKSPACE.to_owned()),
+                    ..Default::default()
+                }]),
+                memory: Some(self.memory),
+                memory_swap: Some(self.memory),
+                nano_cpus: Some(self.nano_cpus),
+                pids_limit: Some(PIDS_LIMIT),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::new().name(name).build();
+        self.docker.create_container(Some(options), body).await?;
+        self.docker.start_container(name, None).await?;
+
+        let options = LogsOptionsBuilder::new()
+            .follow(true)
+            .stdout(true)
+            .stderr(true)
+            .build();
+        let mut output = self.docker.logs(name, Some(options));
+        let mut tick = tokio::time::interval(Duration::from_millis(300));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut stopping: Option<State> = None;
+        let mut stopper = tokio::task::JoinSet::new();
+        loop {
+            let reason = tokio::select! {
+                chunk = output.next() => match chunk {
+                    Some(chunk) => {
+                        log.push(&chunk?.into_bytes());
+                        continue;
+                    }
+                    None => break,
+                },
+                _ = tick.tick() => {
+                    if log.flush(server).await.is_err() {
+                        bail!(Gone);
+                    }
+                    continue;
+                }
+                () = cancelled(cancel), if stopping.is_none() => State::Cancelled,
+                () = tokio::time::sleep_until(deadline), if stopping.is_none() => State::TimedOut,
+            };
+            stopping = Some(reason);
+            // The stop signal now, and a kill if the step is still there after the grace period.
+            let docker = self.docker.clone();
+            let (name, grace) = (name.to_owned(), self.stop_grace);
+            stopper.spawn(async move {
+                let options = StopContainerOptionsBuilder::new().t(grace).build();
+                if let Err(error) = docker.stop_container(&name, Some(options)).await {
+                    tracing::warn!(%error, "cannot stop container");
+                }
+            });
+        }
+        while stopper.join_next().await.is_some() {}
+        let exit_code = self
+            .docker
+            .inspect_container(name, None)
+            .await?
+            .state
+            .and_then(|s| s.exit_code);
+        self.remove_container(name).await;
+        let state = match stopping {
+            Some(reason) => reason,
+            None if exit_code == Some(0) => State::Success,
+            None => State::Failure,
+        };
+        Ok((state, exit_code))
+    }
+}
+
+/// The server no longer wants this run from us.
+#[derive(Debug)]
+struct Gone;
+
+impl std::fmt::Display for Gone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the run is no longer ours")
+    }
+}
+
+impl std::error::Error for Gone {}
