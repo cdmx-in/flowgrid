@@ -28,8 +28,9 @@ the server. Otherwise it is a container step and we maintain nothing.
 | | OIDC: Keycloak, Authentik, Entra ID, Google, Okta, GitLab and others | v0.1 | One generic implementation |
 | | GitHub login | v0.3 | |
 | | LDAP, SAML | Not planned | Put an OIDC bridge in front |
-| **Triggers** | Push, pull request, manual, API | v0.1 | |
+| **Triggers** | Push, pull request, tag, manual, API | v0.1 | |
 | | Manual with typed parameters, cron | v0.2 | |
+| | Polling the forge when webhooks cannot reach the server | v0.2 | v0.1 if PLAN question 9 says so |
 | **Notifications** | Commit status on the forge | v0.1 | |
 | | Slack, email (SMTP), signed generic webhook | v0.2 | The generic webhook also covers Mattermost, Discord, Teams and chat tools with compatible hooks |
 | **Secrets** | Built-in encrypted store | v0.1 | |
@@ -46,7 +47,7 @@ the server. Otherwise it is a container step and we maintain nothing.
 | | OpenTelemetry traces | Later | |
 | **Interfaces** | REST API with scoped tokens, `lint` command | v0.1 | |
 | | CLI for run, logs and local `exec` | v0.2 | |
-| **Jenkins** | Side-by-side operation, converter for declarative Jenkinsfiles | v0.3 | Best effort. See [PLAN.md](PLAN.md#6-migrating-from-jenkins) |
+| **Jenkins** | Side-by-side operation, converter for declarative Jenkinsfiles, Jenkins-named variable aliases | v0.3 | Best effort. See [PLAN.md](PLAN.md#6-migrating-from-jenkins) and the feature comparison in [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md) |
 
 ## Things people expect that are container steps, not integrations
 

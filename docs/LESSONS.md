@@ -1,29 +1,59 @@
 # Lessons
 
 Two parts. Part 1 is **prior art**: pain points other CI systems are publicly known for, and
-the design decision each one drives here. **It is not our experience.** It comes from public
-documentation, advisories and post-mortems, recalled while planning and not re-verified line
-by line. Check a source before quoting any row. Part 2 is ours, and it is empty.
+the design decision each one drives here. **It is not our experience.** Part 2 is ours, and it
+is empty.
+
+How far to trust Part 1: the Jenkins rows marked **source** were checked against Jenkins source
+on 2026-12-22 (what was read is listed in [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md)). Rows
+marked **recalled** come from public documentation, advisories and post-mortems as remembered
+while planning. Check a source before quoting those.
 
 ## Part 1: prior art (not our experience)
 
 ### From Jenkins
 
-| Known pain | Our decision |
+Paths are relative to the upstream `jenkinsci` repositories.
+
+| Known pain | Checked | Our decision |
+|---|---|---|
+| Plugins load into the server process (`jenkins/core/…/hudson/PluginManager.java`). The often-quoted count of about two thousand, and the claim that most advisories are plugin advisories, were not checked | source / recalled | No in-process plugins. A step is a container. Integrations are built in or are webhooks |
+| The controller runs builds itself by default: two executors. An admin monitor says to set that to 0 because it "can be a security issue" (`jenkins/core/…/jenkins/model/Jenkins.java`, `…/jenkins/diagnostics/ControllerExecutorsAgents.java`) | source | The server never runs job code and never clones a repository |
+| The Jenkinsfile is a Groovy program with a sandbox switch (`workflow-cps-plugin/…/CpsFlowDefinition.java`). That sandbox escapes are a recurring advisory class was not checked, the sandbox plugin was not read | source / recalled | The pipeline file is data. No expressions, no scripting, no interpolation |
+| A warning had to be added for secrets interpolated into Groovy strings (`workflow-cps-plugin/…/view/InterpolatedSecretsAction.java`) | source | Nothing is interpolated. Values reach steps as environment variables |
+| State is XML files on disk (`jenkins/core/…/hudson/XmlFile.java`). Configuration as code is a separate plugin | source | Pipelines live in the repo, instance settings in the environment, state in one file and one directory |
+| Controller and agents share a two-way channel carrying serialised Java objects. Core needs a class filter and agent-to-controller rules to contain it (`jenkins/core/…/jenkins/security/ClassFilterImpl.java`, `…/security/s2m/`) | source | Runners poll over HTTPS and JSON. A runner cannot call into the server |
+| The CLI expanded `@file` arguments, which allowed an arbitrary file read (CVE-2024-23897, from the advisory). In source it is now off by default (`jenkins/core/…/hudson/cli/CLICommand.java`) | source / recalled | The CLI is an ordinary API client |
+| Global credentials are meant for jobs and reach every job under their store (`credentials-plugin/…/CredentialsScope.java`). Masking covers a fixed list of encodings (`credentials-binding-plugin/…/masking/`) | source | Secrets are opt-in per step and gated by server-side rules. Masking is documented as a courtesy |
+| Secrets at rest use AES in CBC mode with a 128-bit key and no integrity tag. The master key sits in the home directory by default (`jenkins/core/…/jenkins/security/CryptoConfidentialKey.java`, `…/DefaultConfidentialStore.java`) | source | Authenticated encryption with the secret's scope and name bound in. The key can live outside the data directory and is left out of backups |
+| Core authorisation is all-or-nothing: logged-in users can do anything. Per-project permissions need a plugin (`jenkins/core/…/hudson/security/FullControlOnceLoggedInAuthorizationStrategy.java`) | source | Per-project roles are built in |
+| Docker steps drive the `docker` command on the agent with the workspace bind-mounted (`docker-workflow-plugin/…/client/DockerClient.java`), so the agent's jobs have Docker access | source | Steps never get the container API. Only the runner does |
+| User content needs its own CSP and a separate domain (`jenkins/core/…/hudson/model/DirectoryBrowserSupport.java`, `…/jenkins/security/ResourceDomainConfiguration.java`). That stored XSS was a recurring issue was not checked | source / recalled | Logs are escaped, artifacts are downloads, strict CSP |
+| Usage statistics are collected unless switched off (`jenkins/core/…/jenkins/model/Jenkins.java`) | source | No telemetry, no update check |
+| JVM memory footprint, slow start, GC tuning | recalled | One static binary. Size and start-up are targets to be measured, not claims |
+| Upgrades are feared because of the plugin compatibility matrix | recalled | One binary, forward-only migrations, automatic backup before migrating |
+| The UI needs many clicks to reach a failing log line. The Blue Ocean redesign stopped receiving features | recalled | The run page is the log. From a commit to the failing line in two clicks |
+
+**Correction.** The first draft blamed "inbound agent connections". The source does not
+support that: on new installs the TCP agent port is disabled, WebSocket is offered, and the
+setup wizard turns on CSRF protection and turns off anonymous read
+(`jenkins/core/…/jenkins/install/SetupWizard.java`). The real issue is the channel in the row
+above.
+
+**What Jenkins gets right, and we keep** (all from source):
+
+| Jenkins strength | What we do |
 |---|---|
-| Around two thousand plugins loaded into the server process. Version conflicts, risky upgrades, and most security advisories are plugin advisories | No in-process plugins. A step is a container. Integrations are built in or are webhooks |
-| Builds can run on the controller. Jenkins' own guidance is to set its executors to zero | The server never runs job code and never clones a repository |
-| The Jenkinsfile is a Groovy program. Sandbox escapes have been a recurring class of advisory | The pipeline file is data. No expressions, no scripting, no interpolation |
-| Configuration is spread over XML files and UI clicks. Configuration-as-code arrived later as a plugin | Pipelines live in the repo, instance settings in the environment, state in one file and one directory |
-| JVM memory footprint, slow start, GC tuning | One static binary. Size and start-up are targets to be measured, not claims |
-| Inbound agent connections and a custom remoting protocol. The CLI had an arbitrary file read (CVE-2024-23897) | Runners connect out over HTTPS and JSON. No custom protocol. The CLI is an ordinary API client |
-| Any job could often reach any credential. Masking is easy to defeat | Secrets are opt-in per step and gated by server-side rules. Masking is documented as a courtesy |
-| Build output and archived HTML served from the main origin made stored XSS a recurring issue | Logs are escaped, artifacts are downloads, strict CSP |
-| Upgrades are feared because of the plugin compatibility matrix | One binary, forward-only migrations, automatic backup before migrating |
-| The UI needs many clicks to reach a failing log line. The Blue Ocean redesign stopped receiving features | The run page is the log. From a commit to the failing line in two clicks |
-| **What Jenkins gets right:** it is a general job runner with parameters, schedules and per-job permissions | Keep that. It is the v0.2 scope and the main reason to build |
+| It is a general job runner: typed parameters, schedules, per-job permissions | The v0.2 scope and the main reason to build |
+| Workspaces persist, so the second build is warm | Dependency cache and shallow clone in v0.1 |
+| The shell step outlives controller and agent restarts, and pipelines resume | v0.1 survives server restarts and says plainly that a runner restart loses its runs |
+| Masking covers shell-quoted forms and base64 at every alignment | Adopted the same list |
+| Fork pull requests have explicit trust levels | Approval in v0.1, trust by write permission in v0.3 |
+| A build discarder prunes old builds | Global retention in v0.1 |
 
 ### From other CI systems
+
+Every row here is **recalled**, not checked against a source.
 
 | Known pain | Our decision |
 |---|---|

@@ -33,19 +33,35 @@ millgate/
 │   │   ├── api.rs              /api/v1 JSON handlers
 │   │   ├── runner_api.rs    ★  claim, logs and status endpoints for runners
 │   │   ├── queue.rs            run state machine and leases
-│   │   ├── logs.rs             log files and SSE fan-out
+│   │   ├── logs.rs             log files, SSE fan-out, retention pruning
 │   │   └── audit.rs            append-only audit events
 │   └── runner/
-│       ├── mod.rs              poll loop, lease renewal
-│       ├── docker.rs        ★  network, volume, step containers, limits
+│       ├── mod.rs              poll loop, lease renewal, drain, removal of leftovers
+│       ├── docker.rs        ★  network, workspace and cache volumes, step containers, limits
 │       └── clone.rs         ★  the fixed, hardened clone step
 ├── templates/                  HTML templates
 ├── static/                     htmx (vendored, hash recorded), one stylesheet
 ├── fuzz/                       fuzz targets: pipeline, webhook, mask
 ├── tests/                      integration: real containers, role matrix, webhook signatures
 ├── .github/workflows/          ci, nightly (canary, fuzz, re-scan), release
-└── docs/                       these documents
+└── docs/                       these documents (listed below)
 ```
+
+## Documents
+
+| File | Holds |
+|---|---|
+| `README.md` | What it is, deploy target, review entry point |
+| `docs/STATUS.md` | What exists and what is decided |
+| `docs/PLAN.md` | Scope, phases with acceptance checks, open questions |
+| `docs/SECURITY.md` | Threat model and controls |
+| `docs/ARCHITECTURE.md` | Components, life of a run, what survives what |
+| `docs/TECH_STACK.md` | Choices and rejected alternatives |
+| `docs/INTEGRATIONS.md` | Built-in integrations by release |
+| `docs/JENKINS_REFERENCE.md` | Jenkins features from its source, with a verdict for each |
+| `docs/LESSONS.md` | Prior art and our own lessons |
+| `docs/CODING_STANDARDS.md` | Rules for code and reviews |
+| `docs/CODEMAP.md` | This file |
 
 ## ★ Security-critical modules
 

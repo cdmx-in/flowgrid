@@ -22,7 +22,8 @@ JVM, the plugin sprawl or the click-ops.
 ## What it will not be
 
 - A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in
-  [docs/PLAN.md](docs/PLAN.md#6-migrating-from-jenkins).
+  [docs/PLAN.md](docs/PLAN.md#6-migrating-from-jenkins) and the feature-by-feature comparison in
+  [docs/JENKINS_REFERENCE.md](docs/JENKINS_REFERENCE.md).
 - A sandbox for hostile code in v0.1. Containers share the host kernel. See
   [docs/SECURITY.md](docs/SECURITY.md#4-job-isolation).
 
@@ -67,6 +68,9 @@ steps:
 | [docs/SECURITY.md](docs/SECURITY.md) | Threat model and the controls each phase must ship | 3 |
 | [docs/TECH_STACK.md](docs/TECH_STACK.md) | Each choice, its reason, the rejected alternative | 1 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, life of a run, deployment layouts | 1 |
+
+Coming from Jenkins? [docs/JENKINS_REFERENCE.md](docs/JENKINS_REFERENCE.md) lists Jenkins
+features, taken from its source, with what millgate will do about each.
 
 Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md) ·
 [INTEGRATIONS](docs/INTEGRATIONS.md) · [LESSONS](docs/LESSONS.md)

@@ -32,17 +32,36 @@ Server and runner are the same binary and the same image, started with different
 4. Server-side policy decides: start now, or wait for approval (fork PR). It also decides which
    secrets this run may use and which runner pool may take it.
 5. The run is queued in SQLite. A runner's long-poll returns it with a lease.
-6. The runner creates a network and a workspace volume, runs the fixed clone step, then each
-   step in order. It stops at the first failure.
+6. The runner creates a network and an empty workspace volume, mounts the project's cache
+   (read-only for untrusted runs), runs the fixed clone step (shallow by default), then each
+   step in order. It stops at the first failure. Every step gets the built-in variables: `CI`,
+   commit, branch, PR number, run number, run URL.
 7. Output is masked in the runner, sent in small batches, masked again and appended to a log
    file by the server, and pushed to open browsers over SSE.
 8. The runner reports the result and removes the containers, network and volume.
 9. The server sets the commit status on the forge.
 
-If the runner stops renewing its lease, the run is marked `lost`.
-
 Run states: `queued`, `awaiting_approval`, `running`, then one of `success`, `failure`,
-`cancelled`, `timed_out`, `lost`.
+`cancelled`, `timed_out`, `lost`. A queued run always shows why it is waiting.
+
+A pull request run builds the PR's head commit. Building the merge result is a v0.3 option.
+
+## What survives what
+
+Jenkins resumes pipelines after a restart and its shell step outlives both controller and
+agent restarts ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#14-durability-and-resume)).
+millgate v0.1 is simpler and says so:
+
+| Event | v0.1 behaviour |
+|---|---|
+| Server restarts or is upgraded | Runs continue. The runner buffers output and results, and retries until the server is back. Leases are not expired for time the server was down |
+| Runner is stopped with a grace period | It takes no new work and finishes its current runs (drain) |
+| Runner is killed or its host dies | The lease expires and the run is `lost`. Automatic re-queue is a v0.2 opt-in, because repeating a deploy is not always safe |
+| Runner starts | It removes any container, network or volume left by a previous instance |
+| Run is cancelled | The step gets a stop signal, then is killed after a grace period |
+| Server and runner both lost | Finished runs and logs are on disk. Running ones are `lost` |
+
+Re-attaching a restarted runner to its still-running containers is deferred.
 
 ## Deployment layouts
 
@@ -80,9 +99,14 @@ One directory holds everything:
 | `/data/millgate.db` | SQLite: users, sessions, tokens, projects, members, secrets (encrypted), runners, runs, steps, webhook deliveries, audit log |
 | `/data/logs/` | One append-only file per step |
 | `/data/artifacts/` | v0.2. One opaque archive per upload |
+| Cache volumes | On the runner host, not in `/data`. One per project and cache key. Safe to delete |
 | `/data/master.key` | Only if no key was supplied from outside |
 
 Backup is a consistent SQLite snapshot plus the directories. The key is left out unless asked.
+
+Retention: runs older than the configured age are pruned with their logs. One global setting
+in v0.1, per-project settings and pinned runs in v0.2. Each log line is stored with its
+timestamp from the start, so the format does not have to change later.
 
 ## Deliberately absent
 
