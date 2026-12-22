@@ -20,18 +20,23 @@ to defend it, it is the wrong choice.
 | Static assets | Compiled in with `include_bytes!` | Standard library, a handful of files | An asset-embedding crate |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
 | YAML parser | `serde-saphyr` (to be confirmed in Phase 0) | Maintained, pure Rust | `serde_yaml` (deprecated upstream), `serde_yml` |
-| Container runtime | Docker Engine API through `bollard`. Works with Podman's compatible socket | Typed API, no shell-out | Calling the `docker` CLI (argument injection, output parsing). Kubernetes (deferred) |
-| Git checkout | A pinned clone image running `git` inside the job sandbox | Hostile repositories are parsed inside the sandbox, not in the runner | Git in the server or runner process |
+| Change detection | Polling each forge over HTTPS, with conditional requests where the forge supports them | Needs outbound access only | Webhooks as the only path (needs the forge to reach the server) |
+| Forges | One small interface, two implementations: GitHub (App) and Bitbucket Cloud (access token) | Two real cases justify the interface | A generic "any git host" abstraction |
+| Container executor | Docker Engine API through `bollard`. Works with Podman's compatible socket | Typed API, no shell-out | Calling the `docker` CLI (argument injection, output parsing). Kubernetes (deferred) |
+| Shell executor | Standard library process spawning with a user switch, own process group, cleared environment | No dependency, and no `unsafe` in our code | A PTY library, `su` or `sudo` wrappers |
+| Artifacts | One `tar` + gzip archive per upload (`tar`, `flate2`), SHA-256 from `aws-lc-rs`, unpacked only by a runner with per-entry checks | Boring formats, one digest to verify | Unpacking on the server, a custom format, a registry |
+| Runner install | The same static binary, a shipped systemd unit, a credential file | What GitLab Runner users expect | Container-only runners. Packages come later |
+| Git checkout | A pinned clone image running `git` inside the job container. On a shell runner, the host's `git` as the job user, with the same hardened settings | Hostile repositories are never parsed by the server or by the runner process | Git in the server or runner process |
 | Crypto | `aws-lc-rs` for HMAC, AEAD and random bytes. `argon2` for passwords | Same library `rustls` already links, so no extra crypto dependency. Never hand-written | `ring` (no release since 2025-03), OpenSSL |
 | HTTP client | `reqwest` with `rustls` | Forge APIs and notifications | Hand-rolled on `hyper` |
-| Login | `openidconnect` crate for OIDC. Opaque server-side sessions | Protocol checks are easy to get wrong by hand. No JWT sessions means no JWT bugs | Hand-rolled OAuth, JWT cookies |
+| Login | Local users in v0.1. `openidconnect` crate for OIDC in v0.2. Opaque server-side sessions | Protocol checks are easy to get wrong by hand. No JWT sessions means no JWT bugs | Hand-rolled OAuth, JWT cookies |
 | CLI and config | `clap`, flags and environment variables only | Container-friendly, no config-file parser | A config file format |
 | Logging | `tracing`, JSON to stdout | Ships to any log system | Custom logging |
 | Errors | `thiserror` in modules, `anyhow` at the binary edge | Conventional | String errors |
-| Tests | `cargo test`, integration tests against a real Docker daemon, `cargo-fuzz` for parsers | Isolation claims must be checked on real containers | Mocking the Docker API |
+| Tests | `cargo test`, integration tests against real Docker and rootless Podman, with inbound traffic blocked, `cargo-fuzz` for parsers | Isolation and firewall claims must be checked for real | Mocking the Docker API |
 | Dependency policy | `cargo-deny` (advisories, licences, sources, bans), lockfile committed | One tool, runs on every PR | Unpinned or git dependencies |
 | Image | Static musl binary on a distroless base, pinned by digest, non-root user | Small, almost nothing to patch | Alpine or Debian base. Fallback if the static build fights back: glibc on distroless `cc` |
-| Release | GitHub Actions pinned by SHA, image signed with cosign (keyless), SBOM, provenance attestation | Users can verify what they run | Unsigned `latest` tags |
+| Release | GitHub Actions pinned by SHA. Binary and image signed with cosign (keyless), checksums, SBOM, provenance attestation | Users can verify what they run, on the runner hosts too | Unsigned `latest` tags |
 
 ## Things we will not add until something forces it
 
@@ -48,5 +53,10 @@ workspace of many crates, feature flags, a config file.
   advisories, licences, transitive dependency count. Phase 0 checks those before anything is final.
 - **SQLite has one writer.** That is fine at the size assumed in PLAN.md (question 8). Postgres
   is the answer only if a real installation outgrows it.
+- **Bitbucket polling may need the git endpoint.** Bitbucket Cloud allows 1,000 API requests
+  an hour for repository data and 60,000 for git operations (Atlassian's limits page, read
+  2026-12-22). Listing refs through the git HTTPS endpoint would cost one git request per
+  repository and leave the API budget for pull requests and statuses. That needs a small
+  protocol parser, so Phase 5 measures first and adds it only if the API alone is too slow.
 - **Rust is chosen for safety and deployment shape, not for speed.** A CI server waits on
   containers and the network. No speed claim is made, see the targets in PLAN.md.

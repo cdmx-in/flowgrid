@@ -10,7 +10,7 @@ Last updated: 2026-12-22
 
 | Item | State |
 |---|---|
-| Planning documents (this folder) | Drafted, awaiting review. Second pass done against Jenkins source |
+| Planning documents (this folder) | Third pass done: firewall, native runners, Bitbucket and deployment requirements are in |
 | Jenkins feature inventory | [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md), from source, with a verdict per feature |
 | Product name | millgate |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
@@ -24,14 +24,34 @@ Last updated: 2026-12-22
 
 - Name: millgate. Build rather than adopt Woodpecker. Licence: Apache-2.0.
 - Language: stable Rust, with mature crates. See [TECH_STACK.md](TECH_STACK.md).
-- Shape: one binary, one image, SQLite, container steps, 1 or 2 long-running containers.
-- No in-process plugin system. No Jenkinsfile runtime.
+- Shape: one binary for server and runner, SQLite, no in-process plugins, no Jenkinsfile runtime.
+- **The server is behind a firewall.** Polling is the main path. Nothing connects in.
+- **Runners install natively**, like GitLab Runner, and connect out.
+- **Executors:** Docker or Podman, plus an opt-in shell executor on the runner host. Never a
+  shell executor on the server.
+- **Forges in v0.1:** GitHub and Bitbucket Cloud. Bitbucket Data Center is "later".
+- **Deployment to end systems is in v0.1:** artifacts, environments, approval, redeploy.
 - Security controls are designed in per phase, see [SECURITY.md](SECURITY.md).
+
+## v0.1 has grown, and how that is handled
+
+v0.1 is about twice the size of the first plan. It now ships as four milestones, each usable
+on its own: **M1 Build**, **M2 Team**, **M3 Deploy**, **M4 Bitbucket and release**. See
+[PLAN.md](PLAN.md#3-scope).
+
+Moved out of v0.1 to make room: the webhook receiver, OIDC login, and Bitbucket fork PRs. All
+three are in v0.2 or v0.3.
 
 ## Pending the user
 
-Questions 4 to 9 in [PLAN.md](PLAN.md#7-open-questions). Each has a default and none blocks.
-Question 9 is new: can the forge reach the server with webhooks?
+Questions 4 to 13 in [PLAN.md](PLAN.md#7-open-questions). Each has a default and none blocks.
+The ones that change the order of work:
+
+- **5:** is single sign-on needed on day one? Default: no, OIDC waits for v0.2.
+- **10:** must runners work on Windows or macOS? Default: Linux only.
+- **11:** which forge must work first? Default: GitHub in M1, Bitbucket in M4.
+- **12:** how do target hosts deploy today, and does that need root?
+- **13:** which Bitbucket plan, since workspace tokens need Premium.
 
 ## What was actually checked while planning
 
@@ -40,48 +60,72 @@ Question 9 is new: can the forge reach the server with webhooks?
   name. Not checked: trademarks, domains, PyPI, Homebrew. Docker Hub lookups were inconclusive.
 - **Crate maintenance (2026-12-22):** latest release date on crates.io for the main crates
   named in TECH_STACK.md. Not checked: RustSec advisories, licences, transitive dependency
-  counts. Phase 0 does that with `cargo deny`.
+  counts, and the crates added in this pass (`tar`, `flate2`). Phase 0 does that with `cargo deny`.
 - **Security skill:** [cdmx-in/security-review](https://github.com/cdmx-in/security-review)
   was read as design reference. It has **not been run** against this project.
-- **Jenkins source (2026-12-22):** shallow clones of Jenkins core and 12 plugins were read by
-  directory listing, class documentation, field and endpoint names and targeted searches.
-  Not whole files, not tests, not UI templates. Nothing was built or run. The plugin
-  ecosystem is far larger: the steps `timeout`, `retry`, `stash`, `input`, `checkout`, the
-  Groovy sandbox, folders, shared libraries, JUnit, mail and every login plugin were **not
-  read**. Commits and the full list are in [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md).
+- **Jenkins source (2026-12-22):** shallow clones of Jenkins core and 12 plugins, read by
+  listing, class documentation, names and targeted searches. Not whole files, nothing built or
+  run. Much of the plugin ecosystem was **not read**. Details in
+  [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md).
+- **GitHub documentation (2026-12-22):** the App manifest flow uses browser redirects and one
+  outbound call, and its webhook section is optional. A conditional request answered with 304
+  does not count against the primary rate limit. Requests should be made one at a time.
+- **Bitbucket Cloud (2026-12-22):** from Atlassian's support pages and the public API
+  description at `api.bitbucket.org/swagger.json`.
 
-## What the Jenkins pass changed
+| Bitbucket Cloud fact | Verified |
+|---|---|
+| API tokens are the replacement for app passwords. Bearer or Basic auth. Git over HTTPS with user `x-token-auth` | Yes |
+| Access tokens: repository, project (Premium), workspace (Premium). Not tied to a user. 25 per resource | Yes |
+| OAuth access tokens last two hours | Yes |
+| Limits: 1,000 API requests an hour for repository data (up to 10,000 on large paid workspaces with access tokens), 60,000 an hour for git operations, rolling hour | Yes |
+| Endpoints exist for: branches and tags, open pull requests, file at a commit, build status on a commit | Yes |
+| Build status states: `INPROGRESS`, `SUCCESSFUL`, `FAILED`, `STOPPED` | Yes |
+| A pull request carries source and destination repository, so a fork is detectable | Yes |
+| Creating a build status needs only the read `repository` scope | From the API description, **not tried** |
+| The date app passwords stop working | **No** |
+| Whether the OAuth client-credentials grant is supported | **No** |
+| Whether conditional requests save rate-limit budget | **No** |
+| How repository and workspace access tokens authenticate to git | **No** |
 
-- **Moved into v0.1:** dependency cache, shallow clone, global retention. Reasons in
-  [PLAN.md](PLAN.md#3-scope).
-- **Defined for v0.1, previously unspecified:** a PR builds its head commit, built-in
-  variables, the reason a run is waiting, forced kill on cancel, runner drain and removal of
-  leftovers, non-root images writing to the workspace, per-step timeout, runner capacity and
-  labels, API back-off, the full list of masked secret forms.
-- **Added to v0.2:** steps on failure or always, approval before a protected pipeline,
-  several pipelines per project, secret files, polling, and smaller items in the scope table.
-- **Added to v0.3:** parallel steps (was "later"), PR merge builds, trust by write permission.
-- **Corrected in LESSONS.md:** the agent-connection claim, and each Jenkins row is now marked
-  as checked against source or only recalled.
-- **Honest effect on size:** v0.1 grew by three small features and about ten acceptance
-  checks. v0.2 is now too large for one release and will ship in slices.
+Nothing above was tried against a live account. Phase 5 does that.
+
+## What each pass changed
+
+**Jenkins pass.** Dependency cache, shallow clone and retention moved into v0.1. Undefined
+behaviour was pinned down. LESSONS.md was corrected against source.
+
+**Firewall, runners, Bitbucket and deploy pass.**
+
+- Polling replaced webhooks as the v0.1 path. Every phase is tested with inbound traffic blocked.
+- Runners became natively installed services with registration, labels, capacity, pause,
+  revoke, drain, proxy and private-CA support, and a version check.
+- The shell executor moved from "not planned" to v0.1, opt-in, with guardrails. On the server
+  it stays "not planned".
+- Artifacts, environments, deploy approval and redeploy moved from v0.2 into v0.1.
+- Bitbucket Cloud moved from "later" into v0.1, which justifies a small forge interface.
+- The pipeline file gained a `deploy:` section. Everything else in it is unchanged.
 
 ## Top risks right now
 
-1. Job isolation and the Docker socket ([SECURITY.md](SECURITY.md#4-job-isolation)).
-2. Scope creep past the MVP ([PLAN.md](PLAN.md#3-scope)). The Jenkins pass added to every
-   release, which makes this risk larger, not smaller.
-3. No answer yet for building container images inside unprivileged jobs.
+1. **A shell runner is a shell on a production host.** Guardrails are in
+   [SECURITY.md](SECURITY.md#4-job-isolation), and they do not make it a sandbox.
+2. **Size.** v0.1 doubled. The milestones are the mitigation, and M1 alone is useful.
+3. Job isolation for container steps, and the runtime socket.
+4. Bitbucket's API limit may make polling slow for many repositories. Unmeasured.
+5. No answer yet for building container images inside unprivileged jobs.
 
 ## Phase tracker
 
-| Phase | Name | State |
-|---|---|---|
-| 0 | Repository and guardrails | In progress: docs published; skeleton and CI not started |
-| 1 | Walking skeleton | Not started |
-| 2 | Pipelines as code + GitHub | Not started |
-| 3 | Secrets, roles, fork trust | Not started |
-| 4 | v0.1 release | Not started |
+| Phase | Name | Milestone | State |
+|---|---|---|---|
+| 0 | Repository and guardrails | M1 | In progress: docs published. Skeleton and CI not started |
+| 1 | Server and native runner | M1 | Not started |
+| 2 | Pipelines as code + GitHub by polling | M1 | Not started |
+| 3 | Secrets, roles, fork trust | M2 | Not started |
+| 4 | Deploy to end systems | M3 | Not started |
+| 5 | Bitbucket Cloud | M4 | Not started |
+| 6 | v0.1 release | M4 | Not started |
 
 ## Security review log
 

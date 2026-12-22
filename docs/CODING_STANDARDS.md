@@ -29,7 +29,7 @@ Short on purpose. Where a tool can enforce a rule, the tool is the standard and 
 
 ## Security rules for code
 
-- **Parse at the edge.** Webhook bodies, the pipeline file, form input and API input become
+- **Parse at the edge.** Forge answers, the pipeline file, form input and API input become
   typed values once, at the boundary. Inside, code handles types, not strings.
   `deny_unknown_fields` on anything a user writes.
 - **Every external input has a size limit.** Bodies, files, log lines, names.

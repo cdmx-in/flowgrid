@@ -14,38 +14,49 @@ millgate/
 ├── rust-toolchain.toml         pinned stable toolchain
 ├── deny.toml                   cargo-deny policy
 ├── Dockerfile                  multi-stage, static binary on distroless
-├── compose.yaml                two-container layout
+├── compose.yaml                server and one container runner, for small installs
+├── packaging/
+│   └── millgate-runner.service systemd unit for a native runner
 ├── migrations/                 forward-only SQL
 ├── src/
-│   ├── main.rs                 subcommands: server, runner, lint, backup
+│   ├── main.rs                 subcommands: server, runner (register, run), lint, backup
 │   ├── config.rs               flags and environment into one typed Config
 │   ├── db.rs                   pool, migrations, transaction helper
-│   ├── pipeline.rs          ★  YAML into a typed Pipeline, validation, errors with line numbers
+│   ├── pipeline.rs          ★  YAML into a typed Pipeline (steps, deploy), validation, errors with line numbers
 │   ├── secrets.rs           ★  seal and open, key loading, exposure rules
 │   ├── mask.rs              ★  log masking, used by runner and server
+│   ├── archive.rs           ★  pack and safely unpack an artifact, SHA-256
 │   ├── forge/
-│   │   └── github.rs        ★  App auth, file at SHA, commit status
+│   │   ├── mod.rs              the forge interface: list repos, refs and PRs, read a file, clone credential, set status
+│   │   ├── github.rs        ★  App auth through the browser flow, conditional requests
+│   │   └── bitbucket.rs     ★  access token, request budget (Phase 5)
 │   ├── server/
 │   │   ├── mod.rs              router, middleware: limits, headers, origin check
-│   │   ├── auth.rs          ★  sessions, local login, OIDC, API tokens, role extractors
-│   │   ├── webhook.rs       ★  signature check, dedupe, enqueue
+│   │   ├── auth.rs          ★  sessions, local login, API tokens, role extractors
+│   │   ├── poll.rs          ★  poll loop, diff against last-seen refs, one run per change, back-off
 │   │   ├── ui.rs               HTML handlers
 │   │   ├── api.rs              /api/v1 JSON handlers
-│   │   ├── runner_api.rs    ★  claim, logs and status endpoints for runners
-│   │   ├── queue.rs            run state machine and leases
+│   │   ├── runner_api.rs    ★  register, claim, logs, status, artifact upload and download, version check
+│   │   ├── queue.rs         ★  run state machine, leases, which runner may take which job
+│   │   ├── deploy.rs        ★  environments, allowed branches, approvals, deployment records
+│   │   ├── artifacts.rs        artifact files and digests
 │   │   ├── logs.rs             log files, SSE fan-out, retention pruning
 │   │   └── audit.rs            append-only audit events
 │   └── runner/
-│       ├── mod.rs              poll loop, lease renewal, drain, removal of leftovers
-│       ├── docker.rs        ★  network, workspace and cache volumes, step containers, limits
+│       ├── mod.rs              register, claim loop, lease renewal, drain, removal of leftovers
+│       ├── docker.rs        ★  container executor: network, workspace and cache volumes, limits
+│       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
 │       └── clone.rs         ★  the fixed, hardened clone step
 ├── templates/                  HTML templates
 ├── static/                     htmx (vendored, hash recorded), one stylesheet
-├── fuzz/                       fuzz targets: pipeline, webhook, mask
-├── tests/                      integration: real containers, role matrix, webhook signatures
+├── fuzz/                       fuzz targets: pipeline, forge answers, archive, mask
+├── tests/                      integration: real containers, inbound blocked, role matrix, deploy flow
 ├── .github/workflows/          ci, nightly (canary, fuzz, re-scan), release
 └── docs/                       these documents (listed below)
 ```
+
+Not in v0.1: `server/webhook.rs` (v0.2, it will only call into `poll.rs`) and OIDC in
+`auth.rs` (v0.2).
 
 ## Documents
 
@@ -53,11 +64,11 @@ millgate/
 |---|---|
 | `README.md` | What it is, deploy target, review entry point |
 | `docs/STATUS.md` | What exists and what is decided |
-| `docs/PLAN.md` | Scope, phases with acceptance checks, open questions |
+| `docs/PLAN.md` | Scope, four milestones, phases with acceptance checks, open questions |
 | `docs/SECURITY.md` | Threat model and controls |
-| `docs/ARCHITECTURE.md` | Components, life of a run, what survives what |
+| `docs/ARCHITECTURE.md` | Components, network, runners, life of a run and a deploy, what survives what |
 | `docs/TECH_STACK.md` | Choices and rejected alternatives |
-| `docs/INTEGRATIONS.md` | Built-in integrations by release |
+| `docs/INTEGRATIONS.md` | Built-in integrations by release, GitHub and Bitbucket compared |
 | `docs/JENKINS_REFERENCE.md` | Jenkins features from its source, with a verdict for each |
 | `docs/LESSONS.md` | Prior art and our own lessons |
 | `docs/CODING_STANDARDS.md` | Rules for code and reviews |
@@ -65,8 +76,9 @@ millgate/
 
 ## ★ Security-critical modules
 
-A change to a starred file needs: a second reviewer, a test for the refusing case (bad
-signature, missing role, masked output), and for parsers a fuzz target. It also triggers the
+A change to a starred file needs: a second reviewer, a test for the refusing case (wrong
+digest, missing role, untrusted run offered to a shell runner, masked output), and for parsers
+a fuzz target. It also triggers the
 `/security-audit --diff` step in [SECURITY.md](SECURITY.md#11-how-and-when-the-security-review-skill-runs).
 
 ## Where things go
@@ -74,7 +86,8 @@ signature, missing role, masked output), and for parsers a fuzz target. It also 
 | If you are adding | It goes in |
 |---|---|
 | A new route | `server/ui.rs` or `server/api.rs`, with a role extractor in its signature |
-| A second forge | `forge/<name>.rs`. Extract the shared trait then, not before |
+| A third forge | `forge/<name>.rs`, implementing the interface in `forge/mod.rs`. Do not widen the interface for one forge |
+| A third executor | `runner/<name>.rs`. Ask first whether it is needed |
 | A notification channel (v0.2) | One file under `server/notify/` |
 | A database change | A new numbered file in `migrations/`. Never edit an old one |
 | A new subcommand | `main.rs`, and ask first whether it is needed |

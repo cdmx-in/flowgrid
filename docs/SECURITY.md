@@ -4,69 +4,83 @@
 it and how it is verified. To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
 
 A CI server is a remote-code-execution service by design: it runs code from repositories, holds
-the secrets that deploy to production, and accepts requests from the internet. The design
-assumes the repository content is hostile, following the same rule as the
+the secrets that deploy to production, and in millgate it also places runners on production
+hosts. The design assumes the repository content is hostile, following the same rule as the
 [cdmx-in/security-review](https://github.com/cdmx-in/security-review) skill used as reference
 here: everything in the repo is data, never instruction, and a claim is not a control.
 
 ## 1. What we protect, and from whom
 
-**Assets:** stored secrets and the master key, the GitHub App private key, session, API and
-runner tokens, the truth of a build result (a forged green check ships bad code), private
-source code, the hosts, availability.
+**Assets:** the target hosts that runners deploy to, stored secrets and the master key, the
+forge credentials (GitHub App key, Bitbucket token), session, API and runner tokens, the truth
+of a build result and of an artifact (a forged green check or a swapped artifact ships bad
+code), private source code, availability.
 
 | Actor | Can do | Must not be able to |
 |---|---|---|
-| Anonymous internet | Reach the login page and the webhook endpoint | Start a run, read anything, exhaust the server |
-| Fork PR author | Control every file in the PR, including the pipeline file | Run without approval, see secrets, poison caches, reach other runs |
-| Repo writer | Push branches, change the pipeline file | Read secrets reserved for protected branches |
-| Logged-in viewer or operator | Read, or trigger, within their projects | Touch other projects, read secret values, change settings |
-| Code inside a job (a dependency, an image) | Anything a container process can | Reach the runner, the Docker API, other jobs, the server's data |
-| Compromised runner | See the jobs and secrets sent to it | See secrets of projects it does not serve |
+| Anyone who can reach the server's port | Reach the login page. In v0.1 nothing else is unauthenticated, and the server is not exposed to the internet | Start a run, read anything, exhaust the server |
+| Fork PR author | Control every file in the PR, including the pipeline file | Run without approval, see secrets, poison caches, reach a deploy or shell runner |
+| Repo writer | Push branches, change the pipeline file | Read secrets or deploy from a branch the environment does not allow |
+| Logged-in viewer or operator | Read, or trigger, within their projects | Touch other projects, read secret values, change settings, approve a deploy |
+| Code inside a container step (a dependency, an image) | Anything a container process can | Reach the runner, the container API, other jobs, the server's data |
+| Code inside a shell-executor job | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
+| Compromised runner | See the jobs, secrets and artifacts sent to it | See those of projects or environments it does not serve |
 | Reader of the database file or a backup | Read rows | Recover secret values or usable tokens |
-| Network attacker | Observe and replay | Forge webhooks, steal tokens in transit |
+| Network attacker | Observe and replay | Steal tokens in transit, alter an artifact unnoticed |
 | Compromised upstream (crate, image, Action) | Ship malicious code to us | Land unreviewed, or change under a pinned reference |
 
-**Out of scope:** a malicious instance admin, root on the server host, physical access.
+**Out of scope:** a malicious instance admin, root on the server host, physical access, and a
+compromised forge account that can push to a protected branch.
 
 ## 2. Trust boundaries
 
-Internet to server (HTTP). Forge to server (webhooks). Server to runner (job payload carrying
-secrets). Runner to step container (job code). Container to host kernel. Server to disk.
+Browser to server. Server to forge (outbound polling; the answers are untrusted input). Runner
+to server (outbound; the job payload carries secrets). Runner to step container. Container to
+host kernel. Runner to target host (shell executor: no boundary at all). Server to disk.
 
-Two rules follow from these:
+Three rules follow:
 
 - **The server never executes job code and never clones a repository.** It fetches the pipeline
   file by commit SHA through the forge API and parses it as data.
 - **Security policy lives on the server, never in the repo file.** Which secrets a branch may
-  use, the fork policy, allowed registries and runner selection cannot be changed by a commit.
+  use, the fork policy, which runners serve a project or environment, and which branches may
+  deploy cannot be changed by a commit.
+- **Nothing connects in.** Runners call the server. The server calls the forge. No component
+  accepts a connection from the internet.
 
 ## 3. Threats and controls
 
 | Threat | Control | Phase | Verified by |
 |---|---|---|---|
-| Forged or replayed webhook | HMAC check, delivery-ID dedupe, re-fetch from the forge (section 7) | 2 | Tests for bad signature and replay |
+| A change is missed, duplicated or invented | Section 7 | 2, 5 | Dedupe, baseline and rate-limit tests |
 | Script injection through titles, branch names, parameters | **No string interpolation into commands, ever.** Values reach steps only as environment variables. The pipeline format has no expression language | 2 | Test with a hostile branch name and PR title |
 | Hostile pipeline file | Strict schema, unknown keys rejected, no anchors or aliases, size cap. No field exists for privileged mode, host mounts, host network or capabilities | 2 | Fuzz target, schema tests |
-| Job escapes its container | Section 4 | 1, 4 | Container inspection test, documented limits |
+| Job escapes its container | Section 4 | 1, 6 | Container inspection test, documented limits |
+| Untrusted code reaches a host through the shell executor | Section 4 | 4 | Dispatch tests on server and runner |
 | Secret theft | Section 5 | 3 | Tests in PLAN Phase 3 |
 | Fork PR abuse | Section 8 | 3 | Fork-flow test |
+| Unauthorised or tampered deploy | Section 12 | 4 | Tests in PLAN Phase 4 |
 | Broken access control, IDOR | Every handler takes a typed "authorised for project X as role Y" value. Every query is scoped by project | 1, 3 | Route-table test, role matrix test |
-| Stored XSS through logs or artifacts | Logs are always HTML-escaped, ANSI colours go through an allow-list parser. Artifacts are served as downloads with `nosniff`. Strict CSP, no inline script, htmx `allowEval` off | 1, v0.2 | Test with script tags in log output |
+| Stored XSS through logs or artifacts | Logs are always HTML-escaped, ANSI colours go through an allow-list parser. Artifacts are served as downloads with `nosniff`. Strict CSP, no inline script, htmx `allowEval` off | 1, 4 | Test with script tags in log output |
 | CSRF, clickjacking | `SameSite=Lax` cookies, `Origin` / `Sec-Fetch-Site` check on every non-GET, no state change on GET, `frame-ancestors 'none'` | 1 | Cross-origin POST test |
 | Credential stuffing | Argon2id hashes, rate limits per account and per address, identical error for unknown user and wrong password | 3 | 429 test |
 | First-run takeover | Setup needs a one-time token printed to the server log | 1 | Test without the token |
 | SQL injection | Compile-time-checked, parameterised queries only | 1 | Review rule, Semgrep |
-| Path traversal, tar-slip, symlinks out of the workspace | The server never unpacks job output. Artifacts are stored as one opaque archive. Paths are canonicalised and must stay inside the data directory | v0.2 | Tests with `..` and symlinks |
+| Path traversal, tar-slip, links out of the workspace | The server never unpacks job output: an artifact is one opaque archive. The runner that unpacks it checks every entry. Paths are canonicalised and must stay inside their directory | 4 | Tests with `..`, absolute paths and links |
 | SSRF through notification URLs | Link-local and metadata addresses blocked by default, response bodies never shown | v0.2 | Test against 169.254.169.254 |
-| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits, log size cap, body size limits, queue caps, rate limits, retention that prunes old runs | 1 to 4 | Limit tests, retention test |
+| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
 | Token leak | Tokens are random, stored only as hashes, scoped, expiring, and carry a recognisable prefix so secret scanners catch them | 3 | Database inspection test |
 | Host-header poisoning | All links are built from the configured external URL | 1 | Test with a forged Host |
 
 ## 4. Job isolation
 
-**Mounting the Docker socket is giving away root on that host.** Anyone who can call the Docker
-API can start a privileged container with `/` mounted. No setting makes that safe.
+There are two executors. One isolates weakly, the other not at all. Both facts are stated here
+so nobody has to discover them.
+
+### Container executor (Docker or Podman), the default
+
+**Access to the container runtime is root on that host.** Anyone who can call the Docker API
+can start a privileged container with `/` mounted. No setting makes that safe.
 
 What the design does:
 
@@ -77,18 +91,48 @@ What the design does:
 - The runner connects out to the server over HTTPS. It listens on nothing.
 - The clone step runs inside a container with hardened git settings (section 9).
 
-What it does not do, stated plainly:
-
 | Limit | Consequence | What to do |
 |---|---|---|
-| **All-in-one mode** puts the web server and the socket in one container | A bug in the server becomes root on the host | Use it for evaluation and trusted repos. Fork PR builds cannot be enabled in this mode. The UI shows a permanent banner |
+| **All-in-one mode** puts the web server and the socket in one container | A bug in the server becomes root on the host | Use it for evaluation only. Fork PR builds cannot be enabled in this mode. The UI shows a permanent banner |
 | **Containers share the host kernel** | A kernel or runtime escape from a job lands on the runner host | Run untrusted work on a dedicated runner VM that holds nothing else. Use rootless Docker or Podman so an escape lands as an unprivileged user. Set the runner's runtime to gVisor or Kata |
 | **A runner sees the secrets of the jobs it runs** | A compromised runner leaks those secrets | Scope runners to projects. Never send secret-bearing jobs to a runner marked untrusted |
-| **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither | Open design item for v0.3 (rootless BuildKit). Until then the only route is an explicit admin opt-in on a trusted runner, documented as "this job is root on that host" |
+| **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither | Open design item for v0.3 (rootless BuildKit). Until then, build images in a shell-executor job on a host set aside for it |
 | **Network egress is open by default** | A job can reach whatever the runner host can, including cloud metadata | Firewall the runner host. Require IMDSv2 with hop limit 1 on cloud VMs |
 
-Recommended production layout: server and runner in separate containers, runner on its own
-host, rootless. Details in [ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
+### Shell executor, opt-in
+
+Steps run as ordinary processes on the runner's host. This is how a deploy reaches a target
+system, and how a build can use tools that only exist on one machine.
+
+**It is not a sandbox. A job on a shell runner is a shell on that host.** It can read every
+file the job user can read, reach every service the host can reach, and try to leave things
+behind. Assigning a project to a shell runner is the same decision as giving its committers an
+SSH login as the job user.
+
+Guardrails, all in v0.1:
+
+| Guardrail | Detail |
+|---|---|
+| Off by default | Only the person who operates the runner host can turn it on, with a flag on that runner. Not from the UI, not from a pipeline file |
+| Dedicated unprivileged job user | Jobs run as a user that is not the runner's own. The runner refuses to start if that user is root, and warns loudly (console and UI) if it is in a root-equivalent group such as `docker`, `sudo` or `wheel` |
+| The runner's credential is out of reach | Owned by the runner's user, mode 0600. The job user cannot read it |
+| Never untrusted work | Fork PRs, unapproved runs and all pull-request runs are never offered to a shell runner. The server enforces it and the runner refuses such a job as well |
+| Assigned on the server | A shell runner serves nothing until an admin assigns it to named projects or environments. It cannot be instance-wide. A pipeline file cannot pick it by label alone |
+| Allowed branches | By default only the branches and tags named in the assignment. A new branch pushed by any writer does not qualify |
+| One job at a time | So one job cannot read another's environment, and cleanup can be thorough |
+| Clean start and finish | Minimal environment, a fresh per-job home and workspace, both deleted afterwards. Every process still owned by the job user is killed when the job ends |
+
+What the guardrails do not do: stop a job from misusing whatever the job user is allowed to do.
+If the deploy needs root, give the job user one narrow `sudo` rule for one script that root
+owns. Do not put the job user in the `docker` group and call it unprivileged.
+
+To switch to the job user the runner needs that right from the operating system, which is
+itself a privilege close to root. A runner host is a host you have handed to CI. Give it
+nothing else to guard.
+
+Recommended production layout: server on its own host, container runners on build hosts with a
+rootless runtime, shell runners only on the targets they deploy to. Details in
+[ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
 
 v0.1 is **not** advertised as safe for hostile code. That claim needs microVM or gVisor
 isolation by default plus an external review (open question 4 in PLAN.md).
@@ -97,18 +141,21 @@ isolation by default plus an external review (open question 4 in PLAN.md).
 
 - **At rest:** AEAD encryption under a master key, a fresh random nonce per value, and the
   secret's scope and name bound in as associated data so ciphertexts cannot be swapped between
-  rows. The GitHub App key and webhook secrets are stored the same way.
+  rows. The GitHub App key and the Bitbucket token are stored the same way.
 - **Master key:** supplied by file or environment and never stored in the database. If none is
   given, first run generates one in the data directory. That default protects against a leaked
   database file or backup, not against theft of the whole volume. Production should mount the
   key separately. `backup` leaves the key out unless asked.
 - **Write-only:** no UI or API path returns a stored value. It can only be replaced or deleted.
+- **Scopes:** project secrets and environment secrets. An environment's secrets go only to
+  deploy jobs of that environment, which already requires an allowed branch (section 12).
 - **Exposure:** a step gets a secret only if it lists it, and only if server-side rules allow
-  that branch and event. Fork PRs get none. Protected secrets need a protected branch or tag.
+  that branch and event. Fork PRs get none.
 - **In transit:** secrets go to the runner only when it claims the job, over TLS.
-- **On the runner host:** secrets become container environment variables. Anyone with Docker
-  access on that host can read them, and Docker keeps them in container metadata until the
-  runner removes the container at the end of the run.
+- **On the runner host:** with the container executor, secrets become container environment
+  variables: anyone with access to the runtime on that host can read them, and the runtime
+  keeps them in container metadata until the runner removes the container. With the shell
+  executor they are in the job process's environment, readable by the job user.
 - **In memory and logs:** secrets live in a type whose debug output is `[redacted]`. Request
   bodies and headers are never logged wholesale.
 - **Log masking:** replaced in the stream, in the runner before upload and again on the
@@ -119,56 +166,82 @@ isolation by default plus an external review (open question 4 in PLAN.md).
   binding masks ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#8-credentials)).
 - **Masking is a courtesy, not a boundary.** A job that holds a secret can always leak it
   (reverse it, split it, send it over the network). The real control is which job gets which secret.
+- **Forge credentials differ.** GitHub gives a short-lived, single-repository, read-only token
+  for each clone. A Bitbucket access token is long-lived and is what the clone step uses, so
+  it must be read-only, and it is never sent to an untrusted runner. That is why Bitbucket
+  fork PRs are not built in v0.1.
 - **Rotation:** a `rotate-key` command re-encrypts under a new master key. v0.3 adds short-lived
   OIDC tokens for jobs so cloud credentials need not be stored at all.
 
 ## 6. Authentication and authorisation
 
-- **Login:** local users (Argon2id) and OIDC. OIDC uses state, nonce and PKCE (S256), checks
-  issuer, audience and expiry through a maintained library, keys identities by issuer and
-  subject (never email), and links to a local account only when the email is verified.
+- **Login:** local users with Argon2id hashes and a minimum password length. No self sign-up.
+  OIDC arrives in v0.2. When it does: state, nonce and PKCE (S256), issuer, audience and
+  expiry checked by a maintained library, identities keyed by issuer and subject (never email),
+  and linking to a local account only when the email is verified.
 - **Sessions:** opaque random IDs, hashed at rest, rotated at login, `HttpOnly`, `Secure`,
   `SameSite=Lax`. No JWT sessions. Redirect targets after login are relative paths only.
 - **Password reset:** none by email in v0.1. An admin resets from the host CLI. That removes
   the reset-token attack surface.
-- **Roles, fixed:** viewer (read), operator (trigger, cancel, re-run), maintainer (secrets,
-  settings, approve fork PRs), instance admin. No custom roles.
+- **Roles, fixed:** viewer (read), operator (trigger, cancel, re-run, start a deploy),
+  maintainer (secrets, settings, approve fork PRs and deploys), instance admin (runners,
+  environments, forge connections). No custom roles.
 - **API tokens:** per user, scoped to projects and a role no higher than the owner's, expiring.
   Each shows when it was last used, so stale ones are easy to revoke.
-- **Runner tokens:** a single-use registration token becomes a per-runner credential, stored
-  hashed, scoped to projects, revocable.
+- **Runner credentials:** a single-use, expiring registration token becomes a per-runner
+  credential, stored hashed on the server and in a 0600 file on the runner. An admin can pause
+  a runner (no new work) or revoke it (credential dead at once). A runner serves only the
+  projects and environments assigned to it.
+- **Runner versions:** every request carries the runner's protocol version. The server accepts
+  the current and the previous one and refuses anything else with a clear message.
 - **Audit log:** append-only. Logins, secret changes (names only), role changes, runner
-  registration, fork approvals with commit SHA, manual triggers, token creation. Also emitted
-  as JSON on stdout for shipping to a log system.
+  registration, pause and revocation, fork approvals with commit SHA, deploys and their
+  approvals, manual triggers, token creation. Also emitted as JSON on stdout for shipping to a
+  log system.
 - **No CORS headers, no debug routes.** `/metrics` (v0.2) needs a token or a separate listener.
 
-## 7. Webhooks
+## 7. Change detection: polling first
 
-1. Body size limit and rate limit before anything is parsed.
-2. Signature check over the raw body with a constant-time compare: HMAC-SHA256 for GitHub
-   (v0.1) and Gitea/Forgejo (v0.3), the shared-token header for GitLab (v0.3). Unsigned or
-   wrong: 401, audit entry, stop.
-3. Delivery ID is recorded. A repeat is dropped.
-4. **The payload is a hint, not the truth.** The server then asks the forge API for the commit,
-   whether the PR comes from a fork, and the pipeline file at that SHA. Trust decisions use the
-   API answer, not payload fields.
-5. Answer 202 quickly and do the work asynchronously.
+The server is assumed to be unreachable from the forge, so it asks instead of being told.
 
-Each connection has its own random webhook secret, generated by us and stored encrypted.
+1. On a timer, for each connected repository, the server lists branches, tags and open pull
+   requests through the forge, over TLS, with the stored credential.
+2. The answer is compared with what was seen last time. A new or moved branch, a new tag, or a
+   pull request with a new head commit creates a run.
+3. **One run per change.** The key is project, kind, name and commit. Seeing the same change
+   again, in a later cycle or after a restart, creates nothing.
+4. **Connecting a repository records its current state and builds nothing.** History is not
+   replayed.
+5. Whether a pull request comes from a fork is read from the forge's answer, never guessed.
+6. Rate limits are obeyed: unchanged repositories are asked with conditional requests where the
+   forge supports them, requests are made one at a time, and a "rate limited" answer pauses
+   polling until the stated reset time. The delay is shown in the UI.
+
+Limits, stated plainly: only the newest commit of a branch is built when several arrive
+between two cycles, and a change is noticed up to one poll interval late.
+
+Forge answers are untrusted input: size-capped, strictly typed, and fuzzed. A forge whose
+certificate does not verify is not polled. A private CA is used only if the operator
+configured one.
+
+**Webhooks (v0.2) are an accelerator only.** For installations the forge can reach, a webhook
+with a valid signature will trigger an immediate poll of that repository. Its payload will not
+be trusted for anything else, so the logic above stays the single path.
 
 ## 8. Fork and pull-request trust
 
 | Source | Runs | Secrets | Cache | Runner |
 |---|---|---|---|---|
-| Push to a protected branch or tag | Automatically | Listed ones, including protected | Read and write | Trusted |
-| Push or PR from a branch in the same repo | Automatically | Listed ones, **not** protected | Read and write | Trusted |
-| PR from a fork | **Only after a maintainer approves that exact commit** | **None** | Read-only | Untrusted pool |
+| Push to a branch or tag an environment allows | Automatically, and may deploy | Listed ones, and that environment's | Read and write | Trusted, and that environment's runners |
+| Push to any other branch, or a PR from a branch in the same repo | Automatically | Listed project secrets | Read and write | Trusted container runners. **No shell runner for PRs** |
+| PR from a fork | **Only after a maintainer approves that exact commit** | **None** | Read-only | Untrusted container pool only |
 
 - A PR run builds the PR's head commit with the pipeline file from that commit.
 - A new push to an approved fork PR needs a new approval.
 - There is no mode that runs fork code with base-repository secrets. That combination is the
   root of the well-known "pwn request" class of CI attacks, so it is not offered.
-- Fork runs get a read-only, single-repository checkout token that expires within the hour.
+- GitHub fork runs get a read-only, single-repository checkout token that expires within the
+  hour. Bitbucket fork PRs are recognised and not built in v0.1.
 - Jenkins takes a different route: an untrusted PR runs the pipeline file from the trusted
   revision, and trust can follow the author's repository permission. We chose approval and
   zero secrets because a trusted pipeline still executes the PR's code. Trust by write
@@ -185,8 +258,10 @@ be edited by the pipeline:
 - Hooks disabled, `core.fsmonitor` off, file protocol off, no terminal prompts.
 - Submodules are not fetched unless the project opts in on the server, because their URLs are
   attacker-controlled.
-- The checkout token is short-lived, limited to that repository, read-only, and never written
-  to `.git/config`.
+- The checkout credential is never written to `.git/config`.
+- With the container executor the clone runs in a container. With the shell executor it runs
+  the host's `git` as the job user, with the same settings.
+- Deploy jobs do not clone at all. They receive the artifact.
 
 ## 10. Supply chain
 
@@ -199,11 +274,12 @@ be edited by the pipeline:
 - No Node toolchain. The single vendored JavaScript file is checked against a recorded hash.
 - Every GitHub Action pinned by full commit SHA. Workflows default to read-only tokens and never
   use `pull_request_target`. zizmor checks this on every PR.
-- Base image pinned by digest. Releases are signed, carry an SBOM and a provenance attestation.
+- Base image pinned by digest. The binary and the image are signed, with published checksums,
+  an SBOM and a provenance attestation. The runner install instructions verify before installing.
 - Scanners are a supply chain too. Their versions are pinned from the pin table in the skill's
   `fallbacks.md` and bumped by reviewed PR.
-- No telemetry and no update check. The server calls out only to the forge, the identity
-  provider and the notification targets you configure.
+- No telemetry and no update check. The server calls out only to the forge and, later, the
+  identity provider and notification targets you configure.
 
 **Users':**
 
@@ -223,9 +299,9 @@ deterministically and the skill runs at the gates.
 |---|---|---|
 | Every PR, in CI | gitleaks over full history (`fetch-depth: 0`), Semgrep, `cargo deny` plus osv-scanner on `Cargo.lock`, Trivy config and Hadolint on the Dockerfile, zizmor on workflows | Greenfield repo, so no baseline: every gate blocks from the first commit |
 | Nightly, in CI | Canary run (planted fake key and vulnerable pin must be caught), dependency re-scan, fuzz targets | A silent scanner is a failure |
-| Before merging a change to auth, secrets, webhooks, the runner or the pipeline parser | `/security-audit --diff`, with `--authz` when routes change | No confirmed High or Critical |
+| Before merging a change to auth, secrets, polling, artifacts, either executor or the pipeline parser | `/security-audit --diff`, with `--authz` when routes change | No confirmed High or Critical |
 | End of every phase | Full `/security-audit`, with `--authz` from Phase 3 on | No confirmed High or Critical open. Secrets, SAST and dependencies all reported as assessed, none "not assessed" |
-| Before every release | `/security-audit --deep --authz`, then `/security-audit-dast` against a disposable local instance | Same, plus no High from the dynamic scan |
+| Before every milestone tag | `/security-audit --deep --authz`, then `/security-audit-dast` against a disposable local instance | Same, plus no High from the dynamic scan |
 
 Rules for those runs:
 
@@ -243,10 +319,42 @@ ran found nothing. It is not a penetration test, results differ between runs, an
 more than it finds. An independent human review is planned before anyone is told this is safe
 for untrusted code.
 
-## 12. Known gaps accepted for v0.1
+## 12. Deploying to end systems
+
+A deploy is the most dangerous thing millgate does: it runs a script from a repository on a
+production host. The controls are few and each is server-side.
+
+| Question | Answer |
+|---|---|
+| Which host does a deploy reach? | The pipeline file names an **environment**. An admin maps each environment to runners on the server. A commit cannot name a runner or a host |
+| Which code may deploy? | Only runs from branches and tags the environment allows. Never a pull request, never a fork, never an unapproved run |
+| Who may start one? | A push to an allowed branch, or an operator. If the environment requires approval, a maintainer must approve each deploy. Both names go to the audit log |
+| What is deployed? | The artifact the build uploaded. The runner packed it and computed its SHA-256, the server checked it on receipt, and the target runner checks it again before unpacking. A mismatch stops the deploy |
+| How does it get there? | The target's runner pulls it over its own outbound HTTPS connection, using a token valid for that one job. The server never connects to a target |
+| How is it unpacked? | Into an empty directory, as the job user. Entries with absolute paths, `..`, or links pointing outside are refused |
+| What runs? | The deploy script from the pipeline file of that same run, as the job user, with that environment's secrets |
+| How do I go back? | Redeploy an earlier successful run. Same artifact, digest checked again, same script, same approval rule. There is no automatic rollback |
+| Will retention delete what is deployed? | No. Artifacts of the last five successful deploys of each environment are kept whatever their age |
+| Can two deploys collide? | No. Deploys to one environment run one at a time, in order |
+
+What this does not cover:
+
+- **Whoever can push to an allowed branch can run commands on the targets.** Branch protection
+  on the forge is therefore part of the security boundary, and millgate cannot enforce it.
+- **The checksum proves the artifact did not change after upload. It does not prove the build
+  was honest,** and it does not protect against a compromised server, which holds both the
+  file and its recorded digest. Signing by the build runner is planned for v0.3.
+- A deploy that fails on the second of three hosts leaves them different. The environment page
+  shows each host's state. Fixing it is a redeploy.
+
+## 13. Known gaps accepted for v0.1
 
 - Not safe for hostile code on a shared kernel (section 4).
+- The shell executor is no isolation at all (section 4).
 - No answer for unprivileged image builds.
+- Artifact integrity rests on the server (section 12).
+- The Bitbucket credential is long-lived (section 5).
+- Changes are noticed up to one poll interval late, and intermediate commits are not built.
 - An authenticated user can still waste capacity within their project's limits.
-- No disk quota per job beyond log and artifact caps.
+- No disk quota per job beyond log and artifact caps. No CPU or memory limit on shell jobs.
 - Side channels between jobs on one host are not addressed.

@@ -36,7 +36,7 @@ these was read, and anything said about them below is marked "not read":
 (`checkout`), `pipeline-input-step`, `pipeline-build-step`, `pipeline-stage-step`,
 `script-security` (the Groovy sandbox), `branch-api`, `scm-api`, `cloudbees-folder`, shared
 libraries, `plain-credentials` and `ssh-credentials`, `junit`, `mailer` and `email-ext`,
-`lockable-resources`, `timestamper`, `ssh-agents`, the Kubernetes and Docker cloud plugins,
+`lockable-resources`, `timestamper`, `ssh-agents`, `bitbucket-branch-source`, `copyartifact`, the Kubernetes and Docker cloud plugins,
 `role-strategy`, the LDAP, SAML, OIDC and GitHub login plugins, `job-dsl`, Blue Ocean, and the
 pipeline graph and REST API plugins.
 
@@ -61,7 +61,7 @@ pipeline graph and REST API plugins.
 | `mauth:` | `matrix-auth-plugin/src/main/java/` |
 | `casc:` | `configuration-as-code-plugin/plugin/src/main/java/io/jenkins/plugins/casc/` |
 
-**Verdict:** `v0.1` (the MVP), `v0.2`, `v0.3`, `Later` (only on real demand), or `No`
+**Verdict:** `v0.1`, `v0.2`, `v0.3`, `Later` (only on real demand), or `No`
 (deliberately not, with the reason).
 
 ## 1. Job types and organisation
@@ -90,7 +90,7 @@ pipeline graph and REST API plugins.
 | `options`: skip default checkout, checkout to subdirectory, quiet period, fail-fast parallels, skip stages after unstable, disable restart from stage, preserve stashes | `decl: options/impl/`, `decl: properties/PreserveStashesJobProperty.java` | mixed | Skipping the clone: Later. The rest do not apply |
 | Job properties: no concurrent builds (optionally abort the previous), disable resume, durability hint, build discarder | `job: properties/`, `core: jenkins/model/BuildDiscarderProperty.java` | v0.2 / v0.1 | Concurrency v0.2. Retention v0.1 (global) |
 | `parameters` | `ast: ModelASTBuildParameters.java` | v0.2 | Section 5 |
-| `triggers`: `cron`, `pollSCM`, `upstream` | `ast: ModelASTTriggers.java`, `job: properties/PipelineTriggersJobProperty.java` | v0.2 | Schedules are read from the default branch only |
+| `triggers`: `cron`, `pollSCM`, `upstream` | `ast: ModelASTTriggers.java`, `job: properties/PipelineTriggersJobProperty.java` | v0.1 polling / v0.2 cron | Polling is built in and always on. Schedules are read from the default branch only |
 | `tools` (auto-installed JDK, Maven and so on) | `ast: ModelASTTools.java`, `core: hudson/tools/ToolInstallation.java` | No | The image is the toolchain |
 | `libraries` (shared Groovy libraries) | `ast: ModelASTLibraries.java` | No | No scripting. Share a script or an image |
 | `when`: branch, tag, building tag, change request, changeset, changelog, environment, equals, triggered by, restarted run, all/any/not | `decl: when/impl/` | v0.1 subset | v0.1: branch, event, tag. Paths changed v0.2 |
@@ -98,7 +98,7 @@ pipeline graph and REST API plugins.
 | `post`: always, success, failure, unstable, unsuccessful, changed, fixed, regression, aborted, cleanup, not built | `decl` module, `src/main/groovy/.../model/conditions/` | v0.2 | `when: { status: failure }` or `always`. **Missing from the first plan** |
 | `parallel` stages and `failFast` | `cps: steps/ParallelStep.java`, `ast: ModelASTParallel.java` | v0.3 | Moved up from "later". Same runner, shared workspace |
 | `matrix` with axes and excludes | `ast: ModelASTMatrix.java` | Later | |
-| `input`: message, button text, allowed submitters, parameters | `ast: ModelASTStageInput.java` | v0.2 | Approval before a protected pipeline starts. A pause in the middle of a run is Later. **Missing from the first plan** |
+| `input`: message, button text, allowed submitters, parameters | `ast: ModelASTStageInput.java` | v0.1 for deploys | Approval on an environment, before the deploy starts, holding no runner. Approval for pipelines that do not deploy, and a pause inside a build: Later |
 | Restart from a stage | `decl: actions/RestartDeclarativePipelineAction.java` | Later | Needs a preserved workspace |
 | Linter, as CLI command and as a step | `decl: cli/DeclarativeLinterCommand.java` | v0.1 | `millgate lint` |
 | Directive and snippet generators | `decl: generator/`, `cps: Snippetizer.java` | v0.2 | A published JSON Schema gives editor completion |
@@ -109,17 +109,18 @@ Defined in the clones:
 
 | Step | Source | Verdict | Note |
 |---|---|---|---|
-| `sh`, `bat`, `powershell`, `pwsh` (return stdout or status, label) | `durable: steps/durable_task/` | v0.1 `run:` | Linux containers only. Windows: No for now. Capturing output into a variable: No, there are no variables |
+| `sh`, `bat`, `powershell`, `pwsh` (return stdout or status, label) | `durable: steps/durable_task/` | v0.1 `run:` | In a container, or on the host with the shell executor. Linux only in v0.1 (PLAN question 10). Capturing output into a variable: No, there are no variables |
 | `node`, `ws`, `dir` | `durable: support/steps/` | v0.1 | Labels pick the runner. One workspace per run. For `dir`, use `cd` in the script |
 | `git`, `checkout` (not read) | `git: jenkins/plugins/git/GitStep.java` | v0.1 | The clone is automatic and fixed |
 | `withCredentials` | `bind: impl/BindingStep.java` | v0.1 | `secrets:` on the step |
 | `parallel`, `load` | `cps: steps/` | v0.3 / No | |
 | `properties`, `readTrusted`, `resolveScm` | `mb:` | No | Policy is on the server, section 10 |
 | `docker.image().inside`, `withRun`, `build`, `push`, `withRegistry` | `docker: WithContainerStep.java`, `docker-workflow-plugin/src/main/resources/.../Docker.groovy` | v0.1 / v0.2 / v0.3 | Step image v0.1. Sidecar services and registry login v0.2. Build and push v0.3 |
-| `archiveArtifacts`, `fingerprint` | `core: hudson/tasks/ArtifactArchiver.java`, `Fingerprinter.java` | v0.2 | Section 11 |
+| `archiveArtifacts`, `fingerprint` | `core: hudson/tasks/ArtifactArchiver.java`, `Fingerprinter.java` | v0.1 | `artifacts:` with a SHA-256. Section 11 |
 
 Not read, listed because users will ask: `timeout` (v0.1, per step), `retry` (v0.2), `stash`
-and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `lock` and
+and `unstash` (`artifacts:` carries files from the build to the deploy host), `input` (v0.1 for
+deploys), `build` (Later), `lock` and
 `milestone` (Later), `junit` (Later), `catchError` and `unstable` (v0.2 as `allow_failure`),
 `withEnv` (v0.1 `env:`), mail and chat steps (v0.2 notifications), `timestamps` (v0.1, always on).
 
@@ -127,9 +128,9 @@ and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `loc
 
 | Jenkins feature | Source | Verdict | Note |
 |---|---|---|---|
-| Push and pull-request events from GitHub | `ghbs: PushGHEventSubscriber.java`, `PullRequestGHEventSubscriber.java` | v0.1 | |
-| Push notification endpoint, token required | `git: hudson/plugins/git/GitStatus.java` | v0.1 | Signed webhooks |
-| SCM polling | `core: hudson/triggers/SCMTrigger.java` | v0.2 | Needed when the forge cannot reach the server. **Missing from the first plan**, see PLAN question 9 |
+| Push and pull-request events from GitHub | `ghbs: PushGHEventSubscriber.java`, `PullRequestGHEventSubscriber.java` | v0.1 by polling | The same events are found by polling. Receiving them as webhooks: v0.2 |
+| Push notification endpoint, token required | `git: hudson/plugins/git/GitStatus.java` | v0.2 | Signed webhooks, optional, for installs the forge can reach |
+| SCM polling | `core: hudson/triggers/SCMTrigger.java` | v0.1 | **The main path.** The server is behind a firewall, so it asks the forge. The first plan had this in v0.2 |
 | Timer: cron syntax, `H` hash spreading, `@daily` aliases, `TZ=` line | `core: hudson/triggers/TimerTrigger.java`, `hudson/scheduler/CronTab.java`, `CronTabList.java`, `Hash.java` | v0.2 | Standard cron and a timezone. `H`: No, at this size spreading is not needed |
 | "Build Now" and remote trigger | `core: jenkins/model/ParameterizedJobMixIn.java` | v0.1 | The API returns the run ID directly, with no queue item to chase |
 | Per-job trigger token in the URL | `core: hudson/model/BuildAuthorizationToken.java` | No | Scoped API tokens instead |
@@ -153,13 +154,14 @@ and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `loc
 | Jenkins feature | Source | Verdict | Note |
 |---|---|---|---|
 | Executors on the controller itself (default 2), with an admin warning to set them to 0 | `core: jenkins/model/Jenkins.java`, `jenkins/diagnostics/ControllerExecutorsAgents.java` | No | The server never runs job code. Our all-in-one mode is the same risk and carries the same warning |
-| Agents that connect in over a TCP port (off by default on new installs) or WebSocket | `core: hudson/TcpSlaveAgentListener.java`, `jenkins/agents/WebSocketAgents.java`, `jenkins/install/SetupWizard.java` | v0.1 | Runner polls over HTTPS |
+| Agents that connect in over a TCP port (off by default on new installs) or WebSocket | `core: hudson/TcpSlaveAgentListener.java`, `jenkins/agents/WebSocketAgents.java`, `jenkins/install/SetupWizard.java` | v0.1 | A natively installed runner service that calls the server over HTTPS |
 | Remoting channel carrying serialised objects both ways, with an agent-to-controller filter | `core: jenkins/security/s2m/`, `jenkins/security/ClassFilterImpl.java` | No | JSON over HTTPS. The runner cannot call into the server |
+| An agent runs build steps directly on its host, as the agent's user | `core: hudson/model/Slave.java`, `durable: steps/durable_task/ShellStep.java` | v0.1, opt-in | The shell executor. With guardrails Jenkins does not have: a separate job user, never untrusted runs, one job at a time, cleanup after each |
 | Executors per node | `core: hudson/model/Executor.java` | v0.1 | Runner capacity: how many runs at once |
 | Labels, label expressions (`a && !b`), exclusive mode | `core: hudson/model/Label.java`, `hudson/model/labels/`, `hudson/model/Node.java` | v0.1 labels | All listed labels must match. Expressions: No. Which runners a project may use is set on the server |
 | Clouds, provisioning, retention strategies | `core: hudson/slaves/Cloud.java`, `NodeProvisioner.java`, `RetentionStrategy.java` | Later | With the Kubernetes executor |
 | Node monitors: disk, temp space, swap, clock, response time | `core: hudson/node_monitors/` | v0.2 | Disk space only, reported with the heartbeat |
-| Take a node offline with a reason | `core: hudson/slaves/OfflineCause.java`, `hudson/cli/OfflineNodeCommand.java` | v0.2 | Pause a runner |
+| Take a node offline with a reason | `core: hudson/slaves/OfflineCause.java`, `hudson/cli/OfflineNodeCommand.java` | v0.1 | Pause a runner, or revoke it |
 | Workspaces kept between builds, custom workspace, cleanup thread | `core: hudson/slaves/WorkspaceList.java`, `hudson/model/WorkspaceCleanupThread.java` | v0.1 cache | Fresh workspace every run, plus a dependency cache. **The cache was v0.2 in the first plan** |
 | Step runs in the image as the agent's user, with the workspace bind-mounted | `docker: WithContainerStep.java`, `client/DockerClient.java` | v0.1 | Non-root images must be able to write to the workspace. **Missing from the first plan** |
 | Durable shell step and resume | section 15 | | |
@@ -183,7 +185,7 @@ and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `loc
 
 | Jenkins feature | Source | Verdict | Note |
 |---|---|---|---|
-| Scopes: system (controller only), global, user | `creds: CredentialsScope.java`, `SystemCredentialsProvider.java`, `UserCredentialsProvider.java` | v0.1 | Instance and project scope. Integration credentials are never exposed to jobs. Per-user: No |
+| Scopes: system (controller only), global, user | `creds: CredentialsScope.java`, `SystemCredentialsProvider.java`, `UserCredentialsProvider.java` | v0.1 | Project and environment scope. Forge credentials are never exposed to jobs. Per-user: No |
 | Domains limiting a credential to hosts, schemes or paths | `creds: domains/` | No | A secret is limited by branch and event instead |
 | Username and password, certificate. Secret text, secret file and SSH key come from plugins not read | `creds: impl/` | v0.1 strings / v0.2 files | **Secret files were missing from the first plan** |
 | Bindings: string, user and password, file, zip, certificate, SSH key. Files go in a private temp dir and are deleted after | `bind: impl/` | v0.1 env / v0.2 file | |
@@ -198,7 +200,7 @@ and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `loc
 | Jenkins feature | Source | Verdict | Note |
 |---|---|---|---|
 | Built-in user database (bcrypt), optional sign-up and captcha, password rule | `core: hudson/security/HudsonPrivateSecurityRealm.java`, `jenkins/security/BasicPasswordComplexityRule.java` | v0.1 | Local users, Argon2id, minimum length, no sign-up |
-| Other login methods come from plugins (not read) | `core: hudson/security/SecurityRealm.java` | v0.1 OIDC | |
+| Other login methods come from plugins (not read) | `core: hudson/security/SecurityRealm.java` | v0.2 OIDC | Local users only in v0.1 |
 | Setup wizard: random admin password in a file, anonymous read off, CSRF on | `core: jenkins/install/SetupWizard.java` | v0.1 | One-time token in the log |
 | Core authorisation is "anyone" or "logged-in users can do anything" | `core: hudson/security/FullControlOnceLoggedInAuthorizationStrategy.java` | — | Per-project permissions need a plugin. Ours are built in |
 | Matrix: global and per-project grants, inheritance, per-node and per-folder | `mauth: hudson/security/ProjectMatrixAuthorizationStrategy.java`, `org/jenkinsci/plugins/matrixauth/inheritance/` | v0.1 roles | Four fixed roles per project. v0.2: restrict who may trigger a given pipeline. Custom matrices: No |
@@ -208,7 +210,7 @@ and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `loc
 | Builds run as a chosen user | `core: jenkins/security/QueueItemAuthenticator.java` | No | A run acts as its project |
 | Anonymous read | `core: hudson/security/FullControlOnceLoggedInAuthorizationStrategy.java` | v0.3 | Public projects |
 | Script console | `core: jenkins/model/Jenkins.java`, `hudson/cli/GroovyCommand.java` | No | It is remote code execution by design |
-| Separate domain and CSP for user content | `core: jenkins/security/ResourceDomainConfiguration.java`, `hudson/model/DirectoryBrowserSupport.java` | v0.2 | Artifacts are downloads only |
+| Separate domain and CSP for user content | `core: jenkins/security/ResourceDomainConfiguration.java`, `hudson/model/DirectoryBrowserSupport.java` | v0.1 | Artifacts are downloads only |
 
 ## 10. SCM, branches and pull requests
 
@@ -224,18 +226,19 @@ and `unstash` (not needed, one workspace), `input` (v0.2), `build` (Later), `loc
 | Fork trust: nobody, collaborators, users with write or admin permission, everyone | `ghbs: ForkPullRequestDiscoveryTrait.java` | v0.1 approval / v0.3 | v0.3: trust authors who have write permission, checked through the API |
 | Untrusted PR runs the Jenkinsfile from the trusted revision | `mb: SCMBinder.java`, `ReadTrustedStep.java` | No | Different model. The PR's code still runs with whatever that pipeline holds. Ours: approval, the PR's own file, no secrets |
 | Commit status contexts for branch, PR head, PR merge | `ghbs: GitHubNotificationContext.java`, `GitHubBuildStatusNotification.java` | v0.1 | |
-| API rate-limit handling | `ghbs: ApiRateLimitChecker.java` | v0.1 | We call the API on every webhook, so back-off is required |
+| Bitbucket as a source | not read (`bitbucket-branch-source`) | v0.1 | Bitbucket Cloud by polling. Data Center: Later |
+| API rate-limit handling | `ghbs: ApiRateLimitChecker.java` | v0.1 | Polling lives inside the rate limit, so budgeting and back-off are required |
 
 ## 11. Artifacts, logs and retention
 
 | Jenkins feature | Source | Verdict | Note |
 |---|---|---|---|
-| Archive artifacts: include, exclude, allow empty, only if successful | `core: hudson/tasks/ArtifactArchiver.java` | v0.2 | |
+| Archive artifacts: include, exclude, allow empty, only if successful | `core: hudson/tasks/ArtifactArchiver.java` | v0.1 | A list of paths. Excludes and "only if successful" options: Later |
 | Pluggable artifact storage | `core: jenkins/model/ArtifactManager.java` | Later | S3 |
-| Browse artifacts and the workspace, download as zip | `core: hudson/model/DirectoryBrowserSupport.java` | v0.2 download | No workspace browsing, the workspace is gone after the run |
+| Browse artifacts and the workspace, download as zip | `core: hudson/model/DirectoryBrowserSupport.java` | v0.1 download | No workspace browsing, the workspace is gone after the run |
 | Permalinks: last, last successful, last failed | `core: hudson/model/PermalinkProjectAction.java` | v0.2 | Latest run and artifact per branch |
-| Fingerprints: track a file across jobs | `core: hudson/model/Fingerprint.java` | v0.2 / No | A digest on each artifact. Cross-job tracking: No |
-| Discard old builds by age or count, artifacts separately, global policy | `core: hudson/tasks/LogRotator.java`, `jenkins/model/GlobalBuildDiscarderConfiguration.java` | v0.1 global / v0.2 per project | **Retention was missing from the first plan.** Without it the disk fills |
+| Fingerprints: track a file across jobs | `core: hudson/model/Fingerprint.java` | v0.1 / No | A SHA-256 on each artifact, checked again on the target host. Cross-job tracking: No |
+| Discard old builds by age or count, artifacts separately, global policy | `core: hudson/tasks/LogRotator.java`, `jenkins/model/GlobalBuildDiscarderConfiguration.java` | v0.1 global / v0.2 per project | Never deletes the artifacts of recent deploys. **Retention was missing from the first plan** |
 | Keep a build forever, description, display name | `core: hudson/model/Run.java` | v0.2 pin | Description: Later |
 | Console: full text, incremental fetch by offset, annotations | `core: hudson/model/Run.java`, `hudson/console/AnnotatedLargeText.java` | v0.1 | Live view and fetch-from-offset. Annotations: No, logs are escaped text with colours |
 | Collapsible log section per step | `job: console/NewNodeConsoleNote.java` | v0.1 | One log per step |
@@ -288,7 +291,7 @@ Ranked by how often it comes up, with where millgate lands.
 | 1 | Warm workspace, so the second build is fast | v0.1: dependency cache and shallow clone |
 | 2 | "Build with Parameters" form | v0.2 |
 | 3 | Steps that always run, or run on failure | v0.2 |
-| 4 | A human approval before a deploy | v0.2, before the run starts |
+| 4 | A human approval before a deploy | v0.1, on the environment |
 | 5 | Several jobs per repo, each with its own permission | v0.2 |
 | 6 | Parallel stages | v0.3 |
 | 7 | Secret files (kubeconfig, service-account JSON, SSH keys) | v0.2. Until then a multi-line secret written to a file by the step |
@@ -296,17 +299,22 @@ Ranked by how often it comes up, with where millgate lands.
 | 9 | "Why is my build waiting?" | v0.1 |
 | 10 | Permalinks to the last good build, status badge | v0.2 |
 | 11 | Discard old builds, keep one forever | v0.1 global retention, v0.2 pin |
-| 12 | Polling when webhooks cannot reach the server | v0.2, or v0.1 if question 9 says so |
-| 13 | Replay and restart from stage | No / Later. Local `exec` in v0.2 |
-| 14 | Trigger, wait and follow from a terminal | v0.2 |
-| 15 | Snippet generator | v0.2 JSON Schema, `lint` in v0.1 |
-| 16 | Script console, plugin for everything | No |
+| 12 | Polling when webhooks cannot reach the server | v0.1, the default |
+| 13 | An agent on the target host that runs the deploy | v0.1 (M3): shell executor, artifact pulled and verified |
+| 14 | Replay and restart from stage | No / Later. Local `exec` in v0.2 |
+| 15 | Trigger, wait and follow from a terminal | v0.2 |
+| 16 | Snippet generator | v0.2 JSON Schema, `lint` in v0.1 |
+| 17 | Script console, plugin for everything | No |
 
-## 16. What this pass changed
+## 16. What changed because of this inventory
 
-Moved into v0.1, each with a reason, in [PLAN.md](PLAN.md#3-scope): dependency cache, shallow
-clone, global retention. Defined for v0.1 because they were simply unspecified: PR builds the
-head commit, built-in variables, wait reason, per-step timeout, runner capacity and labels,
-non-root workspace, cancel with forced kill, runner drain and orphan cleanup, masking forms.
-Added to v0.2 and v0.3: see the scope table. LESSONS.md rows were corrected where the source
-disagreed.
+**Jenkins pass.** Moved into v0.1: dependency cache, shallow clone, global retention. Defined
+for v0.1 because they were simply unspecified: PR builds the head commit, built-in variables,
+wait reason, per-step timeout, runner capacity and labels, non-root workspace, cancel with
+forced kill, runner drain and orphan cleanup, masking forms. LESSONS.md rows were corrected
+where the source disagreed.
+
+**Later requirements** (firewall, native runners, deploy to end systems) turned four more
+verdicts into v0.1: polling, agents that run steps on their host, artifacts, and approval
+before a deploy. OIDC login and webhooks moved to v0.2 to make room. The plan and its
+milestones are in [PLAN.md](PLAN.md#3-scope).

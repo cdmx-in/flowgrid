@@ -27,7 +27,7 @@ Paths are relative to the upstream `jenkinsci` repositories.
 | Global credentials are meant for jobs and reach every job under their store (`credentials-plugin/…/CredentialsScope.java`). Masking covers a fixed list of encodings (`credentials-binding-plugin/…/masking/`) | source | Secrets are opt-in per step and gated by server-side rules. Masking is documented as a courtesy |
 | Secrets at rest use AES in CBC mode with a 128-bit key and no integrity tag. The master key sits in the home directory by default (`jenkins/core/…/jenkins/security/CryptoConfidentialKey.java`, `…/DefaultConfidentialStore.java`) | source | Authenticated encryption with the secret's scope and name bound in. The key can live outside the data directory and is left out of backups |
 | Core authorisation is all-or-nothing: logged-in users can do anything. Per-project permissions need a plugin (`jenkins/core/…/hudson/security/FullControlOnceLoggedInAuthorizationStrategy.java`) | source | Per-project roles are built in |
-| Docker steps drive the `docker` command on the agent with the workspace bind-mounted (`docker-workflow-plugin/…/client/DockerClient.java`), so the agent's jobs have Docker access | source | Steps never get the container API. Only the runner does |
+| Docker steps drive the `docker` command on the agent with the workspace bind-mounted (`docker-workflow-plugin/…/client/DockerClient.java`), so the agent's jobs have Docker access | source | Container steps never get the container API. Only the runner does |
 | User content needs its own CSP and a separate domain (`jenkins/core/…/hudson/model/DirectoryBrowserSupport.java`, `…/jenkins/security/ResourceDomainConfiguration.java`). That stored XSS was a recurring issue was not checked | source / recalled | Logs are escaped, artifacts are downloads, strict CSP |
 | Usage statistics are collected unless switched off (`jenkins/core/…/jenkins/model/Jenkins.java`) | source | No telemetry, no update check |
 | JVM memory footprint, slow start, GC tuning | recalled | One static binary. Size and start-up are targets to be measured, not claims |
@@ -50,6 +50,8 @@ above.
 | Masking covers shell-quoted forms and base64 at every alignment | Adopted the same list |
 | Fork pull requests have explicit trust levels | Approval in v0.1, trust by write permission in v0.3 |
 | A build discarder prunes old builds | Global retention in v0.1 |
+| SCM polling needs no inbound access (`jenkins/core/…/hudson/triggers/SCMTrigger.java`) | Polling is the v0.1 path |
+| An agent on a host runs steps there, which is how Jenkins deploys | Shell executor in v0.1: opt-in, separate job user, never untrusted runs, cleanup after each job |
 
 ### From other CI systems
 
@@ -67,6 +69,8 @@ Every row here is **recalled**, not checked against a source.
 | "It only fails in CI" because the pipeline cannot run locally | The runner is the same binary. A local `exec` command is planned for v0.2 |
 | Drone changed its licence and the community forked the last permissive version as Woodpecker | Apache-2.0 from the first commit, and keep it |
 | Poisoned caches: an untrusted run writes a cache a trusted run later reads | Untrusted runs get the cache read-only |
+| GitLab Runner's shell executor runs jobs as a plain user on the host, with whatever that user can reach, and leftovers from one job can affect the next | Ours is opt-in, uses a dedicated job user, never takes untrusted runs, runs one job at a time and cleans up processes, home and workspace after each |
+| Deploy tools that push to targets need inbound access and stored credentials for every host | The target's runner pulls. The server holds no host credentials and connects to nothing |
 
 ### From the security-review skill
 
