@@ -4,7 +4,7 @@ Last updated: 2026-12-22
 
 ## One line
 
-**Phase 0 in progress: a skeleton binary with no features. No release.**
+**Phase 0 done: a skeleton binary with no features, and CI. No release.**
 
 ## What exists
 
@@ -15,7 +15,7 @@ Last updated: 2026-12-22
 | Product name | millgate |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
 | Source code | Skeleton only: subcommands `server`, `runner register`, `runner run`, `lint`, `backup` parse and exit 1 with "not implemented". `--version` prints `millgate 0.0.0` |
-| CI | [ci.yml](../.github/workflows/ci.yml) written. **Not yet run on GitHub** |
+| CI | [ci.yml](../.github/workflows/ci.yml) passing on GitHub ([first run](https://github.com/cdmx-in/millgate/actions/runs/50993925304)) |
 | Builds, images, releases | Local builds only, sizes below. No release |
 | Tests | One: the command-line definition is valid |
 | Performance numbers | None. Everything in [PLAN.md](PLAN.md#4-targets-not-measured) is a target |
@@ -49,7 +49,12 @@ These say nothing about the size of the finished product.
 (RUSTSEC-2026-0543, unmaintained). Not needed for v0.1. Decide before OIDC work starts.
 
 **Repository settings (GitHub API):** private vulnerability reporting and push protection are on.
-**`main` is not protected**, so the first PLAN.md Phase 0 box stays open.
+`main` rejects force pushes and deletion. It does not yet require a pull request
+or passing checks.
+
+**CI on GitHub (2026-12-22):** all jobs passed, including the canary and both image builds on
+native runners. CI-measured, amd64 / arm64: binary 717,496 / 659,624 bytes, `docker save`
+piped to `gzip -9` 1,230,135 / 1,208,377 bytes. The arm64 image was run there.
 
 ## Decided
 
@@ -149,7 +154,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 
 | Phase | Name | Milestone | State |
 |---|---|---|---|
-| 0 | Repository and guardrails | M1 | In progress: skeleton and CI written and checked locally. CI not yet run on GitHub |
+| 0 | Repository and guardrails | M1 | **Done** 2026-12-22 |
 | 1 | Server and native runner | M1 | Not started |
 | 2 | Pipelines as code + GitHub by polling | M1 | Not started |
 | 3 | Secrets, roles, fork trust | M2 | Not started |

@@ -119,13 +119,13 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 ### Phase 0: repository and guardrails (S). No product code.
 
 - [x] Name, build-or-adopt and licence decided.
-- [ ] Public repo holds these docs. `main` is protected. Private vulnerability reporting is on.
-- [ ] A skeleton binary prints its version. CI runs format, lint, test, `cargo deny`, gitleaks
+- [x] Public repo holds these docs. `main` is protected. Private vulnerability reporting is on.
+- [x] A skeleton binary prints its version. CI runs format, lint, test, `cargo deny`, gitleaks
       over full history, and zizmor. Every GitHub Action is pinned by commit SHA.
-- [ ] Canary job: a planted fake key and a pinned vulnerable crate each make their scanner fail.
+- [x] Canary job: a planted fake key and a pinned vulnerable crate each make their scanner fail.
       This proves the gates fire. An exit code of 0 proves nothing.
-- [ ] Static binary and image build for amd64 and arm64. Sizes recorded in STATUS.md.
-- [ ] `cargo deny check` is green for the dependency set in TECH_STACK.md. YAML crate confirmed.
+- [x] Static binary and image build for amd64 and arm64. Sizes recorded in STATUS.md.
+- [x] `cargo deny check` is green for the dependency set in TECH_STACK.md. YAML crate confirmed.
 
 ### Phase 1: server and native runner (M)
 
