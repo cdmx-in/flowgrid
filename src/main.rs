@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod pipeline;
 mod protocol;
 mod runner;
 mod server;
@@ -22,8 +23,14 @@ enum Command {
     /// Manage a runner on this host
     #[command(subcommand)]
     Runner(runner::Command),
-    /// Check a pipeline file (not implemented yet)
-    Lint,
+    /// Check a pipeline file
+    Lint {
+        #[arg(default_value = pipeline::FILE)]
+        file: std::path::PathBuf,
+        /// The server's --max-step-timeout
+        #[arg(long, default_value_t = pipeline::DEFAULT_MAX_TIMEOUT)]
+        max_step_timeout: u64,
+    },
     /// Back up the data directory (not implemented yet)
     Backup,
 }
@@ -35,8 +42,12 @@ async fn main() -> ExitCode {
     let result = match cli.command {
         Command::Server(options) => server::run(options).await,
         Command::Runner(command) => runner::run(command).await,
-        // None of these may look as if it succeeded.
-        Command::Lint | Command::Backup => Err(anyhow::anyhow!("not implemented yet")),
+        Command::Lint {
+            file,
+            max_step_timeout,
+        } => lint(&file, max_step_timeout),
+        // It must not look as if it succeeded.
+        Command::Backup => Err(anyhow::anyhow!("not implemented yet")),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -45,6 +56,20 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn lint(file: &std::path::Path, max_timeout: u64) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use std::io::Read;
+    let mut source = Vec::new();
+    std::fs::File::open(file)
+        .with_context(|| format!("cannot read {}", file.display()))?
+        .take(pipeline::MAX_BYTES as u64 + 1)
+        .read_to_end(&mut source)?;
+    // The same message the run would show.
+    pipeline::parse(&source, max_timeout).map_err(|e| anyhow::anyhow!("{e}"))?;
+    println!("{}: ok", file.display());
+    Ok(())
 }
 
 #[cfg(test)]
