@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE runs SET lease_expires = ? WHERE state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "cc818ea62bd4b44b8a5fe1acb3e0ab1503a44fb79fde46a5cf42a935a76a66e7"
+}

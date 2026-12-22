@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE steps SET state = CASE state WHEN 'running' THEN ? ELSE 'skipped' END\n         WHERE run_id = ? AND state IN ('queued', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "701109e19642cb3f04fa1e9892a1913e3c17ea43a60d03770d78840f007424e0"
+}

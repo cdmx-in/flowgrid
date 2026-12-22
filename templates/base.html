@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}millgate{% endblock %} · millgate</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  {% block nav %}<nav><a href="/">Projects</a> <a href="/runners">Runners</a>
+    <form method="post" action="/logout"><button>Log out</button></form></nav>{% endblock %}
+  <main>{% block body %}{% endblock %}</main>
+</body>
+</html>

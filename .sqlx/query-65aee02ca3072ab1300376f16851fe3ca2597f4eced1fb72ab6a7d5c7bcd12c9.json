@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO steps (run_id, idx, name, state) VALUES (?, ?, ?, 'queued')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "65aee02ca3072ab1300376f16851fe3ca2597f4eced1fb72ab6a7d5c7bcd12c9"
+}

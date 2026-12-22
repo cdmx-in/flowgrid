@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(SELECT 1 FROM users) AS \"yes!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "yes!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "46655c9b034515073d52dd6f972841c890f57a41ffb559d0c10170e356a51807"
+}

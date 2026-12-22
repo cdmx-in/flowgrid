@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE runs SET lease_expires = ?\n               WHERE id = ? AND runner_id = ? AND state = 'running'\n               RETURNING cancel_requested AS \"cancel!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "cancel!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "cancel_requested"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ebe7662d5a1ae71d88867f793c482d7d908046458559dc43312d266b671ff3a3"
+}

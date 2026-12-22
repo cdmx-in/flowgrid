@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod protocol;
+mod server;
+
 use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 
@@ -13,30 +16,32 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the server (not implemented yet)
-    Server,
+    /// Run the server
+    Server(server::Options),
     /// Manage a runner on this host (not implemented yet)
-    #[command(subcommand)]
-    Runner(Runner),
+    Runner,
     /// Check a pipeline file (not implemented yet)
     Lint,
     /// Back up the data directory (not implemented yet)
     Backup,
 }
 
-#[derive(Subcommand)]
-enum Runner {
-    /// Register this host with a server (not implemented yet)
-    Register,
-    /// Take and run jobs (not implemented yet)
-    Run,
-}
-
-fn main() -> ExitCode {
-    Cli::parse();
-    // No subcommand does anything yet, and none may look as if it succeeded.
-    eprintln!("millgate: not implemented yet");
-    ExitCode::FAILURE
+#[tokio::main]
+async fn main() -> ExitCode {
+    let cli = Cli::parse();
+    tracing_subscriber::fmt().json().with_target(false).init();
+    let result = match cli.command {
+        Command::Server(options) => server::run(options).await,
+        // None of these may look as if it succeeded.
+        Command::Runner | Command::Lint | Command::Backup => Err(anyhow::anyhow!("not implemented yet")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("millgate: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]

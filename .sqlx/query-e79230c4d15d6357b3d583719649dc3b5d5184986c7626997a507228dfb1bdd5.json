@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO registration_tokens (token_hash, expires_at) VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e79230c4d15d6357b3d583719649dc3b5d5184986c7626997a507228dfb1bdd5"
+}

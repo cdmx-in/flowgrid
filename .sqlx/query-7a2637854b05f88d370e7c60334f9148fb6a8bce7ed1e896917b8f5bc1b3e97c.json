@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT labels, paused AS \"paused!: bool\", protocol, last_seen\n           FROM runners WHERE revoked = 0",
+  "describe": {
+    "columns": [
+      {
+        "name": "labels",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "labels"
+          }
+        }
+      },
+      {
+        "name": "paused!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "paused"
+          }
+        }
+      },
+      {
+        "name": "protocol",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "protocol"
+          }
+        }
+      },
+      {
+        "name": "last_seen",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "last_seen"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7a2637854b05f88d370e7c60334f9148fb6a8bce7ed1e896917b8f5bc1b3e97c"
+}

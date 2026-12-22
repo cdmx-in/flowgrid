@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block body %}
+<h1>{{ name }}</h1>
+<p>{{ repo_url }} · image <code>{{ image }}</code>{% if !labels.is_empty() %} · labels {{ labels }}{% endif %}</p>
+<h2>Step 1</h2><pre>{{ step1 }}</pre>
+<h2>Step 2</h2><pre>{{ step2 }}</pre>
+<form method="post" action="/projects/{{ id }}/run"><button>Run</button></form>
+<h2>Runs</h2>
+<ul>{% for r in runs %}<li><a href="/runs/{{ r.id }}">Run {{ r.id }}</a> {{ r.state }}</li>{% else %}<li>None yet.</li>{% endfor %}</ul>
+{% endblock %}
