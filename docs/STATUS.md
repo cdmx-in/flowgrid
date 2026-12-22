@@ -272,6 +272,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 | Date | Commit | Scope | Tools OK / broken / missing | Open High or Critical |
 |---|---|---|---|---|
 | 2026-12-22 | `c9cdfd8` | Phase 1 diff, with authz. Findings fixed afterwards | OK: semgrep, trivy, gitleaks, osv-scanner, cargo deny, hadolint. Not run: zizmor | 0 |
+| 2026-12-22 | `64bf777` | Phase 2 diff, with authz. 1 Medium, 2 Low, all fixed in `5ae9572`, fixes not re-audited | Auditor: OK cargo deny. Broken: semgrep on the host. Missing: gitleaks and others. Run afterwards on the fixed tree as in ci.yml: semgrep 0 findings, gitleaks no leaks | 0 |
 
 ## How to keep this file honest
 
