@@ -87,9 +87,10 @@ pub async fn login(
         Some(u) => (Some(u.id), u.password_hash),
         None => (None, decoy.clone()),
     };
+    let checked = hash.clone();
     let right = verify(app, password, hash).await?;
     match id {
-        Some(id) if right => Ok(Some((id, new_session(app, id).await?))),
+        Some(id) if right => Ok(new_session(app, id, &checked).await?.map(|c| (id, c))),
         _ => Ok(None),
     }
 }
@@ -103,7 +104,12 @@ pub async fn verify(app: &App, password: String, hash: String) -> Result<bool, F
     .await
 }
 
-pub async fn new_session(app: &App, user_id: i64) -> Result<String, Fail> {
+/// `None` if the user was disabled or got another password since `password_hash` was read.
+pub async fn new_session(
+    app: &App,
+    user_id: i64,
+    password_hash: &str,
+) -> Result<Option<String>, Fail> {
     let token = random_token("mgs")?;
     let hash = hash_token(&token);
     let time = now();
@@ -111,15 +117,17 @@ pub async fn new_session(app: &App, user_id: i64) -> Result<String, Fail> {
     sqlx::query!("DELETE FROM sessions WHERE expires_at < ?", time)
         .execute(&app.db)
         .await?;
-    sqlx::query!(
-        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-        hash,
-        user_id,
-        expires
+    let made = sqlx::query(
+        "INSERT INTO sessions (token_hash, user_id, expires_at)
+         SELECT ?, id, ? FROM users WHERE id = ? AND password_hash = ? AND disabled = 0",
     )
+    .bind(hash)
+    .bind(expires)
+    .bind(user_id)
+    .bind(password_hash)
     .execute(&app.db)
     .await?;
-    Ok(cookie(&token, SESSION_SECS))
+    Ok((made.rows_affected() == 1).then(|| cookie(&token, SESSION_SECS)))
 }
 
 /// The session token of the request's cookie.
@@ -381,6 +389,15 @@ pub async fn authorize(
     mut request: Request,
     next: Next,
 ) -> Response {
+    // The body arrives at the client's pace. Take it all first, so that the check below is
+    // about now and not about when the headers came.
+    if !matches!(need, Need::Public | Need::Runner) {
+        let (parts, body) = request.into_parts();
+        let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024).await else {
+            return Fail::Status(StatusCode::PAYLOAD_TOO_LARGE, "body too large").into_response();
+        };
+        request = Request::from_parts(parts, bytes.into());
+    }
     match admit(&app, need, &mut request).await {
         Ok(()) => next.run(request).await,
         Err(fail) => {
@@ -406,6 +423,14 @@ const MAX_KEYS: usize = 10_000;
 
 fn keys(account: &str, address: &str) -> [(String, u32); 2] {
     let account: String = account.to_lowercase().chars().take(64).collect();
+    // One IPv6 customer holds a whole /64.
+    let address = match address.parse::<std::net::Ipv6Addr>() {
+        Ok(ip) if ip.to_ipv4_mapped().is_none() => {
+            let s = ip.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => address.to_owned(),
+    };
     [
         (format!("a:{account}"), PER_ACCOUNT),
         (format!("p:{address}"), PER_ADDRESS),
@@ -432,8 +457,13 @@ impl Limiter {
             }
         }
         for (key, _) in keys {
-            if map.len() >= MAX_KEYS && !map.contains_key(&key) {
-                return Err(WINDOW_SECS);
+            // Full: forget the least tried, so that sprayed names go first and a
+            // guessed account stays counted.
+            if map.len() >= MAX_KEYS
+                && !map.contains_key(&key)
+                && let Some(least) = map.iter().min_by_key(|(_, v)| **v).map(|(k, _)| k.clone())
+            {
+                map.remove(&least);
             }
             let entry = map.entry(key).or_insert((0, now));
             if now - entry.1 >= WINDOW_SECS {

@@ -369,21 +369,25 @@ pub async fn start_run(
     Extension(access): Extension<ProjectAccess>,
 ) -> Result<Json<Id>, Fail> {
     let id = access.project_id;
-    let run = queue::create(&app, id).await?.ok_or(Fail::Status(
-        StatusCode::CONFLICT,
-        "this project builds from GitHub, or the queue is full",
-    ))?;
-    let mut db = app.db.acquire().await?;
-    let detail = format!("run {run}");
-    audit::record(
-        &mut db,
-        audit::by(&user),
-        "run_started",
-        audit::project(id),
-        &detail,
-    )
-    .await?;
-    Ok(Json(Id { id: run }))
+    // Its own task: a client that hangs up drops this handler, not the pair of writes.
+    tokio::spawn(async move {
+        let run = queue::create(&app, id).await?.ok_or(Fail::Status(
+            StatusCode::CONFLICT,
+            "this project builds from GitHub, or the queue is full",
+        ))?;
+        let mut db = app.db.acquire().await?;
+        let detail = format!("run {run}");
+        audit::record(
+            &mut db,
+            audit::by(&user),
+            "run_started",
+            audit::project(id),
+            &detail,
+        )
+        .await?;
+        Ok(Json(Id { id: run }))
+    })
+    .await?
 }
 
 #[derive(Serialize)]
@@ -612,22 +616,25 @@ pub async fn cancel(
     Extension(access): Extension<RunAccess>,
 ) -> Result<StatusCode, Fail> {
     let id = access.run_id;
-    queue::cancel(&app, id).await?;
-    let project = sqlx::query!("SELECT project_id FROM runs WHERE id = ?", id)
-        .fetch_one(&app.db)
-        .await?
-        .project_id;
-    let mut db = app.db.acquire().await?;
-    let detail = format!("run {id}");
-    audit::record(
-        &mut db,
-        audit::by(&user),
-        "run_cancelled",
-        audit::project(project),
-        &detail,
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT)
+    tokio::spawn(async move {
+        queue::cancel(&app, id).await?;
+        let project = sqlx::query!("SELECT project_id FROM runs WHERE id = ?", id)
+            .fetch_one(&app.db)
+            .await?
+            .project_id;
+        let mut db = app.db.acquire().await?;
+        let detail = format!("run {id}");
+        audit::record(
+            &mut db,
+            audit::by(&user),
+            "run_cancelled",
+            audit::project(project),
+            &detail,
+        )
+        .await?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await?
 }
 
 #[derive(Serialize)]

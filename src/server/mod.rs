@@ -12,6 +12,8 @@ mod poll;
 mod poll_tests;
 mod queue;
 mod runner_api;
+#[cfg(test)]
+mod security_tests;
 mod users;
 mod web;
 

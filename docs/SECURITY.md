@@ -251,7 +251,8 @@ isolation by default plus an external review (open question 4 in PLAN.md).
   reset for a sole admin who forgot theirs is not built.
 - **Login limit:** 10 failures per account and 50 per address in 10 minutes, then 429. Kept
   in memory. Behind a proxy all clients share its address, and anyone who can reach the login
-  page can hold a known account at 429 for ten minutes.
+  page can hold a known account at 429 for ten minutes, and behind a proxy 50 failures from
+  anyone hold everyone.
 - **Roles, fixed:** per project viewer (read), operator (trigger, cancel, later re-run and
   deploy) and maintainer (what the project runs; later secrets and approvals). Instance admin:
   users, project access, new projects, runners, forge connections, audit. No custom roles.

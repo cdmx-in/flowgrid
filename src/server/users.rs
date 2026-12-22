@@ -27,6 +27,19 @@ pub struct User {
     access: Vec<Access>,
 }
 
+/// Hashing takes a while: ask again, inside the transaction of the change.
+async fn still_admin(db: &mut sqlx::SqliteConnection, by: &Caller) -> Result<(), Fail> {
+    sqlx::query(
+        "SELECT 1 FROM users u JOIN sessions s ON s.user_id = u.id
+         WHERE s.token_hash = ? AND u.is_admin = 1 AND u.disabled = 0",
+    )
+    .bind(&by.session_hash)
+    .fetch_optional(db)
+    .await?
+    .map(|_| ())
+    .ok_or(Fail::Status(StatusCode::UNAUTHORIZED, "log in first"))
+}
+
 pub async fn list(State(app): State<App>) -> Result<Json<Vec<User>>, Fail> {
     let mut users: Vec<User> = sqlx::query!(
         r#"SELECT id AS "id!", username, is_admin AS "admin!: bool",
@@ -87,6 +100,7 @@ pub async fn add(
     password_ok(&form.password)?;
     let hash = auth::hash_password(&app, form.password).await?;
     let mut tx = app.db.begin().await?;
+    still_admin(&mut tx, &by).await?;
     let row = sqlx::query!(
         r#"INSERT OR IGNORE INTO users (username, password_hash, is_admin)
            VALUES (?, ?, ?) RETURNING id AS "id!""#,
@@ -132,6 +146,7 @@ pub async fn change(
         None => None,
     };
     let mut tx = app.db.begin().await?;
+    still_admin(&mut tx, &by).await?;
     let old = sqlx::query!(
         r#"SELECT is_admin AS "admin!: bool", disabled AS "disabled!: bool"
            FROM users WHERE id = ?"#,
@@ -289,7 +304,8 @@ pub async fn password(
     let row = sqlx::query!("SELECT password_hash FROM users WHERE id = ?", user.id)
         .fetch_one(&app.db)
         .await?;
-    if form.current.len() > 256 || !auth::verify(&app, form.current, row.password_hash).await? {
+    let checked = row.password_hash;
+    if form.current.len() > 256 || !auth::verify(&app, form.current, checked.clone()).await? {
         return Err(Fail::Status(
             StatusCode::FORBIDDEN,
             "Wrong current password.",
@@ -298,20 +314,32 @@ pub async fn password(
     app.limiter.forgive(&user.username, &address);
     let hash = auth::hash_password(&app, form.new).await?;
     let mut tx = app.db.begin().await?;
-    sqlx::query!(
-        "UPDATE users SET password_hash = ? WHERE id = ?",
-        hash,
-        user.id
+    let done = sqlx::query(
+        "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? AND disabled = 0",
     )
+    .bind(&hash)
+    .bind(user.id)
+    .bind(&checked)
     .execute(&mut *tx)
     .await?;
+    if done.rows_affected() == 0 {
+        return Err(Fail::Status(
+            StatusCode::CONFLICT,
+            "your account changed meanwhile",
+        ));
+    }
     sqlx::query!("DELETE FROM sessions WHERE user_id = ?", user.id)
         .execute(&mut *tx)
         .await?;
     let target = audit::user(user.id);
     audit::record(&mut tx, audit::by(&user), "password_changed", target, "").await?;
     tx.commit().await?;
-    let cookie = auth::new_session(&app, user.id).await?;
+    let cookie = auth::new_session(&app, user.id, &hash)
+        .await?
+        .ok_or(Fail::Status(
+            StatusCode::CONFLICT,
+            "your account changed meanwhile",
+        ))?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
 }
 
