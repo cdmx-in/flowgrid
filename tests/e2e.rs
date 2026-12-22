@@ -713,6 +713,56 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn an_edited_pipeline_of_three_steps_runs_as_edited() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    // A second image: the same one under another name, marked so that a step can tell.
+    let second = format!("millgate-e2e-second:{}", std::process::id());
+    let context = h.dir.join("image");
+    std::fs::create_dir_all(&context)?;
+    std::fs::write(
+        context.join("Dockerfile"),
+        format!("FROM {ALPINE}\nENV SECOND=yes\n"),
+    )?;
+    docker(&["build", "-q", "-t", &second, &context.display().to_string()])?;
+    h.images.push(second.clone());
+
+    let step = |name: &str, image: &str, run: &str| {
+        json!({"name": name, "image": image, "run": run}).to_string()
+    };
+    let source = |last: &str| {
+        format!(
+            "steps:\n  - {}\n  - {}\n  - {}\n",
+            step("fetch", ALPINE, "echo kept > made"),
+            step("build", &second, "cat made; echo second=$SECOND"),
+            step("report", ALPINE, last),
+        )
+    };
+    let form = json!({"name": "p", "repo_url": REPO, "pipeline": source("echo before-edit")});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    let project = format!("/api/v1/projects/{}", answer["id"]);
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+
+    let first = h.run(&project).await?;
+    let done = h.wait_state(&first, "success", 120).await?;
+    let text = done.to_string();
+    ensure!(
+        text.contains("kept") && text.contains("second=yes") && text.contains("before-edit"),
+        "{text}"
+    );
+
+    let base = h.json(&project).await?["pipeline_sha256"].clone();
+    let edit = json!({"source": source("echo after-edit"), "base": base});
+    let (status, answer) = h.post(&format!("{project}/pipeline"), &edit).await?;
+    ensure!(status == StatusCode::OK, "save: {status} {answer}");
+    let next = h.run(&project).await?;
+    let done = h.wait_state(&next, "success", 120).await?;
+    ensure!(done.to_string().contains("after-edit"), "{done}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn killed_runner_loses_the_run_and_cleans_up_on_restart() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
     let slow = h

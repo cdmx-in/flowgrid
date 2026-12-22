@@ -65,6 +65,8 @@ fn refused(problem: &Problem) -> Response {
     (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
 }
 
+// ponytail: the pipeline travels as a JSON string under the 64 KiB body cap, so escaping leaves
+// a little less than the parser's 64 KiB. A plain-text body if anyone gets near it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct New {
