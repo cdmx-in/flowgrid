@@ -246,17 +246,27 @@ isolation by default plus an external review (open question 4 in PLAN.md).
   and linking to a local account only when the email is verified.
 - **Sessions:** opaque random IDs, hashed at rest, rotated at login, `HttpOnly`, `Secure`,
   `SameSite=Lax`. No JWT sessions. Redirect targets after login are relative paths only.
-- **Password reset:** none by email in v0.1. An admin resets from the host CLI. That removes
-  the reset-token attack surface.
-- **Roles, fixed:** viewer (read), operator (trigger, cancel, re-run, start a deploy),
-  maintainer (secrets, settings, approve fork PRs and deploys), instance admin (runners,
-  environments, forge connections). No custom roles.
+- **Password reset:** none by email in v0.1, which removes the reset-token attack surface. An
+  admin resets another user's password in the UI, which ends that user's sessions. A host CLI
+  reset for a sole admin who forgot theirs is not built.
+- **Login limit:** 10 failures per account and 50 per address in 10 minutes, then 429. Kept
+  in memory. Behind a proxy all clients share its address, and anyone who can reach the login
+  page can hold a known account at 429 for ten minutes.
+- **Roles, fixed:** per project viewer (read), operator (trigger, cancel, later re-run and
+  deploy) and maintainer (what the project runs; later secrets and approvals). Instance admin:
+  users, project access, new projects, runners, forge connections, audit. No custom roles.
+  Every route names what it needs in one table, and one gate enforces it. A project the caller
+  is no member of answers like one that does not exist. Nothing about a role is cached in the
+  session, and an open log stream re-checks it. Run and project numbers are sequential, so a
+  member can infer how busy other projects are, not what they are.
+  **A GitHub project's steps come from `.millgate.yml`: whoever can push there runs code on its
+  runners, whatever their MillGate role.**
 - **API tokens:** per user, scoped to projects and a role no higher than the owner's, expiring.
   Each shows when it was last used, so stale ones are easy to revoke.
 - **Runner credentials:** a single-use, expiring registration token becomes a per-runner
   credential, stored hashed on the server and in a 0600 file on the runner. An admin can pause
-  a runner (no new work) or revoke it (credential dead at once). A runner serves only the
-  projects and environments assigned to it.
+  a runner (no new work) or revoke it (credential dead at once). A runner is shared by default;
+  a dedicated one serves only the projects assigned to it (environments arrive with deploys).
 - **Runner versions:** every request carries the runner's protocol version. The server accepts
   the current and the previous one and refuses anything else with a clear message.
 - **Audit log:** append-only. Logins, secret changes (names only), role changes, runner

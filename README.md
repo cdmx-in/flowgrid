@@ -86,6 +86,11 @@ and click Run, or connect GitHub.
   to `/etc/systemd/system`, register the runner with `sudo` (default directory
   `/var/lib/millgate-runner`), then `systemctl enable --now`. The units have not been run
   under systemd yet.
+- **Users:** *Settings > Users*. A user sees only the projects they are given, as **viewer**
+  (read), **operator** (also run and cancel) or **maintainer**. Admins see everything.
+  *Settings > Audit* records who changed what.
+- **Dedicated runners:** tick *Dedicated* before making a registration token, then pick the
+  runner's projects on the Runners page. Other runners take any project.
 - **Server as an image:** `docker build -t millgate . && docker run -p 127.0.0.1:8080:8080
   -e MILLGATE_INSECURE_HTTP=true -v millgate-data:/data millgate`. It runs jobs only through a runner elsewhere.
 - **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal

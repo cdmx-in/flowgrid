@@ -18,7 +18,8 @@ GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. N
 | Public repo by URL | As in Phase 1: one image, two shell steps, Run button |
 | Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
 | Secrets at rest | The GitHub App key, AES-256-GCM. Installation tokens are kept in memory only |
-| Not built | Secrets for steps, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket (Phase 5). `backup` exits 1. Removing a project or the GitHub App. Re-running a GitHub run. Runners are not assigned to projects |
+| Access control | Users, per-project roles, one permission gate, audit log, login limit, dedicated runners. See below |
+| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket (Phase 5). `backup` exits 1. Removing a project or the GitHub App. Re-running a GitHub run. API tokens. A host CLI password reset |
 | Service units | [packaging/](../packaging): **never started under systemd** |
 | CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub through Phase 2. **The web UI change is not pushed, so not run there.** The nightly fuzz job has not been seen to run |
 | Performance numbers | Only the measurements below. [PLAN.md](PLAN.md#4-targets-not-measured) holds targets |
@@ -69,6 +70,23 @@ integration), `cargo deny check`: pass. Not yet through CI or a security review.
 | A `FROM scratch` image builds in an ordinary step | Pass, end to end. The tar was also loaded and run once by hand | Pushing to a registry |
 | Which Dockerfiles need which capabilities | [Table](SECURITY.md#building-images-in-a-step), `docker run` with the step settings | arm64 |
 | [Bitbucket request budget](PLAN.md#bitbucket-request-budget) | Arithmetic. Endpoints and `ETag` header seen on anonymous requests | Anything with a token |
+
+## Access control: what was verified
+
+| Check | Result |
+|---|---|
+| Every route as no session, disabled user, runner credential, non-member, viewer, operator, maintainer, admin | Pass (`the_role_matrix_holds_for_every_route`) |
+| A non-member gets the same bytes for another project and for a missing one | Pass |
+| Open log stream ends on removal of access and on disable; demotion applies on the next request | Pass |
+| Last admin cannot be disabled or demoted; 429 after ten failed logins; audit rows cannot be changed or deleted | Pass |
+| A dedicated runner takes only its projects | Pass, at the queue level, not with a real dedicated runner |
+| An admin from before the upgrade is still admin | Pass, on an empty database migrated in two steps, not on a copy of real data |
+| Headless Chromium as admin and as a viewer | Pass: the viewer saw one project of two, no Runners entry, no Run or Cancel button, and lost the run page when access was removed |
+| Security review of this change | **Pending** |
+
+Differences from the access plan: `run_started`, `run_cancelled` and `login` are recorded just
+after the change, not in its transaction. There are no pipeline-editing routes yet, so
+maintainer has no action beyond operator's.
 
 ## Web UI: what was verified
 
@@ -134,7 +152,8 @@ internet traffic blocked at a firewall.
 
 ## Known weaknesses
 
-- No login rate limit (Phase 3). Password hashing is limited to four at a time.
+- The login limit is in memory and per peer address (see SECURITY.md section 6). Password
+  hashing is limited to four at a time.
 - The session cookie is `Secure`, so over plain HTTP login works only on `localhost`.
 - Every run takes a Docker network. A host with many networks can exhaust the daemon's default
   address pool (about 31), and runs then fail with that error.
@@ -301,7 +320,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 | 0 | Repository and guardrails | M1 | **Done** 2026-12-22 |
 | 1 | Server and native runner | M1 | In progress: 11 of 14 checks, see above |
 | 2 | Pipelines as code + GitHub by polling | M1 | In progress: 10 of 14 checks, see above |
-| 3 | Secrets, roles, fork trust | M2 | Not started |
+| 3 | Secrets, roles, fork trust | M2 | Roles, audit and login limit done. Secrets and fork approval not started |
 | 4 | Deploy to end systems | M3 | Not started |
 | 5 | Bitbucket Cloud | M4 | Not started |
 | 6 | v0.1 release | M4 | Not started |

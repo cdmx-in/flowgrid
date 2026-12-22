@@ -36,7 +36,10 @@ millgate/
 │   │   └── bitbucket.rs     ★  access token, request budget (Phase 5)
 │   ├── server/
 │   │   ├── mod.rs              ✓ options, database, router, limits, headers, origin check, route-table test
-│   │   ├── auth.rs          ★  ✓ passwords, tokens, sessions, the Admin and Runner extractors
+│   │   ├── auth.rs          ★  ✓ passwords, sessions, roles, the permission gate, the login limit
+│   │   ├── users.rs         ★  ✓ users, project access, own password, audit view
+│   │   ├── audit.rs         ★  ✓ the append-only record of changes
+│   │   ├── access_tests.rs     ✓ role matrix, non-members, revocation
 │   │   ├── poll.rs          ★  ✓ poll loop, diff against last-seen refs, one run per change, commit statuses
 │   │   ├── poll_tests.rs       ✓ polling and the connect flow against the fake API
 │   │   ├── github_ui.rs     ★  ✓ manifest flow, repository picker
@@ -60,7 +63,7 @@ millgate/
 │                                 log viewer), log.ts (log blocks), art.tsx (own SVG), ui.tsx, api.ts
 ├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers. Planned: archive, mask
 ├── clippy.toml                 ✓ tests may unwrap
-├── tests/                      ✓ e2e.rs: real containers. fake_github/: the fake API. Planned: role matrix, deploy flow
+├── tests/                      ✓ e2e.rs: real containers. fake_github/: the fake API. Planned: deploy flow
 ├── .github/workflows/          ✓ ci (scans, canary, images; nightly also fuzz). Planned: release
 └── docs/                       ✓ these documents (listed below)
 ```
@@ -95,7 +98,7 @@ a fuzz target. It also triggers the
 
 | If you are adding | It goes in |
 |---|---|
-| A new route | `server/api.rs`, with a role extractor in its signature, listed in `routes()` |
+| A new route | `server/api.rs`, listed in `routes()` with its `Need`, and in the role-matrix test |
 | A new page | `web/src/`, and a `web::shell` route so that it loads directly |
 | A third forge | `forge/<name>.rs`, implementing the interface in `forge/mod.rs`. Do not widen the interface for one forge |
 | A third executor | `runner/<name>.rs`. Ask first whether it is needed |

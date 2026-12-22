@@ -186,8 +186,8 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 - [ ] A step without a `secrets:` entry has none in its environment (test dumps the environment).
 - [ ] A fork PR waits in `awaiting approval`. Once approved it runs with zero secrets, on a runner
       marked untrusted, with a read-only cache. All asserted by test.
-- [ ] Role matrix test: viewer, operator, maintainer, admin against every route.
-- [ ] Repeated failed logins return 429.
+- [x] Role matrix test: viewer, operator, maintainer, admin against every route.
+- [x] Repeated failed logins return 429.
 - [ ] `/security-audit --authz` run, no confirmed High or Critical open.
 
 ### Phase 4: deploy to end systems (L). Completes M3.

@@ -34,8 +34,9 @@ Short on purpose. Where a tool can enforce a rule, the tool is the standard and 
   typed values once, at the boundary. Inside, code handles types, not strings.
   `deny_unknown_fields` on anything a user writes.
 - **Every external input has a size limit.** Bodies, files, log lines, names.
-- **Every handler declares its permission in its signature** through a role extractor. A
-  handler that compiles without one is a bug. Every query is scoped by project.
+- **Every route declares its permission in `routes()`** (`Need`). One gate enforces it, and
+  handlers take the IDs it proved (`ProjectAccess`, `RunAccess`), not the path. A new or
+  changed route also changes the role-matrix test. Every list query is scoped by membership.
 - **SQL is always parameterised** and checked at compile time. Never build SQL from strings.
 - **Never build a shell command from input.** Values reach steps as environment variables.
 - **Secrets live in a secret type** whose debug and display output is `[redacted]`. Never log
