@@ -50,7 +50,7 @@ anonymous clones of `github.com/octocat/Hello-World`.
 | Same test with a step that sleeps 5 s on a cache miss | 7.3 to 8.3 s, then 2.7 to 3.9 s | The committed test |
 
 **Open Phase 2 checks**, all needing a real GitHub App or CI. Steps for the first three are in
-the [README](../README.md#connect-github):
+the [README](../README.md#-connect-github):
 
 1. Connect GitHub with a real account.
 2. Push, tag and pull request create runs within 60 s, with statuses.

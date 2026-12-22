@@ -1,33 +1,51 @@
-# millgate
+<div align="center">
 
-> **Status: early development, Phase 2.** Pipelines from `.millgate.yml` and GitHub by
-> polling are built and tested against a fake GitHub API, **not yet with a real GitHub App**.
-> The feature list under "What it will be" is a plan.
-> See [Run what exists](#run-what-exists) and [docs/STATUS.md](docs/STATUS.md).
+# 🏭 millgate
 
-A small, fast, self-hosted CI/CD server and job runner, written in Rust. It aims at what teams
-actually keep Jenkins for (build on push, deploy to their own hosts, manual and scheduled
-jobs) without the JVM, the plugin sprawl or the click-ops.
+**A small, fast, self-hosted CI/CD server and job runner, written in Rust.**
 
-## What it will be
+[![CI](https://github.com/cdmx-in/millgate/actions/workflows/ci.yml/badge.svg)](https://github.com/cdmx-in/millgate/actions/workflows/ci.yml)
+![Status](https://img.shields.io/badge/status-early_development-orange)
+![Rust](https://img.shields.io/badge/Rust-1.100.1-b7410e?logo=rust&logoColor=white)
+![React](https://img.shields.io/badge/React-UI-149eca?logo=react&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-embedded-003b57?logo=sqlite&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-steps-2496ed?logo=docker&logoColor=white)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-- **One static binary.** `server` and `runner` are subcommands. Run it under systemd or as a
+[🚀 Run it](#-run-what-exists) · [🔗 Connect GitHub](#-connect-github) · [📄 Pipeline file](#-pipeline-file) · [🗺️ Plan](docs/PLAN.md) · [🔒 Security](SECURITY.md)
+
+Built by **Codemax IT Solutions Pvt. Ltd.**
+
+</div>
+
+> [!WARNING]
+> **Early development, Phase 2.** Pipelines from `.millgate.yml` and GitHub by polling are built
+> and tested against a fake GitHub API, **not yet with a real GitHub App**. The feature list
+> under [What it will be](#-what-it-will-be) is a plan. See [Run what exists](#-run-what-exists)
+> and [docs/STATUS.md](docs/STATUS.md).
+
+It aims at what teams actually keep Jenkins for (build on push, deploy to their own hosts,
+manual and scheduled jobs) without the JVM, the plugin sprawl or the click-ops.
+
+## ✨ What it will be
+
+- 🧱 **One static binary.** `server` and `runner` are subcommands. Run it under systemd or as a
   container.
-- **Works behind a firewall.** Nothing connects in. The server polls GitHub and Bitbucket
+- 🛡️ **Works behind a firewall.** Nothing connects in. The server polls GitHub and Bitbucket
   Cloud, and runners call the server.
-- **Runners you install like GitLab Runner.** Copy the binary to a host, register it with a
+- 🏃 **Runners you install like GitLab Runner.** Copy the binary to a host, register it with a
   token, enable the service.
-- **Build, then deploy to your own hosts.** A runner on the target pulls the artifact,
+- 🎯 **Build, then deploy to your own hosts.** A runner on the target pulls the artifact,
   verifies its checksum and runs the deploy, gated by environment, branch and approval.
-- **No external services.** SQLite and a data directory. No separate database, queue or cache.
-- **Pipelines as data.** A short YAML file in the repo. Build steps run in containers.
-- **Secure by default.** Secrets encrypted at rest and opt-in per step, fork pull requests
+- 🗄️ **No external services.** SQLite and a data directory. No separate database, queue or cache.
+- 📝 **Pipelines as data.** A short YAML file in the repo. Build steps run in containers.
+- 🔐 **Secure by default.** Secrets encrypted at rest and opt-in per step, fork pull requests
   wait for approval and never get secrets, no privileged containers, no string interpolation
   into shell commands.
-- **Integrations without plugins.** Built in where trust is needed (forge, login,
+- 🔌 **Integrations without plugins.** Built in where trust is needed (forge, login,
   notifications). Everything else is a container step or a webhook.
 
-## Run what exists
+## 🚀 Run what exists
 
 Needs Rust (the version in `rust-toolchain.toml`), Node 20.19+ or 22.12+ to build the web UI,
 and, on the runner host, Docker.
@@ -77,7 +95,7 @@ Tests: `cargo test` (needs Docker and access to github.com). After changing SQL,
 `.sqlx/` with [sqlx-cli](https://crates.io/crates/sqlx-cli):
 `DATABASE_URL=sqlite://dev.db sqlx database setup && DATABASE_URL=sqlite://dev.db cargo sqlx prepare -- --all-targets`.
 
-## Connect GitHub
+## 🔗 Connect GitHub
 
 Start the server with `--external-url`, the address you open in the browser (for a trial,
 `--external-url http://localhost:8080`). Nothing on GitHub connects to it.
@@ -105,7 +123,7 @@ millgate has no button to disconnect yet.
 Keep `master.key` from the data directory (or pass `--master-key-file` with 64 hex
 characters kept elsewhere). Without it the stored app key cannot be read.
 
-## Pipeline file
+## 📄 Pipeline file
 
 ```yaml
 # .millgate.yml
@@ -125,7 +143,7 @@ Every step sees `CI=true`, `MILLGATE_COMMIT`, `MILLGATE_RUN_NUMBER`, `MILLGATE_R
 by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
 `MILLGATE_PR_NUMBER`. They are values: branch names are never pasted into a script.
 
-## What it will not be
+## 🚫 What it will not be
 
 - A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in
   [docs/PLAN.md](docs/PLAN.md#6-migrating-from-jenkins) and the feature-by-feature comparison in
@@ -133,7 +151,7 @@ by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
 - A sandbox for hostile code in v0.1. Containers share the host kernel. See
   [docs/SECURITY.md](docs/SECURITY.md#4-job-isolation).
 
-## Deploy target (not available yet)
+## 📦 Deploy target (not available yet)
 
 Trial, one container, on a throwaway machine:
 
@@ -161,7 +179,7 @@ sudo systemctl enable --now millgate-runner
 Layouts and their risks are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#deployment-layouts).
 
-## Planned for the pipeline file (syntax not final)
+## 🧪 Planned for the pipeline file (syntax not final)
 
 ```yaml
 steps:
@@ -176,7 +194,7 @@ deploy:                           # Phase 4
     run: ./deploy/install.sh      # runs on the target host, in the unpacked artifact
 ```
 
-## Review this in ten minutes
+## ⏱️ Review this in ten minutes
 
 | Read | To learn | Minutes |
 |---|---|---|
@@ -192,7 +210,7 @@ features, taken from its source, with what millgate will do about each.
 Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md) ·
 [INTEGRATIONS](docs/INTEGRATIONS.md) · [LESSONS](docs/LESSONS.md)
 
-## Top risks
+## ⚠️ Top risks
 
 1. **Job isolation.** A CI server runs other people's code. Container isolation is not a hard
    boundary, and the shell executor used for deploys is no boundary at all: a deploy job is a
@@ -206,6 +224,8 @@ Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md)
 4. **Building container images inside jobs** without privileged mode is unsolved in this plan
    until v0.3.
 
-## Licence
+## ⚖️ Licence
 
 [Apache-2.0](LICENSE).
+
+Copyright 2026 Codemax IT Solutions Pvt. Ltd.
