@@ -471,3 +471,27 @@ async fn an_uninstalled_app_does_not_stall_other_statuses() -> anyhow::Result<()
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_busy_repository_does_not_starve_the_next() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(2).await?;
+    cycle(&app).await?;
+    // Both repositories have a new head every round, and the budget covers only one.
+    for head in ['3', '4', '5', '6'] {
+        edit(&fake, |d| {
+            d.branches.insert("main".into(), sha(head));
+            d.budget = Some(10);
+        });
+        poll::cycle(&app).await?;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    for project in [1, 2] {
+        let built: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE project_id = ?")
+            .bind(project)
+            .fetch_one(&app.db)
+            .await?;
+        assert!(built > 0, "project {project} was starved");
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

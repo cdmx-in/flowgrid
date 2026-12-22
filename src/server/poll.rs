@@ -248,8 +248,9 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
     failed.map_or(Ok(()), Err)
 }
 
-/// One round over every connected repository, one after the other. It starts after the one
-/// tried last, so that a rate limit that cuts rounds short does not starve the same ones.
+/// One round over every connected repository, one after the other. A round that a rate limit
+/// cuts short is taken up again at the repository it was cut off in, unless that one already
+/// had the first turn: so none is left out for good, and none holds the others up.
 pub async fn cycle(app: &App) -> anyhow::Result<()> {
     let mut projects = sqlx::query_as!(
         Project,
@@ -261,7 +262,7 @@ pub async fn cycle(app: &App) -> anyhow::Result<()> {
     .await?;
     let cursor = app.poll_cursor.load(Ordering::Relaxed);
     projects.sort_by_key(|p| (p.id <= cursor, p.id));
-    for p in projects {
+    for (turn, p) in projects.into_iter().enumerate() {
         if app.github.blocked_until().is_some() {
             break;
         }
@@ -288,6 +289,9 @@ pub async fn cycle(app: &App) -> anyhow::Result<()> {
         )
         .execute(&app.db)
         .await?;
+        if turn > 0 && app.github.blocked_until().is_some() {
+            app.poll_cursor.store(p.id - 1, Ordering::Relaxed);
+        }
     }
     Ok(())
 }

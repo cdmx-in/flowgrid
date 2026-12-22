@@ -87,7 +87,7 @@ Add an entry when something surprises us.
 
 | Date | What happened | What we learned | What changed |
 |---|---|---|---|
-| 2026-12-22 | A round of polling restarted at the first repository after every rate-limit pause, so under a tight limit the later ones were never polled. No test had a limit that ran out mid-round | Test limits that run out part way, not only "everything is refused" | Rounds resume after the last one tried (`a_short_budget_starves_no_repository`) |
+| 2026-12-22 | A round of polling restarted at the first repository after every rate-limit pause, so under a tight limit the later ones were never polled. No test had a limit that ran out mid-round | Test limits that run out part way, not only "everything is refused" | A cut-off repository goes first next time, unless it already did (`a_short_budget_starves_no_repository`, `a_busy_repository_does_not_starve_the_next`; the security review found the first fix partial) |
 | 2026-12-22 | kaniko fails on `chown` in our step containers for almost any base image: dropping all capabilities includes `CAP_CHOWN` | Try a tool under our exact container settings before planning around it | [Image build notes](SECURITY.md#building-images-in-a-step) |
 
 Rules for this section: one row per lesson, written the day it is learned, with a link to the

@@ -225,7 +225,8 @@ Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md)
    servers exist (Woodpecker CI is the closest).
 3. **Polling has limits.** A change is noticed up to a poll interval plus the length of a
    round late. On GitHub, unchanged repositories cost no rate limit (tested against a fake
-   only), and a round cut short by a limit resumes where it stopped. Bitbucket Cloud (not
+   only), and after a round cut short by a limit, the repositories
+   left out go first. Bitbucket Cloud (not
    built) allows 1,000 API requests an hour. The
    [request budget](docs/PLAN.md#bitbucket-request-budget) says what that permits.
 4. **Building container images inside jobs** is limited. Without added privileges, a step can
