@@ -8,6 +8,7 @@ use crate::pipeline;
 use anyhow::Context;
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// What the sealed private key is bound to.
@@ -247,9 +248,10 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
     failed.map_or(Ok(()), Err)
 }
 
-/// One round over every connected repository, one after the other.
+/// One round over every connected repository, one after the other. It starts after the one
+/// tried last, so that a rate limit that cuts rounds short does not starve the same ones.
 pub async fn cycle(app: &App) -> anyhow::Result<()> {
-    let projects = sqlx::query_as!(
+    let mut projects = sqlx::query_as!(
         Project,
         r#"SELECT id AS "id!", full_name, github_installation AS "installation!",
                   github_repo_id AS "repo_id!", baselined AS "baselined!: bool"
@@ -257,10 +259,13 @@ pub async fn cycle(app: &App) -> anyhow::Result<()> {
     )
     .fetch_all(&app.db)
     .await?;
+    let cursor = app.poll_cursor.load(Ordering::Relaxed);
+    projects.sort_by_key(|p| (p.id <= cursor, p.id));
     for p in projects {
         if app.github.blocked_until().is_some() {
             break;
         }
+        app.poll_cursor.store(p.id, Ordering::Relaxed);
         let error = match project(app, &p).await {
             Ok(()) => String::new(),
             Err(error) => {

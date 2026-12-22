@@ -109,14 +109,60 @@ What the design does:
 - The pipeline file cannot ask for more. There is no "privileged: true".
 - The runner connects out to the server over HTTPS. It listens on nothing.
 - The clone step runs inside a container with hardened git settings (section 9).
+- The operator may put every step and clone container under another OCI runtime with
+  `millgate runner run --runtime <name>`, such as gVisor's `runsc` or Kata Containers. The
+  runtime must be listed by `docker info`, else the runner does not start: it never falls back
+  to the default one. A pipeline file cannot choose it. **Tested only that the flag reaches the
+  container, with the daemon's second name for runc. Not tried with gVisor, Kata or Podman.**
+  It is off by default, and the server does not know which runtime a runner uses.
 
 | Limit | Consequence | What to do |
 |---|---|---|
 | **All-in-one mode** puts the web server and the socket in one container | A bug in the server becomes root on the host | Use it for evaluation only. Fork PR builds cannot be enabled in this mode. The UI shows a permanent banner |
-| **Containers share the host kernel** | A kernel or runtime escape from a job lands on the runner host | Run untrusted work on a dedicated runner VM that holds nothing else. Use rootless Docker or Podman so an escape lands as an unprivileged user. Set the runner's runtime to gVisor or Kata |
+| **Containers share the host kernel** | A kernel or runtime escape from a job lands on the runner host | Run untrusted work on a dedicated runner VM that holds nothing else. Use rootless Docker or Podman so an escape lands as an unprivileged user. Start the runner with `--runtime` set to gVisor or Kata |
 | **A runner sees the secrets of the jobs it runs** | A compromised runner leaks those secrets | Scope runners to projects. Never send secret-bearing jobs to a runner marked untrusted |
-| **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither | Open design item for v0.3 (rootless BuildKit). Until then, build images in a shell-executor job on a host set aside for it |
+| **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither. Only `FROM scratch` and metadata-only images can be built in a step | See [below](#building-images-in-a-step) |
 | **Network egress is open by default** | A job can reach whatever the runner host can, including cloud metadata | Firewall the runner host. Require IMDSv2 with hop limit 1 on cloud VMs |
+
+### Building images in a step
+
+Tried on 2026-12-22 (Docker 29.10.2, kernel 6.8, the hardening above) with
+[osscontainertools/kaniko](https://github.com/osscontainertools/kaniko) v1.29.4, a maintained
+fork of Google's archived kaniko. It builds in user space, without a daemon or a user
+namespace. This pipeline works in an ordinary step, and an end-to-end test runs it:
+
+```yaml
+steps:
+  - name: image
+    image: martizih/kaniko@sha256:d6eb259037d7759bb0474637b5803617f3484dc417926862d5c28c89c980bf9c
+    run: |
+      export KANIKO_PRESERVE_CONTEXT=0 KANIKO_PRE_CLEANUP=0 KANIKO_CLEANUP=0
+      /kaniko/executor --context dir:///workspace --no-push --destination app:latest \
+        --tar-path /workspace/image.tar
+```
+
+| Dockerfile | Capabilities added | Result |
+|---|---|---|
+| `FROM scratch` + `COPY` (a static binary, a site bundle) | none | Works |
+| A base image, only `ENV`, `CMD`, `LABEL` and the like | none | Works |
+| A base image with `RUN` or `COPY` (alpine, busybox) | none | Fails: `chown …: operation not permitted` |
+| `alpine` with `RUN apk add` | `CHOWN` | Works |
+| `debian` with `RUN apt-get install` | `CHOWN` | Fails |
+| `debian` with `RUN apt-get install` | `CHOWN`, `SETUID`, `SETGID`, `FOWNER`, `DAC_OVERRIDE` | Works |
+
+The image stays a tar file in the workspace. Pushing it needs registry credentials, so it waits
+for secrets (Phase 3), and artifacts (Phase 4) to keep the file.
+
+BuildKit's rootless mode is not an option here: [its documentation](https://github.com/moby/buildkit/blob/master/docs/rootless.md)
+asks for unconfined seccomp, AppArmor and system paths in Docker. It, and Buildah, rely on user
+namespaces, which a step cannot create (`unshare -U` is refused).
+
+**Design for `RUN`, not built (needs a decision, v0.3):** a flag on the runner, off by default
+and settable only by its operator, that adds those five capabilities to steps of projects an
+admin allows, on runners that never take fork pull requests, preferably together with
+`--runtime`. They are inside Docker's default set, but millgate drops them today, so it is a
+real loosening. `no-new-privileges`, seccomp and AppArmor stay. Until then, build such images
+on a host set aside for it.
 
 ### Shell executor, opt-in
 
@@ -237,7 +283,8 @@ The server is assumed to be unreachable from the forge, so it asks instead of be
    polling until the stated reset time. The delay is shown in the UI.
 
 Limits, stated plainly: only the newest commit of a branch is built when several arrive
-between two cycles, and a change is noticed up to one poll interval late.
+between two cycles, and a change is noticed up to one poll interval, plus the length of a
+cycle, late. A cycle cut short by a rate limit resumes after the last repository it tried.
 
 Forge answers are untrusted input: size-capped, strictly typed, and fuzzed. A forge whose
 certificate does not verify is not polled. A private CA is used only if the operator
@@ -372,7 +419,7 @@ What this does not cover:
 
 - Not safe for hostile code on a shared kernel (section 4).
 - The shell executor is no isolation at all (section 4).
-- No answer for unprivileged image builds.
+- Image builds with `RUN` are not possible in a step (section 4).
 - Artifact integrity rests on the server (section 12).
 - The Bitbucket credential is long-lived (section 5).
 - Changes are noticed up to one poll interval late, and intermediate commits are not built.

@@ -83,6 +83,8 @@ pub struct Inner {
     status_retry: Mutex<std::collections::HashMap<i64, i64>>,
     /// Wakes the poller, after a repository is connected.
     poll_now: tokio::sync::Notify,
+    /// The last project polled. The next cycle starts after it.
+    poll_cursor: std::sync::atomic::AtomicI64,
     /// The `state` of a manifest flow in progress, and when it stops counting.
     manifest_state: Mutex<Option<(String, i64)>>,
     /// Hash of the one-time setup token. `None` once an admin exists.
@@ -303,6 +305,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         github,
         max_step_timeout: options.max_step_timeout,
         poll_now: tokio::sync::Notify::new(),
+        poll_cursor: Default::default(),
         manifest_state: Mutex::new(None),
         status_retry: Mutex::default(),
         data_dir: options.data_dir,
@@ -409,6 +412,7 @@ mod tests {
             github: github::Client::new(api)?,
             max_step_timeout: 3600,
             poll_now: tokio::sync::Notify::new(),
+            poll_cursor: Default::default(),
             manifest_state: Mutex::new(None),
             status_retry: Mutex::default(),
             setup_token: Mutex::new(Some(auth::hash_token("t"))),

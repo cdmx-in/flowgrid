@@ -76,6 +76,10 @@ pub struct RunOptions {
     /// can name such an image can then run it
     #[arg(long, env = "MILLGATE_ALLOW_LOCAL_IMAGES")]
     allow_local_images: bool,
+    /// OCI runtime for step and clone containers, as the daemon registers it, such as
+    /// `runsc` (gVisor) or `kata-runtime`. The runner does not start without it
+    #[arg(long, env = "MILLGATE_RUNTIME")]
+    runtime: Option<String>,
 }
 
 /// What registration leaves on disk, mode 0600.

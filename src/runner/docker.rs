@@ -33,6 +33,8 @@ pub struct Executor {
     stop_grace: i32,
     step_timeout: Duration,
     allow_local_images: bool,
+    /// `None` is the daemon's default.
+    runtime: Option<String>,
     memory: i64,
     nano_cpus: i64,
 }
@@ -111,6 +113,14 @@ impl Executor {
             .negotiate_version()
             .await
             .context("cannot reach the container runtime")?;
+        // Asked for and absent must stop the runner, never fall back to a weaker one.
+        if let Some(name) = &options.runtime {
+            let known = docker.info().await?.runtimes.unwrap_or_default();
+            anyhow::ensure!(
+                known.contains_key(name),
+                "the container daemon has no runtime named {name:?}"
+            );
+        }
         // The runner ID is unique per server only, so the daemon's runners are told apart
         // by the data directory as well.
         let dir = std::fs::canonicalize(&options.data_dir)?;
@@ -121,6 +131,7 @@ impl Executor {
             stop_grace: i32::try_from(options.stop_grace).unwrap_or(i32::MAX),
             step_timeout: Duration::from_secs(options.step_timeout),
             allow_local_images: options.allow_local_images,
+            runtime: options.runtime.clone(),
             memory: i64::from(options.memory_mb) * 1024 * 1024,
             nano_cpus: i64::from(options.cpus) * 1_000_000_000,
         })
@@ -432,6 +443,7 @@ impl Executor {
             // Nothing here comes from the repository or the project. No step can ask for more.
             host_config: Some(HostConfig {
                 privileged: Some(false),
+                runtime: self.runtime.clone(),
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 security_opt: Some(vec!["no-new-privileges".to_owned()]),
                 network_mode: Some(scope.name.clone()),

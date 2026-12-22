@@ -81,7 +81,7 @@ What v0.1 contains when all four are done:
 | | Planned |
 |---|---|
 | **v0.2** | *Job runner:* parameterised manual jobs (typed form from `params:`), cron schedules, several named pipelines per project with a server-side rule for who may trigger each. *Pipelines:* steps that run on failure or always, `allow_failure`, `retry`, service containers, secret files, private registry credentials, submodules and LFS, path filter and `[skip ci]`, a published JSON Schema for editors. *Deploy:* approver must differ from author, deploy to several hosts in parallel, `.deb` and `.rpm` runner packages. *Operations:* OIDC login, webhooks as an accelerator, notifications (Slack, email, signed generic webhook), cancel superseded runs and concurrency limits, opt-in re-queue of lost runs, pin a run and per-project retention, last-used on secrets, status badge and latest-run link, pause a project, health page, `/metrics`, CLI `run --follow`, local run (`exec`) |
-| **v0.3** | Gitea/Forgejo and GitLab, OIDC tokens for jobs (cloud access without stored keys), GitHub login, parallel steps, PR builds of the merge result, automatic trust for PR authors with write permission, Bitbucket fork PRs, public read-only projects, Jenkins import for the declarative subset with Jenkins-named variable aliases, unprivileged image builds, signed artifacts |
+| **v0.3** | Gitea/Forgejo and GitLab, OIDC tokens for jobs (cloud access without stored keys), GitHub login, parallel steps, PR builds of the merge result, automatic trust for PR authors with write permission, Bitbucket fork PRs, public read-only projects, Jenkins import for the declarative subset with Jenkins-named variable aliases, image builds with `RUN` ([design](SECURITY.md#building-images-in-a-step)), signed artifacts |
 | **Later, only on real demand** | Bitbucket Data Center, Windows and macOS runners (question 10), matrix builds, restart from a failed step, runner re-attach after its own restart, automatic rollback, pipeline-to-pipeline triggers, named locks, duration estimates and trends, declarative instance config, Kubernetes executor, S3 storage, JUnit summaries, automatic TLS (ACME), Postgres |
 | **Not planned** | In-process plugin API, Groovy or Jenkinsfile runtime, any expression language, script console, replay of an edited pipeline, **a shell executor on the server**, LDAP and SAML (use an OIDC bridge), custom roles, per-job trigger tokens in URLs, telemetry |
 
@@ -227,9 +227,39 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 - [ ] A pull request from a fork is recognised (source repository differs from destination)
       and is not built. Documented as a v0.1 limit.
 - [ ] API use at 10, 25 and 50 repos is measured against the 1,000 requests an hour limit. The
-      poll interval adapts to stay under it. The resulting delay is published.
+      poll interval adapts to stay under it ([budget](#bitbucket-request-budget)). The resulting
+      delay is published.
 - [ ] A 429 answer is handled like the GitHub rate-limit case.
 - [ ] Every Phase 2 polling check passes for Bitbucket.
+
+#### Bitbucket request budget
+
+Phase 5 has to be designed inside this. The limit is **1,000 API requests in a rolling hour**
+for repository data ([Atlassian](https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/),
+read 2026-12-22; more on large paid workspaces). Git operations have their own limit of 60,000.
+Nothing here has been tried against an account.
+
+Keep 300 an hour for what a change costs (pull request list, pipeline file, commit, two build
+statuses: about 5, so about 60 runs an hour). That leaves 700 for watching `N` repositories.
+With one page per list, the shortest interval is `requests per repository × N × 3600 / 700`:
+
+| Watching with | Per repository and round | 10 repos | 25 repos | 50 repos |
+|---|---|---|---|---|
+| `refs/branches`, `refs/tags`, `pullrequests` | 3 | 2.6 min | 6.4 min | 12.9 min |
+| `refs` (branches and tags together), `pullrequests` | 2 | 1.7 min | 4.3 min | 8.6 min |
+| git `info/refs` for branches and tags, `pullrequests` only when a ref moved and in a slow sweep | 0 API when idle | 30 s | 30 s | 30 s |
+
+The third row is the design to build. 50 repositories every 30 s is 6,000 git requests an hour.
+`GET <repo>.git/info/refs?service=git-upload-pack` is one unpaged request, needs no clone and
+no `git` binary. Pages matter for the other rows: 100 refs and 50 pull requests each, so a
+repository with 1,800 branches costs 19 requests a round. A pull request opened on a branch
+that did not move is seen by the sweep: at 500 requests an hour, within 6 minutes for 50
+repositories.
+
+To check first, with a real token: that `info/refs` counts as a git operation and takes the
+access token; whether the limit is per token or per account (the page says "user ID");
+whether a `304` is free (the API sends `ETag`, the documentation says nothing); and that a
+build status needs no more than read access.
 
 ### Phase 6: v0.1 release (M). Completes M4.
 
@@ -299,3 +329,17 @@ Bitbucket Cloud in v0.1. Deployment to end systems in v0.1.
 | 11 | Which forge holds the repos that must work first? | GitHub in M1, Bitbucket in M4. If Bitbucket comes first, Phases 2 and 5 swap |
 | 12 | How do the target hosts deploy today: a script, Compose, systemd units, packages? Does the deploy need root on the target? | A script run as an unprivileged user. Root-only actions go through specific `sudo` rules the host owner writes |
 | 13 | Which Bitbucket plan? Workspace access tokens need Premium | Repository access tokens or a service account's API token |
+| 14 | What, if anything, leaves v0.1 to shorten it? Proposal below | Nothing is cut |
+
+**Question 14: proposal.** Nothing is cut until you say so. In the order I would take them:
+
+| # | Defer to v0.2 | Saves | You give up |
+|---|---|---|---|
+| a | Bitbucket (Phase 5): v0.1.0 is GitHub only | A whole phase (M): a second forge client, its budget, its audit | Bitbucket repositories stay on Jenkins longer. Wrong choice if they matter first (question 11) |
+| b | Approval of fork pull requests (they stay `skipped`), untrusted runner pool and read-only cache | About a third of Phase 3 | No CI for outside contributors. No loss for team-only repositories |
+| c | Four roles become two, admin and viewer | Most of the role matrix | No "may run but not administer". Every deploy approver is an admin |
+| d | Deploy approval and redeploy | Part of Phase 4 | A push to an allowed branch deploys with no second person. Rolling back means a revert and a rebuild |
+
+Recommended: **a and b**, if the repositories that matter are private and on GitHub. Keep d:
+deploying is why the tool exists, and approval is its main guard. Either way, run M1 on real
+repositories before starting M2, and re-decide with that experience.

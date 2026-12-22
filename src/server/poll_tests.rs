@@ -213,6 +213,27 @@ async fn a_rate_limit_waits_and_loses_nothing() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn a_short_budget_starves_no_repository() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(3).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+    });
+    // Enough for one changed repository a round, not for two.
+    for _ in 0..3 {
+        edit(&fake, |d| d.budget = Some(10));
+        poll::cycle(&app).await?;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+    }
+    let built: Vec<i64> = sqlx::query_scalar("SELECT project_id FROM runs ORDER BY project_id")
+        .fetch_all(&app.db)
+        .await?;
+    assert_eq!(built, [1, 2, 3]);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn unchanged_repositories_cost_no_budget() -> anyhow::Result<()> {
     let (app, dir, fake) = connected(50).await?;
     cycle(&app).await?;

@@ -38,7 +38,7 @@ the server. Otherwise it is a container step and we maintain nothing.
 | | Windows and macOS | Later | Open question 10 |
 | **Execution** | Docker, and Podman through its compatible API | v0.1 | Tested against both |
 | | Shell on the runner host | v0.1, opt-in | For deploys and host-bound builds. No isolation, see [SECURITY.md](SECURITY.md#4-job-isolation) |
-| | gVisor or Kata, through the runner's runtime setting | v0.1 | Documented option, not the default |
+| | gVisor or Kata, through the runner's runtime setting | v0.1 | `--runtime`, built, not the default, untried with either sandbox |
 | | Private registries | v0.2 | |
 | | Kubernetes | Later | |
 | | SSH executor, shell executor on the server | Not planned | The runner goes to the host, not the other way round |

@@ -35,6 +35,8 @@ pub struct Data {
     pub uninstalled: Vec<i64>,
     /// `retry-after` to answer everything with.
     pub limited: Option<u64>,
+    /// Requests answered before the next one is rate limited, for one second.
+    pub budget: Option<usize>,
     /// Commit, state and context of each status.
     pub statuses: Vec<(String, String, String)>,
     /// Method and path of each request.
@@ -128,7 +130,9 @@ async fn answer(
     if !headers.contains_key(header::USER_AGENT) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Some(wait) = data.limited {
+    let spent = data.budget == Some(0);
+    data.budget = data.budget.map(|left| left.saturating_sub(1));
+    if let Some(wait) = data.limited.or(spent.then_some(1)) {
         return (
             StatusCode::FORBIDDEN,
             [("retry-after", wait.to_string())],

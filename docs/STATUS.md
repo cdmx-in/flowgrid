@@ -16,7 +16,7 @@ GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. N
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Pipeline file | `.millgate.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `millgate lint`. **`when` filters are not built** |
 | Public repo by URL | As in Phase 1: one image, two shell steps, Run button |
-| Runner | `register` and `run`, Docker, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
+| Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
 | Secrets at rest | The GitHub App key, AES-256-GCM. Installation tokens are kept in memory only |
 | Not built | Secrets for steps, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket (Phase 5). `backup` exits 1. Removing a project or the GitHub App. Re-running a GitHub run. Runners are not assigned to projects |
 | Service units | [packaging/](../packaging): **never started under systemd** |
@@ -56,6 +56,19 @@ the [README](../README.md#-connect-github):
 2. Push, tag and pull request create runs within 60 s, with statuses.
 3. Rate limit and `304` behaviour as GitHub really answers, at scale.
 4. Fuzz targets running nightly in CI.
+
+## Top-risk mitigations: what was verified
+
+On 2026-12-22, same host. fmt, clippy `-D warnings`, `cargo test --locked` (30 unit, 12
+integration), `cargo deny check`: pass. Not yet through CI or a security review.
+
+| Check | Result | Not verified |
+|---|---|---|
+| `--runtime`: a missing runtime stops the runner, a registered one reaches the step container | Pass, with `io.containerd.runc.v2`, Docker's second name for runc | **gVisor and Kata were not installed or run.** Podman |
+| A round cut short by a rate limit resumes after the last repository tried | Pass, against the fake. The test fails without the change | Real GitHub limits |
+| A `FROM scratch` image builds in an ordinary step | Pass, end to end. The tar was also loaded and run once by hand | Pushing to a registry |
+| Which Dockerfiles need which capabilities | [Table](SECURITY.md#building-images-in-a-step), `docker run` with the step settings | arm64 |
+| [Bitbucket request budget](PLAN.md#bitbucket-request-budget) | Arithmetic. Endpoints and `ETag` header seen on anonymous requests | Anything with a token |
 
 ## Web UI: what was verified
 
@@ -135,6 +148,7 @@ internet traffic blocked at a firewall.
 - The master key sits beside the database unless `--master-key-file` says otherwise.
 - The server's GitHub token is restricted to one repository but can set statuses there.
 - A rate-limit pause is for the whole server, not per installation.
+- The next round starts one interval after the last one ends, so a long round adds to the delay.
 - ETags may not survive the hourly token change. That would cost 150 requests an hour at 50
   repositories, not measured against GitHub.
 - A run whose claim reply is lost on the way ends as `lost`.
@@ -212,6 +226,7 @@ The ones that change the order of work:
 - **5:** is single sign-on needed on day one? Default: no, OIDC waits for v0.2.
 - **10:** must runners work on Windows or macOS? Default: Linux only.
 - **11:** which forge must work first? Default: GitHub in M1, Bitbucket in M4.
+- **14:** defer anything from v0.1? Default: nothing is cut.
 - **12:** how do target hosts deploy today, and does that need root?
 - **13:** which Bitbucket plan, since workspace tokens need Premium.
 
@@ -271,10 +286,13 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 
 1. **A shell runner is a shell on a production host.** Guardrails are in
    [SECURITY.md](SECURITY.md#4-job-isolation), and they do not make it a sandbox.
-2. **Size.** v0.1 doubled. The milestones are the mitigation, and M1 alone is useful.
-3. Job isolation for container steps, and the runtime socket.
-4. Bitbucket's API limit may make polling slow for many repositories. Unmeasured.
-5. No answer yet for building container images inside unprivileged jobs.
+2. **Size.** v0.1 doubled. Deferrals are proposed in [PLAN.md](PLAN.md#7-open-questions),
+   question 14, and not decided.
+3. Job isolation for container steps: a sandbox runtime is possible, off by default and
+   untried. The runtime socket is still root on the runner host.
+4. Polling: a change is seen up to an interval plus a round late. Rounds are sequential, and
+   their length against real GitHub is unmeasured. Bitbucket's budget is on paper only.
+5. Image builds with `RUN` need capabilities that steps do not get.
 
 ## Phase tracker
 

@@ -20,6 +20,9 @@ const BIN: &str = env!("CARGO_BIN_EXE_millgate");
 const REPO: &str = "https://github.com/octocat/Hello-World";
 const ALPINE: &str =
     "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f";
+/// v1.29.4-alpine of the maintained fork, github.com/osscontainertools/kaniko.
+const KANIKO: &str =
+    "martizih/kaniko@sha256:d6eb259037d7759bb0474637b5803617f3484dc417926862d5c28c89c980bf9c";
 const PASSWORD: &str = "correct horse battery";
 
 /// Each run takes a network, and the daemon's address pool is not large.
@@ -1169,5 +1172,60 @@ async fn an_image_only_this_host_has_is_refused_by_default() -> anyhow::Result<(
     let run = h.run(&project).await?;
     let page = h.wait_state(&run, "failure", 90).await?;
     ensure!(logs(&page).contains("cannot pull"), "{page}");
+    Ok(())
+}
+
+/// gVisor and Kata are not installed where this runs. The daemon's second name for runc
+/// stands in: it shows the flag reaches the container, not what a sandbox does.
+#[tokio::test]
+async fn a_runner_uses_the_runtime_asked_for_or_does_not_start() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let project = h.project(ALPINE, "sleep 30", "true", "").await?;
+    h.register("r", &[]).await?;
+
+    let mut refused = h.start_runner_with("r", &["--runtime", "millgate-no-such-runtime"])?;
+    until("the runner to give up", 30, async || {
+        Ok(refused.child.try_wait()?)
+    })
+    .await?;
+    ensure!(!refused.child.wait()?.success());
+    until("the reason", 10, async || {
+        Ok(refused.output().contains("no runtime named").then_some(()))
+    })
+    .await?;
+
+    let runtime = "io.containerd.runc.v2";
+    let _runner = h.start_runner_with("r", &["--runtime", runtime])?;
+    let run = h.run(&project).await?;
+    let filter = format!("label=millgate.runner={}", h.owners[0]);
+    let used = until("the step container", 90, async || {
+        // The clone container may be gone between the two commands.
+        let id = docker(&["ps", "-q", "--filter", &filter])?;
+        Ok(docker(&["inspect", "-f", "{{.HostConfig.Runtime}}", &id]).ok())
+    })
+    .await?;
+    ensure!(used == runtime, "{used}");
+    let (status, _) = h.post(&format!("{run}/cancel"), &json!({})).await?;
+    ensure!(status.is_success(), "cancel: {status}");
+    h.wait_state(&run, "cancelled", 60).await?;
+    Ok(())
+}
+
+/// The image build recipe in docs/SECURITY.md, in an ordinary step: no added capability.
+#[tokio::test]
+async fn an_image_from_scratch_builds_in_an_ordinary_step() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let build = "printf 'FROM scratch\\nCOPY README /README\\n' > Dockerfile\n\
+        export KANIKO_PRESERVE_CONTEXT=0 KANIKO_PRE_CLEANUP=0 KANIKO_CLEANUP=0\n\
+        /kaniko/executor --context dir:///workspace --no-push --destination app:latest \
+        --tar-path /workspace/image.tar";
+    let project = h
+        .project(KANIKO, build, "test -s image.tar && echo image-written", "")
+        .await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner_with("r", &[])?;
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "success", 240).await?;
+    ensure!(logs(&page).contains("image-written"), "{page}");
     Ok(())
 }

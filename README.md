@@ -78,6 +78,8 @@ and click Run, or connect GitHub.
   (it proxies `/api` to `127.0.0.1:8080`; also start the server with
   `--external-url http://localhost:5173` so the origin check accepts it).
 - Behind a proxy set `--external-url`.
+- To run steps under a sandbox runtime, register it with the container daemon and start the
+  runner with `--runtime runsc` (or `MILLGATE_RUNTIME`). Untried with gVisor and Kata.
 - A step's image is pulled before every step. To use images that exist only on the runner
   host, start the runner with `--allow-local-images`: any pipeline can then use any of them.
 - **As services:** copy the binary to `/usr/local/bin`, the unit from [packaging/](packaging)
@@ -212,17 +214,24 @@ Also: [CODEMAP](docs/CODEMAP.md) · [CODING_STANDARDS](docs/CODING_STANDARDS.md)
 
 ## ⚠️ Top risks
 
-1. **Job isolation.** A CI server runs other people's code. Container isolation is not a hard
-   boundary, and the shell executor used for deploys is no boundary at all: a deploy job is a
-   shell on that host. Guardrails and honest limits are in
-   [docs/SECURITY.md](docs/SECURITY.md#4-job-isolation).
-2. **Scope.** v0.1 is about twice the size of the first plan, so it ships as four milestones.
-   Good small CI servers exist (Woodpecker CI is the closest). See
-   [docs/PLAN.md](docs/PLAN.md#3-scope).
-3. **Polling has limits.** Changes are noticed up to a poll interval late, and Bitbucket Cloud
-   allows 1,000 API requests an hour, which bounds how fast many repositories can be watched.
-4. **Building container images inside jobs** without privileged mode is unsolved in this plan
-   until v0.3.
+1. **Job isolation.** A CI server runs other people's code. Step containers drop all
+   capabilities but share the host kernel. `millgate runner run --runtime <name>` puts them under
+   gVisor or Kata once the daemon has it, and the runner does not start if it is missing.
+   **It is off by default, and neither sandbox has been tried with millgate.** The shell
+   executor planned for deploys is no boundary at all: a deploy job is a shell on that host.
+   See [docs/SECURITY.md](docs/SECURITY.md#4-job-isolation).
+2. **Scope.** v0.1 is about twice the size of the first plan. It ships as four milestones, and
+   what could be deferred is [open question 14](docs/PLAN.md#7-open-questions). Good small CI
+   servers exist (Woodpecker CI is the closest).
+3. **Polling has limits.** A change is noticed up to a poll interval plus the length of a
+   round late. On GitHub, unchanged repositories cost no rate limit (tested against a fake
+   only), and a round cut short by a limit resumes where it stopped. Bitbucket Cloud (not
+   built) allows 1,000 API requests an hour. The
+   [request budget](docs/PLAN.md#bitbucket-request-budget) says what that permits.
+4. **Building container images inside jobs** is limited. Without added privileges, a step can
+   only package files into a `FROM scratch` image (or change a base image's metadata):
+   [recipe](docs/SECURITY.md#building-images-in-a-step). A Dockerfile with `RUN` needs a Linux
+   capability that millgate does not grant.
 
 ## ⚖️ Licence
 
