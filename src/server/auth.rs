@@ -6,7 +6,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use aws_lc_rs::{digest, rand};
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use sqlx::SqlitePool;
 
@@ -36,9 +36,22 @@ pub async fn has_users(db: &SqlitePool) -> anyhow::Result<bool> {
     Ok(row.yes)
 }
 
+/// Argon2 on a blocking thread. The permit travels with the work: a client that goes away
+/// drops this future, but not the computation, which must keep counting against the limit.
+async fn hashing<T: Send + 'static>(
+    app: &App,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Fail> {
+    let permit = app.hashing.clone().acquire_owned().await?;
+    Ok(tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await?)
+}
+
 pub async fn hash_password(app: &App, password: String) -> Result<String, Fail> {
-    let _permit = app.hashing.acquire().await?;
-    let hash = tokio::task::spawn_blocking(move || {
+    let hash = hashing(app, move || {
         Argon2::default()
             .hash_password(password.as_bytes())
             .map(|h| h.to_string())
@@ -65,8 +78,7 @@ pub async fn login(app: &App, username: &str, password: String) -> Result<Option
         Some(u) => (Some(u.id), u.password_hash),
         None => (None, decoy.clone()),
     };
-    let _permit = app.hashing.acquire().await?;
-    let right = tokio::task::spawn_blocking(move || {
+    let right = hashing(app, move || {
         Argon2::default()
             .verify_password(password.as_bytes(), hash.as_str())
             .is_ok()
@@ -97,6 +109,41 @@ async fn new_session(app: &App, user_id: i64) -> Result<String, Fail> {
     Ok(cookie(&token, SESSION_SECS))
 }
 
+/// The session token of the request's cookie.
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == COOKIE)
+        .map(|(_, value)| value)
+}
+
+pub async fn session_valid(app: &App, session_hash: &str) -> Result<bool, sqlx::Error> {
+    let time = now();
+    let found = sqlx::query!(
+        r#"SELECT user_id AS "user_id!" FROM sessions WHERE token_hash = ? AND expires_at >= ?"#,
+        session_hash,
+        time
+    )
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// Ends the session the request came with, so that logging in again leaves none behind.
+pub async fn end_session(app: &App, headers: &HeaderMap) -> Result<(), sqlx::Error> {
+    if let Some(token) = session_token(headers) {
+        let hash = hash_token(token);
+        sqlx::query!("DELETE FROM sessions WHERE token_hash = ?", hash)
+            .execute(&app.db)
+            .await?;
+    }
+    Ok(())
+}
+
 pub fn cookie(value: &str, max_age: i64) -> String {
     format!("{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite=Lax")
 }
@@ -120,31 +167,17 @@ impl FromRequestParts<App> for Admin {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Response> {
-        let token = parts
-            .headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .find(|(name, _)| *name == COOKIE)
-            .map(|(_, value)| value.to_owned());
-        let Some(token) = token else {
+        let Some(token) = session_token(&parts.headers) else {
             return Err(LoginRequired.into_response());
         };
-        let session_hash = hash_token(&token);
-        let time = now();
-        let found = sqlx::query!(
-            r#"SELECT user_id AS "user_id!" FROM sessions WHERE token_hash = ? AND expires_at >= ?"#,
-            session_hash,
-            time
-        )
-        .fetch_optional(&app.db)
-        .await
-        .map_err(|e| Fail::from(e).into_response())?;
-        match found {
-            Some(_) => Ok(Admin { session_hash }),
-            None => Err(LoginRequired.into_response()),
+        let session_hash = hash_token(token);
+        let valid = session_valid(app, &session_hash)
+            .await
+            .map_err(|e| Fail::from(e).into_response())?;
+        if valid {
+            Ok(Admin { session_hash })
+        } else {
+            Err(LoginRequired.into_response())
         }
     }
 }

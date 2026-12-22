@@ -19,7 +19,7 @@ pub fn command(repo_url: &str) -> Vec<String> {
 pub fn env() -> Vec<String> {
     let mut env = vec![
         "GIT_TERMINAL_PROMPT=0".to_owned(),
-        "GIT_ALLOW_PROTOCOL=http:https".to_owned(),
+        "GIT_ALLOW_PROTOCOL=https".to_owned(),
         "HOME=/tmp".to_owned(),
     ];
     // The clone goes through the same proxy as the runner.

@@ -5,7 +5,8 @@ use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepRepo
 use anyhow::{Context, bail};
 use bollard::Docker;
 use bollard::models::{
-    ContainerCreateBody, HostConfig, Mount, MountType, NetworkCreateRequest, VolumeCreateRequest,
+    ContainerCreateBody, HostConfig, HostConfigLogConfig, Mount, MountType, NetworkCreateRequest,
+    VolumeCreateRequest,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -389,6 +390,14 @@ impl Executor {
                 memory_swap: Some(self.memory),
                 nano_cpus: Some(self.nano_cpus),
                 pids_limit: Some(PIDS_LIMIT),
+                // The daemon keeps its own copy of the output, on the host's disk.
+                log_config: Some(HostConfigLogConfig {
+                    typ: Some("json-file".to_owned()),
+                    config: Some(HashMap::from([
+                        ("max-size".to_owned(), "16m".to_owned()),
+                        ("max-file".to_owned(), "2".to_owned()),
+                    ])),
+                }),
                 ..Default::default()
             }),
             ..Default::default()

@@ -35,6 +35,10 @@ pub struct Options {
     /// Private key of the certificate, PEM
     #[arg(long, env = "MILLGATE_TLS_KEY", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
+    /// Serve plain HTTP on an address other than loopback: only behind a TLS proxy, or
+    /// when the port is published on loopback only
+    #[arg(long, env = "MILLGATE_INSECURE_HTTP")]
+    insecure_http: bool,
     /// The URL users open, such as `https://millgate.example.internal`. Used by the origin check
     #[arg(long, env = "MILLGATE_EXTERNAL_URL")]
     external_url: Option<String>,
@@ -52,7 +56,7 @@ pub struct Inner {
     /// Hash of the one-time setup token. `None` once an admin exists.
     setup_token: Mutex<Option<String>>,
     /// Argon2 takes memory and time by design, so only a few run at once.
-    hashing: Semaphore,
+    hashing: Arc<Semaphore>,
     /// Verified against when the user does not exist.
     decoy_hash: OnceCell<String>,
 }
@@ -194,8 +198,26 @@ async fn open_db(data_dir: &std::path::Path) -> anyhow::Result<SqlitePool> {
     Ok(db)
 }
 
+/// Passwords and runner credentials cross a plain connection in the clear.
+fn check_transport(listen: SocketAddr, tls: bool, insecure_http: bool) -> anyhow::Result<()> {
+    if !tls && !listen.ip().is_loopback() {
+        anyhow::ensure!(
+            insecure_http,
+            "refusing to serve plain HTTP on {listen}: set --tls-cert and --tls-key, listen on \
+             loopback, or, behind a TLS proxy, set --insecure-http (MILLGATE_INSECURE_HTTP=true)"
+        );
+        tracing::warn!(%listen, "serving plain HTTP beyond loopback, as configured");
+    }
+    Ok(())
+}
+
 pub async fn run(options: Options) -> anyhow::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
+    check_transport(
+        options.listen,
+        options.tls_cert.is_some(),
+        options.insecure_http,
+    )?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -218,7 +240,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             .external_url
             .map(|u| u.trim_end_matches('/').to_owned()),
         setup_token: Mutex::new(setup_token),
-        hashing: Semaphore::new(4),
+        hashing: Arc::new(Semaphore::new(4)),
         decoy_hash: OnceCell::new(),
     });
 
@@ -273,6 +295,7 @@ async fn shutdown_signal() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::Context;
     use axum::body::Body;
     use tower::ServiceExt;
 
@@ -299,7 +322,7 @@ mod tests {
             lease_secs: 60,
             external_origin: Some("https://ci.example".into()),
             setup_token: Mutex::new(Some(auth::hash_token("t"))),
-            hashing: Semaphore::new(4),
+            hashing: Arc::new(Semaphore::new(4)),
             decoy_hash: OnceCell::new(),
         });
         Ok((app, dir))
@@ -363,6 +386,109 @@ mod tests {
         // The same request from our own origin reaches the login handler.
         let code = status(&app, post("origin", "https://ci.example")?).await?;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn plain_http_stays_on_loopback_unless_asked_for() -> anyhow::Result<()> {
+        let local: SocketAddr = "127.0.0.1:8080".parse()?;
+        let open: SocketAddr = "0.0.0.0:8080".parse()?;
+        assert!(check_transport(local, false, false).is_ok());
+        assert!(check_transport("[::1]:8080".parse()?, false, false).is_ok());
+        assert!(check_transport(open, false, false).is_err());
+        assert!(check_transport(open, true, false).is_ok());
+        assert!(check_transport(open, false, true).is_ok());
+        Ok(())
+    }
+
+    fn form(uri: &str, cookie: &str, body: &'static str) -> Result<Request, axum::http::Error> {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("origin", "https://ci.example")
+            .header("cookie", cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+    }
+
+    /// Creates the admin and returns a function's worth of login: the new session cookie.
+    async fn log_in(app: &App, old_cookie: &str) -> anyhow::Result<String> {
+        const USER: &str = "username=admin&password=correct+horse+battery";
+        const SETUP: &str = "token=t&username=admin&password=correct+horse+battery";
+        router(app.clone())
+            .oneshot(form("/setup", "", SETUP)?)
+            .await?;
+        let response = router(app.clone())
+            .oneshot(form("/login", old_cookie, USER)?)
+            .await?;
+        let set = response.headers().get("set-cookie");
+        let set = set.context("no cookie")?.to_str()?;
+        Ok(set.split(';').next().unwrap_or_default().to_owned())
+    }
+
+    fn page(uri: &str, cookie: &str) -> Result<Request, axum::http::Error> {
+        Request::builder()
+            .uri(uri)
+            .header("cookie", cookie)
+            .body(Body::empty())
+    }
+
+    #[tokio::test]
+    async fn logging_in_again_ends_the_previous_session() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let first = log_in(&app, "").await?;
+        assert_eq!(status(&app, page("/", &first)?).await?, StatusCode::OK);
+        let second = log_in(&app, &first).await?;
+        assert_eq!(status(&app, page("/", &second)?).await?, StatusCode::OK);
+        let code = status(&app, page("/", &first)?).await?;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_log_stream_ends_with_the_session() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let cookie = log_in(&app, "").await?;
+        sqlx::raw_sql(
+            "INSERT INTO projects VALUES (1, 'p', 'https://h/r', 'i', 'a', 'b', '');
+             INSERT INTO runs (id, project_id, state, created_at) VALUES (1, 1, 'queued', 0);",
+        )
+        .execute(&app.db)
+        .await?;
+        let uri = "/runs/1/events?signature=queued0&offsets=0,0,0";
+        let response = router(app.clone()).oneshot(page(uri, &cookie)?).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024);
+        let mut body = std::pin::pin!(body);
+        // Open for as long as the session is.
+        let early = tokio::time::timeout(Duration::from_secs(1), &mut body).await;
+        assert!(early.is_err(), "the stream ended on its own");
+        router(app.clone())
+            .oneshot(form("/logout", &cookie, "")?)
+            .await?;
+        tokio::time::timeout(Duration::from_secs(5), body).await??;
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_dropped_request_keeps_its_hashing_permit() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let request = tokio::spawn({
+            let app = app.clone();
+            async move { auth::hash_password(&app, "x".repeat(64)).await.map(drop) }
+        });
+        while app.hashing.available_permits() == 4 {
+            tokio::task::yield_now().await;
+        }
+        // The client goes away. Argon2 is still running on its thread.
+        request.abort();
+        let _ = request.await;
+        assert_eq!(app.hashing.available_permits(), 3);
+        let _all =
+            tokio::time::timeout(Duration::from_secs(30), app.hashing.acquire_many(4)).await??;
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

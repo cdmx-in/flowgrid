@@ -14,6 +14,8 @@ RUN cargo build --release --locked && mkdir /data
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /src/target/release/millgate /usr/local/bin/millgate
 COPY --from=build --chown=65532:65532 /data /data
+# 0.0.0.0 is inside the container. The server still refuses it without TLS, unless
+# MILLGATE_INSECURE_HTTP=true says that the published port is loopback or behind a TLS proxy.
 ENV MILLGATE_DATA_DIR=/data MILLGATE_LISTEN=0.0.0.0:8080
 EXPOSE 8080
 USER 65532:65532

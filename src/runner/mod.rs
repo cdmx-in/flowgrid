@@ -99,22 +99,35 @@ pub async fn run(command: Command) -> anyhow::Result<()> {
 /// A credential must not cross a network in the clear.
 fn check_server(url: &str) -> anyhow::Result<()> {
     let parsed = reqwest::Url::parse(url).context("--server is not a URL")?;
-    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
-    if parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback) {
+    if parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback(&parsed)) {
         Ok(())
     } else {
         bail!("--server must use https (http is accepted only for the loopback address)")
     }
 }
 
-/// Honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`.
-fn client(ca_file: Option<&Path>) -> anyhow::Result<Client> {
+fn is_loopback(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
+}
+
+/// Honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, except for a server on loopback:
+/// a proxy would receive the tokens, and could not reach it anyway.
+fn client(server: &str, ca_file: Option<&Path>) -> anyhow::Result<Client> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(protocol::VERSION_HEADER, protocol::VERSION.into());
     let mut builder = Client::builder()
         .default_headers(headers)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30));
+    if is_loopback(&reqwest::Url::parse(server)?) {
+        builder = builder.no_proxy();
+    }
     if let Some(path) = ca_file {
         let pem = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
         builder = builder.tls_certs_merge(Certificate::from_pem_bundle(&pem)?);
@@ -149,7 +162,7 @@ async fn register(options: RegisterOptions) -> anyhow::Result<()> {
         .mode(0o600)
         .open(&path)?;
     let registered = async {
-        let response = client(ca_file.as_deref())?
+        let response = client(&server, ca_file.as_deref())?
             .post(format!("{server}/api/v1/runner/register"))
             .json(&Register {
                 token: options.token,
@@ -297,7 +310,7 @@ async fn serve(options: RunOptions) -> anyhow::Result<()> {
     lock.try_lock()
         .context("this runner directory is already in use")?;
     let server = Arc::new(Server {
-        client: client(config.ca_file.as_deref())?,
+        client: client(&config.server, config.ca_file.as_deref())?,
         base: config.server,
         credential: config.credential,
     });

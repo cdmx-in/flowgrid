@@ -187,11 +187,12 @@ fn between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str> {
 
 impl Harness {
     async fn start() -> anyhow::Result<Self> {
-        Self::start_with(&[], None).await
+        Self::start_with("127.0.0.1", &[], None).await
     }
 
     /// `tls` is the CA, certificate and key in PEM.
     async fn start_with(
+        host: &str,
         extra: &[&str],
         tls: Option<(String, String, String)>,
     ) -> anyhow::Result<Self> {
@@ -204,7 +205,7 @@ impl Harness {
             "--data-dir",
             &dir.join("server").display().to_string(),
             "--listen",
-            &format!("127.0.0.1:{port}"),
+            &format!("{host}:{port}"),
             "--lease-secs",
             "6",
         ]
@@ -226,7 +227,7 @@ impl Harness {
         } else {
             "http"
         };
-        let url = format!("{scheme}://127.0.0.1:{port}");
+        let url = format!("{scheme}://{host}:{port}");
         let server = Process::start(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[])?;
         let mut harness = Self {
             dir,
@@ -523,6 +524,7 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
         "host path bound: {}",
         host["Binds"]
     );
+    ensure!(host["LogConfig"]["Config"]["max-size"] == "16m");
     ensure!(host["PidsLimit"].as_i64().is_some_and(|n| n > 0));
     ensure!(host["Memory"].as_i64().is_some_and(|n| n > 0));
     ensure!(host["NanoCpus"].as_i64().is_some_and(|n| n > 0));
@@ -751,11 +753,13 @@ async fn proxy() -> anyhow::Result<(String, Arc<Mutex<Vec<String>>>)> {
                     head.push(client.read_u8().await?);
                 }
                 let head = String::from_utf8_lossy(&head).into_owned();
-                let Some(target) = between(&head, "CONNECT ", " ") else {
-                    return anyhow::Ok(());
-                };
+                let mut words = head.split(' ');
+                let (method, target) = (words.next(), words.next().unwrap_or_default());
                 if let Ok(mut log) = log.lock() {
                     log.push(target.to_owned());
+                }
+                if method != Some("CONNECT") {
+                    return anyhow::Ok(());
                 }
                 let mut server = tokio::net::TcpStream::connect(target).await?;
                 client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
@@ -778,10 +782,17 @@ async fn runner_works_with_a_private_ca_and_through_a_proxy() -> anyhow::Result<
     let ca = params.self_signed(&ca_key)?;
     let issuer = rcgen::Issuer::new(params, ca_key);
     let key = rcgen::KeyPair::generate()?;
-    let cert =
-        rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned()])?.signed_by(&key, &issuer)?;
+    // An address of this host that is not loopback, which no proxy setting applies to.
+    let host = docker(&[
+        "network",
+        "inspect",
+        "bridge",
+        "-f",
+        "{{(index .IPAM.Config 0).Gateway}}",
+    ])?;
+    let cert = rcgen::CertificateParams::new(vec![host.clone()])?.signed_by(&key, &issuer)?;
     let tls = (ca.pem(), cert.pem(), key.serialize_pem());
-    let h = Harness::start_with(&[], Some(tls)).await?;
+    let h = Harness::start_with(&host, &[], Some(tls)).await?;
     let (proxy, seen) = proxy().await?;
     let env = [("HTTPS_PROXY", proxy.as_str()), ("NO_PROXY", "")];
     let dir = h.runner_dir("r").display().to_string();
@@ -829,8 +840,29 @@ async fn runner_works_with_a_private_ca_and_through_a_proxy() -> anyhow::Result<
     ensure!(!status.success(), "two processes on one runner directory");
     let asked = seen.lock().map(|s| s.clone()).unwrap_or_default();
     ensure!(
-        asked.iter().any(|t| *t == format!("127.0.0.1:{}", h.port)),
+        asked.iter().any(|t| *t == format!("{host}:{}", h.port)),
         "the runner did not use the proxy: {asked:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loopback_server_is_never_reached_through_a_proxy() -> anyhow::Result<()> {
+    let h = Harness::start().await?;
+    let (proxy, seen) = proxy().await?;
+    let token = h.registration_token().await?;
+    let mut command = Command::new(BIN);
+    command
+        .args(["runner", "register", "--server", &h.url, "--token", &token])
+        .args(["--data-dir", &h.runner_dir("r").display().to_string()])
+        .envs([("HTTP_PROXY", &proxy), ("http_proxy", &proxy)]);
+    let out = tokio::task::spawn_blocking(move || command.output()).await??;
+    let asked = seen.lock().map(|s| s.clone()).unwrap_or_default();
+    ensure!(asked.is_empty(), "the proxy was sent {asked:?}");
+    ensure!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
     Ok(())
 }

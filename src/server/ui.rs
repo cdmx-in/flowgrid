@@ -5,7 +5,7 @@ use super::{App, Fail, logs, now, queue};
 use crate::protocol;
 use askama::Template;
 use axum::extract::{Form, Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use futures_util::Stream;
@@ -114,11 +114,16 @@ pub struct Login {
     password: String,
 }
 
-pub async fn login(State(app): State<App>, Form(form): Form<Login>) -> Result<Response, Fail> {
+pub async fn login(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<Login>,
+) -> Result<Response, Fail> {
     // ponytail: no rate limit beyond the hashing semaphore. Per account and address in Phase 3.
     if form.password.len() <= 256
         && let Some(cookie) = auth::login(&app, &form.username, form.password).await?
     {
+        auth::end_session(&app, &headers).await?;
         return Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response());
     }
     let error = "Wrong username or password.";
@@ -170,11 +175,9 @@ pub struct NewProject {
     labels: String,
 }
 
-/// Only web URLs without credentials. No `file:`, no `ssh:`, nothing git would read as an option.
+/// Only `https` URLs without credentials. No plain `http:`, no `file:`, no `ssh:`, nothing git would read as an option.
 fn valid_repo_url(url: &str) -> bool {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"));
+    let rest = url.strip_prefix("https://");
     url.len() <= 512
         && url.bytes().all(|b| b.is_ascii_graphic())
         && rest.is_some_and(|r| {
@@ -200,7 +203,7 @@ pub async fn add_project(
         return Err(bad("name: 1 to 64 characters"));
     }
     if !valid_repo_url(&form.repo_url) {
-        return Err(bad("repository: an http(s) URL without credentials"));
+        return Err(bad("repository: an https URL without credentials"));
     }
     if !valid_image(&form.image) {
         return Err(bad("image: not a valid image reference"));
@@ -411,11 +414,11 @@ struct Chunk {
 /// Live log text over server-sent events. The event ID carries the offsets, so a
 /// reconnecting browser resumes where it was.
 pub async fn events(
-    _: Admin,
+    admin: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
     Query(since): Query<Since>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Fail> {
     signature(&app, id).await?;
     let from = headers
@@ -427,47 +430,55 @@ pub async fn events(
         .take(3)
         .map(|o| o.parse().unwrap_or(0))
         .collect();
+    let session = admin.session_hash;
     let state = (app, since.signature, offsets, Vec::<Event>::new(), false);
     // ponytail: each open page polls the files and the database. Fan out from one
     // watcher per run if many people watch.
-    let stream = futures_util::stream::unfold(state, move |mut s| async move {
-        loop {
-            let (app, sig, offsets, pending, done) = &mut s;
-            if let Some(event) = pending.pop() {
-                return Some((Ok(event), s));
-            }
-            if *done {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            // State before logs, so that a final reload never skips the last lines.
-            let changed = match signature(app, id).await {
-                Ok((now, _)) => now != *sig,
-                Err(_) => return None,
-            };
-            if changed {
-                pending.push(Event::default().event("reload").data("-"));
-                *done = true;
-                continue;
-            }
-            let mut chunks = Vec::new();
-            for (step, offset) in offsets.iter_mut().enumerate() {
-                let Ok((text, end)) = logs::read(app, id, step as i64, *offset).await else {
-                    return None;
-                };
-                *offset = end;
-                if !text.is_empty() {
-                    chunks.push(Chunk { step, text });
+    let stream = futures_util::stream::unfold(state, move |mut s| {
+        let session = session.clone();
+        async move {
+            loop {
+                let (app, sig, offsets, pending, done) = &mut s;
+                if let Some(event) = pending.pop() {
+                    return Some((Ok(event), s));
                 }
-            }
-            let at: Vec<String> = offsets.iter().map(u64::to_string).collect();
-            for chunk in chunks.into_iter().rev() {
-                if let Ok(event) = Event::default()
-                    .event("log")
-                    .id(at.join(","))
-                    .json_data(chunk)
-                {
-                    pending.push(event);
+                if *done {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                // The stream outlives the request that opened it, but not the session.
+                if !auth::session_valid(app, &session).await.unwrap_or(false) {
+                    return None;
+                }
+                // State before logs, so that a final reload never skips the last lines.
+                let changed = match signature(app, id).await {
+                    Ok((now, _)) => now != *sig,
+                    Err(_) => return None,
+                };
+                if changed {
+                    pending.push(Event::default().event("reload").data("-"));
+                    *done = true;
+                    continue;
+                }
+                let mut chunks = Vec::new();
+                for (step, offset) in offsets.iter_mut().enumerate() {
+                    let Ok((text, end)) = logs::read(app, id, step as i64, *offset).await else {
+                        return None;
+                    };
+                    *offset = end;
+                    if !text.is_empty() {
+                        chunks.push(Chunk { step, text });
+                    }
+                }
+                let at: Vec<String> = offsets.iter().map(u64::to_string).collect();
+                for chunk in chunks.into_iter().rev() {
+                    if let Ok(event) = Event::default()
+                        .event("log")
+                        .id(at.join(","))
+                        .json_data(chunk)
+                    {
+                        pending.push(event);
+                    }
                 }
             }
         }
@@ -610,6 +621,7 @@ mod tests {
     fn repository_urls_and_images() {
         assert!(valid_repo_url("https://github.com/octocat/Hello-World"));
         for url in [
+            "http://github.com/octocat/Hello-World",
             "file:///etc",
             "ssh://git@host/x",
             "https://user:pw@host/x",
