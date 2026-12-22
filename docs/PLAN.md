@@ -158,23 +158,23 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
       server. The App it creates has no webhook.
 - [ ] A push, a new tag and a pull request update each create a run within the polling target,
       and commit status goes pending, then success or failure.
-- [ ] The same change seen twice (two cycles, or a server restart mid-cycle) creates one run.
-- [ ] Connecting a repo that already has branches and tags starts no runs.
-- [ ] Two pushes to one branch between cycles create one run, for the newest commit. Documented.
-- [ ] A pull request from a fork is recognised from the API answer and does not run.
+- [x] The same change seen twice (two cycles, or a server restart mid-cycle) creates one run.
+- [x] Connecting a repo that already has branches and tags starts no runs.
+- [x] Two pushes to one branch between cycles create one run, for the newest commit. Documented.
+- [x] A pull request from a fork is recognised from the API answer and does not run.
       (Approval arrives in Phase 3.)
 - [ ] The forge answers "rate limited": polling waits until the reset time, the UI shows the
       delay, and no change is lost. Unchanged repos cost no rate-limit budget. Requests per
       hour at 50 repos are measured and recorded.
-- [ ] The run page shows the commit, its author and what triggered it. A PR run builds the
+- [x] The run page shows the commit, its author and what triggered it. A PR run builds the
       PR's head commit and reports status on that commit.
-- [ ] Pipeline with an unknown key, an anchor or an oversized file fails with file and line.
+- [x] Pipeline with an unknown key, an anchor or an oversized file fails with file and line.
       `millgate lint` gives the same error locally.
-- [ ] The clone is shallow by default. `clone: { depth: 0 }` fetches full history.
-- [ ] The second run of a sample project restores its dependency cache. Both durations recorded.
-- [ ] Steps see the documented built-in variables (`CI`, commit, branch, PR number, run number,
+- [x] The clone is shallow by default. `clone: { depth: 0 }` fetches full history.
+- [x] The second run of a sample project restores its dependency cache. Both durations recorded.
+- [x] Steps see the documented built-in variables (`CI`, commit, branch, PR number, run number,
       run URL). A test dumps and compares them.
-- [ ] A step `timeout:` is enforced and cannot exceed the server's maximum.
+- [x] A step `timeout:` is enforced and cannot exceed the server's maximum.
 - [ ] Fuzz targets for the pipeline parser and the forge-response parsers run nightly, no panic.
 
 ### Phase 3: secrets, roles, fork trust (L). Completes M2.

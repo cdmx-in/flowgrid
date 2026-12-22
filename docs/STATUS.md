@@ -4,22 +4,57 @@ Last updated: 2026-12-22
 
 ## One line
 
-**Phase 1 mostly done: a server and a native container runner that run a fixed two-step job. Three
-checks need a second host or systemd and are not verified. No release.**
+**Phase 2 built and tested against a local fake of the GitHub API. It has not run against
+GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. No release.**
 
 ## What exists
 
 | Item | State |
 |---|---|
-| Server | First-run setup, login and logout, projects (public `https` repo URL, one image, two shell steps, labels), Run, run page with live logs and cancel, runners page (registration token, pause, revoke), optional TLS |
-| Runner | `register` and `run`, Docker (or a compatible socket), checkout and two steps in containers, labels, capacity, drain, cancel, cleanup of leftovers, HTTP proxy, private CA |
-| Not built | Pipeline file, forge connection, polling (Phase 2). Secrets, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). `lint` and `backup` exit 1. Runners are not yet assigned to projects: any runner with the labels takes any run |
-| Service units | [packaging/](../packaging): pass `systemd-analyze verify` apart from the binary not being installed. **Never started under systemd** |
-| Tests | 12 unit and 7 integration tests. The integration tests run the built binary against the real Docker daemon and clone `github.com/octocat/Hello-World` |
-| CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub for Phase 0. **Not yet run there for Phase 1** |
-| Performance numbers | None. Everything in [PLAN.md](PLAN.md#4-targets-not-measured) is a target |
-| Security review of the product | Diff audit of Phase 1 done, see the log below. The full end-of-phase `/security-audit` is still due |
+| Server | First-run setup, login, projects, run page with live logs and cancel, runners page, optional TLS |
+| GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
+| Pipeline file | `.millgate.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `millgate lint`. **`when` filters are not built** |
+| Public repo by URL | As in Phase 1: one image, two shell steps, Run button |
+| Runner | `register` and `run`, Docker, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
+| Secrets at rest | The GitHub App key, AES-256-GCM. Installation tokens are kept in memory only |
+| Not built | Secrets for steps, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket (Phase 5). `backup` exits 1. Removing a project or the GitHub App. Re-running a GitHub run. Runners are not assigned to projects |
+| Service units | [packaging/](../packaging): **never started under systemd** |
+| CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub for Phases 0 and 1. **Phase 2 not pushed, so not run there**, including the nightly fuzz job |
+| Performance numbers | Only the measurements below. [PLAN.md](PLAN.md#4-targets-not-measured) holds targets |
+| Security review | Diff audit of Phase 1 done. **None of Phase 2 yet**, although it changes polling, the parser and the executor |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
+
+## Phase 2: what was verified
+
+On 2026-12-22, one Linux amd64 host, Rust 1.100.1, Docker 29.10.2. **"Fake" means
+[tests/fake_github](../tests/fake_github/mod.rs), written from GitHub's REST documentation
+read the same day. It can share our misreadings.** Clones in the end-to-end test are real,
+anonymous clones of `github.com/octocat/Hello-World`.
+
+| Check | Result |
+|---|---|
+| fmt, clippy `-D warnings`, `cargo test --locked` (27 unit, 9 integration), `cargo deny check` | Pass |
+| Baseline, one run per change, restart, lost record, two pushes, tag, pull request, fork, bad and missing file | Pass, against the fake |
+| Rate limit: nothing sent while waiting, UI note, runs made afterwards | Pass, against the fake |
+| Connect flow, state forgery and reuse, form policy, no webhook in the manifest | Pass, against the fake. **The form was never submitted to GitHub** |
+| Tokens: clone token asks for `contents: read` on one repository ID. Key sealed in the database. Token sent by the real clone script, not in `.git/config` | Pass |
+| Shallow and full clone, built-in variables, `timeout:`, cache restored by the next run, statuses pending then success or failure | Pass, real runner, fake API |
+| Fuzz: pipeline parser 2,267,605 runs, forge answers 4,036,337 runs, 151 s each, nightly-2026-12-15, cargo-fuzz 0.13.2 | No crash |
+
+| Measurement | Result | How |
+|---|---|---|
+| Requests, 50 idle repositories | 150 per cycle (18,000 an hour at the 30 s default), 0 counted against the limit | Test `unchanged_repositories_cost_no_budget` against the fake, which answers `304`. **That GitHub does the same with our tokens is its documentation, not observed** |
+| Push to run | 1.0 s at `--poll-secs 1` | End-to-end test against the fake: the interval plus little. Not the 60 s p95 target |
+| Sample project: `pip install boto3 sqlalchemy cryptography pandas` with `PIP_CACHE_DIR` in a cached directory | Empty cache 22.3, 24.3, 21.7 s. Restored 19.4, 20.9, 21.1 s. Downloads came from cache | A temporary edit of the end-to-end test, run three times. Install time dominates on this network |
+| Same test with a step that sleeps 5 s on a cache miss | 7.3 to 8.3 s, then 2.7 to 3.9 s | The committed test |
+
+**Open Phase 2 checks**, all needing a real GitHub App or CI. Steps for the first three are in
+the [README](../README.md#connect-github):
+
+1. Connect GitHub with a real account.
+2. Push, tag and pull request create runs within 60 s, with statuses.
+3. Rate limit and `304` behaviour as GitHub really answers, at scale.
+4. Fuzz targets running nightly in CI.
 
 ## Phase 1: what was verified
 
@@ -55,6 +90,16 @@ internet traffic blocked at a firewall.
 - `register` does not install the service unit. Copy it from `packaging/`.
 - The checkout step also runs `chmod -R a+rwX` on the workspace, and steps run with `umask 000`,
   so that images with a non-root user can write. The volume is private to the run.
+- The server speaks **only the current** runner protocol (now 2). The "current and previous"
+  rule starts at the first release: a version 1 runner cannot run a version 2 job.
+- `/github/created` changes state on a GET, because GitHub's redirect is one. A single-use
+  `state` protects it.
+- The connect page alone allows `form-action https://github.com`.
+- A fork pull request is shown as a `skipped` run, with no status on GitHub.
+- A commit without `.millgate.yml` creates no run.
+- A second direct dependency on the YAML parser (`granit-parser`, already used by
+  `serde-saphyr`) refuses anchors, aliases and tags before deserialisation.
+- `when` filters, listed for v0.1 in PLAN.md section 3 but in no phase's checks, are not built.
 
 ## Known weaknesses
 
@@ -63,7 +108,17 @@ internet traffic blocked at a firewall.
 - Every run takes a Docker network. A host with many networks can exhaust the daemon's default
   address pool (about 31), and runs then fail with that error.
 - Step containers can reach whatever the runner host can (no egress control).
-- The workspace volume has no size limit.
+- The workspace and cache volumes have no size limit, and caches are never removed.
+- Concurrent runs of one project on one runner share its cache volumes while they write.
+- Any pipeline of a project can change its cache, so a branch can poison what a later run of
+  the default branch reads (same-repository writers only; forks do not run).
+- A repository without a `.millgate.yml` at a commit is silently not built.
+- Force-pushing a branch back to a commit it already built creates no run.
+- The master key sits beside the database unless `--master-key-file` says otherwise.
+- The server's GitHub token is restricted to one repository but can set statuses there.
+- A rate-limit pause is for the whole server, not per installation.
+- ETags may not survive the hourly token change. That would cost 150 requests an hour at 50
+  repositories, not measured against GitHub.
 - A run whose claim reply is lost on the way ends as `lost`.
 - The extra CA file is used for the server only, not for cloning from a forge with a private CA.
 - Images are never pulled again once present, and private registries are not supported.
@@ -204,7 +259,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 |---|---|---|---|
 | 0 | Repository and guardrails | M1 | **Done** 2026-12-22 |
 | 1 | Server and native runner | M1 | In progress: 11 of 14 checks, see above |
-| 2 | Pipelines as code + GitHub by polling | M1 | Not started |
+| 2 | Pipelines as code + GitHub by polling | M1 | In progress: 10 of 14 checks, see above |
 | 3 | Secrets, roles, fork trust | M2 | Not started |
 | 4 | Deploy to end systems | M3 | Not started |
 | 5 | Bitbucket Cloud | M4 | Not started |

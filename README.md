@@ -1,7 +1,8 @@
 # millgate
 
-> **Status: early development, Phase 1.** A server and a native runner can run a fixed
-> two-step job on a public repository. The feature list under "What it will be" is a plan.
+> **Status: early development, Phase 2.** Pipelines from `.millgate.yml` and GitHub by
+> polling are built and tested against a fake GitHub API, **not yet with a real GitHub App**.
+> The feature list under "What it will be" is a plan.
 > See [Run what exists](#run-what-exists) and [docs/STATUS.md](docs/STATUS.md).
 
 A small, fast, self-hosted CI/CD server and job runner, written in Rust. It aims at what teams
@@ -45,7 +46,7 @@ cargo build --release
 ```
 
 Then add a public repository under Projects (an `https` URL, an image with `/bin/sh`, two shell steps)
-and click Run.
+and click Run, or connect GitHub.
 
 - **From another machine, use TLS** (`--tls-cert`, `--tls-key`, or a proxy in front). Plain
   HTTP beyond loopback is refused unless `--insecure-http` says a proxy handles TLS. The
@@ -66,6 +67,54 @@ and click Run.
 Tests: `cargo test` (needs Docker and access to github.com). After changing SQL, regenerate
 `.sqlx/` with [sqlx-cli](https://crates.io/crates/sqlx-cli):
 `DATABASE_URL=sqlite://dev.db sqlx database setup && DATABASE_URL=sqlite://dev.db cargo sqlx prepare -- --all-targets`.
+
+## Connect GitHub
+
+Start the server with `--external-url`, the address you open in the browser (for a trial,
+`--external-url http://localhost:8080`). Nothing on GitHub connects to it.
+
+1. **GitHub** in the menu, then *Connect GitHub* (give an organization name, or leave it
+   empty), then *Continue to GitHub*. Create the app. You are sent back to millgate.
+2. Follow *Install it on repositories*, choose a test repository, reload the millgate page and
+   click *Connect*.
+3. Add `.millgate.yml` (below) to the repository. What exists at the first poll is not built.
+
+**This has not been tried with a real App.** To check it, and tick the open boxes in
+[docs/PLAN.md](docs/PLAN.md#5-phases):
+
+| Do | Expect |
+|---|---|
+| Steps 1 and 2, then open the app's settings on GitHub | Connected. The app has no webhook. Permissions: contents and pull requests read, statuses write, metadata read |
+| Push a commit, push a new tag, open a pull request from a branch, push to it | A run for each within about 30 s. The commit shows `millgate/branch`, `millgate/tag` or `millgate/pr`, pending then success or failure |
+| Open a pull request from a fork | A `skipped` run, nothing executed, no status |
+| Use a private repository | The checkout step succeeds |
+| Leave it idle for more than an hour and watch the server log | No `GitHub rate limit` lines, and pushes are still picked up |
+
+Delete the test app on GitHub afterwards (Settings, Developer settings, GitHub Apps).
+millgate has no button to disconnect yet.
+
+Keep `master.key` from the data directory (or pass `--master-key-file` with 64 hex
+characters kept elsewhere). Without it the stored app key cannot be read.
+
+## Pipeline file
+
+```yaml
+# .millgate.yml
+clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
+cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
+steps:                     # in order, each in its own container, stopping at the first failure
+  - name: test
+    image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
+    run: CARGO_HOME=$PWD/.cargo-home cargo test --locked
+    timeout: 30m           # optional: s, m or h, at most the server's --max-step-timeout (1h)
+```
+
+Unknown keys, anchors, aliases, tags and files over 64 KiB are refused with file and line.
+`millgate lint` says the same before you push.
+
+Every step sees `CI=true`, `MILLGATE_COMMIT`, `MILLGATE_RUN_NUMBER`, `MILLGATE_RUN_URL`, and
+by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
+`MILLGATE_PR_NUMBER`. They are values: branch names are never pasted into a script.
 
 ## What it will not be
 
@@ -103,26 +152,19 @@ sudo systemctl enable --now millgate-runner
 Layouts and their risks are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#deployment-layouts).
 
-## Proposed pipeline file (syntax not final)
+## Planned for the pipeline file (syntax not final)
 
 ```yaml
-# .millgate.yml
 steps:
-  - name: test
-    image: rust:1-slim            # pin by digest in real use
-    run: cargo test --locked
-
   - name: build
     image: rust:1-slim
     run: cargo build --release --locked
-    secrets: [REGISTRY_TOKEN]     # explicit, per step
-    artifacts: [target/release/app, deploy/]
+    secrets: [REGISTRY_TOKEN]     # Phase 3: explicit, per step
+    artifacts: [target/release/app, deploy/]   # Phase 4
 
-deploy:
+deploy:                           # Phase 4
   - environment: staging          # which hosts, branches and approvals: set on the server
     run: ./deploy/install.sh      # runs on the target host, in the unpacked artifact
-  - environment: production
-    run: ./deploy/install.sh
 ```
 
 ## Review this in ten minutes

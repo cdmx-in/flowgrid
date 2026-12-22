@@ -22,20 +22,23 @@ millgate/
 ├── migrations/                 ✓ forward-only SQL
 ├── .sqlx/                      ✓ checked query data, so builds need no database
 ├── src/
-│   ├── main.rs                 ✓ subcommands: server, runner (register, run), lint and backup (not implemented)
+│   ├── main.rs                 ✓ subcommands: server, runner (register, run), lint; backup (not implemented)
 │   ├── protocol.rs             ✓ messages between server and runner, protocol version, size caps
-│   ├── pipeline.rs          ★  YAML into a typed Pipeline (steps, deploy), validation, errors with line numbers
-│   ├── secrets.rs           ★  seal and open, key loading, exposure rules
+│   ├── pipeline.rs          ★  ✓ YAML into a typed Pipeline, strict subset, errors with line numbers
+│   ├── secrets.rs           ★  ✓ seal and open, key loading. Exposure rules later
 │   ├── mask.rs              ★  log masking, used by runner and server
 │   ├── archive.rs           ★  pack and safely unpack an artifact, SHA-256
 │   ├── forge/
-│   │   ├── mod.rs              the forge interface: list repos, refs and PRs, read a file, clone credential, set status
-│   │   ├── github.rs        ★  App auth through the browser flow, conditional requests
+│   │   ├── mod.rs              ✓ module list. The forge interface comes with Bitbucket (Phase 5)
+│   │   ├── answers.rs       ★  ✓ what GitHub answers, into checked types
+│   │   ├── github.rs        ★  ✓ app JWT, installation tokens, conditional requests, rate limits
 │   │   └── bitbucket.rs     ★  access token, request budget (Phase 5)
 │   ├── server/
 │   │   ├── mod.rs              ✓ options, database, router, limits, headers, origin check, route-table test
 │   │   ├── auth.rs          ★  ✓ passwords, tokens, sessions, the Admin and Runner extractors
-│   │   ├── poll.rs          ★  poll loop, diff against last-seen refs, one run per change, back-off
+│   │   ├── poll.rs          ★  ✓ poll loop, diff against last-seen refs, one run per change, commit statuses
+│   │   ├── poll_tests.rs       ✓ polling and the connect flow against the fake API
+│   │   ├── github_ui.rs     ★  ✓ manifest flow, repository picker
 │   │   ├── ui.rs               ✓ HTML handlers and the log event stream
 │   │   ├── api.rs              /api/v1 JSON handlers
 │   │   ├── runner_api.rs    ★  ✓ register, claim, heartbeat, logs, status, version check
@@ -51,9 +54,10 @@ millgate/
 │       └── clone.rs         ★  ✓ the fixed, hardened clone step
 ├── templates/                  ✓ HTML templates
 ├── static/                     ✓ one script (live log) and one stylesheet
-├── fuzz/                       fuzz targets: pipeline, forge answers, archive, mask
-├── tests/                      ✓ e2e.rs: real containers. Planned: role matrix, deploy flow
-├── .github/workflows/          ✓ ci (scans, canary, images; also nightly). Planned: fuzz, release
+├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers. Planned: archive, mask
+├── clippy.toml                 ✓ tests may unwrap
+├── tests/                      ✓ e2e.rs: real containers. fake_github/: the fake API. Planned: role matrix, deploy flow
+├── .github/workflows/          ✓ ci (scans, canary, images; nightly also fuzz). Planned: release
 └── docs/                       ✓ these documents (listed below)
 ```
 

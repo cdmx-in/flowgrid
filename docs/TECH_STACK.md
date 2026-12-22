@@ -19,7 +19,8 @@ to defend it, it is the wrong choice.
 | Web UI | Server-rendered HTML with `askama`, plus one small script of our own and SSE for live logs | Auto-escaping by default, no Node toolchain, no npm supply chain | React or Svelte single-page app. htmx: add it if pages need more than a live log |
 | Static assets | Compiled in with `include_bytes!` | Standard library, a handful of files | An asset-embedding crate |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
-| YAML parser | `serde-saphyr` | Maintained, pure Rust | `serde_yaml` (deprecated upstream), `serde_yml` |
+| YAML parser | `serde-saphyr`, with its event parser `granit-parser` to refuse anchors, aliases and tags | Maintained, pure Rust, errors carry a line | `serde_yaml` (deprecated upstream), `serde_yml` |
+| GitHub App JWT | `aws-lc-rs` RS256 and `base64` | Both already in the tree, three fixed claims | `jsonwebtoken` |
 | Change detection | Polling each forge over HTTPS, with conditional requests where the forge supports them | Needs outbound access only | Webhooks as the only path (needs the forge to reach the server) |
 | Forges | One small interface, two implementations: GitHub (App) and Bitbucket Cloud (access token) | Two real cases justify the interface | A generic "any git host" abstraction |
 | Container executor | Docker Engine API through `bollard`. Works with Podman's compatible socket | Typed API, no shell-out | Calling the `docker` CLI (argument injection, output parsing). Kubernetes (deferred) |
