@@ -7,7 +7,7 @@ import { api, type Session, whenSignedOut } from "./api";
 import { Logo, Spinner, Tide } from "./art";
 import { GithubPage, Login, ProjectPage, Projects, Runners, Setup } from "./pages";
 import { RunPage } from "./run";
-import { Alert, Empty, go, Link, usePath } from "./ui";
+import { Alert, Empty, go, Link, useAction, usePath } from "./ui";
 
 type Theme = "light" | "dark";
 const preferred = (): Theme => matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
@@ -60,6 +60,7 @@ function App() {
   const path = usePath();
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
+  const logout = useAction();
   const check = useCallback(() => api<Session>("/session").then(setSession, (e) => setError(e.message)), []);
   useEffect(() => {
     whenSignedOut(() => setSession({ authenticated: false, needs_setup: false }));
@@ -91,11 +92,14 @@ function App() {
           <a href="/github" aria-current={current("github")}>GitHub</a>
         </nav>
         <ThemeButton />
-        <button onClick={() => api("/logout", {}).then(() => setSession({ authenticated: false, needs_setup: false }))}>
+        <button disabled={logout.busy} onClick={() => logout.run(async () => {
+          await api("/logout", {});
+          setSession({ authenticated: false, needs_setup: false });
+        })}>
           Log out
         </button>
       </header>
-      <main id="main" tabIndex={-1}><Page path={path} /></main>
+      <main id="main" tabIndex={-1}><Alert>{logout.error && `Still logged in: ${logout.error}`}</Alert><Page path={path} /></main>
       <Tide />
     </>
   );
