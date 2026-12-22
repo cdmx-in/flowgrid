@@ -1,29 +1,28 @@
 //! Connecting GitHub: the app manifest flow through the admin's browser, then picking
 //! repositories.
 
+use super::api::{Id, bad, paused_note};
 use super::auth::{self, Admin};
-use super::ui::{bad, page, paused_note};
 use super::{App, Fail, now, poll};
 use crate::protocol;
-use askama::Template;
-use axum::extract::{Form, Query, State};
-use axum::http::{StatusCode, header};
-use axum::response::{Html, IntoResponse, Redirect, Response};
-use serde::Deserialize;
+use axum::extract::{Json, Query, State};
+use axum::http::StatusCode;
+use axum::response::Redirect;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// GitHub gives the whole manifest flow an hour.
 const FLOW_SECS: i64 = 60 * 60;
 
-struct Available {
+#[derive(Serialize)]
+pub struct Available {
     installation: i64,
     id: i64,
     full_name: String,
 }
 
-#[derive(Template)]
-#[template(path = "github.html")]
-struct GithubPage {
+#[derive(Serialize)]
+pub struct Github {
     slug: String,
     repos: Vec<Available>,
     paused: String,
@@ -53,34 +52,23 @@ async fn available(app: &App) -> anyhow::Result<Vec<Available>> {
     Ok(out)
 }
 
-async fn render(app: &App) -> Result<Html<String>, Fail> {
+pub async fn show(_: Admin, State(app): State<App>) -> Result<Json<Github>, Fail> {
     let row = sqlx::query!("SELECT slug FROM github_app")
         .fetch_optional(&app.db)
         .await?;
     let (mut repos, mut note) = (Vec::new(), String::new());
     if row.is_some() {
-        match available(app).await {
+        match available(&app).await {
             Ok(found) => repos = found,
             Err(error) => note = format!("Cannot list repositories: {error:#}"),
         }
     }
-    page(&GithubPage {
+    Ok(Json(Github {
         slug: row.map(|r| r.slug).unwrap_or_default(),
         repos,
-        paused: paused_note(app),
+        paused: paused_note(&app),
         note,
-    })
-}
-
-pub async fn show(_: Admin, State(app): State<App>) -> Result<Html<String>, Fail> {
-    render(&app).await
-}
-
-#[derive(Template)]
-#[template(path = "github_manifest.html")]
-struct ManifestPage {
-    action: String,
-    manifest: String,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -90,11 +78,18 @@ pub struct Connect {
     organization: String,
 }
 
+/// What the browser posts to GitHub.
+#[derive(Serialize)]
+pub struct Manifest {
+    action: String,
+    manifest: String,
+}
+
 pub async fn connect(
     _: Admin,
     State(app): State<App>,
-    Form(form): Form<Connect>,
-) -> Result<Response, Fail> {
+    Json(form): Json<Connect>,
+) -> Result<Json<Manifest>, Fail> {
     let Some(url) = &app.external_url else {
         return Err(bad(
             "start the server with --external-url, the address you open in the browser",
@@ -127,14 +122,10 @@ pub async fn connect(
     } else {
         format!("https://github.com/organizations/{org}/settings/apps/new")
     };
-    let html = page(&ManifestPage {
+    Ok(Json(Manifest {
         action: format!("{base}?state={state}"),
         manifest: manifest.to_string(),
-    })?;
-    // The one page whose form leaves this origin.
-    let policy = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
-                  form-action 'self' https://github.com";
-    Ok(([(header::CONTENT_SECURITY_POLICY, policy)], html).into_response())
+    }))
 }
 
 #[derive(Deserialize)]
@@ -205,8 +196,8 @@ pub struct NewRepo {
 pub async fn add_project(
     _: Admin,
     State(app): State<App>,
-    Form(form): Form<NewRepo>,
-) -> Result<Redirect, Fail> {
+    Json(form): Json<NewRepo>,
+) -> Result<Json<Id>, Fail> {
     let labels = protocol::labels(&[form.labels])
         .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
         .join(",");
@@ -239,5 +230,5 @@ pub async fn add_project(
     .fetch_one(&app.db)
     .await?;
     app.poll_now.notify_one();
-    Ok(Redirect::to(&format!("/projects/{}", row.id)))
+    Ok(Json(Id { id: row.id }))
 }

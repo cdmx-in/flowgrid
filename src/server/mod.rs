@@ -1,5 +1,6 @@
 //! Router, request limits and headers, startup.
 
+mod api;
 mod auth;
 mod github_ui;
 mod logs;
@@ -8,11 +9,12 @@ mod poll;
 mod poll_tests;
 mod queue;
 mod runner_api;
-mod ui;
+mod web;
 
 use crate::forge::github;
 use crate::secrets::Key;
 use anyhow::Context;
+use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -121,11 +123,15 @@ impl<E: Into<anyhow::Error>> From<E> for Fail {
 
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
+        // One error shape: `{"error": "..."}`.
+        let error = |code: StatusCode, message| {
+            (code, Json(serde_json::json!({ "error": message }))).into_response()
+        };
         match self {
-            Fail::Status(code, message) => (code, message).into_response(),
-            Fail::Internal(error) => {
-                tracing::error!(error = format!("{error:#}"), "request failed");
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
+            Fail::Status(code, message) => error(code, message),
+            Fail::Internal(cause) => {
+                tracing::error!(error = format!("{cause:#}"), "request failed");
+                error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
             }
         }
     }
@@ -142,29 +148,34 @@ fn routes() -> Vec<(Method, &'static str, MethodRouter<App>)> {
     let g = |path, router| (Method::GET, path, router);
     let p = |path, router| (Method::POST, path, router);
     vec![
-        g("/", get(ui::projects)),
-        g("/login", get(ui::login_page)),
-        p("/login", post(ui::login)),
-        p("/logout", post(ui::logout)),
-        g("/setup", get(ui::setup_page)),
-        p("/setup", post(ui::setup)),
-        p("/projects", post(ui::add_project)),
-        g("/projects/{id}", get(ui::project)),
-        p("/projects/{id}/run", post(ui::start_run)),
-        g("/runs/{id}", get(ui::run)),
-        g("/runs/{id}/events", get(ui::events)),
-        p("/runs/{id}/cancel", post(ui::cancel)),
-        g("/runners", get(ui::runners)),
-        g("/github", get(github_ui::show)),
-        p("/github/connect", post(github_ui::connect)),
+        g("/", get(web::shell)),
+        g("/login", get(web::shell)),
+        g("/setup", get(web::shell)),
+        g("/projects/{id}", get(web::shell)),
+        g("/runs/{id}", get(web::shell)),
+        g("/runners", get(web::shell)),
+        g("/github", get(web::github_shell)),
+        g("/assets/{file}", get(web::asset)),
         g("/github/created", get(github_ui::created)),
-        p("/github/projects", post(github_ui::add_project)),
-        p("/runners/token", post(ui::registration_token)),
-        p("/runners/{id}/pause", post(ui::pause)),
-        p("/runners/{id}/resume", post(ui::resume)),
-        p("/runners/{id}/revoke", post(ui::revoke)),
-        g("/static/app.css", get(ui::css)),
-        g("/static/app.js", get(ui::js)),
+        g("/api/v1/session", get(api::session)),
+        p("/api/v1/login", post(api::login)),
+        p("/api/v1/logout", post(api::logout)),
+        p("/api/v1/setup", post(api::setup)),
+        g("/api/v1/projects", get(api::projects)),
+        p("/api/v1/projects", post(api::add_project)),
+        g("/api/v1/projects/{id}", get(api::project)),
+        p("/api/v1/projects/{id}/runs", post(api::start_run)),
+        g("/api/v1/runs/{id}", get(api::run)),
+        g("/api/v1/runs/{id}/events", get(api::events)),
+        p("/api/v1/runs/{id}/cancel", post(api::cancel)),
+        g("/api/v1/runners", get(api::runners)),
+        p("/api/v1/runners/token", post(api::registration_token)),
+        p("/api/v1/runners/{id}/pause", post(api::pause)),
+        p("/api/v1/runners/{id}/resume", post(api::resume)),
+        p("/api/v1/runners/{id}/revoke", post(api::revoke)),
+        g("/api/v1/github", get(github_ui::show)),
+        p("/api/v1/github/connect", post(github_ui::connect)),
+        p("/api/v1/github/projects", post(github_ui::add_project)),
         p("/api/v1/runner/register", post(runner_api::register)),
         p("/api/v1/runner/claim", post(runner_api::claim)),
         p("/api/v1/runner/heartbeat", post(runner_api::heartbeat)),
@@ -205,7 +216,8 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
     for (name, value) in [
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; \
+             form-action 'self'",
         ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "same-origin"),
@@ -363,12 +375,19 @@ mod tests {
     /// Routes that work without a session or runner credential. Adding to this list is a
     /// security decision.
     const PUBLIC: &[(&str, &str)] = &[
+        // The UI: static files without data.
+        ("GET", "/"),
         ("GET", "/login"),
-        ("POST", "/login"),
         ("GET", "/setup"),
-        ("POST", "/setup"),
-        ("GET", "/static/app.css"),
-        ("GET", "/static/app.js"),
+        ("GET", "/projects/{id}"),
+        ("GET", "/runs/{id}"),
+        ("GET", "/runners"),
+        ("GET", "/github"),
+        ("GET", "/assets/{file}"),
+        // Says only whether this request is logged in and whether an admin exists.
+        ("GET", "/api/v1/session"),
+        ("POST", "/api/v1/login"),
+        ("POST", "/api/v1/setup"),
         ("POST", "/api/v1/runner/register"),
     ];
 
@@ -438,10 +457,10 @@ mod tests {
         let post = |name: &str, value: &str| {
             Request::builder()
                 .method("POST")
-                .uri("/login")
+                .uri("/api/v1/login")
                 .header(name, value)
-                .header("content-type", "application/x-www-form-urlencoded")
-                .body(Body::from("username=a&password=b"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"username":"a","password":"b"}"#))
         };
         for (name, value) in [
             ("origin", "https://evil.example"),
@@ -452,6 +471,22 @@ mod tests {
             assert_eq!(
                 status(&app, post(name, value)?).await?,
                 StatusCode::FORBIDDEN
+            );
+        }
+        // Every other state change too, the ones without a body included.
+        for (method, path, _) in routes() {
+            if method == Method::GET || path.starts_with("/api/v1/runner/") {
+                continue;
+            }
+            let request = Request::builder()
+                .method(method)
+                .uri(path.replace("{id}", "1"))
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())?;
+            assert_eq!(
+                status(&app, request).await?,
+                StatusCode::FORBIDDEN,
+                "{path}"
             );
         }
         // The same request from our own origin reaches the login handler.
@@ -479,19 +514,20 @@ mod tests {
             .uri(uri)
             .header("origin", "https://ci.example")
             .header("cookie", cookie)
-            .header("content-type", "application/x-www-form-urlencoded")
+            .header("content-type", "application/json")
             .body(Body::from(body))
     }
 
     /// Creates the admin and returns a function's worth of login: the new session cookie.
     pub async fn log_in(app: &App, old_cookie: &str) -> anyhow::Result<String> {
-        const USER: &str = "username=admin&password=correct+horse+battery";
-        const SETUP: &str = "token=t&username=admin&password=correct+horse+battery";
+        const USER: &str = r#"{"username":"admin","password":"correct horse battery"}"#;
+        const SETUP: &str =
+            r#"{"token":"t","username":"admin","password":"correct horse battery"}"#;
         router(app.clone())
-            .oneshot(form("/setup", "", SETUP)?)
+            .oneshot(form("/api/v1/setup", "", SETUP)?)
             .await?;
         let response = router(app.clone())
-            .oneshot(form("/login", old_cookie, USER)?)
+            .oneshot(form("/api/v1/login", old_cookie, USER)?)
             .await?;
         let set = response.headers().get("set-cookie");
         let set = set.context("no cookie")?.to_str()?;
@@ -509,10 +545,16 @@ mod tests {
     async fn logging_in_again_ends_the_previous_session() -> anyhow::Result<()> {
         let (app, dir) = test_app().await?;
         let first = log_in(&app, "").await?;
-        assert_eq!(status(&app, page("/", &first)?).await?, StatusCode::OK);
+        assert_eq!(
+            status(&app, page("/api/v1/projects", &first)?).await?,
+            StatusCode::OK
+        );
         let second = log_in(&app, &first).await?;
-        assert_eq!(status(&app, page("/", &second)?).await?, StatusCode::OK);
-        let code = status(&app, page("/", &first)?).await?;
+        assert_eq!(
+            status(&app, page("/api/v1/projects", &second)?).await?,
+            StatusCode::OK
+        );
+        let code = status(&app, page("/api/v1/projects", &first)?).await?;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -529,7 +571,7 @@ mod tests {
         )
         .execute(&app.db)
         .await?;
-        let uri = "/runs/1/events?signature=queued0&offsets=0,0,0";
+        let uri = "/api/v1/runs/1/events?signature=queued0&offsets=0,0,0";
         let response = router(app.clone()).oneshot(page(uri, &cookie)?).await?;
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 1024);
@@ -538,7 +580,7 @@ mod tests {
         let early = tokio::time::timeout(Duration::from_secs(1), &mut body).await;
         assert!(early.is_err(), "the stream ended on its own");
         router(app.clone())
-            .oneshot(form("/logout", &cookie, "")?)
+            .oneshot(form("/api/v1/logout", &cookie, "")?)
             .await?;
         tokio::time::timeout(Duration::from_secs(5), body).await??;
         std::fs::remove_dir_all(dir)?;

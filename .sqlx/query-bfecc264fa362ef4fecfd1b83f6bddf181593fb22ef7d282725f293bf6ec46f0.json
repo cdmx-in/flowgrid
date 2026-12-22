@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!\", name, repo_url FROM projects ORDER BY name",
+  "query": "SELECT id AS \"id!\", name, repo_url,\n                  (SELECT state FROM runs r WHERE r.project_id = p.id ORDER BY id DESC LIMIT 1)\n                    AS \"last_state?: String\"\n           FROM projects p ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -35,6 +35,17 @@
             "name": "repo_url"
           }
         }
+      },
+      {
+        "name": "last_state?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "state"
+          }
+        }
       }
     ],
     "parameters": {
@@ -43,8 +54,9 @@
     "nullable": [
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "e4f1208b8ec92930bd21b7e82c52cef516f649f015406b5442340f5878038ee4"
+  "hash": "bfecc264fa362ef4fecfd1b83f6bddf181593fb22ef7d282725f293bf6ec46f0"
 }

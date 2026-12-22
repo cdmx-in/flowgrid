@@ -29,9 +29,11 @@ jobs) without the JVM, the plugin sprawl or the click-ops.
 
 ## Run what exists
 
-Needs Rust (the version in `rust-toolchain.toml`) and, on the runner host, Docker.
+Needs Rust (the version in `rust-toolchain.toml`), Node 20.19+ or 22.12+ to build the web UI,
+and, on the runner host, Docker.
 
 ```sh
+(cd web && npm ci --ignore-scripts && npm run build)   # the web UI, embedded by the next line
 cargo build --release
 
 # Server. It prints a one-time setup token in its log.
@@ -52,6 +54,11 @@ and click Run, or connect GitHub.
   HTTP beyond loopback is refused unless `--insecure-http` says a proxy handles TLS. The
   session cookie is `Secure`, and a runner refuses plain `http` except on loopback. For a
   private CA register with `--ca-file`. `HTTPS_PROXY` is honoured.
+- **The web UI** is inside the binary. Without the first command above, `cargo build` and
+  `cargo test` still work (the tests use the API), and the pages only say how to build the UI.
+  The Dockerfile builds it itself. For UI work, run the server and `npm run dev` in `web/`
+  (it proxies `/api` to `127.0.0.1:8080`; also start the server with
+  `--external-url http://localhost:5173` so the origin check accepts it).
 - Behind a proxy set `--external-url`.
 - A step's image is pulled before every step. To use images that exist only on the runner
   host, start the runner with `--allow-local-images`: any pipeline can then use any of them.

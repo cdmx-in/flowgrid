@@ -1,24 +1,19 @@
-//! HTML pages. Templates escape everything by default, and no template turns that off.
+//! The JSON API the web UI calls. Only what the UI needs.
 
 use super::auth::{self, Admin};
 use super::{App, Fail, logs, now, queue};
 use crate::pipeline::valid_image;
 use crate::protocol;
-use askama::Template;
-use axum::extract::{Form, Path, Query, State};
+use axum::extract::{Json, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::convert::Infallible;
 use std::time::Duration;
 
 const REGISTRATION_SECS: i64 = 60 * 60;
-
-pub fn page(template: &impl Template) -> Result<Html<String>, Fail> {
-    Ok(Html(template.render()?))
-}
 
 pub fn bad(message: &'static str) -> Fail {
     Fail::Status(StatusCode::BAD_REQUEST, message)
@@ -28,37 +23,23 @@ fn missing() -> Fail {
     Fail::Status(StatusCode::NOT_FOUND, "not found")
 }
 
-pub async fn css() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css")],
-        include_str!("../../static/app.css"),
-    )
+#[derive(Serialize)]
+pub struct Id {
+    pub id: i64,
 }
 
-pub async fn js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript")],
-        include_str!("../../static/app.js"),
-    )
+#[derive(Serialize)]
+pub struct Session {
+    authenticated: bool,
+    needs_setup: bool,
 }
 
-#[derive(Template)]
-#[template(path = "setup.html")]
-struct SetupPage {
-    error: &'static str,
-}
-
-#[derive(Template)]
-#[template(path = "login.html")]
-struct LoginPage {
-    error: &'static str,
-}
-
-pub async fn setup_page(State(app): State<App>) -> Result<Response, Fail> {
-    if auth::has_users(&app.db).await? {
-        return Ok(Redirect::to("/login").into_response());
-    }
-    Ok(page(&SetupPage { error: "" })?.into_response())
+/// Public: the UI asks this to choose between setup, login and the app.
+pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<Session>, Fail> {
+    Ok(Json(Session {
+        authenticated: auth::signed_in(&app, &headers).await?,
+        needs_setup: !auth::has_users(&app.db).await?,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -69,12 +50,10 @@ pub struct Setup {
     password: String,
 }
 
-pub async fn setup(State(app): State<App>, Form(form): Form<Setup>) -> Result<Response, Fail> {
+pub async fn setup(State(app): State<App>, Json(form): Json<Setup>) -> Result<StatusCode, Fail> {
     let given = auth::hash_token(form.token.trim());
     let expected = app.setup_token.lock().ok().and_then(|t| t.clone());
-    let refuse = |code, error| -> Result<Response, Fail> {
-        Ok((code, page(&SetupPage { error })?).into_response())
-    };
+    let refuse = |code, error| Err(Fail::Status(code, error));
     // Comparing hashes, so timing says nothing about the token.
     if expected != Some(given) {
         return refuse(StatusCode::FORBIDDEN, "Wrong or used setup token.");
@@ -101,11 +80,7 @@ pub async fn setup(State(app): State<App>, Form(form): Form<Setup>) -> Result<Re
         *token = None;
     }
     tracing::info!("admin created");
-    Ok(Redirect::to("/login").into_response())
-}
-
-pub async fn login_page() -> Result<Html<String>, Fail> {
-    page(&LoginPage { error: "" })
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -118,17 +93,19 @@ pub struct Login {
 pub async fn login(
     State(app): State<App>,
     headers: HeaderMap,
-    Form(form): Form<Login>,
+    Json(form): Json<Login>,
 ) -> Result<Response, Fail> {
     // ponytail: no rate limit beyond the hashing semaphore. Per account and address in Phase 3.
     if form.password.len() <= 256
         && let Some(cookie) = auth::login(&app, &form.username, form.password).await?
     {
         auth::end_session(&app, &headers).await?;
-        return Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response());
+        return Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response());
     }
-    let error = "Wrong username or password.";
-    Ok((StatusCode::UNAUTHORIZED, page(&LoginPage { error })?).into_response())
+    Err(Fail::Status(
+        StatusCode::UNAUTHORIZED,
+        "Wrong username or password.",
+    ))
 }
 
 pub async fn logout(admin: Admin, State(app): State<App>) -> Result<Response, Fail> {
@@ -139,29 +116,29 @@ pub async fn logout(admin: Admin, State(app): State<App>) -> Result<Response, Fa
     .execute(&app.db)
     .await?;
     let cookie = auth::cookie("", 0);
-    Ok(([(header::SET_COOKIE, cookie)], Redirect::to("/login")).into_response())
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
 }
 
-struct ProjectRow {
+#[derive(Serialize)]
+pub struct ProjectRow {
     id: i64,
     name: String,
     repo_url: String,
+    /// State of the newest run, if there is one.
+    last_state: Option<String>,
 }
 
-#[derive(Template)]
-#[template(path = "projects.html")]
-struct ProjectsPage {
-    projects: Vec<ProjectRow>,
-}
-
-pub async fn projects(_: Admin, State(app): State<App>) -> Result<Html<String>, Fail> {
+pub async fn projects(_: Admin, State(app): State<App>) -> Result<Json<Vec<ProjectRow>>, Fail> {
     let projects = sqlx::query_as!(
         ProjectRow,
-        r#"SELECT id AS "id!", name, repo_url FROM projects ORDER BY name"#
+        r#"SELECT id AS "id!", name, repo_url,
+                  (SELECT state FROM runs r WHERE r.project_id = p.id ORDER BY id DESC LIMIT 1)
+                    AS "last_state?: String"
+           FROM projects p ORDER BY name"#
     )
     .fetch_all(&app.db)
     .await?;
-    page(&ProjectsPage { projects })
+    Ok(Json(projects))
 }
 
 #[derive(Deserialize)]
@@ -190,8 +167,8 @@ fn valid_repo_url(url: &str) -> bool {
 pub async fn add_project(
     _: Admin,
     State(app): State<App>,
-    Form(form): Form<NewProject>,
-) -> Result<Redirect, Fail> {
+    Json(form): Json<NewProject>,
+) -> Result<Json<Id>, Fail> {
     if form.name.trim().is_empty() || form.name.len() > 64 {
         return Err(bad("name: 1 to 64 characters"));
     }
@@ -209,7 +186,7 @@ pub async fn add_project(
     let labels = protocol::labels(&[form.labels])
         .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
         .join(",");
-    // A form sends CRLF line ends, which a shell does not accept.
+    // A shell does not accept CRLF line ends.
     let step1 = form.step1.replace("\r\n", "\n");
     let step2 = form.step2.replace("\r\n", "\n");
     let row = sqlx::query!(
@@ -224,9 +201,10 @@ pub async fn add_project(
     )
     .fetch_one(&app.db)
     .await?;
-    Ok(Redirect::to(&format!("/projects/{}", row.id)))
+    Ok(Json(Id { id: row.id }))
 }
 
+#[derive(Serialize)]
 struct RunRow {
     id: i64,
     number: i64,
@@ -255,9 +233,8 @@ pub fn paused_note(app: &App) -> String {
     })
 }
 
-#[derive(Template)]
-#[template(path = "project.html")]
-struct ProjectPage {
+#[derive(Serialize)]
+pub struct Project {
     id: i64,
     name: String,
     repo_url: String,
@@ -276,7 +253,7 @@ pub async fn project(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Html<String>, Fail> {
+) -> Result<Json<Project>, Fail> {
     let p = sqlx::query!(
         r#"SELECT name, repo_url, image, step1, step2, labels, poll_error,
                   github_repo_id IS NOT NULL AS "github!: bool", baselined AS "baselined!: bool"
@@ -302,7 +279,7 @@ pub async fn project(
         message: r.message,
     })
     .collect();
-    page(&ProjectPage {
+    Ok(Json(Project {
         id,
         name: p.name,
         repo_url: p.repo_url,
@@ -319,32 +296,33 @@ pub async fn project(
             String::new()
         },
         runs,
-    })
+    }))
 }
 
 pub async fn start_run(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Redirect, Fail> {
+) -> Result<Json<Id>, Fail> {
     let run = queue::create(&app, id).await?.ok_or(Fail::Status(
         StatusCode::CONFLICT,
         "no such project, or the queue is full",
     ))?;
-    Ok(Redirect::to(&format!("/runs/{run}")))
+    Ok(Json(Id { id: run }))
 }
 
+#[derive(Serialize)]
 struct StepView {
     idx: i64,
     name: String,
     state: String,
     exit_code: Option<i64>,
+    /// Text after the offset asked for, plain. The UI renders it as text, never as markup.
     log: String,
 }
 
-#[derive(Template)]
-#[template(path = "run.html")]
-struct RunPage {
+#[derive(Serialize)]
+pub struct Run {
     id: i64,
     number: i64,
     trigger: String,
@@ -386,11 +364,27 @@ async fn signature(app: &App, run_id: i64) -> Result<(String, bool), Fail> {
     Ok((signature, live))
 }
 
+#[derive(Deserialize)]
+pub struct From {
+    /// Where each step's log was read up to, comma separated. Absent: from the start.
+    #[serde(default)]
+    offsets: String,
+}
+
+fn parse_offsets(text: &str) -> Vec<u64> {
+    text.split(',')
+        .take(crate::pipeline::MAX_STEPS + 1)
+        .map(|o| o.parse().unwrap_or(0))
+        .collect()
+}
+
 pub async fn run(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Html<String>, Fail> {
+    Query(from): Query<From>,
+) -> Result<Json<Run>, Fail> {
+    let from = parse_offsets(&from.offsets);
     // Read first: a change after this reloads the page rather than being missed.
     let (signature, live) = signature(&app, id).await?;
     let run = sqlx::query!(
@@ -412,7 +406,8 @@ pub async fn run(
     let mut steps = Vec::new();
     let mut offsets = Vec::new();
     for row in rows {
-        let (log, end) = logs::read(&app, id, row.idx, 0).await?;
+        let at = from.get(steps.len()).copied().unwrap_or(0);
+        let (log, end) = logs::read(&app, id, row.idx, at).await?;
         offsets.push(end.to_string());
         steps.push(StepView {
             idx: row.idx,
@@ -432,7 +427,7 @@ pub async fn run(
     } else {
         run.error
     };
-    page(&RunPage {
+    Ok(Json(Run {
         id,
         number: run.number,
         trigger: trigger(&run.kind, &run.ref_name),
@@ -448,7 +443,7 @@ pub async fn run(
         steps,
         signature,
         offsets: offsets.join(","),
-    })
+    }))
 }
 
 #[derive(Deserialize)]
@@ -477,11 +472,7 @@ pub async fn events(
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
         .unwrap_or(&since.offsets);
-    let offsets: Vec<u64> = from
-        .split(',')
-        .take(crate::pipeline::MAX_STEPS + 1)
-        .map(|o| o.parse().unwrap_or(0))
-        .collect();
+    let offsets = parse_offsets(from);
     let session = admin.session_hash;
     let state = (app, since.signature, offsets, Vec::<Event>::new(), false);
     // ponytail: each open page polls the files and the database. Fan out from one
@@ -542,12 +533,13 @@ pub async fn cancel(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Redirect, Fail> {
+) -> Result<StatusCode, Fail> {
     queue::cancel(&app, id).await?;
-    Ok(Redirect::to(&format!("/runs/{id}")))
+    Ok(StatusCode::NO_CONTENT)
 }
 
-struct RunnerView {
+#[derive(Serialize)]
+pub struct RunnerView {
     id: i64,
     name: String,
     labels: String,
@@ -557,14 +549,7 @@ struct RunnerView {
     revoked: bool,
 }
 
-#[derive(Template)]
-#[template(path = "runners.html")]
-struct RunnersPage {
-    runners: Vec<RunnerView>,
-    token: String,
-}
-
-async fn runners_page(app: &App, token: String) -> Result<Html<String>, Fail> {
+pub async fn runners(_: Admin, State(app): State<App>) -> Result<Json<Vec<RunnerView>>, Fail> {
     let cutoff = now() - app.lease_secs.cast_signed();
     let rows = sqlx::query!(
         r#"SELECT id AS "id!", name, labels, capacity, paused AS "paused!: bool",
@@ -595,15 +580,16 @@ async fn runners_page(app: &App, token: String) -> Result<Html<String>, Fail> {
             revoked: r.revoked,
         })
         .collect();
-    page(&RunnersPage { runners, token })
+    Ok(Json(runners))
 }
 
-pub async fn runners(_: Admin, State(app): State<App>) -> Result<Html<String>, Fail> {
-    runners_page(&app, String::new()).await
+#[derive(Serialize)]
+pub struct Token {
+    token: String,
 }
 
 /// Shown once. Only its hash is stored.
-pub async fn registration_token(_: Admin, State(app): State<App>) -> Result<Html<String>, Fail> {
+pub async fn registration_token(_: Admin, State(app): State<App>) -> Result<Json<Token>, Fail> {
     let token = auth::random_token("mgreg")?;
     let hash = auth::hash_token(&token);
     let time = now();
@@ -618,21 +604,21 @@ pub async fn registration_token(_: Admin, State(app): State<App>) -> Result<Html
     )
     .execute(&app.db)
     .await?;
-    runners_page(&app, token).await
+    Ok(Json(Token { token }))
 }
 
-async fn set_paused(app: &App, id: i64, paused: bool) -> Result<Redirect, Fail> {
+async fn set_paused(app: &App, id: i64, paused: bool) -> Result<StatusCode, Fail> {
     sqlx::query!("UPDATE runners SET paused = ? WHERE id = ?", paused, id)
         .execute(&app.db)
         .await?;
-    Ok(Redirect::to("/runners"))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn pause(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Redirect, Fail> {
+) -> Result<StatusCode, Fail> {
     set_paused(&app, id, true).await
 }
 
@@ -640,7 +626,7 @@ pub async fn resume(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Redirect, Fail> {
+) -> Result<StatusCode, Fail> {
     set_paused(&app, id, false).await
 }
 
@@ -649,7 +635,7 @@ pub async fn revoke(
     _: Admin,
     State(app): State<App>,
     Path(id): Path<i64>,
-) -> Result<Redirect, Fail> {
+) -> Result<StatusCode, Fail> {
     sqlx::query!("UPDATE runners SET revoked = 1 WHERE id = ?", id)
         .execute(&app.db)
         .await?;
@@ -662,7 +648,7 @@ pub async fn revoke(
     for run in held {
         queue::end(&app, run.id, "lost", "the runner was revoked").await?;
     }
-    Ok(Redirect::to("/runners"))
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

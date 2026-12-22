@@ -12,6 +12,7 @@ GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. N
 | Item | State |
 |---|---|
 | Server | First-run setup, login, projects, run page with live logs and cancel, runners page, optional TLS |
+| Web UI | React app in [web/](../web), embedded in the binary, over `/api/v1`: dark and light themes, mobile layout, the run drawn as a millrace, live logs |
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Pipeline file | `.millgate.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `millgate lint`. **`when` filters are not built** |
 | Public repo by URL | As in Phase 1: one image, two shell steps, Run button |
@@ -19,7 +20,7 @@ GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. N
 | Secrets at rest | The GitHub App key, AES-256-GCM. Installation tokens are kept in memory only |
 | Not built | Secrets for steps, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket (Phase 5). `backup` exits 1. Removing a project or the GitHub App. Re-running a GitHub run. Runners are not assigned to projects |
 | Service units | [packaging/](../packaging): **never started under systemd** |
-| CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub for Phases 0 and 1. **Phase 2 not pushed, so not run there**, including the nightly fuzz job |
+| CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub through Phase 2. **The web UI change is not pushed, so not run there.** The nightly fuzz job has not been seen to run |
 | Performance numbers | Only the measurements below. [PLAN.md](PLAN.md#4-targets-not-measured) holds targets |
 | Security review | Diff audits of Phases 1 and 2 done, see the log below. The fixes to the Phase 2 findings are not re-audited |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
@@ -56,6 +57,23 @@ the [README](../README.md#connect-github):
 3. Rate limit and `304` behaviour as GitHub really answers, at scale.
 4. Fuzz targets running nightly in CI.
 
+## Web UI: what was verified
+
+On 2026-12-22, same host, headless Google Chrome 159, a real runner on Docker, GitHub replaced
+by a small local fake.
+
+| Check | Result |
+|---|---|
+| Every screen, dark, light and 390 px wide: setup, login, projects, add project, project, runs queued, live, passed, failed and cancelled, runners, token, revoke, GitHub connect and repositories | Walked. No Content Security Policy violation, no page error. The console showed only the expected 401 and 404 answers and the blocked `github.com` favicon |
+| Markup in a log | Stayed text |
+| Manifest form | Posted to `github.com/settings/apps/new`, intercepted before it left the machine |
+| Session ended elsewhere while a live run was open | The page went to login |
+| 300,000 short lines plus a 2 MB line | 1,625 blocks, 5,090 DOM nodes, frames of 17 ms while scrolling |
+| Idle for 20 s, and `prefers-reduced-motion` | No animation running on a finished page |
+
+Not checked: Firefox, Safari, a screen reader, contrast with a tool, a real phone, CPU use
+with a profiler.
+
 ## Phase 1: what was verified
 
 On 2026-12-22, on one Linux amd64 host, Rust 1.100.1, Docker 29.10.2.
@@ -85,7 +103,7 @@ internet traffic blocked at a firewall.
 
 ## Deviations from the design documents
 
-- `askama` pages use a small script of our own for live logs. htmx is not vendored.
+- The UI is a React application, not server-rendered pages, at the project owner's request.
 - A runner's labels and capacity are fixed at `register`, not set in the service unit.
 - `register` does not install the service unit. Copy it from `packaging/`.
 - The checkout step also runs `chmod -R a+rwX` on the workspace, and steps run with `umask 000`,
@@ -94,7 +112,7 @@ internet traffic blocked at a firewall.
   rule starts at the first release: a version 1 runner cannot run a version 2 job.
 - `/github/created` changes state on a GET, because GitHub's redirect is one. A single-use
   `state` protects it.
-- The connect page alone allows `form-action https://github.com`.
+- The `/github` page alone allows `form-action https://github.com`.
 - A fork pull request is shown as a `skipped` run, with no status on GitHub.
 - A commit without `.millgate.yml` creates no run.
 - A second direct dependency on the YAML parser (`granit-parser`, already used by
@@ -125,6 +143,9 @@ internet traffic blocked at a firewall.
   limits apply, and an offline runner needs `--allow-local-images`, which lets any pipeline run
   any image on that host). The pull check was tried on one Docker daemon only, not Podman.
 - One database connection, and each open run page polls every 300 ms.
+- UI lists reload every 3 to 5 s while visible. A run page keeps the whole log in memory.
+- UI files are sent with `no-store`, so each full load fetches them again.
+- A live run animates continuously while its page is visible.
 
 ## Phase 0: what was verified
 

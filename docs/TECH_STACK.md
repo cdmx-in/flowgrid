@@ -16,8 +16,11 @@ to defend it, it is the wrong choice.
 | Storage | **SQLite** (WAL) through `sqlx`, forward-only SQL migrations | Zero-ops, one file, queries checked at compile time and always parameterised | Postgres (an extra container), `rusqlite` (sync, needs its own pooling glue), an ORM |
 | Queue | A table in the same SQLite file, with leases | No broker to run | Redis, NATS, RabbitMQ |
 | Logs and artifacts | Append-only files under the data directory | Logs are large and sequential, they do not belong in SQLite | Rows in the database, S3 (deferred) |
-| Web UI | Server-rendered HTML with `askama`, plus one small script of our own and SSE for live logs | Auto-escaping by default, no Node toolchain, no npm supply chain | React or Svelte single-page app. htmx: add it if pages need more than a live log |
-| Static assets | Compiled in with `include_bytes!` | Standard library, a handful of files | An asset-embedding crate |
+| Web UI | **React** and TypeScript, built by **Vite**, over a small JSON API, with SSE for live logs. Asked for by the project owner for a richer, animated interface | React renders all text escaped, and the CSP stays strict | The earlier server-rendered `askama` pages (replaced). Svelte |
+| UI motion and art | CSS animations, the View Transitions API, SVG drawn for this project | No animation library, so no `unsafe-inline` styles and nothing running in script per frame | Framer Motion, GSAP, Lottie, canvas |
+| UI routing and state | The History API and React hooks, about fifty lines | Seven pages | React Router, a state or query library |
+| Fonts | Bricolage Grotesque and JetBrains Mono (OFL-1.1), from `@fontsource-variable`, served by the binary | No third-party requests | Google Fonts CDN, system fonts |
+| Static assets | `build.rs` lists `web/dist` into `include_bytes!` calls | Standard library, about thirty lines | An asset-embedding crate, committing built files |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
 | YAML parser | `serde-saphyr`, with its event parser `granit-parser` to refuse anchors, aliases and tags | Maintained, pure Rust, errors carry a line | `serde_yaml` (deprecated upstream), `serde_yml` |
 | GitHub App JWT | `aws-lc-rs` RS256 and `base64` | Both already in the tree, three fixed claims | `jsonwebtoken` |
@@ -41,22 +44,24 @@ to defend it, it is the wrong choice.
 
 ## Things we will not add until something forces it
 
-Postgres, Redis, a message broker, a single-page-app framework, gRPC, a plugin runtime, a
+Postgres, Redis, a message broker, gRPC, a plugin runtime, a
 workspace of many crates, feature flags, a config file.
 
 ## Honest notes
 
+- **The UI brought npm back.** Runtime: `react`, `react-dom`, two font packages. Build only:
+  `vite`, `typescript`, two type packages. Vite pulls in `lightningcss` (MPL-2.0), a build
+  tool that is not shipped. A plain `cargo build` needs no Node and serves a page saying how
+  to build the UI.
 - **Two C libraries sit under the safe Rust:** SQLite (bundled by `sqlx`) and AWS-LC (under
   `aws-lc-rs`). Our own code forbids `unsafe`. These two are tracked by `cargo deny`.
 - **`openidconnect` 4.1.0 is blocked** (2026-12-22): `rsa` 0.9 (RUSTSEC-2023-0071) and unmaintained
   `chrono` (RUSTSEC-2026-0543). Decide before OIDC work: a fixed release, or another crate.
-- **`askama` needs `default-features = false, features = ["std", "derive"]`.** The default
-  `config` feature pulls in unmaintained `basic-toml` (RUSTSEC-2026-0374).
 - **Feature sets `cargo deny` passed with:** `sqlx` without defaults (`runtime-tokio`, `sqlite`,
   `macros`, `migrate`), `reqwest` without defaults (`rustls`, `json`, `system-proxy`).
 - **YAML crate confirmed** (2026-12-22): `serde-saphyr` 3.1.0, released 2026-12-13, repository not
   archived. Whether it can enforce the strict subset is for Phase 2.
-- **Maintenance check (crates.io, 2026-12-22):** `tokio`, `axum`, `sqlx`, `bollard`, `askama`,
+- **Maintenance check (crates.io, 2026-12-22):** `tokio`, `axum`, `sqlx`, `bollard`,
   `openidconnect`, `rustls`, `aws-lc-rs`, `argon2`, `reqwest`, `clap` and `serde-saphyr` each
   had a release in 2026. `serde_yaml` is marked deprecated by its author.
 - **`axum-server`** serves HTTP and, with `tls-rustls`, TLS. Rejected: our own accept loop.

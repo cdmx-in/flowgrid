@@ -7,6 +7,7 @@ mod fake_github;
 
 use anyhow::{Context, bail, ensure};
 use reqwest::{Certificate, Client, StatusCode, redirect};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -265,29 +266,21 @@ impl Harness {
             Ok(between(&harness.server.output(), "\"setup_token\":\"", "\"").map(str::to_owned))
         })
         .await?;
-        let wrong = [
-            ("token", "nope"),
-            ("username", "admin"),
-            ("password", PASSWORD),
-        ];
-        ensure!(harness.post("/setup", &wrong).await?.0 == StatusCode::FORBIDDEN);
-        let right = [
-            ("token", token.as_str()),
-            ("username", "admin"),
-            ("password", PASSWORD),
-        ];
-        ensure!(harness.post("/setup", &right).await?.0 == StatusCode::SEE_OTHER);
+        let mut account = json!({"token": "nope", "username": "admin", "password": PASSWORD});
+        ensure!(harness.post("/api/v1/setup", &account).await?.0 == StatusCode::FORBIDDEN);
+        account["token"] = token.into();
+        ensure!(harness.post("/api/v1/setup", &account).await?.0 == StatusCode::NO_CONTENT);
         // The token works once.
-        ensure!(harness.post("/setup", &right).await?.0 == StatusCode::FORBIDDEN);
+        ensure!(harness.post("/api/v1/setup", &account).await?.0 == StatusCode::FORBIDDEN);
 
         let response = harness
             .http
-            .post(format!("{}/login", harness.url))
+            .post(format!("{}/api/v1/login", harness.url))
             .header("origin", &harness.url)
-            .form(&[("username", "admin"), ("password", PASSWORD)])
+            .json(&json!({"username": "admin", "password": PASSWORD}))
             .send()
             .await?;
-        ensure!(response.status() == StatusCode::SEE_OTHER, "login failed");
+        ensure!(response.status() == StatusCode::NO_CONTENT, "login failed");
         let set = response.headers()["set-cookie"].to_str()?;
         for flag in ["HttpOnly", "Secure", "SameSite=Lax"] {
             ensure!(set.contains(flag), "cookie without {flag}");
@@ -300,7 +293,7 @@ impl Harness {
         until("the server", 20, async || {
             Ok(self
                 .http
-                .get(format!("{}/login", self.url))
+                .get(format!("{}/api/v1/session", self.url))
                 .send()
                 .await
                 .ok()
@@ -332,40 +325,28 @@ impl Harness {
         Ok(response.text().await?)
     }
 
-    /// Returns the status and, for a redirect, the location, otherwise the body.
-    async fn post(
-        &self,
-        path: &str,
-        form: &[(&str, &str)],
-    ) -> anyhow::Result<(StatusCode, String)> {
+    async fn json(&self, path: &str) -> anyhow::Result<Value> {
+        Ok(serde_json::from_str(&self.get(path).await?)?)
+    }
+
+    /// Returns the status and the body.
+    async fn post(&self, path: &str, body: &Value) -> anyhow::Result<(StatusCode, Value)> {
         let response = self
             .http
             .post(format!("{}{path}", self.url))
             .header("origin", &self.url)
             .header("cookie", &self.cookie)
-            .form(form)
+            .json(body)
             .send()
             .await?;
         let status = response.status();
-        let location = response
-            .headers()
-            .get("location")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        Ok((
-            status,
-            match location {
-                Some(location) => location,
-                None => response.text().await?,
-            },
-        ))
+        let text = response.text().await?;
+        Ok((status, serde_json::from_str(&text).unwrap_or(text.into())))
     }
 
     async fn registration_token(&self) -> anyhow::Result<String> {
-        let (_, page) = self.post("/runners/token", &[]).await?;
-        Ok(between(&page, "<code id=\"token\">", "</code>")
-            .context("no token on the page")?
-            .to_owned())
+        let (_, answer) = self.post("/api/v1/runners/token", &json!({})).await?;
+        Ok(answer["token"].as_str().context("no token")?.to_owned())
     }
 
     fn runner_dir(&self, name: &str) -> PathBuf {
@@ -402,6 +383,7 @@ impl Harness {
         Process::start(&[&args[..], extra].concat(), &[])
     }
 
+    /// Returns the project's API path.
     async fn project(
         &self,
         image: &str,
@@ -409,38 +391,33 @@ impl Harness {
         step2: &str,
         labels: &str,
     ) -> anyhow::Result<String> {
-        let form = [
-            ("name", "p"),
-            ("repo_url", REPO),
-            ("image", image),
-            ("step1", step1),
-            ("step2", step2),
-            ("labels", labels),
-        ];
-        let (status, location) = self.post("/projects", &form).await?;
-        ensure!(
-            status == StatusCode::SEE_OTHER,
-            "add project: {status} {location}"
-        );
-        Ok(location)
+        let form = json!({
+            "name": "p",
+            "repo_url": REPO,
+            "image": image,
+            "step1": step1,
+            "step2": step2,
+            "labels": labels,
+        });
+        let (status, answer) = self.post("/api/v1/projects", &form).await?;
+        ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+        Ok(format!("/api/v1/projects/{}", answer["id"]))
     }
 
-    /// Starts a run and returns its page path.
+    /// Starts a run and returns its API path.
     async fn run(&self, project: &str) -> anyhow::Result<String> {
-        let (status, location) = self.post(&format!("{project}/run"), &[]).await?;
-        ensure!(status == StatusCode::SEE_OTHER, "run: {status} {location}");
-        Ok(location)
+        let (status, answer) = self.post(&format!("{project}/runs"), &json!({})).await?;
+        ensure!(status == StatusCode::OK, "run: {status} {answer}");
+        Ok(format!("/api/v1/runs/{}", answer["id"]))
     }
 
     async fn state(&self, run: &str) -> anyhow::Result<String> {
-        let page = self.get(run).await?;
-        Ok(between(&page, "<strong id=\"state\">", "</strong>")
-            .context("no state")?
-            .to_owned())
+        let run = self.json(run).await?;
+        Ok(run["state"].as_str().context("no state")?.to_owned())
     }
 
-    /// Waits for the run to reach `state` and returns its page.
-    async fn wait_state(&self, run: &str, state: &str, seconds: u64) -> anyhow::Result<String> {
+    /// Waits for the run to reach `state` and returns it.
+    async fn wait_state(&self, run: &str, state: &str, seconds: u64) -> anyhow::Result<Value> {
         let result = until(&format!("{run} to be {state}"), seconds, async || {
             let now = self.state(run).await?;
             if now == state {
@@ -455,17 +432,55 @@ impl Harness {
         })
         .await;
         match result {
-            Ok(()) => self.get(run).await,
+            Ok(()) => self.json(run).await,
             Err(error) => Err(error.context(self.get(run).await?)),
         }
     }
 
     async fn wait_log(&self, run: &str, text: &str) -> anyhow::Result<()> {
         until(&format!("{text} in {run}"), 120, async || {
-            Ok(self.get(run).await?.contains(text).then_some(()))
+            Ok(logs(&self.json(run).await?).contains(text).then_some(()))
         })
         .await
     }
+
+    async fn note(&self, run: &str) -> anyhow::Result<String> {
+        let run = self.json(run).await?;
+        Ok(run["note"].as_str().context("no note")?.to_owned())
+    }
+
+    async fn runner_status(&self) -> anyhow::Result<String> {
+        let runners = self.json("/api/v1/runners").await?;
+        Ok(runners[0]["status"].as_str().unwrap_or_default().to_owned())
+    }
+}
+
+/// All log text of a run.
+fn logs(run: &Value) -> String {
+    let steps = run["steps"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    steps.iter().filter_map(|s| s["log"].as_str()).collect()
+}
+
+/// `name: state (exit code)` of every step.
+fn steps(run: &Value) -> Vec<String> {
+    let steps = run["steps"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    steps
+        .iter()
+        .map(|s| {
+            let (name, state) = (&s["name"], &s["state"]);
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+            match s["exit_code"].as_i64() {
+                Some(code) => format!("{}: {} (exit {code})", text(name), text(state)),
+                None => format!("{}: {}", text(name), text(state)),
+            }
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -497,20 +512,16 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
         .await?;
 
     let run = h.run(&passing).await?;
-    ensure!(h.get(&run).await?.contains("no runner is registered"));
+    ensure!(h.note(&run).await?.contains("no runner is registered"));
     h.register("r", &[]).await?;
-    ensure!(h.get(&run).await?.contains("no runner is online"));
+    ensure!(h.note(&run).await?.contains("no runner is online"));
     let _runner = h.start_runner("r")?;
 
-    h.wait_log(&run, "&#60;script&#62;").await?;
-    ensure!(h.state(&run).await? == "running");
-    let page = h.get(&run).await?;
-    ensure!(
-        !page.contains("<script>alert"),
-        "log text reached the page unescaped"
-    );
+    h.wait_log(&run, "<script>alert(1)</script>").await?;
+    let page = h.json(&run).await?;
+    ensure!(page["state"] == "running");
     // Live: the open stream delivers output while the step runs, then says to reload.
-    let signature = between(&page, "?signature=", "&").context("no event URL")?;
+    let signature = page["signature"].as_str().context("no signature")?;
     let events = format!("{}{run}/events?signature={signature}&offsets=0,0,0", h.url);
     let stream = h
         .http
@@ -569,8 +580,12 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
     );
 
     let page = h.wait_state(&run, "success", 90).await?;
-    ensure!(page.contains("1000") && page.contains("step-one-done"));
-    ensure!(page.contains("step 2: success (exit 0)"));
+    let log = logs(&page);
+    ensure!(log.contains("1000") && log.contains("step-one-done"));
+    ensure!(steps(&page).contains(&"step 2: success (exit 0)".to_owned()));
+    // Asked for what follows a point, the log before it is not sent again.
+    let offsets = page["offsets"].as_str().context("offsets")?;
+    ensure!(logs(&h.json(&format!("{run}?offsets={offsets}")).await?).is_empty());
     ensure!(
         resources(&owner)?.is_empty(),
         "left behind: {:?}",
@@ -579,8 +594,9 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
 
     let run = h.run(&failing).await?;
     let page = h.wait_state(&run, "failure", 90).await?;
-    ensure!(page.contains("step 1: failure (exit 3)") && page.contains("step 2: skipped"));
-    ensure!(!page.contains("must-not-run\n"));
+    ensure!(steps(&page).contains(&"step 1: failure (exit 3)".to_owned()));
+    ensure!(steps(&page).contains(&"step 2: skipped".to_owned()));
+    ensure!(!logs(&page).contains("must-not-run\n"));
 
     // Output beyond the cap is cut and marked, and the run is not held up.
     let noisy = h
@@ -593,13 +609,13 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
         .await?;
     let run = h.run(&noisy).await?;
     let page = h.wait_state(&run, "success", 90).await?;
-    ensure!(page.contains("[log truncated]"));
-    ensure!(page.len() < 11_000_000, "{}", page.len());
+    ensure!(logs(&page).contains("[log truncated]"));
+    ensure!(logs(&page).len() < 11_000_000, "{}", logs(&page).len());
 
     let run = h.run(&missing).await?;
     let page = h.wait_state(&run, "failure", 90).await?;
     ensure!(
-        page.contains("cannot pull"),
+        logs(&page).contains("cannot pull"),
         "the reason is in the log:\n{page}"
     );
     ensure!(resources(&owner)?.is_empty());
@@ -633,7 +649,7 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
         "a runner without the label took it"
     );
     ensure!(
-        h.get(&first)
+        h.note(&first)
             .await?
             .contains("no online runner has every label: linux,x")
     );
@@ -641,7 +657,7 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
     let mut special = h.start_runner("special")?;
     h.wait_log(&first, "started\n").await?;
     // The other runner is paused, so the second run can only go to the full one.
-    h.post("/runners/1/pause", &[]).await?;
+    h.post("/api/v1/runners/1/pause", &json!({})).await?;
     let second = h.run(&stubborn).await?;
     let third = h.run(&quick).await?;
     tokio::time::sleep(Duration::from_secs(4)).await;
@@ -650,7 +666,7 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
         "capacity 1 was exceeded"
     );
     ensure!(
-        h.get(&second)
+        h.note(&second)
             .await?
             .contains("every matching runner is busy")
     );
@@ -659,11 +675,11 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
         "a paused runner took a run"
     );
 
-    h.post("/runners/1/resume", &[]).await?;
+    h.post("/api/v1/runners/1/resume", &json!({})).await?;
     h.wait_state(&third, "success", 90).await?;
 
     let asked = Instant::now();
-    h.post(&format!("{first}/cancel"), &[]).await?;
+    h.post(&format!("{first}/cancel"), &json!({})).await?;
     h.wait_state(&first, "cancelled", 30).await?;
     ensure!(
         asked.elapsed() < Duration::from_secs(20),
@@ -674,11 +690,11 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
     // Cancelling a queued run needs no runner.
     h.wait_log(&second, "started\n").await?;
     let waiting = h.run(&stubborn).await?;
-    h.post(&format!("{waiting}/cancel"), &[]).await?;
+    h.post(&format!("{waiting}/cancel"), &json!({})).await?;
     ensure!(h.state(&waiting).await? == "cancelled");
 
     // Revoke while busy: the run is lost at once, the credential is dead, nothing remains.
-    h.post("/runners/2/revoke", &[]).await?;
+    h.post("/api/v1/runners/2/revoke", &json!({})).await?;
     ensure!(h.state(&second).await? == "lost");
     let status = until("the revoked runner to exit", 30, async || {
         Ok(special.child.try_wait()?)
@@ -708,7 +724,11 @@ async fn killed_runner_loses_the_run_and_cleans_up_on_restart() -> anyhow::Resul
     runner.kill();
     ensure!(!resources(&h.owners[0])?.is_empty());
     let page = h.wait_state(&run, "lost", 20).await?;
-    ensure!(page.contains("the runner stopped responding"));
+    ensure!(
+        page["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("the runner stopped responding"))
+    );
 
     let _runner = h.start_runner("r")?;
     let owner = h.owners[0].clone();
@@ -738,8 +758,9 @@ async fn server_restart_keeps_the_log_and_stop_drains_the_runner() -> anyhow::Re
     h.restart_server().await?;
     let page = h.wait_state(&run, "success", 90).await?;
     let expected: String = (1..=20).map(|i| format!("line-{i}\n")).collect();
-    ensure!(page.contains(&expected), "log is not complete:\n{page}");
-    ensure!(page.contains("second-step"));
+    let log = logs(&page);
+    ensure!(log.contains(&expected), "log is not complete:\n{page}");
+    ensure!(log.contains("second-step"));
 
     let run = h.run(&counting).await?;
     h.wait_log(&run, "line-2\n").await?;
@@ -846,10 +867,7 @@ async fn runner_works_with_a_private_ca_and_through_a_proxy() -> anyhow::Result<
 
     let _runner = Process::start(&["runner", "run", "--data-dir", &dir], &env)?;
     until("the runner to be online", 30, async || {
-        Ok(h.get("/runners")
-            .await?
-            .contains("<td>online</td>")
-            .then_some(()))
+        Ok((h.runner_status().await? == "online").then_some(()))
     })
     .await?;
     // One process per runner directory.
@@ -903,7 +921,7 @@ async fn unsupported_protocol_is_refused_and_shown() -> anyhow::Result<()> {
         .await?;
     ensure!(response.status() == StatusCode::UPGRADE_REQUIRED);
     ensure!(response.text().await?.contains("upgrade the server first"));
-    ensure!(h.get("/runners").await?.contains("<td>outdated</td>"));
+    ensure!(h.runner_status().await? == "outdated");
 
     // A registration token works once, and the database holds no usable secret.
     let token = h.registration_token().await?;
@@ -935,13 +953,13 @@ const MASTER: &str = "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d";
 const TEST_BRANCH: &str = "b3cbd5bbd7e81436d2eee04537ea2b4c0cad4cdf";
 const PATCH: &str = "b1b3f9723831141a31a1a7252a213e216ea76e56";
 
-/// The run page of the newest run of the project, once there are `count` runs.
+/// The newest run of the project, once there are `count` runs.
 async fn newest(h: &Harness, project: &str, count: usize) -> anyhow::Result<String> {
     until(&format!("run {count} of {project}"), 30, async || {
-        let page = h.get(project).await?;
-        let runs: Vec<&str> = page.split("<li><a href=\"").skip(1).collect();
-        ensure!(runs.len() <= count, "more runs than changes:\n{page}");
-        Ok((runs.len() == count).then(|| runs[0].split('"').next().unwrap_or_default().to_owned()))
+        let answer = h.json(project).await?;
+        let runs = answer["runs"].as_array().context("runs")?;
+        ensure!(runs.len() <= count, "more runs than changes:\n{answer}");
+        Ok((runs.len() == count).then(|| format!("/api/v1/runs/{}", runs[0]["id"])))
     })
     .await
 }
@@ -978,8 +996,11 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     docker(&["build", "-q", "-t", &image, &context.display().to_string()])?;
     h.images.push(image.clone());
 
-    let (_, form_page) = h.post("/github/connect", &[("organization", "")]).await?;
-    let state = between(&form_page, "?state=", "\"").context("state")?;
+    let (_, answer) = h
+        .post("/api/v1/github/connect", &json!({"organization": ""}))
+        .await?;
+    let action = answer["action"].as_str().context("action")?;
+    let state = action.split_once("?state=").context("state")?.1;
     let back = h
         .http
         .get(format!(
@@ -990,13 +1011,10 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         .send()
         .await?;
     ensure!(back.status() == StatusCode::SEE_OTHER, "{}", back.status());
-    let (status, project) = h
-        .post(
-            "/github/projects",
-            &[("installation", "9"), ("repo", "1"), ("labels", "")],
-        )
-        .await?;
-    ensure!(status == StatusCode::SEE_OTHER, "{status} {project}");
+    let form = json!({"installation": 9, "repo": 1, "labels": ""});
+    let (status, answer) = h.post("/api/v1/github/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "{status} {answer}");
+    let project = format!("/api/v1/projects/{}", answer["id"]);
 
     let pipeline = format!(
         "cache: [.deps]\nsteps:\n  - name: vars\n    image: {image}\n    run: |\n      env | grep -E '^(CI|MILLGATE_)' | sort\n      echo head=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD)\n  - name: deps\n    image: {image}\n    run: |\n      if [ -f .deps/done ]; then echo cache-hit; else echo cache-miss; sleep 5; touch .deps/done; fi\n"
@@ -1013,11 +1031,11 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     h.register("r", &[]).await?;
     let _runner = h.start_runner("r")?;
     until("the first poll", 20, async || {
-        Ok((!h.get(&project).await?.contains("first poll")).then_some(()))
+        Ok((h.json(&project).await?["baselined"] == true).then_some(()))
     })
     .await?;
     ensure!(
-        h.get(&project).await?.contains("None yet."),
+        h.json(&project).await?["runs"] == json!([]),
         "the existing branch ran"
     );
 
@@ -1030,20 +1048,22 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     let started = Instant::now();
     let page = h.wait_state(&run, "success", 90).await?;
     let first = started.elapsed();
+    // Links are built from the external URL, and point at the page, not at the API.
+    let link = run.replace("/api/v1", "");
+    let log = logs(&page);
     for expected in [
         "CI=true\nMILLGATE_BRANCH=feature\n".to_owned(),
         format!("MILLGATE_COMMIT={TEST_BRANCH}\n"),
         "MILLGATE_RUN_NUMBER=1\n".to_owned(),
-        format!("MILLGATE_RUN_URL={}{run}\n", h.url),
+        format!("MILLGATE_RUN_URL={}{link}\n", h.url),
         // Shallow by default.
         format!("head={TEST_BRANCH} commits=1\n"),
         "cache-miss".to_owned(),
-        "push to branch feature".to_owned(),
-        "by Ada".to_owned(),
     ] {
-        ensure!(page.contains(&expected), "no {expected:?} in\n{page}");
+        ensure!(log.contains(&expected), "no {expected:?} in\n{page}");
     }
-    ensure!(!page.contains("MILLGATE_PR_NUMBER") && !page.contains("MILLGATE_TAG"));
+    ensure!(page["trigger"] == "push to branch feature" && page["author"] == "Ada");
+    ensure!(!log.contains("MILLGATE_PR_NUMBER") && !log.contains("MILLGATE_TAG"));
 
     // A tag, a pull request, and the cache of the runs before.
     set(&|d| {
@@ -1057,7 +1077,7 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         started.elapsed()
     );
     ensure!(
-        page.contains("MILLGATE_TAG=v1\n") && page.contains("cache-hit"),
+        logs(&page).contains("MILLGATE_TAG=v1\n") && logs(&page).contains("cache-hit"),
         "{page}"
     );
 
@@ -1069,15 +1089,16 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     });
     let run = newest(&h, &project, 3).await?;
     let page = h.wait_state(&run, "timed_out", 90).await?;
-    ensure!(page.contains("commits=4"), "full history:\n{page}");
+    let log = logs(&page);
+    ensure!(log.contains("commits=4"), "full history:\n{page}");
     for expected in [
         "MILLGATE_BRANCH=octocat-patch-1\n",
         "MILLGATE_PR_NUMBER=4\n",
-        "pull request #4",
     ] {
-        ensure!(page.contains(expected), "no {expected:?} in\n{page}");
+        ensure!(log.contains(expected), "no {expected:?} in\n{page}");
     }
-    ensure!(page.contains("slow: timed_out"), "{page}");
+    ensure!(page["trigger"] == "pull request #4");
+    ensure!(steps(&page)[2].starts_with("slow: timed_out"), "{page}");
 
     let expected = [
         (TEST_BRANCH, "pending", "millgate/branch"),
@@ -1147,6 +1168,6 @@ async fn an_image_only_this_host_has_is_refused_by_default() -> anyhow::Result<(
     let _runner = h.start_runner_with("r", &[])?;
     let run = h.run(&project).await?;
     let page = h.wait_state(&run, "failure", 90).await?;
-    ensure!(page.contains("cannot pull"), "{page}");
+    ensure!(logs(&page).contains("cannot pull"), "{page}");
     Ok(())
 }

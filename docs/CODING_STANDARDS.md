@@ -14,6 +14,7 @@ Short on purpose. Where a tool can enforce a rule, the tool is the standard and 
 | No secrets in history | gitleaks, full history |
 | Workflow hygiene | zizmor, Actions pinned by commit SHA |
 | Tests pass | `cargo test`, including integration tests on real containers |
+| Web UI type checks and builds; no known advisories | `tsc --noEmit`, `vite build`, `npm audit`, osv-scanner on `web/package-lock.json` |
 
 ## Simplicity
 
@@ -45,6 +46,16 @@ Short on purpose. Where a tool can enforce a rule, the tool is the standard and 
 - **Every outbound call has a timeout.** No blocking work on the async runtime.
 - **User-facing errors do not leak internals.** Details go to the log with a request ID.
 
+## Web UI (`web/`)
+
+- Untrusted text is rendered as React text. No `dangerouslySetInnerHTML`, `innerHTML` or
+  `eval`, and no inline script or `style` attribute in `index.html`: the CSP refuses them.
+- Nothing is loaded from another host. Assets are our own or permissively licensed, and the
+  licence text goes in `web/public/assets/third-party.txt`.
+- Motion shows a change of state. Scenery gets the `ambient` class so it rests when idle or
+  hidden, and everything stops under `prefers-reduced-motion`.
+- A state is a shape and a word, never colour alone. Every control works from the keyboard.
+
 ## `unsafe`, C code and trusted modules
 
 - Our code has no `unsafe`, and the compiler enforces it.
@@ -66,6 +77,7 @@ Short on purpose. Where a tool can enforce a rule, the tool is the standard and 
 
 ## Dependencies
 
+The same bar applies to npm packages, with exact versions (`web/.npmrc`).
 Adding a crate needs one paragraph in the pull request: what it does, why the standard library
 or an existing dependency cannot, when it last released, how many crates it pulls in. No git
 dependencies. Updates wait out a minimum release age unless they fix a vulnerability.

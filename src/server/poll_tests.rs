@@ -3,7 +3,6 @@
 use super::tests::{form, log_in, page, test_app_at};
 use super::*;
 use anyhow::Context;
-use axum::body::Body;
 use std::collections::BTreeMap;
 use tower::ServiceExt;
 
@@ -196,10 +195,10 @@ async fn a_rate_limit_waits_and_loses_nothing() -> anyhow::Result<()> {
     cycle(&app).await?;
     // One request found out, and nothing was sent while waiting.
     assert_eq!(fake.data.lock().unwrap().requests.len(), 1);
-    assert!(ui::paused_note(&app).contains("paused for"));
+    assert!(api::paused_note(&app).contains("paused for"));
     let cookie = log_in(&app, "").await?;
     let response = router(app.clone())
-        .oneshot(page("/projects/1", &cookie)?)
+        .oneshot(page("/api/v1/projects/1", &cookie)?)
         .await?;
     let html = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
     assert!(String::from_utf8_lossy(&html).contains("GitHub rate limit"));
@@ -296,14 +295,13 @@ async fn hostile_names_stay_values() -> anyhow::Result<()> {
     // The scripts are what the file says.
     assert_eq!(job.steps[0].script, "true");
     let cookie = log_in(&app, "").await?;
-    for uri in ["/runs/1", "/projects/1"] {
-        let response = router(app.clone()).oneshot(page(uri, &cookie)?).await?;
-        let html = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
-        let html = String::from_utf8_lossy(&html);
-        assert!(
-            !html.contains("<script>") && !html.contains("<img"),
-            "{html}"
-        );
+    // Forge text travels as JSON data, never as a document a browser would render.
+    for uri in ["/api/v1/runs/1", "/api/v1/projects/1"] {
+        let (status, headers, body) = body_of(&app, page(uri, &cookie)?).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["content-type"], "application/json");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert!(serde_json::from_str::<serde_json::Value>(&body).is_ok());
     }
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -327,24 +325,30 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
     });
     let (app, dir) = test_app_at(&fake.url).await?;
     let cookie = log_in(&app, "").await?;
-    let (status, headers, html) =
-        body_of(&app, form("/github/connect", &cookie, "organization=acme")?).await?;
+    let (status, _, answer) = body_of(
+        &app,
+        form(
+            "/api/v1/github/connect",
+            &cookie,
+            r#"{"organization":"acme"}"#,
+        )?,
+    )
+    .await?;
     assert_eq!(status, StatusCode::OK);
-    let policy = headers["content-security-policy"].to_str()?;
-    assert!(
-        policy.ends_with("form-action 'self' https://github.com"),
-        "{policy}"
-    );
-    assert!(html.contains(
-        "action=\"https://github.com/organizations/acme/settings/apps/new?state=mgstate_"
-    ));
-    assert!(html.contains("redirect_url") && !html.contains("hook_attributes"));
-    let state = html
-        .split_once("?state=")
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .context("state")?
-        .0
-        .to_owned();
+    // Only the page that submits the form to GitHub may post off this origin.
+    for (uri, github) in [("/github", true), ("/runners", false), ("/", false)] {
+        let (_, headers, _) = body_of(&app, page(uri, "")?).await?;
+        let policy = headers["content-security-policy"].to_str()?;
+        assert_eq!(policy.contains("https://github.com"), github, "{policy}");
+        assert!(!policy.contains("unsafe"), "{policy}");
+    }
+    let answer: serde_json::Value = serde_json::from_str(&answer)?;
+    let action = answer["action"].as_str().context("action")?;
+    let manifest = answer["manifest"].as_str().context("manifest")?;
+    let base = "https://github.com/organizations/acme/settings/apps/new?state=";
+    assert!(manifest.contains("redirect_url") && !manifest.contains("hook_attributes"));
+    let state = action.strip_prefix(base).context("action")?.to_owned();
+    assert!(state.starts_with("mgstate_"));
 
     let back = |state: &str| {
         page(
@@ -360,20 +364,18 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
     let (status, ..) = body_of(&app, back(&state)?).await?;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let (_, _, html) = body_of(&app, page("/github", &cookie)?).await?;
+    let (_, _, listed) = body_of(&app, page("/api/v1/github", &cookie)?).await?;
     assert!(
-        html.contains("millgate-fake") && html.contains("o/r1"),
-        "{html}"
+        listed.contains("millgate-fake") && listed.contains("o/r1"),
+        "{listed}"
     );
-    let request = Request::builder()
-        .method("POST")
-        .uri("/github/projects")
-        .header("origin", "https://ci.example")
-        .header("cookie", &cookie)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from("installation=9&repo=1&labels=linux"))?;
-    let (status, ..) = body_of(&app, request).await?;
-    assert_eq!(status, StatusCode::SEE_OTHER);
+    let add = form(
+        "/api/v1/github/projects",
+        &cookie,
+        r#"{"installation":9,"repo":1,"labels":"linux"}"#,
+    )?;
+    let (status, ..) = body_of(&app, add).await?;
+    assert_eq!(status, StatusCode::OK);
     let stored: (String, String) = sqlx::query_as("SELECT full_name, repo_url FROM projects")
         .fetch_one(&app.db)
         .await?;

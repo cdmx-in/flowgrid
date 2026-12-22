@@ -24,6 +24,8 @@ env:
   ZIZMOR: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
   FUZZ_TOOLCHAIN: nightly-2026-12-15
   CARGO_FUZZ: "0.13.2"
+  # The same image as the Dockerfile's UI stage.
+  NODE: node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
   CARGO_DENY: "0.22.3"
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
 
@@ -38,6 +40,15 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked # includes tests against the Docker daemon of the runner
+
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install from the lockfile without scripts, type check, build, audit
+        run: docker run --rm -v "$PWD/web:/web" -w /web "$NODE" sh -c 'npm ci --ignore-scripts && npm run build && npm audit'
 
   scan:
     runs-on: ubuntu-24.04
@@ -56,9 +67,9 @@ jobs:
       - name: gitleaks, full history
         run: docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS" git --redact --no-banner /repo
       - name: osv-scanner
-        run: docker run --rm -v "$PWD:/src:ro" "$OSV" scan source -L /src/Cargo.lock
+        run: docker run --rm -v "$PWD:/src:ro" "$OSV" scan source -L /src/Cargo.lock -L /src/web/package-lock.json
       - name: Semgrep
-        run: docker run --rm -v "$PWD:/src:ro" "$SEMGREP" semgrep scan --error --metrics=off --config p/security-audit --config p/rust /src
+        run: docker run --rm -v "$PWD:/src:ro" "$SEMGREP" semgrep scan --error --metrics=off --config p/security-audit --config p/rust --config p/typescript --config p/react /src
       - name: Trivy config
         run: docker run --rm -v "$PWD:/src:ro" "$TRIVY" config --exit-code 1 --severity MEDIUM,HIGH,CRITICAL /src
       - name: Hadolint

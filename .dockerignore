@@ -1,8 +1,10 @@
 *
 !Cargo.toml
 !Cargo.lock
+!build.rs
 !src
 !migrations
-!templates
-!static
 !.sqlx
+!web
+web/node_modules
+web/dist

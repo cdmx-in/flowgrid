@@ -7,7 +7,7 @@ use aws_lc_rs::{digest, rand};
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use sqlx::SqlitePool;
 
 const SESSION_SECS: i64 = 12 * 60 * 60;
@@ -153,14 +153,16 @@ pub struct Admin {
     pub session_hash: String,
 }
 
-/// Sends a browser without a session to the login page, with the status a client expects.
-pub struct LoginRequired;
-
-impl IntoResponse for LoginRequired {
-    fn into_response(self) -> Response {
-        let page = r#"<!doctype html><meta http-equiv="refresh" content="0;url=/login"><a href="/login">Log in</a>"#;
-        (StatusCode::UNAUTHORIZED, Html(page)).into_response()
+/// Whether the request carries a live session.
+pub async fn signed_in(app: &App, headers: &HeaderMap) -> Result<bool, sqlx::Error> {
+    match session_token(headers) {
+        Some(token) => session_valid(app, &hash_token(token)).await,
+        None => Ok(false),
     }
+}
+
+fn login_required() -> Response {
+    Fail::Status(StatusCode::UNAUTHORIZED, "log in first").into_response()
 }
 
 impl FromRequestParts<App> for Admin {
@@ -168,7 +170,7 @@ impl FromRequestParts<App> for Admin {
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Response> {
         let Some(token) = session_token(&parts.headers) else {
-            return Err(LoginRequired.into_response());
+            return Err(login_required());
         };
         let session_hash = hash_token(token);
         let valid = session_valid(app, &session_hash)
@@ -177,7 +179,7 @@ impl FromRequestParts<App> for Admin {
         if valid {
             Ok(Admin { session_hash })
         } else {
-            Err(LoginRequired.into_response())
+            Err(login_required())
         }
     }
 }

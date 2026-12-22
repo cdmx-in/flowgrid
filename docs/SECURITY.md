@@ -61,7 +61,8 @@ Three rules follow:
 | Fork PR abuse | Section 8 | 3 | Fork-flow test |
 | Unauthorised or tampered deploy | Section 12 | 4 | Tests in PLAN Phase 4 |
 | Broken access control, IDOR | Every handler takes a typed "authorised for project X as role Y" value. Every query is scoped by project | 1, 3 | Route-table test, role matrix test |
-| Stored XSS through logs or artifacts | Logs are always HTML-escaped, ANSI colours go through an allow-list parser. Artifacts are served as downloads with `nosniff`. Strict CSP, no inline script, htmx `allowEval` off | 1, 4 | Test with script tags in log output |
+| Stored XSS through logs or artifacts | The API returns log and forge text as JSON, and the UI renders it only as React text nodes, never as markup. Terminal colour codes are stripped, not interpreted. Artifacts are served as downloads with `nosniff`. Strict CSP: no inline script or style, no `eval` (see below) | 1, 4 | Test with script tags in log output |
+| Compromised front-end dependency (npm) | Two runtime packages (React, React DOM) and two font packages, four build tools, exact versions, lockfile committed, `npm ci --ignore-scripts`, `npm audit` and osv-scanner in CI, Node image pinned by digest. Nothing is loaded from another host at run time | 2 | CI `web` and `scan` jobs, CSP |
 | CSRF, clickjacking | `SameSite=Lax` cookies, `Origin` / `Sec-Fetch-Site` check on every non-GET, no state change on GET, `frame-ancestors 'none'` | 1 | Cross-origin POST test |
 | Credential stuffing | Argon2id hashes, rate limits per account and per address, identical error for unknown user and wrong password | 3 | 429 test |
 | First-run takeover | Setup needs a one-time token printed to the server log | 1 | Test without the token |
@@ -71,6 +72,24 @@ Three rules follow:
 | Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
 | Token leak | Tokens are random, stored only as hashes, scoped, expiring, and carry a recognisable prefix so secret scanners catch them | 3 | Database inspection test |
 | Host-header poisoning | All links are built from the configured external URL | 1 | Test with a forged Host |
+
+### The web UI
+
+The pages are a static React application built from [web/](../web) and embedded in the binary.
+They are public because they hold no data. Everything they show comes from `/api/v1`, where
+every route except `session`, `login`, `setup` and runner registration needs a session or a
+runner credential (route-table test). `session` answers two yes/no questions: is this request
+logged in, and does an admin exist.
+
+- **CSP:** `default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none';
+  form-action 'self'`. No `unsafe-inline`, no `unsafe-eval`, no `data:`. React sets the few
+  dynamic styles through the style object model, which this policy allows. Only the document
+  served at `/github` also allows `form-action https://github.com`, for the App manifest form,
+  so the UI reaches that page with a full load.
+- **CSRF:** unchanged. Every non-GET outside the runner API must be same-origin
+  (`Sec-Fetch-Site`, else `Origin`), and the cookie is `SameSite=Lax`.
+- **Untrusted text** (logs, commit messages, authors, branch and repository names) is only ever
+  a React text node. `dangerouslySetInnerHTML` is not used.
 
 ## 4. Job isolation
 
@@ -271,7 +290,7 @@ be edited by the pipeline:
   No git dependencies.
 - A new dependency needs a stated reason in the PR. Dependency updates wait out a minimum
   release age before merging.
-- No Node toolchain. The single vendored JavaScript file is checked against a recorded hash.
+- Node is used at build time only, for [web/](../web). The rules are in the front-end row of section 3.
 - Every GitHub Action pinned by full commit SHA. Workflows default to read-only tokens and never
   use `pull_request_target`. zizmor checks this on every PR.
 - Base image pinned by digest. The binary and the image are signed, with published checksums,

@@ -13,7 +13,8 @@ millgate/
 ├── Cargo.toml  Cargo.lock      ✓ one package, lockfile committed
 ├── rust-toolchain.toml         ✓ pinned stable toolchain
 ├── deny.toml                   ✓ cargo-deny policy
-├── Dockerfile                  ✓ multi-stage, static binary on distroless
+├── build.rs                    ✓ embeds web/dist, or a placeholder page when it was not built
+├── Dockerfile                  ✓ UI (Node), then static binary on distroless
 ├── .gitignore  .dockerignore   ✓
 ├── compose.yaml                server and one container runner, for small installs
 ├── packaging/
@@ -39,8 +40,8 @@ millgate/
 │   │   ├── poll.rs          ★  ✓ poll loop, diff against last-seen refs, one run per change, commit statuses
 │   │   ├── poll_tests.rs       ✓ polling and the connect flow against the fake API
 │   │   ├── github_ui.rs     ★  ✓ manifest flow, repository picker
-│   │   ├── ui.rs               ✓ HTML handlers and the log event stream
-│   │   ├── api.rs              /api/v1 JSON handlers
+│   │   ├── api.rs              ✓ /api/v1 JSON handlers and the log event stream
+│   │   ├── web.rs              ✓ serves the embedded UI and its content security policies
 │   │   ├── runner_api.rs    ★  ✓ register, claim, heartbeat, logs, status, version check
 │   │   ├── queue.rs         ★  ✓ run states, leases, which runner may take which run
 │   │   ├── deploy.rs        ★  environments, allowed branches, approvals, deployment records
@@ -52,8 +53,11 @@ millgate/
 │       ├── docker.rs        ★  ✓ container executor: network, workspace volume, limits, cleanup
 │       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
 │       └── clone.rs         ★  ✓ the fixed, hardened clone step
-├── templates/                  ✓ HTML templates
-├── static/                     ✓ one script (live log) and one stylesheet
+├── web/                        ✓ the React UI (TypeScript, Vite). Node at build time only
+│   ├── package.json  package-lock.json  .npmrc   ✓ exact versions, no install scripts
+│   ├── public/assets/          ✓ logo, third-party licences
+│   └── src/                    ✓ main.tsx (session, frame, theme), pages.tsx, run.tsx (millrace,
+│                                 log viewer), log.ts (log blocks), art.tsx (own SVG), ui.tsx, api.ts
 ├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers. Planned: archive, mask
 ├── clippy.toml                 ✓ tests may unwrap
 ├── tests/                      ✓ e2e.rs: real containers. fake_github/: the fake API. Planned: role matrix, deploy flow
@@ -91,7 +95,8 @@ a fuzz target. It also triggers the
 
 | If you are adding | It goes in |
 |---|---|
-| A new route | `server/ui.rs` or `server/api.rs`, with a role extractor in its signature |
+| A new route | `server/api.rs`, with a role extractor in its signature, listed in `routes()` |
+| A new page | `web/src/`, and a `web::shell` route so that it loads directly |
 | A third forge | `forge/<name>.rs`, implementing the interface in `forge/mod.rs`. Do not widen the interface for one forge |
 | A third executor | `runner/<name>.rs`. Ask first whether it is needed |
 | A notification channel (v0.2) | One file under `server/notify/` |
@@ -100,5 +105,5 @@ a fuzz target. It also triggers the
 
 ## Not in the tree on purpose
 
-No `plugins/`, no `common/` or `utils/` grab-bag, no workspace of crates, no frontend build
-directory, no generated API client.
+No `plugins/`, no `common/` or `utils/` grab-bag, no workspace of crates, no router, state or
+animation library in the UI, no generated API client.

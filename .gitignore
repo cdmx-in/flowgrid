@@ -3,3 +3,5 @@
 /runner-data
 *.db
 *.db-*
+/web/node_modules
+/web/dist
