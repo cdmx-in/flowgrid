@@ -1,0 +1,6 @@
+# Steps run in order, each in its own container, stopping at the first failure.
+steps:
+  - name: build
+    image: alpine:3
+    run: |
+      echo "replace with your build"

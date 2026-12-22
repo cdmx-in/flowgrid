@@ -43,9 +43,9 @@ async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)> {
         .await?;
     for id in 1..=repos {
         sqlx::query(
-            "INSERT INTO projects (name, repo_url, image, step1, step2, labels, full_name,
+            "INSERT INTO projects (name, repo_url, labels, full_name,
                github_repo_id, github_installation)
-             VALUES (?1, 'https://github.com/' || ?1, '', '', '', '', ?1, ?2, 9)",
+             VALUES (?1, 'https://github.com/' || ?1, '', ?1, ?2, 9)",
         )
         .bind(format!("o/r{id}"))
         .bind(id)

@@ -1,7 +1,7 @@
 //! Run states, leases and which runner may take which run.
 
 use super::{App, now};
-use crate::pipeline::{Pipeline, Step};
+use crate::pipeline::{self, Pipeline};
 use crate::protocol::{Job, JobStep, State};
 use sqlx::SqliteConnection;
 
@@ -95,12 +95,12 @@ pub async fn full(tx: &mut SqliteConnection) -> sqlx::Result<bool> {
     Ok(row.n >= QUEUE_CAP)
 }
 
-/// A manual run of a project added by URL. `None` if there is no such project, or the
-/// queue is full.
-pub async fn create(app: &App, project_id: i64) -> anyhow::Result<Option<i64>> {
+/// A manual run of a project added by URL, of the pipeline as it is now: the run keeps its own
+/// copy. With the hash of that text. `None` if there is no such project, or the queue is full.
+pub async fn create(app: &App, project_id: i64) -> anyhow::Result<Option<(i64, String)>> {
     let mut tx = app.db.begin().await?;
     let project = sqlx::query!(
-        "SELECT image, step1, step2 FROM projects WHERE id = ? AND github_repo_id IS NULL",
+        "SELECT pipeline FROM projects WHERE id = ? AND github_repo_id IS NULL",
         project_id
     )
     .fetch_optional(&mut *tx)
@@ -111,27 +111,20 @@ pub async fn create(app: &App, project_id: i64) -> anyhow::Result<Option<i64>> {
     if full(&mut tx).await? {
         return Ok(None);
     }
-    let steps = [("step 1", p.step1), ("step 2", p.step2)]
-        .map(|(name, run)| Step {
-            name: name.to_owned(),
-            image: p.image.clone(),
-            run,
-            timeout_secs: None,
-        })
-        .into();
     let run = NewRun {
         project_id,
         kind: "manual",
         ..NewRun::default()
     };
-    let pipeline = Pipeline {
-        depth: 1,
-        cache: Vec::new(),
-        steps,
+    // Saved text was valid when saved. The server's limits may be lower by now.
+    let plan = match pipeline::parse(p.pipeline.as_bytes(), app.max_step_timeout) {
+        Ok(pipeline) => Plan::Run(pipeline),
+        Err(e) => Plan::Invalid(format!("pipeline line {}: {}", e.line, e.message)),
     };
-    let id = insert(&mut tx, &run, &Plan::Run(pipeline)).await?;
+    let id = insert(&mut tx, &run, &plan).await?;
     tx.commit().await?;
-    Ok(id)
+    let sha256 = super::auth::hash_token(&p.pipeline);
+    Ok(id.map(|id| (id, sha256)))
 }
 
 fn has_all(have: &str, want: &str) -> bool {

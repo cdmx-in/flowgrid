@@ -18,7 +18,8 @@ to defend it, it is the wrong choice.
 | Logs and artifacts | Append-only files under the data directory | Logs are large and sequential, they do not belong in SQLite | Rows in the database, S3 (deferred) |
 | Web UI | **React** and TypeScript, built by **Vite**, over a small JSON API, with SSE for live logs. Asked for by the project owner for a richer, animated interface | React renders all text escaped, and the CSP stays strict | The earlier server-rendered `askama` pages (replaced). Svelte |
 | UI motion and art | CSS animations, the View Transitions API, and a canvas for the watermill on the sign-in page | No animation library, so no `unsafe-inline` styles. Only the mill is drawn by script each frame, and it rests when idle | Framer Motion, GSAP, Lottie, video |
-| UI routing and state | The History API and React hooks, about fifty lines | Seven pages | React Router, a state or query library |
+| Pipeline editor | A `textarea` with a line-number column; errors come from the server's parser | No dependency, and nothing that needs a looser content security policy | CodeMirror, Monaco |
+| UI routing and state | The History API and React hooks, about fifty lines | A handful of pages | React Router, a state or query library |
 | Fonts | IBM Plex Sans and Mono (OFL-1.1), from `@fontsource`, served by the binary | No third-party requests | Google Fonts CDN, system fonts |
 | Static assets | `build.rs` lists `web/dist` into `include_bytes!` calls | Standard library, about thirty lines | An asset-embedding crate, committing built files |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |

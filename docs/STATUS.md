@@ -15,7 +15,7 @@ GitHub with a real App. Four Phase 2 checks and three Phase 1 checks are open. N
 | Web UI | React app in [web/](../web), embedded in the binary, over `/api/v1`: dark and light themes, mobile layout, the run drawn as a millrace, live logs |
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Pipeline file | `.millgate.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `millgate lint`. **`when` filters are not built** |
-| Public repo by URL | As in Phase 1: one image, two shell steps, Run button |
+| Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.millgate.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
 | Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
 | Secrets at rest | The GitHub App key, AES-256-GCM. Installation tokens are kept in memory only |
 | Access control | Users, per-project roles, one permission gate, audit log, login limit, dedicated runners. See below |

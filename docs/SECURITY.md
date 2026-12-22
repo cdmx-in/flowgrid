@@ -262,6 +262,10 @@ isolation by default plus an external review (open question 4 in PLAN.md).
   member can infer how busy other projects are, not what they are.
   **A GitHub project's steps come from `.millgate.yml`: whoever can push there runs code on its
   runners, whatever their MillGate role.**
+  For a project added by URL that is its maintainers, who edit the pipeline in the UI. They
+  cannot change the repository or the runner labels (admin only, separate route). The pipeline
+  passes the same strict parser as a repository file, a run keeps the copy it started with, and
+  the audit log holds its SHA-256, never the text.
 - **API tokens:** per user, scoped to projects and a role no higher than the owner's, expiring.
   Each shows when it was last used, so stale ones are easy to revoke.
 - **Runner credentials:** a single-use, expiring registration token becomes a per-runner

@@ -61,8 +61,8 @@ async fn two_projects() -> anyhow::Result<(App, PathBuf)> {
     let (app, dir) = test_app().await?;
     for name in ["mine", "secret"] {
         sqlx::query(
-            "INSERT INTO projects (name, repo_url, image, step1, step2, labels)
-             VALUES (?, 'https://example.com/r', 'alpine', 'true', 'true', '')",
+            "INSERT INTO projects (name, repo_url, labels, pipeline)
+             VALUES (?, 'https://example.com/r', '', 'steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]')",
         )
         .bind(name)
         .execute(&app.db)
@@ -79,13 +79,15 @@ async fn count(app: &App, sql: &'static str) -> anyhow::Result<i64> {
 #[tokio::test]
 async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
     use Need::{Admin, Public, Runner, User};
-    use Role::{Operator, Viewer};
+    use Role::{Maintainer, Operator, Viewer};
     // Written out again on purpose: a new or changed route fails here until someone decides.
     let expected: &[(&str, &str, Need)] = &[
         ("GET", "/", Public),
         ("GET", "/login", Public),
         ("GET", "/setup", Public),
+        ("GET", "/projects/new", Public),
         ("GET", "/projects/{id}", Public),
+        ("GET", "/projects/{id}/edit", Public),
         ("GET", "/runs/{id}", Public),
         ("GET", "/runners", Public),
         ("GET", "/settings", Public),
@@ -106,6 +108,18 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("GET", "/api/v1/audit", Admin),
         ("GET", "/api/v1/projects", User),
         ("POST", "/api/v1/projects", Admin),
+        ("POST", "/api/v1/projects/{id}/settings", Admin),
+        ("POST", "/api/v1/pipeline/validate", Admin),
+        (
+            "POST",
+            "/api/v1/projects/{id}/pipeline",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/pipeline/validate",
+            Need::Project(Maintainer),
+        ),
         ("GET", "/api/v1/projects/{id}", Need::Project(Viewer)),
         (
             "POST",

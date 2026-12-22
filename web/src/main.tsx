@@ -18,6 +18,7 @@ import { Logo, Spinner } from "./art";
 import { GithubPage, Login, ProjectPage, Projects, Runners, Setup } from "./pages";
 import { RunPage } from "./run";
 import { Account, Audit, Users } from "./settings";
+import { EditProject, NewProject } from "./wizard";
 import { Alert, Empty, go, Link, useAction, usePath } from "./ui";
 
 type Theme = "light" | "dark";
@@ -71,7 +72,10 @@ function Page({ path, me }: { path: string; me: Me }) {
   const id = path.match(/^\/(?:projects|runs)\/(\d+)$/)?.[1];
   if (path === "/") return <Projects me={me} />;
   if (path === "/settings") return <Account me={me} />;
+  const edit = path.match(/^\/projects\/(\d+)\/edit$/)?.[1];
+  if (edit) return <EditProject key={edit} me={me} id={edit} />;
   if (me.admin) {
+    if (path === "/projects/new") return <NewProject me={me} />;
     if (path === "/runners") return <Runners />;
     if (path === "/github") return <GithubPage me={me} />;
     if (path === "/settings/users") return <Users me={me} />;

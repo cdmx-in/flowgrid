@@ -397,9 +397,7 @@ impl Harness {
         let form = json!({
             "name": "p",
             "repo_url": REPO,
-            "image": image,
-            "step1": step1,
-            "step2": step2,
+            "pipeline": two_steps(image, step1, step2),
             "labels": labels,
         });
         let (status, answer) = self.post("/api/v1/projects", &form).await?;
@@ -1228,4 +1226,18 @@ async fn an_image_from_scratch_builds_in_an_ordinary_step() -> anyhow::Result<()
     let page = h.wait_state(&run, "success", 240).await?;
     ensure!(logs(&page).contains("image-written"), "{page}");
     Ok(())
+}
+
+/// A pipeline of `step 1` and `step 2` in one image. JSON strings are YAML strings.
+fn two_steps(image: &str, step1: &str, step2: &str) -> String {
+    let q = |s: &str| json!(s).to_string();
+    let step = |n: &str, run: &str| {
+        format!(
+            "  - {{name: {}, image: {}, run: {}}}\n",
+            q(n),
+            q(image),
+            q(run)
+        )
+    };
+    format!("steps:\n{}{}", step("step 1", step1), step("step 2", step2))
 }

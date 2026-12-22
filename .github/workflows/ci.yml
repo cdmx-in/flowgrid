@@ -48,7 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install from the lockfile without scripts, type check, build, audit
-        run: docker run --rm -v "$PWD/web:/web" -w /web "$NODE" sh -c 'npm ci --ignore-scripts && npm run build && npm audit'
+        run: docker run --rm -v "$PWD/web:/web" -w /web "$NODE" sh -c 'npm ci --ignore-scripts && npm test && npm run build && npm audit'
 
   scan:
     runs-on: ubuntu-24.04

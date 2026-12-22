@@ -44,6 +44,8 @@ millgate/
 │   │   ├── poll_tests.rs       ✓ polling and the connect flow against the fake API
 │   │   ├── github_ui.rs     ★  ✓ manifest flow, repository picker
 │   │   ├── api.rs              ✓ /api/v1 JSON handlers and the log event stream
+│   │   ├── projects.rs      ★  ✓ projects added by URL: validation, settings, pipeline save
+│   │   ├── projects_tests.rs   ✓ who may edit what, and the 0005 migration
 │   │   ├── web.rs              ✓ serves the embedded UI and its content security policies
 │   │   ├── runner_api.rs    ★  ✓ register, claim, heartbeat, logs, status, version check
 │   │   ├── queue.rs         ★  ✓ run states, leases, which runner may take which run
@@ -60,7 +62,8 @@ millgate/
 │   ├── package.json  package-lock.json  .npmrc   ✓ exact versions, no install scripts
 │   ├── public/assets/          ✓ logo, third-party licences
 │   └── src/                    ✓ main.tsx (session, frame, theme), pages.tsx, run.tsx (millrace,
-│                                 log viewer), log.ts (log blocks), art.tsx (own SVG), ui.tsx, api.ts
+│                                 log viewer), log.ts (log blocks), art.tsx (own SVG), ui.tsx, api.ts,
+│                                 wizard.tsx, editor.ts (tested by web/test/), starter.yml
 ├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers. Planned: archive, mask
 ├── clippy.toml                 ✓ tests may unwrap
 ├── tests/                      ✓ e2e.rs: real containers. fake_github/: the fake API. Planned: deploy flow
@@ -98,7 +101,7 @@ a fuzz target. It also triggers the
 
 | If you are adding | It goes in |
 |---|---|
-| A new route | `server/api.rs`, listed in `routes()` with its `Need`, and in the role-matrix test |
+| A new route | `server/api.rs` or `projects.rs`, listed in `routes()` with its `Need`, and in the role-matrix test |
 | A new page | `web/src/`, and a `web::shell` route so that it loads directly |
 | A third forge | `forge/<name>.rs`, implementing the interface in `forge/mod.rs`. Do not widen the interface for one forge |
 | A third executor | `runner/<name>.rs`. Ask first whether it is needed |

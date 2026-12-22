@@ -19,7 +19,7 @@ export interface AuditRow {
 }
 export interface RunRow { id: number; number: number; state: State; trigger: string; message: string }
 export interface Project {
-  id: number; name: string; repo_url: string; image: string; step1: string; step2: string;
+  id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;
   labels: string; github: boolean; baselined: boolean; poll_error: string; paused: string;
   runs: RunRow[]; role: Role;
 }

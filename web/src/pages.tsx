@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, type Github, type Me, type Project, type ProjectRow, type Runner } from "./api";
 import { Logo, Pill, Scene, sentence } from "./art";
 import { SettingsNav } from "./settings";
+import { Editor } from "./wizard";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData } from "./ui";
 
 function Welcome({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
@@ -56,41 +57,14 @@ export function Setup({ done }: { done: () => void }) {
 
 export function Projects({ me }: { me: Me }) {
   const { data, error } = useData<ProjectRow[]>("/projects", 5000);
-  const [adding, setAdding] = useState(false);
-  const action = useAction();
   if (!data) return <Loading error={error} />;
   return (
     <>
-      <Title aside={me.admin &&
-        <button className="primary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
-          {adding ? "Close" : "Add a public repository"}
-        </button>
-      }>Projects</Title>
+      <Title aside={me.admin && <button className="primary" onClick={() => go("/projects/new")}>New project</button>}>Projects</Title>
       <Alert>{error}</Alert>
-      {adding && (
-        <form className="panel unfold" onSubmit={(e) => {
-          const form = fields(e);
-          action.run(async () => go(`/projects/${(await api<{ id: number }>("/projects", form)).id}`));
-        }}>
-          <Alert>{action.error}</Alert>
-          <div className="pair">
-            <label>Name<input name="name" required maxLength={64} autoFocus /></label>
-            <label>Repository URL<input name="repo_url" type="url" required maxLength={512} placeholder="https://" /></label>
-          </div>
-          <div className="pair">
-            <label>Image for both steps<input name="image" required maxLength={256} placeholder="alpine:3" /></label>
-            <label>Runner labels, optional<input name="labels" /></label>
-          </div>
-          <div className="pair">
-            <label>Step 1 (shell)<textarea name="step1" required rows={4} /></label>
-            <label>Step 2 (shell)<textarea name="step2" required rows={4} /></label>
-          </div>
-          <button className="primary" disabled={action.busy}>{action.busy ? "Adding…" : "Add project"}</button>
-        </form>
-      )}
       {data.length === 0 ? (
         <Empty title="No projects yet">
-          {me.admin ? <>Add a public repository, or <a href="/github">connect GitHub</a>.</> : "Ask an admin for access."}
+          {me.admin ? <>Add one with New project, or <a href="/github">connect GitHub</a>.</> : "Ask an admin for access."}
         </Empty>
       ) : (
         <ul className="rows">
@@ -115,32 +89,28 @@ export function ProjectPage({ id }: { id: string }) {
   if (!p) return <Loading error={error} />;
   return (
     <>
-      <Title aside={!p.github && p.role !== "viewer" && (
-        <button className="primary" disabled={action.busy} onClick={() => action.run(async () =>
-          go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
-          Run now
-        </button>
-      )}>{p.name}</Title>
+      <Title aside={
+        <span className="inline">
+          {(p.role === "admin" || (p.role === "maintainer" && !p.github)) && <button onClick={() => go(`/projects/${id}/edit`)}>Edit</button>}
+          {!p.github && p.role !== "viewer" && (
+            <button className="primary" disabled={action.busy} onClick={() => action.run(async () =>
+              go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
+              Run now
+            </button>
+          )}
+        </span>
+      }>{p.name}</Title>
       <Alert>{action.error || error}</Alert>
       <p className="meta">
         <span className="badge">{sentence(p.role)}</span>
         <span className="wrap">{p.repo_url}</span>
-        {p.github ? <span>steps from <code>.millgate.yml</code></span> : <span>image <code>{p.image}</code></span>}
+        {p.github && <span>steps from <code>.millgate.yml</code></span>}
         {p.labels && <span>labels <code>{p.labels}</code></span>}
       </p>
       {p.github && !p.baselined && <p className="notice">Waiting for the first poll. What exists now will not be built.</p>}
       {p.paused && <p className="notice">{p.paused}</p>}
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
-      {!p.github && (
-        <div className="pair">
-          {[p.step1, p.step2].map((script, i) => (
-            <section className="script" key={i}>
-              <h3>Step {i + 1}</h3>
-              <pre tabIndex={0}>{script}</pre>
-            </section>
-          ))}
-        </div>
-      )}
+      {!p.github && <Editor value={p.pipeline} />}
       <h2>Runs</h2>
       {p.runs.length === 0 ? (
         <Empty title="Nothing has run yet">{p.github ? "Push a commit, and a run starts within one poll." : p.role === "viewer" ? "An operator can start one." : "Press Run now to start one."}</Empty>

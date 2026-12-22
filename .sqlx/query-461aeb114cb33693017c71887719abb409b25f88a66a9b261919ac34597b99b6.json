@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO projects (name, repo_url, image, step1, step2, labels)\n           VALUES (?, ?, ?, ?, ?, ?) RETURNING id AS \"id!\"",
+  "query": "INSERT INTO projects (name, repo_url, labels, pipeline)\n           VALUES (?, ?, ?, ?) RETURNING id AS \"id!\"",
   "describe": {
     "columns": [
       {
@@ -16,11 +16,11 @@
       }
     ],
     "parameters": {
-      "Right": 6
+      "Right": 4
     },
     "nullable": [
       false
     ]
   },
-  "hash": "a834732ee132dada74253eefe402d80322c618e73f824889b77c10ea695cebb6"
+  "hash": "461aeb114cb33693017c71887719abb409b25f88a66a9b261919ac34597b99b6"
 }

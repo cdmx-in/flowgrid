@@ -177,7 +177,7 @@ fn a_full_table_does_not_lock_everyone_out() {
 async fn a_dropped_start_run_is_still_audited() -> anyhow::Result<()> {
     let (app, _d) = test_app().await?;
     let (_, boss) = mk(&app, "boss", true).await?;
-    sqlx::query("INSERT INTO projects (name,repo_url,image,step1,step2,labels) VALUES ('p','https://h/r','i','a','b','')")
+    sqlx::query("INSERT INTO projects (name,repo_url,labels,pipeline) VALUES ('p','https://h/r','','steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]')")
         .execute(&app.db).await?;
     let mut fut = Box::pin(send(&app, form("/api/v1/projects/1/runs", &boss, "")?));
     loop {

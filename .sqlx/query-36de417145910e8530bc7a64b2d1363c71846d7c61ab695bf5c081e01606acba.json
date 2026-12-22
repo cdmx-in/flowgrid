@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT pipeline FROM projects WHERE id = ? AND github_repo_id IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "pipeline",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "pipeline"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "36de417145910e8530bc7a64b2d1363c71846d7c61ab695bf5c081e01606acba"
+}

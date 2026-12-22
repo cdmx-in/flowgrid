@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT name, repo_url, image, step1, step2, labels, poll_error,\n                  github_repo_id IS NOT NULL AS \"github!: bool\", baselined AS \"baselined!: bool\"\n           FROM projects WHERE id = ?",
+  "query": "SELECT name, repo_url, pipeline, labels, poll_error,\n                  github_repo_id IS NOT NULL AS \"github!: bool\", baselined AS \"baselined!: bool\"\n           FROM projects WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -26,41 +26,19 @@
         }
       },
       {
-        "name": "image",
+        "name": "pipeline",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "projects",
-            "name": "image"
-          }
-        }
-      },
-      {
-        "name": "step1",
-        "ordinal": 3,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "projects",
-            "name": "step1"
-          }
-        }
-      },
-      {
-        "name": "step2",
-        "ordinal": 4,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "projects",
-            "name": "step2"
+            "name": "pipeline"
           }
         }
       },
       {
         "name": "labels",
-        "ordinal": 5,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +49,7 @@
       },
       {
         "name": "poll_error",
-        "ordinal": 6,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,13 +60,13 @@
       },
       {
         "name": "github!: bool",
-        "ordinal": 7,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": "Expression"
       },
       {
         "name": "baselined!: bool",
-        "ordinal": 8,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -108,10 +86,8 @@
       false,
       false,
       false,
-      false,
-      false,
       false
     ]
   },
-  "hash": "4b3c5b08aff089eeaad4e86b9bc396e89b0b1a207a5b0d7f8e1cc0fc190789b9"
+  "hash": "0fff987425b9145e75e77b164fc5315e74863ee185b7e2df0c1c5eef7d1e6766"
 }

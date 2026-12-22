@@ -2,7 +2,6 @@
 
 use super::auth::{self, Caller, ProjectAccess, Role, RunAccess};
 use super::{App, Fail, audit, logs, now, queue};
-use crate::pipeline::valid_image;
 use crate::protocol;
 use axum::Extension;
 use axum::extract::{ConnectInfo, Json, Path, Query, State};
@@ -199,73 +198,6 @@ pub async fn projects(
     Ok(Json(projects))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NewProject {
-    name: String,
-    repo_url: String,
-    image: String,
-    step1: String,
-    step2: String,
-    #[serde(default)]
-    labels: String,
-}
-
-/// Only `https` URLs without credentials. No plain `http:`, no `file:`, no `ssh:`, nothing git would read as an option.
-fn valid_repo_url(url: &str) -> bool {
-    let rest = url.strip_prefix("https://");
-    url.len() <= 512
-        && url.bytes().all(|b| b.is_ascii_graphic())
-        && rest.is_some_and(|r| {
-            let host = r.split('/').next().unwrap_or("");
-            !host.is_empty() && !host.contains('@') && !host.starts_with('-')
-        })
-}
-
-pub async fn add_project(
-    State(app): State<App>,
-    Extension(user): Extension<Caller>,
-    Json(form): Json<NewProject>,
-) -> Result<Json<Id>, Fail> {
-    if form.name.trim().is_empty() || form.name.len() > 64 {
-        return Err(bad("name: 1 to 64 characters"));
-    }
-    if !valid_repo_url(&form.repo_url) {
-        return Err(bad("repository: an https URL without credentials"));
-    }
-    if !valid_image(&form.image) {
-        return Err(bad("image: not a valid image reference"));
-    }
-    for script in [&form.step1, &form.step2] {
-        if script.trim().is_empty() || script.len() > 16 * 1024 || script.contains('\0') {
-            return Err(bad("steps: 1 byte to 16 KiB each"));
-        }
-    }
-    let labels = protocol::labels(&[form.labels])
-        .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
-        .join(",");
-    // A shell does not accept CRLF line ends.
-    let step1 = form.step1.replace("\r\n", "\n");
-    let step2 = form.step2.replace("\r\n", "\n");
-    let mut tx = app.db.begin().await?;
-    let row = sqlx::query!(
-        r#"INSERT INTO projects (name, repo_url, image, step1, step2, labels)
-           VALUES (?, ?, ?, ?, ?, ?) RETURNING id AS "id!""#,
-        form.name,
-        form.repo_url,
-        form.image,
-        step1,
-        step2,
-        labels
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let target = audit::project(row.id);
-    audit::record(&mut tx, audit::by(&user), "project_added", target, "").await?;
-    tx.commit().await?;
-    Ok(Json(Id { id: row.id }))
-}
-
 #[derive(Serialize)]
 struct RunRow {
     id: i64,
@@ -300,9 +232,9 @@ pub struct Project {
     id: i64,
     name: String,
     repo_url: String,
-    image: String,
-    step1: String,
-    step2: String,
+    /// The text a run of a URL project starts from. Empty for a GitHub project.
+    pipeline: String,
+    pipeline_sha256: String,
     labels: String,
     github: bool,
     baselined: bool,
@@ -318,7 +250,7 @@ pub async fn project(
 ) -> Result<Json<Project>, Fail> {
     let id = access.project_id;
     let p = sqlx::query!(
-        r#"SELECT name, repo_url, image, step1, step2, labels, poll_error,
+        r#"SELECT name, repo_url, pipeline, labels, poll_error,
                   github_repo_id IS NOT NULL AS "github!: bool", baselined AS "baselined!: bool"
            FROM projects WHERE id = ?"#,
         id
@@ -346,9 +278,8 @@ pub async fn project(
         id,
         name: p.name,
         repo_url: p.repo_url,
-        image: p.image,
-        step1: p.step1,
-        step2: p.step2,
+        pipeline_sha256: auth::hash_token(&p.pipeline),
+        pipeline: p.pipeline,
         labels: p.labels,
         github: p.github,
         baselined: p.baselined,
@@ -371,12 +302,12 @@ pub async fn start_run(
     let id = access.project_id;
     // Its own task: a client that hangs up drops this handler, not the pair of writes.
     tokio::spawn(async move {
-        let run = queue::create(&app, id).await?.ok_or(Fail::Status(
+        let (run, sha256) = queue::create(&app, id).await?.ok_or(Fail::Status(
             StatusCode::CONFLICT,
             "this project builds from GitHub, or the queue is full",
         ))?;
         let mut db = app.db.acquire().await?;
-        let detail = format!("run {run}");
+        let detail = format!("run {run}, pipeline {sha256}");
         audit::record(
             &mut db,
             audit::by(&user),
@@ -864,28 +795,4 @@ pub async fn runner_scope(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn repository_urls_and_images() {
-        assert!(valid_repo_url("https://github.com/octocat/Hello-World"));
-        for url in [
-            "http://github.com/octocat/Hello-World",
-            "file:///etc",
-            "ssh://git@host/x",
-            "https://user:pw@host/x",
-            "https://-oProxyCommand=x/y",
-            "--upload-pack=x",
-            "https://host/a b",
-            "https://",
-        ] {
-            assert!(!valid_repo_url(url), "{url}");
-        }
-        assert!(valid_image("docker.io/library/alpine@sha256:abc"));
-        assert!(!valid_image("-v /:/host"));
-    }
 }

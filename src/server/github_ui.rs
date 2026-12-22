@@ -218,9 +218,8 @@ pub async fn add_project(
     let mut tx = app.db.begin().await?;
     let row = sqlx::query!(
         r#"INSERT INTO projects
-             (name, repo_url, image, step1, step2, labels, full_name, github_repo_id,
-              github_installation)
-           VALUES (?1, ?2, '', '', '', ?3, ?1, ?4, ?5) RETURNING id AS "id!""#,
+             (name, repo_url, labels, full_name, github_repo_id, github_installation)
+           VALUES (?1, ?2, ?3, ?1, ?4, ?5) RETURNING id AS "id!""#,
         repo.full_name,
         url,
         labels,

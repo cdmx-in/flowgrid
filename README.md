@@ -65,8 +65,8 @@ cargo build --release
 ./target/release/millgate runner run --data-dir ./runner-data
 ```
 
-Then add a public repository under Projects (an `https` URL, an image with `/bin/sh`, two shell steps)
-and click Run, or connect GitHub.
+Then choose Projects > New project (an `https` URL, runner labels, and a pipeline in the
+`.millgate.yml` format with as many steps as you need), then Create and run. Or connect GitHub.
 
 - **From another machine, use TLS** (`--tls-cert`, `--tls-key`, or a proxy in front). Plain
   HTTP beyond loopback is refused unless `--insecure-http` says a proxy handles TLS. The

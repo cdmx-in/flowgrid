@@ -10,6 +10,9 @@ mod logs;
 mod poll;
 #[cfg(test)]
 mod poll_tests;
+mod projects;
+#[cfg(test)]
+mod projects_tests;
 mod queue;
 mod runner_api;
 #[cfg(test)]
@@ -159,7 +162,7 @@ type Route = (Method, &'static str, Need, MethodRouter<App>);
 /// in `router` is the only thing that lets a request reach a handler.
 fn routes() -> Vec<Route> {
     use Need::{Admin, Public, Runner, User};
-    use Role::{Operator, Viewer};
+    use Role::{Maintainer, Operator, Viewer};
     let g = |path, need, router| (Method::GET, path, need, router);
     let p = |path, need, router| (Method::POST, path, need, router);
     let project = Need::Project;
@@ -168,7 +171,9 @@ fn routes() -> Vec<Route> {
         g("/", Public, get(web::shell)),
         g("/login", Public, get(web::shell)),
         g("/setup", Public, get(web::shell)),
+        g("/projects/new", Public, get(web::shell)),
         g("/projects/{id}", Public, get(web::shell)),
+        g("/projects/{id}/edit", Public, get(web::shell)),
         g("/runs/{id}", Public, get(web::shell)),
         g("/runners", Public, get(web::shell)),
         g("/settings", Public, get(web::shell)),
@@ -188,7 +193,23 @@ fn routes() -> Vec<Route> {
         p("/api/v1/users/{id}/access", Admin, post(users::set_access)),
         g("/api/v1/audit", Admin, get(users::audit_log)),
         g("/api/v1/projects", User, get(api::projects)),
-        p("/api/v1/projects", Admin, post(api::add_project)),
+        p("/api/v1/projects", Admin, post(projects::add)),
+        p(
+            "/api/v1/projects/{id}/settings",
+            Admin,
+            post(projects::settings),
+        ),
+        p("/api/v1/pipeline/validate", Admin, post(projects::validate)),
+        p(
+            "/api/v1/projects/{id}/pipeline",
+            project(Maintainer),
+            post(projects::save),
+        ),
+        p(
+            "/api/v1/projects/{id}/pipeline/validate",
+            project(Maintainer),
+            post(projects::validate),
+        ),
         g("/api/v1/projects/{id}", project(Viewer), get(api::project)),
         p(
             "/api/v1/projects/{id}/runs",
@@ -439,7 +460,9 @@ mod tests {
         ("GET", "/"),
         ("GET", "/login"),
         ("GET", "/setup"),
+        ("GET", "/projects/new"),
         ("GET", "/projects/{id}"),
+        ("GET", "/projects/{id}/edit"),
         ("GET", "/runs/{id}"),
         ("GET", "/runners"),
         ("GET", "/settings"),
@@ -634,8 +657,8 @@ mod tests {
         let (app, dir) = test_app().await?;
         let cookie = log_in(&app, "").await?;
         sqlx::raw_sql(
-            "INSERT INTO projects (id, name, repo_url, image, step1, step2, labels)
-               VALUES (1, 'p', 'https://h/r', 'i', 'a', 'b', '');
+            "INSERT INTO projects (id, name, repo_url, labels)
+               VALUES (1, 'p', 'https://h/r', '');
              INSERT INTO runs (id, project_id, state, created_at) VALUES (1, 1, 'queued', 0);",
         )
         .execute(&app.db)

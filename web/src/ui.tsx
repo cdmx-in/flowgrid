@@ -4,7 +4,19 @@ import { flushSync } from "react-dom";
 import { EmptyIcon, Spinner } from "./art";
 import { api } from "./api";
 
+let unsaved = false;
+const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+/** While `dirty`, leaving the page asks first. Returns the way to stop asking. */
+export function guardLeaving(dirty: boolean): () => void {
+  unsaved = dirty;
+  if (dirty) addEventListener("beforeunload", warn);
+  else removeEventListener("beforeunload", warn);
+  return () => { guardLeaving(false); };
+}
+
 export function go(path: string, replace = false) {
+  if (unsaved && !confirm("Leave without saving your changes?")) return;
+  guardLeaving(false);
   const show = () => {
     history[replace ? "replaceState" : "pushState"](null, "", path);
     flushSync(() => dispatchEvent(new PopStateEvent("popstate")));
