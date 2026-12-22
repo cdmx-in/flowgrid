@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, type Run, type State, type Step } from "./api";
+import { api, ApiError, type Run, type State, type Step } from "./api";
 import { Pill } from "./art";
 import { append, type Block } from "./log";
 import { Alert, Link, Loading, nth, Title, useAction } from "./ui";
@@ -47,6 +47,8 @@ function useRun(id: string) {
       } catch (e) {
         if (stopped) return;
         setError((e as Error).message);
+        // Gone, or no longer ours to see: asking again will not change that.
+        if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return setRun(undefined);
         timer = setTimeout(load, 3000);
       }
     };
@@ -123,7 +125,7 @@ export function RunPage({ id }: { id: string }) {
   if (!run) return <Loading error={error} />;
   return (
     <>
-      <Title aside={run.live && !run.cancelling && (
+      <Title aside={run.live && !run.cancelling && run.role !== "viewer" && (
         <button className="danger" disabled={action.busy} onClick={() => action.run(async () => {
           await api(`/runs/${id}/cancel`, {});
           refresh();

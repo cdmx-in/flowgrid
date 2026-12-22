@@ -13,10 +13,11 @@ import "@fontsource/ibm-plex-mono/latin-ext-400.css";
 import "@fontsource/ibm-plex-mono/latin-ext-500.css";
 import "@fontsource/ibm-plex-mono/latin-ext-600.css";
 import "./style.css";
-import { api, type Session, whenSignedOut } from "./api";
+import { api, type Me, type Session, whenRefused, whenSignedOut } from "./api";
 import { Logo, Spinner } from "./art";
 import { GithubPage, Login, ProjectPage, Projects, Runners, Setup } from "./pages";
 import { RunPage } from "./run";
+import { Account, Audit, Users } from "./settings";
 import { Alert, Empty, go, Link, useAction, usePath } from "./ui";
 
 type Theme = "light" | "dark";
@@ -66,11 +67,16 @@ function ThemeButton() {
   );
 }
 
-function Page({ path }: { path: string }) {
+function Page({ path, me }: { path: string; me: Me }) {
   const id = path.match(/^\/(?:projects|runs)\/(\d+)$/)?.[1];
-  if (path === "/") return <Projects />;
-  if (path === "/runners") return <Runners />;
-  if (path === "/github") return <GithubPage />;
+  if (path === "/") return <Projects me={me} />;
+  if (path === "/settings") return <Account me={me} />;
+  if (me.admin) {
+    if (path === "/runners") return <Runners />;
+    if (path === "/github") return <GithubPage me={me} />;
+    if (path === "/settings/users") return <Users me={me} />;
+    if (path === "/settings/audit") return <Audit me={me} />;
+  }
   if (id && path.startsWith("/projects/")) return <ProjectPage key={id} id={id} />;
   if (id) return <RunPage key={id} id={id} />;
   return <Empty title="No such page"><Link to="/">Back to your projects</Link></Empty>;
@@ -84,6 +90,7 @@ function App() {
   const check = useCallback(() => api<Session>("/session").then(setSession, (e) => setError(e.message)), []);
   useEffect(() => {
     whenSignedOut(() => setSession({ authenticated: false, needs_setup: false }));
+    whenRefused(check);
     check();
   }, [check]);
 
@@ -97,8 +104,10 @@ function App() {
   if (!session) return error ? <main><Alert>{error}</Alert></main> : <Spinner />;
   if (gate === "/setup") return <Setup done={check} />;
   if (gate === "/login") return <Login signedIn={check} />;
+  const me = session.user;
+  if (!me) return <Spinner />;
 
-  const section = path.startsWith("/runners") ? "runners" : path.startsWith("/github") ? "settings" : "projects";
+  const section = path.startsWith("/runners") ? "runners" : /^\/(github|settings)/.test(path) ? "settings" : "projects";
   const current = (name: string) => (section === name ? "page" : undefined);
   return (
     <>
@@ -107,10 +116,10 @@ function App() {
         <Link to="/" className="brand"><Logo /><span>MillGate<small>CI / CD</small></span></Link>
         <nav aria-label="Main">
           <Link to="/" aria-current={current("projects")}><Icon name="projects" />Projects</Link>
-          <Link to="/runners" aria-current={current("runners")}><Icon name="runners" />Runners</Link>
-          {/* A full load: only this page's policy lets the form reach github.com. */}
-          <a href="/github" aria-current={current("settings")}><Icon name="settings" />Settings</a>
+          {me.admin && <Link to="/runners" aria-current={current("runners")}><Icon name="runners" />Runners</Link>}
+          <Link to="/settings" aria-current={current("settings")}><Icon name="settings" />Settings</Link>
         </nav>
+        <p className="who"><span className="wrap">{me.username}</span><span className="badge">{me.admin ? "Admin" : "Member"}</span></p>
         <div className="foot">
         <ThemeButton />
         <button className="logout" disabled={logout.busy} onClick={() => logout.run(async () => {
@@ -121,7 +130,7 @@ function App() {
         </button>
         </div>
       </header>
-      <main id="main" tabIndex={-1}><Alert>{logout.error && `Still logged in: ${logout.error}`}</Alert><Page path={path} /></main>
+      <main id="main" tabIndex={-1}><Alert>{logout.error && `Still logged in: ${logout.error}`}</Alert><Page path={path} me={me} /></main>
     </>
   );
 }
