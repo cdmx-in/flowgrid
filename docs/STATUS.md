@@ -11,14 +11,14 @@ checks need a second host or systemd and are not verified. No release.**
 
 | Item | State |
 |---|---|
-| Server | First-run setup, login and logout, projects (public repo URL, one image, two shell steps, labels), Run, run page with live logs and cancel, runners page (registration token, pause, revoke), optional TLS |
+| Server | First-run setup, login and logout, projects (public `https` repo URL, one image, two shell steps, labels), Run, run page with live logs and cancel, runners page (registration token, pause, revoke), optional TLS |
 | Runner | `register` and `run`, Docker (or a compatible socket), checkout and two steps in containers, labels, capacity, drain, cancel, cleanup of leftovers, HTTP proxy, private CA |
 | Not built | Pipeline file, forge connection, polling (Phase 2). Secrets, roles, audit log, login rate limit (Phase 3). Shell executor, artifacts, deploy (Phase 4). `lint` and `backup` exit 1. Runners are not yet assigned to projects: any runner with the labels takes any run |
 | Service units | [packaging/](../packaging): pass `systemd-analyze verify` apart from the binary not being installed. **Never started under systemd** |
-| Tests | 8 unit and 6 integration tests. The integration tests run the built binary against the real Docker daemon and clone `github.com/octocat/Hello-World` |
+| Tests | 12 unit and 7 integration tests. The integration tests run the built binary against the real Docker daemon and clone `github.com/octocat/Hello-World` |
 | CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub for Phase 0. **Not yet run there for Phase 1** |
 | Performance numbers | None. Everything in [PLAN.md](PLAN.md#4-targets-not-measured) is a target |
-| Security review of the product | `/security-audit` **not run** for Phase 1. It is due before the phase ends |
+| Security review of the product | Diff audit of Phase 1 done, see the log below. The full end-of-phase `/security-audit` is still due |
 | Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
 
 ## Phase 1: what was verified
@@ -31,7 +31,7 @@ On 2026-12-22, on one Linux amd64 host, Rust 1.100.1, Docker 29.10.2.
 | Semgrep, osv-scanner, Trivy config, Hadolint, gitleaks | No findings. Commands as in ci.yml |
 | Setup, login, add project, Run and live log in a headless Chromium | Pass: text appeared without a reload, markup in the log stayed text |
 | Image, amd64: setup and login over HTTP, user 65532, stops in about 1 s, static binary | Pass. The image holds the server, no runner can run in it |
-| Private CA and HTTP proxy | Pass **on one host** over loopback, not from a second host |
+| Private CA and HTTP proxy | Pass **on one host** over the Docker bridge address, not from a second host |
 | Drain | Pass with `SIGTERM` to the process, not through systemd |
 
 | Size, amd64 | Bytes | Measured with |
@@ -214,7 +214,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 
 | Date | Commit | Scope | Tools OK / broken / missing | Open High or Critical |
 |---|---|---|---|---|
-| none yet | | | | |
+| 2026-12-22 | `c9cdfd8` | Phase 1 diff, with authz. Findings fixed afterwards | OK: semgrep, trivy, gitleaks, osv-scanner, cargo deny, hadolint. Not run: zizmor | 0 |
 
 ## How to keep this file honest
 

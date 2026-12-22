@@ -44,10 +44,11 @@ cargo build --release
 ./target/release/millgate runner run --data-dir ./runner-data
 ```
 
-Then add a public repository under Projects (URL, an image with `/bin/sh`, two shell steps)
+Then add a public repository under Projects (an `https` URL, an image with `/bin/sh`, two shell steps)
 and click Run.
 
-- **From another machine, use TLS** (`--tls-cert`, `--tls-key`, or a proxy in front). The
+- **From another machine, use TLS** (`--tls-cert`, `--tls-key`, or a proxy in front). Plain
+  HTTP beyond loopback is refused unless `--insecure-http` says a proxy handles TLS. The
   session cookie is `Secure`, and a runner refuses plain `http` except on loopback. For a
   private CA register with `--ca-file`. `HTTPS_PROXY` is honoured.
 - Behind a proxy set `--external-url`.
@@ -56,7 +57,7 @@ and click Run.
   `/var/lib/millgate-runner`), then `systemctl enable --now`. The units have not been run
   under systemd yet.
 - **Server as an image:** `docker build -t millgate . && docker run -p 127.0.0.1:8080:8080
-  -v millgate-data:/data millgate`. It runs jobs only through a runner elsewhere.
+  -e MILLGATE_INSECURE_HTTP=true -v millgate-data:/data millgate`. It runs jobs only through a runner elsewhere.
 - **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal
   cancels them.
 - **Upgrade the server first, then the runners.** The server accepts the current and previous
@@ -79,7 +80,7 @@ Tests: `cargo test` (needs Docker and access to github.com). After changing SQL,
 Trial, one container, on a throwaway machine:
 
 ```sh
-docker run -d --name millgate -p 8080:8080 \
+docker run -d --name millgate -p 127.0.0.1:8080:8080 -e MILLGATE_INSECURE_HTTP=true \
   -v millgate-data:/data \
   -v /var/run/docker.sock:/var/run/docker.sock \
   ghcr.io/cdmx-in/millgate:<version>

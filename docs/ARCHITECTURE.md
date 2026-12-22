@@ -124,7 +124,8 @@ Illustrative layout B, not final:
 
 ```sh
 # server host
-docker run -d --name millgate -p 443:8443 -v millgate-data:/data \
+docker run -d --name millgate -p 443:8443 -v millgate-data:/data -v /etc/millgate:/tls:ro \
+  -e MILLGATE_LISTEN=0.0.0.0:8443 -e MILLGATE_TLS_CERT=/tls/cert.pem -e MILLGATE_TLS_KEY=/tls/key.pem \
   ghcr.io/cdmx-in/millgate:<version> server
 
 # each runner host: no inbound port needed
