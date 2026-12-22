@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod forge;
 mod pipeline;
 mod protocol;
 mod runner;
+mod secrets;
 mod server;
 
 use clap::{Parser, Subcommand};
