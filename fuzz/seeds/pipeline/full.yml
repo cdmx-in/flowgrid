@@ -1,0 +1,7 @@
+clone: { depth: 0 }
+cache: [target]
+steps:
+  - name: test
+    image: alpine
+    run: echo
+    timeout: 10m

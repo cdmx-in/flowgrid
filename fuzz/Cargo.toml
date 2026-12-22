@@ -1,0 +1,32 @@
+[package]
+name = "millgate-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+granit-parser = { version = "3.1.1", default-features = false, features = ["std", "error_messages"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
+
+# Not part of the product's workspace: it needs a nightly toolchain.
+[workspace]
+
+[[bin]]
+name = "pipeline"
+path = "fuzz_targets/pipeline.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "forge_answers"
+path = "fuzz_targets/forge_answers.rs"
+test = false
+doc = false
+bench = false

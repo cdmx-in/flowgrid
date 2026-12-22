@@ -22,6 +22,8 @@ env:
   TRIVY: ghcr.io/aquasecurity/trivy:0.73.0@sha256:7cced7cae583819fc7806d4cbc0dbbc7cad18b99f7d3e235192e6da8c091045c
   HADOLINT: hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e
   ZIZMOR: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+  FUZZ_TOOLCHAIN: nightly-2026-12-15
+  CARGO_FUZZ: "0.13.2"
   CARGO_DENY: "0.22.3"
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
 
@@ -112,6 +114,24 @@ jobs:
           fi
           echo "$out"
           grep -q 'RUSTSEC-2021-0003' <<<"$out"
+
+  # Parsers of outside input. Nightly only: it needs a nightly toolchain and time.
+  fuzz:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+      - run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz --version "$CARGO_FUZZ" --locked
+      - name: Fuzz the pipeline and forge-answer parsers
+        run: |
+          for target in pipeline forge_answers; do
+            mkdir -p "fuzz/corpus/$target"
+            cargo "+$FUZZ_TOOLCHAIN" fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
+              -max_total_time=600 -max_len=70000 -timeout=10
+          done
 
   image:
     strategy:
