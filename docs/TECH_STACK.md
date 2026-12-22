@@ -17,9 +17,9 @@ to defend it, it is the wrong choice.
 | Queue | A table in the same SQLite file, with leases | No broker to run | Redis, NATS, RabbitMQ |
 | Logs and artifacts | Append-only files under the data directory | Logs are large and sequential, they do not belong in SQLite | Rows in the database, S3 (deferred) |
 | Web UI | **React** and TypeScript, built by **Vite**, over a small JSON API, with SSE for live logs. Asked for by the project owner for a richer, animated interface | React renders all text escaped, and the CSP stays strict | The earlier server-rendered `askama` pages (replaced). Svelte |
-| UI motion and art | CSS animations, the View Transitions API, SVG drawn for this project | No animation library, so no `unsafe-inline` styles and nothing running in script per frame | Framer Motion, GSAP, Lottie, canvas |
+| UI motion and art | CSS animations, the View Transitions API, and a canvas for the watermill on the sign-in page | No animation library, so no `unsafe-inline` styles. Only the mill is drawn by script each frame, and it rests when idle | Framer Motion, GSAP, Lottie, video |
 | UI routing and state | The History API and React hooks, about fifty lines | Seven pages | React Router, a state or query library |
-| Fonts | Bricolage Grotesque and JetBrains Mono (OFL-1.1), from `@fontsource-variable`, served by the binary | No third-party requests | Google Fonts CDN, system fonts |
+| Fonts | IBM Plex Sans and Mono (OFL-1.1), from `@fontsource`, served by the binary | No third-party requests | Google Fonts CDN, system fonts |
 | Static assets | `build.rs` lists `web/dist` into `include_bytes!` calls | Standard library, about thirty lines | An asset-embedding crate, committing built files |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
 | YAML parser | `serde-saphyr`, with its event parser `granit-parser` to refuse anchors, aliases and tags | Maintained, pure Rust, errors carry a line | `serde_yaml` (deprecated upstream), `serde_yml` |

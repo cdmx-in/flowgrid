@@ -1,7 +1,7 @@
 // Routing, data loading and the few shared pieces.
 import { type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { DryRace, Spinner } from "./art";
+import { EmptyIcon, Spinner } from "./art";
 import { api } from "./api";
 
 export function go(path: string, replace = false) {
@@ -91,7 +91,7 @@ export function Loading({ error }: { error: string }) {
 export function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="empty">
-      <DryRace />
+      <EmptyIcon />
       <h3>{title}</h3>
       <p>{children}</p>
     </div>

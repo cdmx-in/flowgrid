@@ -1,10 +1,20 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/bricolage-grotesque/opsz.css";
-import "@fontsource-variable/jetbrains-mono/wght.css";
+import "@fontsource/ibm-plex-sans/latin-400.css";
+import "@fontsource/ibm-plex-sans/latin-500.css";
+import "@fontsource/ibm-plex-sans/latin-600.css";
+import "@fontsource/ibm-plex-sans/latin-ext-400.css";
+import "@fontsource/ibm-plex-sans/latin-ext-500.css";
+import "@fontsource/ibm-plex-sans/latin-ext-600.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@fontsource/ibm-plex-mono/latin-500.css";
+import "@fontsource/ibm-plex-mono/latin-600.css";
+import "@fontsource/ibm-plex-mono/latin-ext-400.css";
+import "@fontsource/ibm-plex-mono/latin-ext-500.css";
+import "@fontsource/ibm-plex-mono/latin-ext-600.css";
 import "./style.css";
 import { api, type Session, whenSignedOut } from "./api";
-import { Logo, Spinner, Tide } from "./art";
+import { Logo, Spinner } from "./art";
 import { GithubPage, Login, ProjectPage, Projects, Runners, Setup } from "./pages";
 import { RunPage } from "./run";
 import { Alert, Empty, go, Link, useAction, usePath } from "./ui";
@@ -26,6 +36,16 @@ for (const event of ["pointermove", "pointerdown", "keydown", "scroll", "visibil
   addEventListener(event, wake, { passive: true, capture: true });
 }
 wake();
+
+const icons = {
+  projects: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  runners: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  settings: "M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4",
+  logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h9",
+};
+const Icon = ({ name }: { name: keyof typeof icons }) => (
+  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={icons[name]} /></svg>
+);
 
 function ThemeButton() {
   const [now, setNow] = useState(theme);
@@ -78,29 +98,30 @@ function App() {
   if (gate === "/setup") return <Setup done={check} />;
   if (gate === "/login") return <Login signedIn={check} />;
 
-  const section = path.startsWith("/runners") ? "runners" : path.startsWith("/github") ? "github" : "projects";
+  const section = path.startsWith("/runners") ? "runners" : path.startsWith("/github") ? "settings" : "projects";
   const current = (name: string) => (section === name ? "page" : undefined);
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <header className="bar">
-        <Link to="/" className="brand"><Logo />millgate</Link>
+      <header className="side">
+        <Link to="/" className="brand"><Logo /><span>MillGate<small>CI / CD</small></span></Link>
         <nav aria-label="Main">
-          <Link to="/" aria-current={current("projects")}>Projects</Link>
-          <Link to="/runners" aria-current={current("runners")}>Runners</Link>
+          <Link to="/" aria-current={current("projects")}><Icon name="projects" />Projects</Link>
+          <Link to="/runners" aria-current={current("runners")}><Icon name="runners" />Runners</Link>
           {/* A full load: only this page's policy lets the form reach github.com. */}
-          <a href="/github" aria-current={current("github")}>GitHub</a>
+          <a href="/github" aria-current={current("settings")}><Icon name="settings" />Settings</a>
         </nav>
+        <div className="foot">
         <ThemeButton />
-        <button disabled={logout.busy} onClick={() => logout.run(async () => {
+        <button className="logout" disabled={logout.busy} onClick={() => logout.run(async () => {
           await api("/logout", {});
           setSession({ authenticated: false, needs_setup: false });
         })}>
-          Log out
+          <Icon name="logout" />Log out
         </button>
+        </div>
       </header>
       <main id="main" tabIndex={-1}><Alert>{logout.error && `Still logged in: ${logout.error}`}</Alert><Page path={path} /></main>
-      <Tide />
     </>
   );
 }

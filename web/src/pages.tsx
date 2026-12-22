@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, type Github, type Project, type ProjectRow, type Runner } from "./api";
-import { Pill, Scene } from "./art";
+import { Logo, Pill, Scene, sentence } from "./art";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData } from "./ui";
 
 function Welcome({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
@@ -8,7 +8,7 @@ function Welcome({ title, lead, children }: { title: string; lead: string; child
     <main className="welcome" id="main">
       <div className="welcome-art"><Scene /></div>
       <div className="welcome-form">
-        <p className="wordmark">millgate</p>
+        <p className="wordmark"><Logo />MillGate</p>
         <h1>{title}</h1>
         <p className="muted">{lead}</p>
         {children}
@@ -20,7 +20,7 @@ function Welcome({ title, lead, children }: { title: string; lead: string; child
 export function Login({ signedIn }: { signedIn: () => void }) {
   const { busy, error, run } = useAction();
   return (
-    <Welcome title="Open the gate" lead="Log in to run and watch your builds.">
+    <Welcome title="Sign in" lead="Log in to run and watch your builds.">
       <form onSubmit={(e) => {
         const form = fields(e);
         run(async () => { await api("/login", form); signedIn(); });
@@ -88,7 +88,7 @@ export function Projects() {
         </form>
       )}
       {data.length === 0 ? (
-        <Empty title="The race is dry">Add a public repository, or <a href="/github">connect GitHub</a>, to get water flowing.</Empty>
+        <Empty title="No projects yet">Add a public repository, or <a href="/github">connect GitHub</a>.</Empty>
       ) : (
         <ul className="rows">
           {data.map((p, i) => (
@@ -96,7 +96,7 @@ export function Projects() {
               <Link to={`/projects/${p.id}`} className="row">
                 <strong>{p.name}</strong>
                 <span className="muted clip">{p.repo_url}</span>
-                {p.last_state ? <Pill state={p.last_state} /> : <span className="muted">no runs yet</span>}
+                {p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>}
               </Link>
             </li>
           ))}
@@ -139,7 +139,7 @@ export function ProjectPage({ id }: { id: string }) {
       )}
       <h2>Runs</h2>
       {p.runs.length === 0 ? (
-        <Empty title="Nothing has run yet">{p.github ? "Push a commit, and a run starts within one poll." : "Press Run now to open the gate."}</Empty>
+        <Empty title="Nothing has run yet">{p.github ? "Push a commit, and a run starts within one poll." : "Press Run now to start one."}</Empty>
       ) : (
         <ul className="rows">
           {p.runs.map((r, i) => (
@@ -195,7 +195,7 @@ export function Runners() {
         </section>
       )}
       {data.length === 0 ? (
-        <Empty title="No wheel on the water">Create a registration token and register a runner. Runners call this server; nothing connects to them.</Empty>
+        <Empty title="No runners yet">Create a registration token and register a runner. Runners call this server; nothing connects to them.</Empty>
       ) : (
         <ul className="rows">
           {data.map((r, i) => (
@@ -204,7 +204,7 @@ export function Runners() {
               <span className="muted">
                 {r.labels ? <>labels <code>{r.labels}</code> · </> : null}capacity {r.capacity}
               </span>
-              <span className="status">{r.status}</span>
+              <span className="status">{sentence(r.status)}</span>
               <span className="actions">
                 {!r.revoked && (
                   <>
@@ -225,7 +225,7 @@ export function Runners() {
   );
 }
 
-/** Posts the app manifest from this browser to GitHub, the one request that leaves millgate. */
+/** Posts the app manifest from this browser to GitHub, the one request that leaves MillGate. */
 function postToGithub({ action, manifest }: { action: string; manifest: string }) {
   if (!action.startsWith("https://github.com/")) throw new Error("unexpected address");
   const form = document.createElement("form");
@@ -246,7 +246,8 @@ export function GithubPage() {
   if (!data) return <Loading error={error} />;
   return (
     <>
-      <Title>GitHub</Title>
+      <Title>Settings</Title>
+      <h2>GitHub</h2>
       <Alert>{action.error || error || data.note}</Alert>
       {data.paused && <p className="notice">{data.paused}</p>}
       {!data.slug ? (
@@ -254,7 +255,7 @@ export function GithubPage() {
           const form = fields(e);
           action.run(async () => postToGithub(await api("/github/connect", form)));
         }}>
-          <p>millgate registers a GitHub App of its own through your browser. The app may read code and pull requests and set commit statuses. It has no webhook: the server asks GitHub, and nothing connects to it.</p>
+          <p>MillGate registers a GitHub App of its own through your browser. The app may read code and pull requests and set commit statuses. It has no webhook: the server asks GitHub, and nothing connects to it.</p>
           <label>Organization, or empty for your own account<input name="organization" maxLength={39} /></label>
           <button className="primary" disabled={action.busy}>Continue to GitHub</button>
         </form>

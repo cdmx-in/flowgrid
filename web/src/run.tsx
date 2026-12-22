@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Run, type State, type Step } from "./api";
-import { Pill, Station } from "./art";
+import { Pill } from "./art";
 import { append, type Block } from "./log";
 import { Alert, Link, Loading, nth, Title, useAction } from "./ui";
 
@@ -112,7 +112,7 @@ function Log({ step, blocks, live }: { step: Step; blocks: Block[]; live: boolea
 }
 
 const quiet = (state: State) =>
-  state === "pending" ? "Waiting for the gate to open."
+  state === "pending" ? "Waiting for earlier steps."
   : state === "running" ? "Running. No output yet."
   : state === "skipped" ? "Skipped."
   : "No output.";
@@ -140,13 +140,12 @@ export function RunPage({ id }: { id: string }) {
       {run.message && <p className="message">{run.message}</p>}
       {run.note && <p className="notice" role="status">{run.note}</p>}
       {run.steps.length > 0 && (
-        <ol className={"race" + (run.live ? " live" : " ambient")} aria-label="Steps">
+        <ol className="race" aria-label="Steps">
           {run.steps.map((s, i) => (
-            <li key={s.idx} style={nth(i)}>
+            <li key={s.idx} style={nth(i)} className={"s-" + s.state}>
               <a href={`#step-${s.idx}`}>
-                <Station state={s.state} />
                 <strong>{s.name}</strong>
-                <span className={"s-" + s.state}>{s.state.replace("_", " ")}</span>
+                <Pill state={s.state} />
               </a>
             </li>
           ))}
