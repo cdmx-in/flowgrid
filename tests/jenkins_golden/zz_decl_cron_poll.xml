@@ -1,0 +1,15 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job@1385.vb_58b_86ea_fff1">
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps@3894.vd0f0248b_a_fc4">
+    <script>pipeline {
+  agent { docker { image 'alpine:3' } }
+  triggers { cron('H 3 * * *'); pollSCM('H/5 * * * *') }
+  stages {
+    stage('Fetch') { steps { git url: 'https://git.example.invalid/team/app.git' } }
+    stage('Nightly') { steps { sh 'echo build $BUILD_NUMBER' } }
+  }
+}
+</script>
+    <sandbox>true</sandbox>
+  </definition>
+</flow-definition>

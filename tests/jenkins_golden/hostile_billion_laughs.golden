@@ -1,0 +1,14 @@
+kind: other
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: 
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal config_unreadable: the file has a DOCTYPE, which is never read
+facts:
+  Type: Other
+--- no draft

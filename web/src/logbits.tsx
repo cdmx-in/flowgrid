@@ -1,0 +1,167 @@
+// The small parts the audit log, the activity pages and the dialog share: the address, the
+// sentence, who, when, and how an outcome looks.
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
+import { actorLabel, avatarClass, initials, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
+import { formatDateTime, formatRelative } from "./auditTime";
+
+// ---- The address bar: the query string is the state of the page.
+
+/** The query string, now. It changes when the reader goes back, and when `moveTo` is called. */
+export function useSearch(): string {
+  const [search, setSearch] = useState(location.search);
+  useEffect(() => {
+    const changed = () => setSearch(location.search);
+    addEventListener("popstate", changed);
+    return () => removeEventListener("popstate", changed);
+  }, []);
+  return search;
+}
+
+/** Goes to an address inside the page. `replace` keeps the history as it was. A push is marked,
+ * so that closing the dialog the reader opened can go back instead of piling up addresses. */
+export function moveTo(url: string, replace = false) {
+  if (replace) history.replaceState(history.state, "", url);
+  else history.pushState({ al: true }, "", url);
+  dispatchEvent(new PopStateEvent("popstate"));
+}
+
+/** Seconds, from now on, once a half minute: so that "4 minutes ago" keeps up. */
+export function useNow(): number {
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+/** Puts text on the clipboard. Without a secure context there is none, so it is selected in a hidden field. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fall through */ }
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.setAttribute("readonly", "");
+  field.className = "sr";
+  document.body.append(field);
+  field.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* none */ }
+  field.remove();
+  return ok;
+}
+
+// ---- Looks.
+
+export function Badge({ tone, icon, children }: { tone: string; icon: string; children?: ReactNode }) {
+  return <span className={`al-badge tone-${toneOf(tone)}`}><Icon name={icon} />{children}</span>;
+}
+
+export function Pill({ outcome }: { outcome: string }) {
+  const tone = outcomeTone(outcome);
+  const icon = outcome === "success" ? "check_circle" : outcome === "denied" ? "ban" : outcome === "failed" ? "x_circle" : "circle";
+  return <span className={`al-pill tone-${tone}`}><Icon name={icon} />{sentenceCase(outcome)}</span>;
+}
+
+export function Avatar({ name, kind }: { name: string; kind: string }) {
+  if (kind === "system") return <span className="al-avatar av-sys" aria-hidden="true"><Icon name="settings" /></span>;
+  if (kind === "runner") return <span className="al-avatar av-run" aria-hidden="true"><Icon name="server" /></span>;
+  if (kind === "anonymous") return <span className="al-avatar av-anon" aria-hidden="true"><Icon name="user" /></span>;
+  return <span className={`al-avatar ${avatarClass(name)}`} aria-hidden="true">{initials(name)}</span>;
+}
+
+export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
+  const a = row.actor;
+  const label = actorLabel(a, me);
+  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+  return (
+    <span className="al-who">
+      <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
+      <span className="al-who-text">
+        <span className="wrap al-who-name">{label}</span>
+        {detail && <span className="muted al-who-sub">{detail}</span>}
+      </span>
+    </span>
+  );
+}
+
+/** A time the way the table shows it: the date and the clock, and under it how long ago. */
+export function When({ at, now, exact }: { at: number; now: number; exact?: boolean }) {
+  const local = formatDateTime(at, { seconds: true, zoneName: true });
+  const utc = formatDateTime(at, { zone: "UTC", seconds: true, zoneName: true });
+  return (
+    <time dateTime={new Date(at * 1000).toISOString()} title={`${local}\n${utc}`} className="al-when">
+      <span className="al-when-abs">{formatDateTime(at, exact ? { seconds: true } : {})}</span>
+      <span className="muted al-when-rel">{formatRelative(at, now)}</span>
+    </time>
+  );
+}
+
+// ---- A sentence of parts. Text is text: nothing here ever becomes markup.
+
+export interface SentenceProps {
+  row: LogRow;
+  me: number | null;
+  /** If given, an actor or a target in the sentence can be picked to see its history. */
+  onPick?: (key: "actor" | "target" | "project", value: string) => void;
+  /** Names as plain text, with no links: for a heading. */
+  plain?: boolean;
+}
+
+export function Sentence({ row, me, onPick, plain }: SentenceProps) {
+  const actorEntity = row.message_parts.findIndex((p) => p.type === "entity" && p.kind === row.actor.kind && p.id === row.actor.id && (p.id !== null || p.kind !== "user"));
+  return (
+    <span className="al-sentence">
+      {row.message_parts.map((p, i) => <Part key={i} part={p} row={row} me={me} isActor={i === actorEntity} onPick={onPick} plain={plain} />)}
+    </span>
+  );
+}
+
+function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; row: LogRow; me: number | null; isActor: boolean; onPick?: SentenceProps["onPick"]; plain?: boolean }) {
+  if (part.type === "text") return <>{part.text}</>;
+  if (part.type === "value") {
+    if (part.kind === "role") return <span className="al-role">{part.text}</span>;
+    return <span className={`al-val al-val-${part.kind}`}>{part.text}</span>;
+  }
+  const you = isActor && row.actor.kind === "user" && row.actor.id === me && me !== null;
+  const label = you ? "You" : part.label;
+  let key: "actor" | "target" | "project" | null = null;
+  let value = "";
+  if (isActor && part.id !== null && (part.kind === "user" || part.kind === "runner")) { key = "actor"; value = `${part.kind}:${part.id}`; }
+  else if (isActor && (part.kind === "system" || part.kind === "anonymous")) { key = "actor"; value = part.kind; }
+  else if (part.id !== null && part.kind === "project" && row.target?.kind !== "project" && row.project?.id === part.id) { key = "project"; value = String(part.id); }
+  else if (part.id !== null && part.kind !== "system" && part.kind !== "anonymous") { key = "target"; value = `${part.kind}:${part.id}`; }
+  const gone = !part.exists;
+  const title = gone ? `${label} no longer exists` : part.current && part.current !== part.label ? `Now called ${part.current}` : undefined;
+  if (onPick && key) {
+    return (
+      <button type="button" className={`al-ent${gone ? " al-gone" : ""}`} title={title}
+        onClick={(e) => { e.stopPropagation(); onPick(key!, value); }}>
+        {label}
+      </button>
+    );
+  }
+  return part.link && !plain
+    ? <a className="al-ent" href={part.link} title={title} onClick={(e) => e.stopPropagation()}>{label}</a>
+    : <span className={`al-ent${gone ? " al-gone" : ""}`} title={title}>{label}</span>;
+}
+
+/** A button with a small panel under it, closed by a click outside or Escape. */
+export function Menu({ icon, label, children }: { icon: string; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const away = (e: Event) => { if (ref.current?.open && !ref.current.contains(e.target as Node)) ref.current.open = false; };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && ref.current?.open) { ref.current.open = false; ref.current.querySelector("summary")?.focus(); } };
+    document.addEventListener("click", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", esc); };
+  }, []);
+  return (
+    <details className="al-menu" ref={ref}>
+      <summary><Icon name={icon} />{label}</summary>
+      <div className="al-menu-pop">{children}</div>
+    </details>
+  );
+}

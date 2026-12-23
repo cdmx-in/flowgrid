@@ -1,0 +1,31 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  blocker scm_missing: 
+facts:
+  Type: Declarative pipeline
+  Steps: 3
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_nested_stages".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Outer / Inner one"
+    image: "alpine:3"
+    run: |-
+      echo 1
+  - name: "Outer / Inner two"
+    image: "alpine:3"
+    run: |-
+      echo 2
+  - name: "Outer / Inner two 2"
+    image: "alpine:3"
+    run: |-
+      echo 3

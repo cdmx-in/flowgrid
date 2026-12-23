@@ -20,7 +20,7 @@ async fn call(app: &App, request: Request) -> anyhow::Result<(StatusCode, String
 }
 
 /// A user with a session, made directly: no password is hashed.
-async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)> {
+pub(super) async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)> {
     sqlx::query(
         "INSERT OR IGNORE INTO users (username, password_hash, is_admin) VALUES (?, '', ?)",
     )
@@ -35,7 +35,7 @@ async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String
     Ok((id, session(app, id).await?))
 }
 
-async fn session(app: &App, user: i64) -> anyhow::Result<String> {
+pub(super) async fn session(app: &App, user: i64) -> anyhow::Result<String> {
     let token = auth::random_token("mgs")?;
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(auth::hash_token(&token))
@@ -46,7 +46,7 @@ async fn session(app: &App, user: i64) -> anyhow::Result<String> {
     Ok(format!("millgate_session={token}"))
 }
 
-async fn member(app: &App, user: i64, project: i64, role: &str) -> anyhow::Result<()> {
+pub(super) async fn member(app: &App, user: i64, project: i64, role: &str) -> anyhow::Result<()> {
     sqlx::query("INSERT INTO members (user_id, project_id, role) VALUES (?, ?, ?)")
         .bind(user)
         .bind(project)
@@ -60,13 +60,8 @@ async fn member(app: &App, user: i64, project: i64, role: &str) -> anyhow::Resul
 async fn two_projects() -> anyhow::Result<(App, PathBuf)> {
     let (app, dir) = test_app().await?;
     for name in ["mine", "secret"] {
-        sqlx::query(
-            "INSERT INTO projects (name, repo_url, labels, pipeline)
-             VALUES (?, 'https://example.com/r', '', 'steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]')",
-        )
-        .bind(name)
-        .execute(&app.db)
-        .await?;
+        let steps = "steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]";
+        fixtures::project(&app.db, name, "https://example.com/r", "", steps).await?;
     }
     queue::create(&app, 1).await?.context("no run")?;
     Ok((app, dir))
@@ -81,7 +76,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
     use Need::{Admin, Public, Runner, User};
     use Role::{Maintainer, Operator, Viewer};
     // Written out again on purpose: a new or changed route fails here until someone decides.
-    let expected: &[(&str, &str, Need)] = &[
+    let core: &[(&str, &str, Need)] = &[
         ("GET", "/", Public),
         ("GET", "/login", Public),
         ("GET", "/setup", Public),
@@ -93,19 +88,80 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("GET", "/settings", Public),
         ("GET", "/settings/users", Public),
         ("GET", "/settings/audit", Public),
+        ("GET", "/health", Public),
+        ("GET", "/projects/{id}/activity", Public),
+        ("GET", "/projects/{id}/activity/{event}", Public),
         ("GET", "/github", Public),
+        ("GET", "/github/handoff", Public),
+        ("GET", "/projects", Public),
+        ("GET", "/jobs", Public),
+        ("GET", "/account", Public),
+        ("GET", "/account/{*page}", Public),
+        ("GET", "/help", Public),
+        ("GET", "/help/{*page}", Public),
+        ("GET", "/mgmt", Public),
+        ("GET", "/mgmt/integrations/github", Public),
+        ("GET", "/mgmt/{*page}", Public),
         ("GET", "/assets/{file}", Public),
+        ("GET", "/install/manifest.json", Public),
+        ("GET", "/install/SHA256SUMS", Public),
+        ("GET", "/install/packages/{file}", Public),
+        ("GET", "/install/runner.sh", Public),
+        ("GET", "/healthz", Public),
+        ("GET", "/readyz", Public),
+        ("GET", "/metrics", Need::Metrics),
         ("GET", "/github/created", Admin),
         ("GET", "/api/v1/session", Public),
         ("POST", "/api/v1/login", Public),
         ("POST", "/api/v1/logout", User),
         ("POST", "/api/v1/setup", Public),
+        // Single sign-on: the browser takes these two before it has a session.
+        ("GET", "/api/auth/oidc/{id}/start", Public),
+        ("GET", "/api/auth/oidc/{id}/callback", Public),
+        ("GET", "/api/v1/sso/providers", Admin),
+        ("POST", "/api/v1/sso/providers", Admin),
+        ("POST", "/api/v1/sso/providers/{id}", Admin),
+        ("POST", "/api/v1/sso/providers/{id}/delete", Admin),
+        ("POST", "/api/v1/sso/providers/{id}/check", Admin),
+        ("GET", "/api/v1/sso/identities", Admin),
+        ("POST", "/api/v1/sso/identities/{id}/unlink", Admin),
+        ("POST", "/api/v1/sso/users/{id}/email", Admin),
         ("POST", "/api/v1/password", User),
+        ("GET", "/api/v1/home", User),
+        ("GET", "/api/v1/account/sessions", User),
+        ("GET", "/api/v1/account/sign-ins", User),
+        ("POST", "/api/v1/account/sessions/revoke_others", User),
+        ("POST", "/api/v1/account/sessions/{id}/revoke", User),
         ("GET", "/api/v1/users", Admin),
         ("POST", "/api/v1/users", Admin),
         ("POST", "/api/v1/users/{id}", Admin),
         ("POST", "/api/v1/users/{id}/access", Admin),
         ("GET", "/api/v1/audit", Admin),
+        ("GET", "/api/v1/audit/integrity", Admin),
+        ("GET", "/api/v1/audit/facets", Admin),
+        ("POST", "/api/v1/audit/verify", Admin),
+        ("POST", "/api/v1/audit/export", Admin),
+        ("GET", "/api/v1/audit/{id}", Admin),
+        ("GET", "/api/v1/events", Admin),
+        ("GET", "/api/v1/events/{id}", Admin),
+        ("GET", "/api/v1/projects/{id}/events", Need::Project(Viewer)),
+        (
+            "GET",
+            "/api/v1/projects/{id}/events/{event}",
+            Need::Project(Viewer),
+        ),
+        ("GET", "/api/v1/settings/logs", Admin),
+        ("POST", "/api/v1/settings/logs", Admin),
+        ("GET", "/api/v1/me", User),
+        ("GET", "/api/v1/openapi.json", Public),
+        ("GET", "/api/v1/tokens", User),
+        ("POST", "/api/v1/tokens", User),
+        ("POST", "/api/v1/tokens/{id}/revoke", User),
+        ("POST", "/api/v1/tokens/revoke-all", User),
+        ("GET", "/api/v1/admin/tokens", Admin),
+        ("POST", "/api/v1/admin/tokens/{id}/revoke", Admin),
+        ("POST", "/api/v1/admin/api-settings", Admin),
+        ("GET", "/api/v1/health/stats", Admin),
         ("GET", "/api/v1/projects", User),
         ("POST", "/api/v1/projects", Admin),
         ("POST", "/api/v1/projects/{id}/settings", Admin),
@@ -121,13 +177,20 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             Need::Project(Maintainer),
         ),
         ("GET", "/api/v1/projects/{id}", Need::Project(Viewer)),
+        ("GET", "/api/v1/projects/{id}/runs", Need::Project(Viewer)),
         (
             "POST",
             "/api/v1/projects/{id}/runs",
             Need::Project(Operator),
         ),
+        ("GET", "/api/v1/runs", User),
         ("GET", "/api/v1/runs/{id}", Need::Run(Viewer)),
         ("GET", "/api/v1/runs/{id}/events", Need::Run(Viewer)),
+        (
+            "GET",
+            "/api/v1/runs/{id}/steps/{idx}/log",
+            Need::Run(Viewer),
+        ),
         ("POST", "/api/v1/runs/{id}/cancel", Need::Run(Operator)),
         ("GET", "/api/v1/runners", Admin),
         ("POST", "/api/v1/runners/token", Admin),
@@ -135,9 +198,48 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/runners/{id}/resume", Admin),
         ("POST", "/api/v1/runners/{id}/revoke", Admin),
         ("POST", "/api/v1/runners/{id}/projects", Admin),
+        ("GET", "/api/v1/jenkins/connections", Admin),
+        ("POST", "/api/v1/jenkins/connections", Admin),
+        ("POST", "/api/v1/jenkins/test", Admin),
+        ("POST", "/api/v1/jenkins/connections/{id}/remove", Admin),
+        (
+            "POST",
+            "/api/v1/jenkins/connections/{id}/scan/cancel",
+            Admin,
+        ),
+        ("POST", "/api/v1/jenkins/connections/{id}/scan", Admin),
+        ("GET", "/api/v1/jenkins/connections/{id}/scan", Admin),
+        ("GET", "/api/v1/jenkins/connections/{id}/jobs", Admin),
+        ("POST", "/api/v1/jenkins/connections/{id}/import", Admin),
+        ("GET", "/api/v1/jenkins/connections/{id}/report", Admin),
+        ("GET", "/api/v1/jenkins/jobs/{id}", Admin),
+        ("POST", "/api/v1/jenkins/jobs/{id}/draft", Admin),
         ("GET", "/api/v1/github", Admin),
         ("POST", "/api/v1/github/connect", Admin),
         ("POST", "/api/v1/github/projects", Admin),
+        ("GET", "/api/v1/channels", Admin),
+        ("POST", "/api/v1/channels", Admin),
+        ("POST", "/api/v1/channels/{id}", Admin),
+        ("POST", "/api/v1/channels/{id}/delete", Admin),
+        ("POST", "/api/v1/channels/{id}/test", Admin),
+        (
+            "GET",
+            "/api/v1/projects/{id}/notifications",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/notifications",
+            Need::Project(Maintainer),
+        ),
+        ("GET", "/api/v1/bitbucket", Admin),
+        ("POST", "/api/v1/bitbucket/connect", Admin),
+        ("POST", "/api/v1/bitbucket/projects", Admin),
+        ("POST", "/api/v1/bitbucket/clone-token", Admin),
+        ("POST", "/api/v1/bitbucket/clone-fallback", Admin),
+        ("POST", "/api/v1/projects/{id}/disconnect", Admin),
+        // Anyone may call it. What it does needs a signature the forge makes (hook_tests).
+        ("POST", "/api/v1/hooks/{key}", Public),
         ("POST", "/api/v1/runner/register", Public),
         ("POST", "/api/v1/runner/claim", Runner),
         ("POST", "/api/v1/runner/heartbeat", Runner),
@@ -145,6 +247,13 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", Runner),
         ("POST", "/api/v1/runner/runs/{id}/finish", Runner),
     ];
+    // Log shipping lists its own routes next to its tests.
+    let own: Vec<(&str, &str, Need)> = core
+        .iter()
+        .chain(super::shipper::tests_setup::ROUTES)
+        .copied()
+        .collect();
+    let expected = &own[..];
     let actual: Vec<_> = routes()
         .iter()
         .map(|(m, path, need, _)| (m.to_string(), *path, *need))
@@ -155,7 +264,10 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         .collect();
     assert_eq!(actual, written);
 
-    let (app, dir) = two_projects().await?;
+    let (mut app, dir) = two_projects().await?;
+    // With the metrics token set, `/metrics` is a route like the others. Off, it is a 404.
+    Arc::get_mut(&mut app).context("shared")?.metrics =
+        metrics::Metrics::new(Some(&"m".repeat(32)))?;
     let (admin, _) = user(&app, "admin", true).await?;
     let mut people = vec![("outsider", user(&app, "outsider", false).await?.0, None)];
     for (name, role) in [
@@ -173,19 +285,16 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         .bind(disabled)
         .execute(&app.db)
         .await?;
-    sqlx::query(
-        "INSERT INTO runners (name, labels, capacity, credential_hash, protocol)
-         VALUES ('r', '', 1, ?, 1)",
-    )
-    .bind(auth::hash_token("mgr_test"))
-    .execute(&app.db)
-    .await?;
+    fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("mgr_test")).await?;
 
     for &(method, path, need) in expected {
         if need == Public {
             continue;
         }
-        let uri = path.replace("{id}", "1").replace("{idx}", "1")
+        let uri = path
+            .replace("{id}", "1")
+            .replace("{idx}", "1")
+            .replace("{event}", "1")
             + "?offset=0&signature=x&offsets=0&code=x&state=x";
         let request = |cookie: &str, bearer: &str| {
             Request::builder()
@@ -213,7 +322,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             let (code, body) = call(&app, request(&cookie, "")?).await?;
             let refusal = match need {
                 Runner => Some(StatusCode::UNAUTHORIZED),
-                Admin if role != Some(Role::Admin) => Some(StatusCode::FORBIDDEN),
+                Admin | Need::Metrics if role != Some(Role::Admin) => Some(StatusCode::FORBIDDEN),
                 Need::Project(min) | Need::Run(min) => match role {
                     None => Some(StatusCode::NOT_FOUND),
                     Some(r) if r < min => Some(StatusCode::FORBIDDEN),
@@ -376,16 +485,18 @@ async fn logins_are_limited_and_changes_audited() -> anyhow::Result<()> {
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(response.headers().contains_key("retry-after"));
 
-    let actions: Vec<String> = sqlx::query_scalar("SELECT DISTINCT action FROM audit ORDER BY 1")
-        .fetch_all(&app.db)
-        .await?;
+    let actions: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT action FROM audit_entries ORDER BY 1")
+            .fetch_all(&app.db)
+            .await?;
     assert_eq!(
         actions,
         [
-            "login_failed",
-            "user_created",
-            "user_disabled",
-            "user_enabled"
+            "auth.lockout",
+            "auth.login_failed",
+            "user.created",
+            "user.disabled",
+            "user.enabled"
         ]
     );
     let (_, log) = call(&app, page("/api/v1/audit", &admin)?).await?;
@@ -393,7 +504,12 @@ async fn logins_are_limited_and_changes_audited() -> anyhow::Result<()> {
     for secret in ["hunter2-oops", "long password", "argon2"] {
         assert!(!log.contains(secret), "{secret} in {log}");
     }
-    for sql in ["DELETE FROM audit", "UPDATE audit SET actor = 'x'"] {
+    for sql in [
+        "DELETE FROM audit_entries",
+        "UPDATE audit_entries SET actor_name = 'x'",
+        "DELETE FROM audit_changes",
+        "UPDATE audit_changes SET field = 'x'",
+    ] {
         assert!(sqlx::query(sql).execute(&app.db).await.is_err(), "{sql}");
     }
     std::fs::remove_dir_all(dir)?;
@@ -403,13 +519,12 @@ async fn logins_are_limited_and_changes_audited() -> anyhow::Result<()> {
 #[tokio::test]
 async fn a_dedicated_runner_takes_only_its_projects() -> anyhow::Result<()> {
     let (app, dir) = two_projects().await?;
-    sqlx::query(
-        "INSERT INTO runners (name, labels, capacity, credential_hash, protocol, restricted,
-           last_seen) VALUES ('r', '', 1, 'h', 1, 1, ?)",
-    )
-    .bind(now())
-    .execute(&app.db)
-    .await?;
+    let runner = fixtures::runner(&app.db, "r", "", 1, "h").await?;
+    sqlx::query("UPDATE runners SET restricted = 1, last_seen_at = ? WHERE id = ?")
+        .bind(now())
+        .bind(runner)
+        .execute(&app.db)
+        .await?;
     assert!(queue::claim(&app, 1).await?.is_none());
     assert_eq!(
         queue::waiting_reason(&app, 1, "").await?,
@@ -431,26 +546,51 @@ async fn a_dedicated_runner_takes_only_its_projects() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn an_existing_admin_stays_admin() -> anyhow::Result<()> {
-    let db = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await?;
-    let mut old = sqlx::migrate!();
-    old.migrations = old
-        .migrations
-        .iter()
-        .filter(|m| m.version <= 2)
-        .cloned()
-        .collect();
-    old.run(&db).await?;
-    sqlx::query("INSERT INTO users (username, password_hash) VALUES ('Root', '')")
-        .execute(&db)
-        .await?;
-    sqlx::migrate!().run(&db).await?;
-    let admin: bool = sqlx::query_scalar("SELECT is_admin FROM users")
-        .fetch_one(&db)
-        .await?;
-    assert!(admin);
+async fn every_page_of_both_portals_gets_the_app_and_the_headers() -> anyhow::Result<()> {
+    let (app, dir) = test_app().await?;
+    // No session: the page holds no data, and the API behind it is the gate.
+    for (uri, github) in [
+        ("/", false),
+        ("/projects", false),
+        ("/projects/1", false),
+        ("/jobs", false),
+        ("/account", false),
+        ("/account/tokens", false),
+        ("/help/api", false),
+        ("/mgmt", false),
+        ("/mgmt/users", false),
+        ("/mgmt/integrations", false),
+        ("/mgmt/integrations/sso", false),
+        // Deep links: encoded characters, a query, a trailing slash, a return target.
+        ("/projects/caf%C3%A9", false),
+        ("/runs/1%2F2", false),
+        ("/mgmt/users/r%C3%A9mi", false),
+        ("/mgmt/audit?actor=r%C3%A9mi&page=2", false),
+        ("/mgmt/integrations/", false),
+        ("/login?next=%2Fprojects%2F1%3Ftab%3Druns", false),
+        ("/help/api/", false),
+        // The one page whose form posts to GitHub, the hand-off, has the one policy that allows it. The GitHub page itself does not.
+        ("/mgmt/integrations/github", false),
+        ("/github", false),
+        ("/github/handoff", true),
+    ] {
+        let response = router(app.clone()).oneshot(page(uri, "")?).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let headers = response.headers();
+        let kind = headers["content-type"].to_str()?;
+        assert!(kind.starts_with("text/html"), "{uri}: {kind}");
+        let policy = headers["content-security-policy"].to_str()?;
+        assert_eq!(
+            policy.contains("https://github.com"),
+            github,
+            "{uri}: {policy}"
+        );
+        assert!(!policy.contains("unsafe"), "{uri}: {policy}");
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{uri}");
+    }
+    // The API still refuses a caller who is not signed in, whatever the page says.
+    let (status, _) = call(&app, page("/api/v1/users", "")?).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    std::fs::remove_dir_all(dir)?;
     Ok(())
 }

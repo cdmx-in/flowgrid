@@ -1,0 +1,102 @@
+# One description for the .deb and the .rpm of the runner, built by nfpm (see build.sh).
+# Variables come from the environment: PACKAGE_VERSION, ARCH (amd64 or arm64), MILLGATE_BIN.
+# Only the runner is packaged. The server is a container image.
+name: millgate-runner
+arch: ${ARCH}
+platform: linux
+version: ${PACKAGE_VERSION}
+version_schema: none
+release: "1"
+section: admin
+priority: optional
+# A placeholder: Debian wants a name and an address. Nothing reads mail sent to it.
+maintainer: Codemax IT Solutions Pvt. Ltd. <noreply@github.com>
+vendor: Codemax IT Solutions Pvt. Ltd.
+homepage: https://github.com/cdmx-in/millgate
+license: Apache-2.0
+description: |-
+  MillGate runner, runs CI steps in containers
+  Takes runs from a MillGate server and runs each step in a container.
+  The runner connects to the server, over outbound HTTPS only, and listens
+  on no port. It needs Docker Engine or a compatible container runtime on
+  this host. The service is not enabled or started by the package: register
+  the runner with a token from the server first.
+changelog: packaging/changelog.yaml
+umask: 0o022
+
+contents:
+  - src: ${MILLGATE_BIN}
+    dst: /usr/bin/millgate
+    expand: true
+    file_info: { mode: 0755, owner: root, group: root }
+  # Each distribution family keeps its units in another place.
+  - src: packaging/millgate-runner.service
+    dst: /lib/systemd/system/millgate-runner.service
+    packager: deb
+    file_info: { mode: 0644, owner: root, group: root }
+  - src: packaging/millgate-runner.service
+    dst: /usr/lib/systemd/system/millgate-runner.service
+    packager: rpm
+    file_info: { mode: 0644, owner: root, group: root }
+  # Settings. A change you made is kept when the package is upgraded.
+  - src: packaging/runner.env
+    dst: /etc/millgate/runner.env
+    type: config|noreplace
+    file_info: { mode: 0640, owner: root, group: root }
+  - dst: /etc/millgate
+    type: dir
+    file_info: { mode: 0755, owner: root, group: root }
+  # The credential goes here when the runner is registered. Not part of the package.
+  - dst: /var/lib/millgate-runner
+    type: dir
+    file_info: { mode: 0700, owner: root, group: root }
+  - src: packaging/runner-README.txt
+    dst: /usr/share/doc/millgate-runner/README
+    packager: deb
+    file_info: { mode: 0644, owner: root, group: root }
+  - src: packaging/runner-README.txt
+    dst: /usr/share/doc/millgate-runner/README
+    type: doc
+    packager: rpm
+    file_info: { mode: 0644, owner: root, group: root }
+  # Debian wants the licence in the machine-readable form, which points at its own copy of the text.
+  - src: packaging/copyright
+    dst: /usr/share/doc/millgate-runner/copyright
+    packager: deb
+    file_info: { mode: 0644, owner: root, group: root }
+  - src: LICENSE
+    dst: /usr/share/doc/millgate-runner/LICENSE
+    packager: deb
+    file_info: { mode: 0644, owner: root, group: root }
+  - src: LICENSE
+    dst: /usr/share/licenses/millgate-runner/LICENSE
+    type: license
+    packager: rpm
+    file_info: { mode: 0644, owner: root, group: root }
+
+overrides:
+  deb:
+    scripts:
+      postinstall: packaging/scripts/deb-postinst.sh
+      preremove: packaging/scripts/deb-prerm.sh
+      postremove: packaging/scripts/deb-postrm.sh
+    # Any one of them will do: the runner talks the Docker API, which Podman can also serve.
+    recommends:
+      - docker.io | docker-ce | moby-engine | podman-docker
+  rpm:
+    scripts:
+      postinstall: packaging/scripts/rpm-post.sh
+      preremove: packaging/scripts/rpm-preun.sh
+      postremove: packaging/scripts/rpm-postun.sh
+    recommends:
+      - (docker-ce or moby-engine or podman-docker or docker)
+
+deb:
+  compression: xz
+rpm:
+  # xz, which every rpm since 4.7 reads. The default would be gzip, which is a third larger.
+  compression: xz
+  # Else the name of the machine that built it, and two builds would differ.
+  buildhost: millgate
+  group: Development/Tools
+  summary: MillGate runner, runs CI steps in containers

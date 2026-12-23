@@ -1,0 +1,17 @@
+kind: matrix
+class: manual
+repository: 
+labels: builders
+runner labels: builders
+plugins: matrix-project
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal matrix_job: 
+  blocker scm_missing: 
+  info node_label:builders: builders
+facts:
+  Type: Matrix
+  Jenkins labels: builders
+--- no draft

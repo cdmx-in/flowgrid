@@ -4,8 +4,10 @@
 //! labels) is for admins. What runs (the pipeline) is for maintainers, on a route of its own.
 
 use super::api::{Id, bad};
+use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{Caller, ProjectAccess};
-use super::{App, Fail, audit};
+use super::db::{self, Access, Tx};
+use super::{App, Fail};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol;
 use axum::Json;
@@ -25,43 +27,46 @@ fn valid_repo_url(url: &str) -> bool {
         })
 }
 
-fn check_name(name: &str) -> Result<(), Fail> {
+pub(super) fn check_name(name: &str) -> Result<(), Fail> {
     if name.trim().is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
         return Err(bad("name: 1 to 64 bytes, one line"));
     }
     Ok(())
 }
 
-fn check_repo(url: &str) -> Result<(), Fail> {
+pub(super) fn check_repo(url: &str) -> Result<(), Fail> {
     if !valid_repo_url(url) {
         return Err(bad("repository: an https URL without credentials"));
     }
     Ok(())
 }
 
-fn check_labels(labels: String) -> Result<String, Fail> {
+pub(super) fn check_labels(labels: String) -> Result<String, Fail> {
     Ok(protocol::labels(&[labels])
         .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
         .join(","))
 }
 
 #[derive(Serialize)]
-struct Problem {
-    line: u64,
-    message: String,
+pub(super) struct Problem {
+    pub(super) line: u64,
+    pub(super) message: String,
 }
 
 /// The same parser, with the same limits, as a run and `millgate lint`.
-fn parse(app: &App, source: &str) -> Result<Pipeline, Problem> {
+pub(super) fn parse(app: &App, source: &str) -> Result<Pipeline, Problem> {
     pipeline::parse(source.as_bytes(), app.max_step_timeout).map_err(|e| Problem {
         line: e.line,
         message: e.message,
     })
 }
 
-fn refused(problem: &Problem) -> Response {
-    let error = format!("line {}: {}", problem.line, problem.message);
-    let body = serde_json::json!({ "error": error, "line": problem.line });
+pub(super) fn refused(problem: &Problem) -> Response {
+    let message = format!("line {}: {}", problem.line, problem.message);
+    let body = serde_json::json!({
+        "error": { "code": "invalid_pipeline", "message": message },
+        "line": problem.line
+    });
     (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response()
 }
 
@@ -88,23 +93,47 @@ pub async fn add(
     if let Err(problem) = parse(&app, &form.pipeline) {
         return Ok(refused(&problem));
     }
-    let mut tx = app.db.begin().await?;
-    let row = sqlx::query!(
-        r#"INSERT INTO projects (name, repo_url, labels, pipeline)
-           VALUES (?, ?, ?, ?) RETURNING id AS "id!""#,
-        form.name,
-        form.repo_url,
-        labels,
-        form.pipeline
+    let tx = app.store.begin().await?;
+    let id = create(
+        &tx,
+        &user,
+        &form.name,
+        &form.repo_url,
+        &labels,
+        &form.pipeline,
     )
-    .fetch_one(&mut *tx)
     .await?;
-    // A hash, never the scripts: the audit log is read by more people than may edit them.
-    let detail = format!("pipeline {}", super::auth::hash_token(&form.pipeline));
-    let target = audit::project(row.id);
-    audit::record(&mut tx, audit::by(&user), "project_added", target, &detail).await?;
     tx.commit().await?;
-    Ok(Json(Id { id: row.id }).into_response())
+    Ok(Json(Id { id }).into_response())
+}
+
+/// How a project by URL is made, for the wizard and for the Jenkins importer (GitHub projects
+/// are made in `github_ui`). The caller has run `check_name`, `check_labels` and `parse`, and
+/// `check_repo` unless the repository is empty on purpose, as for a job that had none. In the
+/// caller's transaction, with the audit entry.
+pub(super) async fn create(
+    tx: &Tx,
+    user: &Caller,
+    name: &str,
+    repo_url: &str,
+    labels: &str,
+    pipeline: &str,
+) -> Result<i64, Fail> {
+    let id = db::projects::create(tx, &Access::of(user), name, repo_url, labels, pipeline).await?;
+    // The text, so that a change to it can be shown line by line. Only admins read the log.
+    let mut changes = Changes::default();
+    changes.text("name", None, Some(name));
+    changes.text("repo_url", None, Some(repo_url));
+    if !labels.is_empty() {
+        changes.csv("labels", None, Some(labels));
+    }
+    changes.long_text("pipeline", None, Some(pipeline));
+    let entry = Entry::new("project.created", Actor::user(user))
+        .target(Subject::project(id, name))
+        .project(id, name)
+        .changes(changes);
+    audit::change(tx, entry).await?;
+    Ok(id)
 }
 
 #[derive(Deserialize)]
@@ -128,51 +157,54 @@ pub async fn settings(
         check_repo(url)?;
     }
     let labels = form.labels.map(check_labels).transpose()?;
-    let mut tx = app.db.begin().await?;
-    let old = sqlx::query!(
-        r#"SELECT name, repo_url, labels, github_repo_id IS NOT NULL AS "github!: bool"
-           FROM projects WHERE id = ?"#,
-        id
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(Fail::Status(StatusCode::NOT_FOUND, "not found"))?;
-    if old.github && (form.name.is_some() || form.repo_url.is_some()) {
+    let access = Access::of(&user);
+    let tx = app.store.begin().await?;
+    super::auth::still_admin(&tx, &user).await?;
+    let old = db::projects::settings(&tx, &access, id)
+        .await?
+        .ok_or(Fail::Status(StatusCode::NOT_FOUND, "not found"))?;
+    if old.forge && (form.name.is_some() || form.repo_url.is_some()) {
         return Err(Fail::Status(
             StatusCode::CONFLICT,
-            "name and repository come from GitHub",
+            "name and repository come from the forge",
         ));
     }
-    let changed = [
-        ("name", &old.name, &form.name),
-        ("repo_url", &old.repo_url, &form.repo_url),
-        ("labels", &old.labels, &labels),
-    ];
-    for (field, was, is) in changed {
-        let Some(is) = is.as_ref().filter(|is| *is != was) else {
-            continue;
-        };
-        let detail = format!("{field}: {was} -> {is}");
-        let target = audit::project(id);
-        audit::record(
-            &mut tx,
-            audit::by(&user),
-            "project_changed",
-            target,
-            &detail,
-        )
-        .await?;
-    }
-    sqlx::query!(
-        "UPDATE projects SET name = COALESCE(?, name), repo_url = COALESCE(?, repo_url),
-                             labels = COALESCE(?, labels) WHERE id = ?",
-        form.name,
-        form.repo_url,
-        labels,
-        id
+    // What was not sent stays as it is, so it is no change.
+    let mut changes = Changes::default();
+    changes.text(
+        "name",
+        Some(&old.name),
+        Some(form.name.as_deref().unwrap_or(&old.name)),
+    );
+    changes.text(
+        "repo_url",
+        Some(&old.repo_url),
+        Some(form.repo_url.as_deref().unwrap_or(&old.repo_url)),
+    );
+    changes.csv(
+        "labels",
+        Some(&old.labels),
+        Some(labels.as_deref().unwrap_or(&old.labels)),
+    );
+    // The change first, and its entry only if it was made: the repository asks again, now, and
+    // answers `false` for a caller who may not by then.
+    if !db::projects::update(
+        &tx,
+        &access,
+        id,
+        form.name.as_deref(),
+        form.repo_url.as_deref(),
+        labels.as_deref(),
     )
-    .execute(&mut *tx)
-    .await?;
+    .await?
+    {
+        return Err(super::auth::refused());
+    }
+    let entry = Entry::new("project.updated", Actor::user(&user))
+        .target(Subject::project(id, &old.name))
+        .project(id, &old.name)
+        .changes(changes);
+    audit::change(&tx, entry).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -238,15 +270,12 @@ pub async fn save(
     Json(form): Json<NewSource>,
 ) -> Result<Response, Fail> {
     let id = access.project_id;
-    let mut tx = app.db.begin().await?;
-    let old = sqlx::query!(
-        r#"SELECT pipeline, github_repo_id IS NOT NULL AS "github!: bool"
-           FROM projects WHERE id = ?"#,
-        id
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if old.github {
+    let who = Access::of(&user);
+    let tx = app.store.begin().await?;
+    let old = db::projects::pipeline(&tx, &who, id)
+        .await?
+        .ok_or(Fail::Status(StatusCode::NOT_FOUND, "not found"))?;
+    if old.forge {
         return Err(Fail::Status(
             StatusCode::CONFLICT,
             "steps come from .millgate.yml in the repository",
@@ -265,23 +294,22 @@ pub async fn save(
     };
     let sha256 = super::auth::hash_token(&form.source);
     if sha256 != was {
-        sqlx::query!(
-            "UPDATE projects SET pipeline = ? WHERE id = ?",
-            form.source,
-            id
+        // `false`: the repository asked again and this caller is no longer a maintainer. Nothing
+        // was changed, so nothing is written to the audit log.
+        if !db::projects::save_pipeline(&tx, &who, id, &form.source).await? {
+            return Err(super::auth::refused());
+        }
+        let mut changes = Changes::default();
+        changes.long_text("pipeline", Some(&old.pipeline), Some(&form.source));
+        let entry = Entry::new(
+            "project.pipeline_changed",
+            Actor::user_in(&user, access.role),
         )
-        .execute(&mut *tx)
-        .await?;
-        let detail = format!("{was} -> {sha256}, {steps} steps");
-        let target = audit::project(id);
-        audit::record(
-            &mut tx,
-            audit::by(&user),
-            "pipeline_changed",
-            target,
-            &detail,
-        )
-        .await?;
+        .target(Subject::project(id, &old.name))
+        .project(id, &old.name)
+        .note(&format!("{steps} steps"))
+        .changes(changes);
+        audit::change(&tx, entry).await?;
         tx.commit().await?;
     }
     Ok(Json(Saved { sha256 }).into_response())

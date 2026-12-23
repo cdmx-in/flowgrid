@@ -2,7 +2,8 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { api, type Me, type Project, type Runner } from "./api";
 import { addStep, insertion, lineRange, takers } from "./editor";
 import starter from "./starter.yml?raw";
-import { Alert, Empty, go, guardLeaving, Link, Loading, Title, useAction, useData } from "./ui";
+import { useRemember } from "./entities";
+import { Alert, Empty, go, guardLeaving, labelList, Link, Loading, Title, useAction, useData } from "./ui";
 
 /** A text box with line numbers. The one line the parser refused is marked. */
 export function Editor({ value, onChange, bad, box }: {
@@ -112,12 +113,12 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
   const bad = checked?.problem;
   return (
     <>
-      <Title aside={p && <Link to={`/projects/${p.id}`}>Back to the project</Link>}>{p ? `Edit ${p.name}` : "New project"}</Title>
+      <Title aside={p && <Link to={`/projects/${p.id}`} className="btn ghost">Back to the project</Link>}>{p ? `Edit ${p.name}` : "New project"}</Title>
       <ol className="stepper">
         {stages.map((name, i) => (
           <li key={name}>
             <button type="button" aria-current={i === at ? "step" : undefined} disabled={i > reached}
-              onClick={() => setAt(i)}><b>{i + 1}</b>{name}</button>
+              onClick={() => setAt(i)}><b>{i + 1}</b><span className="step-name">{name}</span></button>
           </li>
         ))}
       </ol>
@@ -131,9 +132,9 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
               maxLength={512} pattern="https://[^@\s]+" title="An https address without a user name or password" placeholder="https://"
               readOnly={!canAdmin || github} /></label>
             <p className="muted">
-              {github ? "Name and repository come from GitHub."
+              {github ? "Name and repository come from the forge."
                 : !canAdmin ? "Only an admin changes these."
-                : <>The server does not contact the repository: the first run's checkout does. For private GitHub repositories and builds on push, use <a href="/github">Settings, GitHub</a>.</>}
+                : <>The server does not contact the repository: the first run's checkout does. For private GitHub repositories and builds on push, use <a href="/mgmt/integrations/github">Integrations, GitHub</a>.</>}
             </p>
           </>
         )}
@@ -157,7 +158,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
             </div>
             <div aria-live="polite">
               {bad ? (
-                <button type="button" className="alert problem" onClick={() => select(bad.line)}>Line {bad.line}: {bad.message}</button>
+                <button type="button" className="danger problem" onClick={() => select(bad.line)}>Line {bad.line}: {bad.message}</button>
               ) : checked && <Outline steps={checked.steps} />}
             </div>
           </>
@@ -167,7 +168,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
             <dl className="review">
               <dt>Name</dt><dd>{now.name}</dd>
               <dt>Repository</dt><dd>{now.repo_url}</dd>
-              <dt>Runner labels</dt><dd>{now.labels || "Any runner"}</dd>
+              <dt>Runner labels</dt><dd>{now.labels ? labelList(now.labels) : "Any runner"}</dd>
               <dt>Pipeline</dt>
               <dd>{github ? "From .millgate.yml" : bad ? `Line ${bad.line}: ${bad.message}` : checked && <Outline steps={checked.steps} />}</dd>
             </dl>
@@ -176,7 +177,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
         )}
         <div className="actions">
           {at > 0 && <button type="button" onClick={() => setAt(at - 1)}>Back</button>}
-          {at < stages.length - 1 ? <button className="primary" key="next" disabled={action.busy}>Next</button> : (
+          {at < stages.length - 1 ? <button type="submit" className="primary" key="next" disabled={action.busy}>Next</button> : (
             <>
               <button type="button" key="save" disabled={action.busy || !!bad || (!!p && !dirty)} onClick={() => save(false)}>
                 {p ? "Save" : "Create"}
@@ -216,8 +217,9 @@ export const NewProject = ({ me }: { me: Me }) => <Steps me={me} />;
 
 export function EditProject({ me, id }: { me: Me; id: string }) {
   // Loaded once: a reload must not overwrite what is being typed.
-  const { data: p, error } = useData<Project>(`/projects/${id}`);
-  if (!p) return <Loading error={error} />;
+  const { data: p, error, status } = useData<Project>(`/projects/${id}`);
+  useRemember("project", id, p?.name);
+  if (!p) return <Loading error={error} status={status} />;
   const may = p.role === "admin" || (p.role === "maintainer" && !p.github);
   return may ? <Steps me={me} p={p} /> : <Empty title="Nothing here to edit"><Link to={`/projects/${id}`}>Back to the project</Link></Empty>;
 }

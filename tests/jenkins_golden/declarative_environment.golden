@@ -1,0 +1,29 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: true
+disabled: false
+findings:
+  blocker credentials_binding:environment: DEPLOY_KEY comes from the credential deploy-key
+  blocker environment_interpolated:VERSION line 7: 
+  blocker scm_missing: 
+facts:
+  Type: Declarative pipeline
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_environment".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Build"
+    image: "golang:1.22"
+    run: |-
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export GOFLAGS='-mod=readonly'
+      export GREETING='it'\''s "fine"'
+      export STAGE_ONLY='yes'
+      go build ./...

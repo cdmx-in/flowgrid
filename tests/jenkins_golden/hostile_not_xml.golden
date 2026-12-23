@@ -1,0 +1,14 @@
+kind: other
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: 
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal config_unreadable: not well-formed XML: unknown token at 1:1
+facts:
+  Type: Other
+--- no draft

@@ -1,7 +1,12 @@
 //! The endpoints runners call. Every one but `register` needs a runner credential.
 
+use super::audit::events::{self, Event};
+use super::audit::{self, Actor, Entry, Subject};
 use super::auth::{self, Runner};
-use super::{App, Fail, audit, logs, now, poll, queue};
+use super::db::Access;
+use super::db::runners as fleet;
+use super::db::runs;
+use super::{App, Fail, logs, now, queue, repo};
 use crate::protocol::{
     self, Finish, Heartbeat, HeartbeatReply, LogReply, Register, Registered, State as Run,
     StepReport,
@@ -13,6 +18,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::time::Duration;
+
+/// The most runs a runner can hold, and so the most a heartbeat can name: its capacity is 1 to 64.
+const MAX_HELD: usize = 64;
 
 /// How long a claim waits for work. Short, so a draining runner stops soon.
 const CLAIM_WAIT: Duration = Duration::from_secs(5);
@@ -28,45 +36,47 @@ pub async fn register(
     let labels = protocol::labels(&body.labels)
         .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
         .join(",");
-    if body.name.is_empty() || body.name.len() > 64 {
-        return Err(bad("name: 1 to 64 bytes"));
-    }
+    // As a project's name is: it is shown in the UI, written to the audit log and exported, so a
+    // line break or a control character in it would forge a line of the log.
+    super::projects::check_name(&body.name)?;
     if !(1..=64).contains(&body.capacity) {
         return Err(bad("capacity: 1 to 64"));
     }
     let token = auth::hash_token(&body.token);
-    let time = now();
-    let mut tx = app.db.begin().await?;
-    let used = sqlx::query!(
-        r#"DELETE FROM registration_tokens WHERE token_hash = ? AND expires_at >= ?
-           RETURNING restricted AS "restricted!: bool""#,
-        token,
-        time
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(used) = used else {
+    let credential = auth::random_token("mgr")?;
+    let hash = auth::hash_token(&credential);
+    let tx = app.store.begin().await?;
+    let registration = fleet::Registration {
+        token_hash: &token,
+        name: &body.name,
+        capacity: i64::from(body.capacity),
+        credential_hash: &hash,
+        protocol: i64::from(version),
+        labels: &labels,
+    };
+    let Some(row) = fleet::register(&tx, now(), &registration).await? else {
         return Err(Fail::Status(
             StatusCode::UNAUTHORIZED,
             "registration token is wrong, used or expired",
         ));
     };
-    let credential = auth::random_token("mgr")?;
-    let hash = auth::hash_token(&credential);
-    let row = sqlx::query!(
-        r#"INSERT INTO runners (name, labels, capacity, credential_hash, protocol, restricted)
-           VALUES (?, ?, ?, ?, ?, ?) RETURNING id AS "id!""#,
-        body.name,
-        labels,
-        body.capacity,
-        hash,
-        version,
-        used.restricted
+    // The runner is the one who did it, with the token it was given, and what it became.
+    let actor = Actor::runner(row.id, &body.name);
+    let entry = Entry::new("runner.registered", actor.clone())
+        .target(Subject::runner(row.id, &body.name))
+        .note(if row.restricted {
+            "dedicated"
+        } else {
+            "shared"
+        });
+    audit::change(&tx, entry).await?;
+    events::record(
+        &tx,
+        Event::new("runner.registered")
+            .actor(actor)
+            .target(Subject::runner(row.id, &body.name)),
     )
-    .fetch_one(&mut *tx)
     .await?;
-    let target = audit::runner(row.id);
-    audit::record(&mut tx, None, "runner_registered", target, &body.name).await?;
     tx.commit().await?;
     Ok(Json(Registered {
         id: row.id,
@@ -82,8 +92,8 @@ pub async fn claim(
     loop {
         if let Some(mut claimed) = queue::claim(&app, runner.id).await? {
             let run_id = claimed.job.run_id;
-            if let Some((installation, repo)) = claimed.github {
-                match poll::clone_access(&app, installation, repo).await {
+            if let Some(repo) = &claimed.repo {
+                match repo::clone_for(&app, repo).await {
                     Ok((token, url)) => {
                         claimed.job.clone_token = token;
                         claimed.job.repo_url = url;
@@ -95,6 +105,7 @@ pub async fn claim(
                     }
                 }
             }
+            events::run_started(&app, run_id, runner.id).await;
             tracing::info!(run_id, runner_id = runner.id, "run claimed");
             return Ok(Json(claimed.job).into_response());
         }
@@ -110,6 +121,11 @@ pub async fn heartbeat(
     State(app): State<App>,
     Json(body): Json<Heartbeat>,
 ) -> Result<Json<HeartbeatReply>, Fail> {
+    // A runner holds at most its capacity, and `register` allows no more than 64. A longer list
+    // is one write for each id, from a client that may send thousands in one body.
+    if body.runs.len() > MAX_HELD {
+        return Err(Fail::Status(StatusCode::BAD_REQUEST, "runs: at most 64"));
+    }
     Ok(Json(HeartbeatReply {
         cancel: queue::heartbeat(&app, runner.id, &body.runs).await?,
         lease_secs: app.lease_secs,
@@ -118,15 +134,9 @@ pub async fn heartbeat(
 
 /// A runner may write only to a run it holds right now.
 async fn holds(app: &App, runner: &Runner, run_id: i64) -> Result<(), Fail> {
-    let row = sqlx::query!(
-        "SELECT state FROM runs WHERE id = ? AND runner_id = ?",
-        run_id,
-        runner.id
-    )
-    .fetch_optional(&app.db)
-    .await?;
-    match row {
-        Some(r) if r.state == "running" => Ok(()),
+    let state = runs::held_state(&app.store, &Access::runner(runner.id), run_id, runner.id).await?;
+    match state {
+        Some(state) if state == "running" => Ok(()),
         _ => Err(Fail::Status(StatusCode::CONFLICT, "not your running run")),
     }
 }
@@ -139,43 +149,40 @@ pub struct LogQuery {
 pub async fn log(
     Extension(runner): Extension<Runner>,
     State(app): State<App>,
-    Path((run_id, idx)): Path<(i64, i64)>,
+    Path((run_id, step_index)): Path<(i64, i64)>,
     Query(query): Query<LogQuery>,
     body: Bytes,
 ) -> Result<Json<LogReply>, Fail> {
     holds(&app, &runner, run_id).await?;
-    let step = sqlx::query!(
-        "SELECT idx FROM steps WHERE run_id = ? AND idx = ?",
-        run_id,
-        idx
-    )
-    .fetch_optional(&app.db)
-    .await?;
-    if step.is_none() {
+    let access = Access::runner(runner.id);
+    if !runs::step_exists(&app.store, &access, run_id, step_index).await? {
         return Err(Fail::Status(StatusCode::NOT_FOUND, "no such step"));
     }
-    let next = logs::append(&app, run_id, idx, query.offset, &body).await?;
+    let next = logs::append(&app, run_id, step_index, query.offset, &body).await?;
     Ok(Json(LogReply { next }))
 }
 
 pub async fn step(
     Extension(runner): Extension<Runner>,
     State(app): State<App>,
-    Path((run_id, idx)): Path<(i64, i64)>,
+    Path((run_id, step_index)): Path<(i64, i64)>,
     Json(body): Json<StepReport>,
 ) -> Result<(), Fail> {
     holds(&app, &runner, run_id).await?;
     let state = body.state.as_str();
-    sqlx::query!(
-        "UPDATE steps SET state = ?, exit_code = ?
-         WHERE run_id = ? AND idx = ? AND state IN ('queued', 'running')",
+    let access = Access::runner(runner.id);
+    let done = runs::finish_step(
+        &app.store,
+        &access,
+        run_id,
+        step_index,
         state,
         body.exit_code,
-        run_id,
-        idx
     )
-    .execute(&app.db)
     .await?;
+    if done {
+        app.metrics.step_ended(state);
+    }
     Ok(())
 }
 
@@ -192,4 +199,149 @@ pub async fn finish(
     let error: String = body.error.chars().take(1000).collect();
     queue::finish(&app, run_id, body.state, &error).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::protocol::VERSION;
+    use crate::server::tests::test_app;
+    use crate::server::{App, auth, now, router};
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    /// Registers a runner with a registration token of its own.
+    async fn register(app: &App, labels: &[&str]) -> anyhow::Result<StatusCode> {
+        Ok(register_as(app, "r", labels).await?.0)
+    }
+
+    /// The same, under a name, with what the server answered.
+    async fn register_as(
+        app: &App,
+        name: &str,
+        labels: &[&str],
+    ) -> anyhow::Result<(StatusCode, serde_json::Value)> {
+        let token = auth::random_token("mgreg")?;
+        sqlx::query("INSERT INTO registration_tokens (token_hash, expires_at) VALUES (?, ?)")
+            .bind(auth::hash_token(&token))
+            .bind(now() + 60)
+            .execute(&app.db)
+            .await?;
+        let body =
+            serde_json::json!({"token": token, "name": name, "labels": labels, "capacity": 1});
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/runner/register")
+            .header("millgate-protocol", VERSION.to_string())
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        let response = router(app.clone()).oneshot(request).await?;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        Ok((status, serde_json::from_slice(&bytes).unwrap_or_default()))
+    }
+
+    #[tokio::test]
+    async fn a_runner_name_is_one_plain_line() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let long = "x".repeat(65);
+        for bad in [
+            "",
+            "   ",
+            "build\nadmin",
+            "bell\u{7}",
+            "tab\there",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                register_as(&app, bad, &[]).await?.0,
+                StatusCode::BAD_REQUEST,
+                "{bad:?}"
+            );
+        }
+        let runners: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runners")
+            .fetch_one(&app.db)
+            .await?;
+        assert_eq!(runners, 0);
+        assert_eq!(
+            register_as(&app, "build host 1", &[]).await?.0,
+            StatusCode::OK
+        );
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// A runner holds at most its capacity, which is at most 64: a longer list is not a runner
+    /// that holds that many runs, and each id in it is a write.
+    #[tokio::test]
+    async fn a_heartbeat_names_no_more_runs_than_a_runner_can_hold() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let (code, registered) = register_as(&app, "r", &[]).await?;
+        assert_eq!(code, StatusCode::OK);
+        let credential = registered["credential"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let beat = |runs: Vec<i64>| {
+            let app = app.clone();
+            let credential = credential.clone();
+            async move {
+                let request = Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/runner/heartbeat")
+                    .header("millgate-protocol", VERSION.to_string())
+                    .header("authorization", format!("Bearer {credential}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::json!({ "runs": runs }).to_string()))?;
+                anyhow::Ok(router(app).oneshot(request).await?.status())
+            }
+        };
+        assert_eq!(beat((1..=64).collect()).await?, StatusCode::OK);
+        assert_eq!(beat((1..=65).collect()).await?, StatusCode::BAD_REQUEST);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn labels_are_sorted_and_stored_once_and_bad_ones_register_nothing() -> anyhow::Result<()>
+    {
+        let (app, dir) = test_app().await?;
+        let long = "x".repeat(33);
+        let many: Vec<String> = (0..17).map(|i| format!("l{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        for bad in [
+            vec!["Linux"],
+            vec!["linux", "ARM64"],
+            vec!["<x>"],
+            vec!["a/b"],
+            vec![long.as_str()],
+            many,
+        ] {
+            assert_eq!(
+                register(&app, &bad).await?,
+                StatusCode::BAD_REQUEST,
+                "{bad:?}"
+            );
+        }
+        let runners: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runners")
+            .fetch_one(&app.db)
+            .await?;
+        assert_eq!(runners, 0);
+        // Repeats, commas and spaces across the list come out as the one set of words.
+        let labels = ["linux", "linux,arm64", "arm64 linux", "", "x86"];
+        assert_eq!(register(&app, &labels).await?, StatusCode::OK);
+        let stored: Vec<String> =
+            sqlx::query_scalar("SELECT label FROM runner_labels ORDER BY label")
+                .fetch_all(&app.db)
+                .await?;
+        assert_eq!(stored, ["arm64", "linux", "x86"]);
+        let protocol: i64 = sqlx::query_scalar("SELECT protocol_version FROM runners")
+            .fetch_one(&app.db)
+            .await?;
+        assert_eq!(protocol, i64::from(VERSION));
+        // No labels at all is allowed: a runner for the projects that ask for none.
+        assert_eq!(register(&app, &[]).await?, StatusCode::OK);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 }

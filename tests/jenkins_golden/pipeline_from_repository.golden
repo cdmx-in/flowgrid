@@ -1,0 +1,30 @@
+kind: pipeline_scm
+class: partial
+repository: https://git.example.invalid/team/service.git
+labels: 
+runner labels: 
+plugins: git, workflow-cps, workflow-job
+placeholder image: true
+credentials: false
+disabled: false
+findings:
+  blocker jenkinsfile_in_repository: ci/Jenkinsfile
+  warn image_required: 
+  info scm_branch: the branch main
+facts:
+  Type: Pipeline from repository
+  Repository: https://git.example.invalid/team/service.git
+  Branch: main
+  Pipeline file: ci/Jenkinsfile
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "pipeline_from_repository".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Write the pipeline"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |
+      echo 'Replace this step with the steps of your Jenkinsfile.' >&2
+      exit 1

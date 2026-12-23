@@ -39,7 +39,13 @@ pub fn credential(repo_url: &str, token: &str) -> Vec<String> {
     if token.is_empty() {
         return Vec::new();
     }
-    let basic = STANDARD.encode(format!("x-access-token:{token}"));
+    // Bitbucket takes its access tokens as the password of this user name, GitHub's as that one.
+    let user = if repo_url.starts_with("https://bitbucket.org/") {
+        "x-token-auth"
+    } else {
+        "x-access-token"
+    };
+    let basic = STANDARD.encode(format!("{user}:{token}"));
     vec![
         "GIT_CONFIG_COUNT=1".to_owned(),
         format!("GIT_CONFIG_KEY_0=http.{repo_url}.extraheader"),
@@ -73,6 +79,15 @@ pub fn env() -> Vec<String> {
 mod tests {
     use std::io::{Read, Write};
     use std::process::Command;
+
+    #[test]
+    fn bitbucket_takes_its_own_user_name() {
+        let header = |url: &str| super::credential(url, "tok").pop().unwrap_or_default();
+        // base64 of x-token-auth:tok, and of x-access-token:tok
+        assert!(header("https://bitbucket.org/a/b.git").ends_with("eC10b2tlbi1hdXRoOnRvaw=="));
+        assert!(header("https://github.com/a/b").ends_with("eC1hY2Nlc3MtdG9rZW46dG9r"));
+        assert!(super::credential("https://bitbucket.org/a/b.git", "").is_empty());
+    }
 
     /// Runs the real script with the host's git against a server that records the request.
     #[test]

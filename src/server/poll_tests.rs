@@ -1,5 +1,6 @@
 //! Polling, statuses and the GitHub connection, against a local fake API.
 
+use super::fixtures;
 use super::tests::{form, log_in, page, test_app_at};
 use super::*;
 use anyhow::Context;
@@ -7,22 +8,22 @@ use std::collections::BTreeMap;
 use tower::ServiceExt;
 
 #[path = "../../tests/fake_github/mod.rs"]
-mod fake;
+pub(super) mod fake;
 
 use fake::Fake;
 
-const FILE: &str = "steps:\n  - name: test\n    image: alpine\n    run: 'true'\n";
+pub(super) const FILE: &str = "steps:\n  - name: test\n    image: alpine\n    run: 'true'\n";
 
-fn sha(c: char) -> String {
+pub(super) fn sha(c: char) -> String {
     c.to_string().repeat(40)
 }
 
-fn edit(fake: &Fake, change: impl FnOnce(&mut fake::Data)) {
+pub(super) fn edit(fake: &Fake, change: impl FnOnce(&mut fake::Data)) {
     change(&mut fake.data.lock().unwrap());
 }
 
 /// An app connected to the fake, with `repos` projects.
-async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)> {
+pub(super) async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)> {
     let fake = fake::start().await?;
     edit(&fake, |d| {
         d.token = "ghs_installation_sekrit".into();
@@ -42,21 +43,13 @@ async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)> {
         .execute(&app.db)
         .await?;
     for id in 1..=repos {
-        sqlx::query(
-            "INSERT INTO projects (name, repo_url, labels, full_name,
-               github_repo_id, github_installation)
-             VALUES (?1, 'https://github.com/' || ?1, '', ?1, ?2, 9)",
-        )
-        .bind(format!("o/r{id}"))
-        .bind(id)
-        .execute(&app.db)
-        .await?;
+        fixtures::github_project(&app.db, &format!("o/r{id}"), id, 9).await?;
     }
     Ok((app, dir, fake))
 }
 
 /// Kind, name, commit first letter and state of every run.
-async fn runs(app: &App) -> anyhow::Result<Vec<(String, String, String, String)>> {
+pub(super) async fn runs(app: &App) -> anyhow::Result<Vec<(String, String, String, String)>> {
     Ok(
         sqlx::query_as("SELECT kind, ref_name, substr(sha, 1, 1), state FROM runs ORDER BY id")
             .fetch_all(&app.db)
@@ -64,12 +57,17 @@ async fn runs(app: &App) -> anyhow::Result<Vec<(String, String, String, String)>
     )
 }
 
-async fn cycle(app: &App) -> anyhow::Result<()> {
+pub(super) async fn cycle(app: &App) -> anyhow::Result<()> {
     poll::cycle(app).await?;
     poll::statuses(app).await
 }
 
-fn run(kind: &str, name: &str, c: char, state: &str) -> (String, String, String, String) {
+pub(super) fn run(
+    kind: &str,
+    name: &str,
+    c: char,
+    state: &str,
+) -> (String, String, String, String) {
     (kind.into(), name.into(), c.into(), state.into())
 }
 
@@ -106,7 +104,7 @@ async fn each_change_makes_one_run() -> anyhow::Result<()> {
     cycle(&restarted).await?;
     assert_eq!(runs(&app).await?.len(), 1);
     std::fs::remove_dir_all(fresh.1)?;
-    sqlx::query("UPDATE refs SET sha = ? WHERE kind = 'branch'")
+    sqlx::query("UPDATE project_refs SET sha = ? WHERE kind = 'branch'")
         .bind(sha('1'))
         .execute(&app.db)
         .await?;
@@ -300,12 +298,7 @@ async fn hostile_names_stay_values() -> anyhow::Result<()> {
         );
     });
     cycle(&app).await?;
-    sqlx::query(
-        "INSERT INTO runners (name, labels, capacity, credential_hash, protocol)
-         VALUES ('r', '', 1, 'h', 2)",
-    )
-    .execute(&app.db)
-    .await?;
+    fixtures::runner(&app.db, "r", "", 1, "h").await?;
     let job = queue::claim(&app, 1).await?.context("no job")?.job;
     let env: BTreeMap<_, _> = job.env.into_iter().collect();
     assert_eq!(env["MILLGATE_BRANCH"], branch);
@@ -328,7 +321,7 @@ async fn hostile_names_stay_values() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn body_of(
+pub(super) async fn body_of(
     app: &App,
     request: Request,
 ) -> anyhow::Result<(StatusCode, header::HeaderMap, String)> {
@@ -356,8 +349,13 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    // Only the page that submits the form to GitHub may post off this origin.
-    for (uri, github) in [("/github", true), ("/runners", false), ("/", false)] {
+    // Only the hand-off page that submits the form to GitHub may post off this origin.
+    for (uri, github) in [
+        ("/github/handoff", true),
+        ("/github", false),
+        ("/runners", false),
+        ("/", false),
+    ] {
         let (_, headers, _) = body_of(&app, page(uri, "")?).await?;
         let policy = headers["content-security-policy"].to_str()?;
         assert_eq!(policy.contains("https://github.com"), github, "{policy}");
@@ -367,7 +365,11 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
     let action = answer["action"].as_str().context("action")?;
     let manifest = answer["manifest"].as_str().context("manifest")?;
     let base = "https://github.com/organizations/acme/settings/apps/new?state=";
+    // No webhook of the app's own, so no single secret for every repository. The permission
+    // to make one per repository, with a secret of its own, is there.
     assert!(manifest.contains("redirect_url") && !manifest.contains("hook_attributes"));
+    assert!(manifest.contains(r#""repository_hooks":"write""#));
+    assert!(manifest.contains(r#""default_events":[]"#));
     let state = action.strip_prefix(base).context("action")?.to_owned();
     assert!(state.starts_with("mgstate_"));
 
@@ -397,9 +399,12 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
     )?;
     let (status, ..) = body_of(&app, add).await?;
     assert_eq!(status, StatusCode::OK);
-    let stored: (String, String) = sqlx::query_as("SELECT full_name, repo_url FROM projects")
-        .fetch_one(&app.db)
-        .await?;
+    let stored: (String, String) = sqlx::query_as(
+        "SELECT g.full_name, r.repo_url FROM project_github_sources g
+         JOIN project_repo_urls r USING (project_id)",
+    )
+    .fetch_one(&app.db)
+    .await?;
     assert_eq!(stored, ("o/r1".into(), "https://github.com/o/r1".into()));
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -419,10 +424,13 @@ async fn a_repository_is_followed_by_id_not_by_name() -> anyhow::Result<()> {
     edit(&fake, |d| d.requests.clear());
     cycle(&app).await?;
     assert_eq!(runs(&app).await?.len(), 1);
-    let project: (String, String, String) =
-        sqlx::query_as("SELECT name, full_name, repo_url FROM projects")
-            .fetch_one(&app.db)
-            .await?;
+    let project: (String, String, String) = sqlx::query_as(
+        "SELECT p.name, g.full_name, r.repo_url FROM projects p
+             JOIN project_github_sources g ON g.project_id = p.id
+             JOIN project_repo_urls r ON r.project_id = p.id",
+    )
+    .fetch_one(&app.db)
+    .await?;
     let url = "https://github.com/o/moved";
     assert_eq!(project, ("o/moved".into(), "o/moved".into(), url.into()));
     let requests = fake.data.lock().unwrap().requests.clone();
@@ -457,9 +465,11 @@ async fn an_uninstalled_app_does_not_stall_other_statuses() -> anyhow::Result<()
     });
     poll::cycle(&app).await?;
     // The first project's installation is gone, and so is its cached token.
-    sqlx::query("UPDATE projects SET github_installation = 8 WHERE github_repo_id = 1")
-        .execute(&app.db)
-        .await?;
+    sqlx::query(
+        "UPDATE project_github_sources SET github_installation_id = 8 WHERE github_repo_id = 1",
+    )
+    .execute(&app.db)
+    .await?;
     app.github.forget_token(1);
     edit(&fake, |d| d.uninstalled = vec![8]);
     poll::statuses(&app).await?;

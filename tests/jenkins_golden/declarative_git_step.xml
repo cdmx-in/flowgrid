@@ -1,0 +1,16 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job@1385.vb_58b_86ea_fff1">
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps@3894.vd0f0248b_a_fc4">
+    <script>pipeline {
+  agent { docker { image 'alpine:3' } }
+  options { retry(2); timeout(time: 5, activity: true) }
+  stages {
+    stage('Fetch') { steps { git url: 'https://git.example.invalid/team/app.git', branch: 'main' } }
+    stage('Wait') { steps { sleep 5 ; retry(3) { sh 'flaky.sh' } } }
+    stage('Private') { steps { git url: 'https://git.example.invalid/team/private.git', credentialsId: 'bot' } }
+  }
+}
+</script>
+    <sandbox>true</sandbox>
+  </definition>
+</flow-definition>

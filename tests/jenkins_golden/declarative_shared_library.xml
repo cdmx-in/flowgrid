@@ -1,0 +1,16 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<flow-definition plugin="workflow-job@1385.vb_58b_86ea_fff1">
+  <description/>
+  <properties></properties>
+  <triggers></triggers>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps@3894.vd0f0248b_a_fc4">
+    <script>@Library('team-lib') _
+pipeline {
+  agent any
+  stages { stage('Go') { steps { sh 'make' } } }
+}
+</script>
+    <sandbox>true</sandbox>
+  </definition>
+  <disabled>false</disabled>
+</flow-definition>

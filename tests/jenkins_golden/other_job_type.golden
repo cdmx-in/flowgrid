@@ -1,0 +1,15 @@
+kind: other
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: maven-plugin
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal unsupported_job_type:maven2-moduleset: 
+  warn unsupported_plugin:maven-plugin: 
+facts:
+  Type: Other
+--- no draft

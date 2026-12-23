@@ -5,3 +5,10 @@
 *.db-*
 /web/node_modules
 /web/dist
+
+# Credentials and keys of a local run: never committed (the repository is public).
+.env
+.env.*
+!.env.example
+master.key
+runner.json

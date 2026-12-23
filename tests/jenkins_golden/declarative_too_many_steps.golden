@@ -1,0 +1,15 @@
+kind: declarative_pipeline
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal too_many_steps: 
+  blocker scm_missing: 
+facts:
+  Type: Declarative pipeline
+--- no draft

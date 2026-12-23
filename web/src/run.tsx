@@ -2,13 +2,18 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, type Run, type State, type Step } from "./api";
 import { Pill } from "./art";
 import { append, type Block } from "./log";
-import { Alert, Link, Loading, nth, Title, useAction } from "./ui";
+import { useRemember } from "./entities";
+import { bytes } from "./format";
+import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
 
 /** The run and its logs, kept live over the event stream while the run is. */
 function useRun(id: string) {
   const [run, setRun] = useState<Run>();
   const [logs, setLogs] = useState<Block[][]>([]);
+  // Per step, how much of its log the server left out of what this page was sent.
+  const [cut, setCut] = useState<number[]>([]);
   const [error, setError] = useState("");
+  const [status, setStatus] = useState(0);
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let stopped = false;
@@ -21,6 +26,12 @@ function useRun(id: string) {
       next[step] = append(next[step]!, text);
       return next;
     });
+    const addCut = (step: number, skipped: number) => setCut((all) => {
+      const next = all.slice();
+      for (let i = 0; i <= step; i++) next[i] ??= 0;
+      next[step]! += skipped;
+      return next;
+    });
     const load = async () => {
       source?.close();
       try {
@@ -29,7 +40,10 @@ function useRun(id: string) {
         offsets = got.offsets;
         setRun(got);
         setError("");
-        got.steps.forEach((s, i) => add(i, s.log));
+        got.steps.forEach((s, i) => {
+          add(i, s.log);
+          if (s.skipped > 0) addCut(i, s.skipped);
+        });
         if (!got.live) return;
         const query = new URLSearchParams({ signature: got.signature, offsets });
         const stream = (source = new EventSource(`/api/v1/runs/${id}/events?${query}`));
@@ -47,16 +61,18 @@ function useRun(id: string) {
       } catch (e) {
         if (stopped) return;
         setError((e as Error).message);
+        setStatus(e instanceof ApiError ? e.status : 0);
         // Gone, or no longer ours to see: asking again will not change that.
         if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return setRun(undefined);
         timer = setTimeout(load, 3000);
       }
     };
     setLogs([]);
+    setCut([]);
     load();
     return () => { stopped = true; source?.close(); clearTimeout(timer); };
   }, [id, again]);
-  return { run, logs, error, refresh: () => setAgain((n) => n + 1) };
+  return { run, logs, cut, error, status, refresh: () => setAgain((n) => n + 1) };
 }
 
 const LogBlock = memo(({ text, start, lines }: Block) => {
@@ -72,7 +88,7 @@ const LogBlock = memo(({ text, start, lines }: Block) => {
   );
 });
 
-function Log({ step, blocks, live }: { step: Step; blocks: Block[]; live: boolean }) {
+function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; blocks: Block[]; cut: number; live: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const [wrap, setWrap] = useState(false);
@@ -87,18 +103,24 @@ function Log({ step, blocks, live }: { step: Step; blocks: Block[]; live: boolea
       <summary>
         <h2>{step.name}</h2>
         <Pill state={step.state} />
-        {step.exit_code !== null && <span className="muted">exit {step.exit_code}</span>}
+        {step.exit_code !== null && <span className="muted">Exit {step.exit_code}</span>}
       </summary>
       {blocks.length > 0 && (
         <div className="tools">
-          <button type="button" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>Wrap lines</button>
+          <button type="button" className="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>Wrap lines</button>
           {navigator.clipboard && (
-            <button type="button" onClick={() =>
+            <button type="button" className="ghost" onClick={() =>
               navigator.clipboard.writeText(blocks.map((b) => b.text).join("")).then(() => setCopied(true))}>
               {copied ? "Copied" : "Copy log"}
             </button>
           )}
         </div>
+      )}
+      {cut > 0 && (
+        <p className="notice" role="status">
+          Showing the newest part of this log. {bytes(cut)} of older output is left out.{" "}
+          <a href={`/api/v1/runs/${runId}/steps/${step.idx}/log`} download>Download the whole log</a>
+        </p>
       )}
       <pre ref={box} tabIndex={0} aria-label={`Log of ${step.name}`} className={"log" + (wrap ? " wrapped" : "")}
         onScroll={(e) => {
@@ -120,24 +142,27 @@ const quiet = (state: State) =>
   : "No output.";
 
 export function RunPage({ id }: { id: string }) {
-  const { run, logs, error, refresh } = useRun(id);
+  const { run, logs, cut, error, status, refresh } = useRun(id);
   const action = useAction();
-  if (!run) return <Loading error={error} />;
+  // The title and the breadcrumbs say "Run #7 of api-server", not 3.
+  useRemember("project", run?.project_id, run?.project);
+  useRemember("run", id, run && `Run #${run.number}`, run && { type: "project", id: run.project_id });
+  if (!run) return <Loading error={error} status={status} />;
   return (
     <>
       <Title aside={run.live && !run.cancelling && run.role !== "viewer" && (
-        <button className="danger" disabled={action.busy} onClick={() => action.run(async () => {
+        <button type="button" className="danger" disabled={action.busy} onClick={() => action.run(async () => {
           await api(`/runs/${id}/cancel`, {});
           refresh();
         })}>Cancel run</button>
-      )}>Run {run.number} of <Link to={`/projects/${run.project_id}`}>{run.project}</Link></Title>
+      )}>Run {run.number} of <EntityLink type="project" id={run.project_id}>{run.project}</EntityLink></Title>
       <Alert>{action.error || error}</Alert>
       <p className="meta" aria-live="polite">
         <Pill state={run.state} />
-        {run.cancelling && <span>cancelling…</span>}
+        {run.cancelling && <span>Cancelling…</span>}
         <span>{run.trigger}</span>
-        {run.commit && <span>commit <code title={run.commit}>{run.commit.slice(0, 10)}</code></span>}
-        {run.author && <span>by {run.author}</span>}
+        {run.commit && <span>Commit <code title={run.commit}>{run.commit.slice(0, 10)}</code></span>}
+        {run.author && <span>By {run.author}</span>}
       </p>
       {run.message && <p className="message">{run.message}</p>}
       {run.note && <p className="notice" role="status">{run.note}</p>}
@@ -153,7 +178,7 @@ export function RunPage({ id }: { id: string }) {
           ))}
         </ol>
       )}
-      {run.steps.map((s, i) => <Log key={s.idx} step={s} blocks={logs[i] ?? []} live={run.live} />)}
+      {run.steps.map((s, i) => <Log key={s.idx} runId={id} step={s} blocks={logs[i] ?? []} cut={cut[i] ?? 0} live={run.live} />)}
     </>
   );
 }

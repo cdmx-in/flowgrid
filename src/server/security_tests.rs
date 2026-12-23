@@ -1,4 +1,5 @@
 //! Attacks on access control. Each test asserts the safe behaviour.
+use super::fixtures;
 use super::tests::{form, page, test_app};
 use super::*;
 use axum::body::Body;
@@ -22,7 +23,7 @@ async fn mk(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)>
         .bind(id)
         .fetch_one(&app.db)
         .await?;
-    let c = auth::new_session(app, id, &h)
+    let c = auth::new_session(app, id, &h, &Default::default())
         .await
         .map_err(|_| anyhow::anyhow!("session"))?
         .unwrap_or_default();
@@ -177,31 +178,28 @@ fn a_full_table_does_not_lock_everyone_out() {
 async fn a_dropped_start_run_is_still_audited() -> anyhow::Result<()> {
     let (app, _d) = test_app().await?;
     let (_, boss) = mk(&app, "boss", true).await?;
-    sqlx::query("INSERT INTO projects (name,repo_url,labels,pipeline) VALUES ('p','https://h/r','','steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]')")
-        .execute(&app.db).await?;
-    let mut fut = Box::pin(send(&app, form("/api/v1/projects/1/runs", &boss, "")?));
-    loop {
-        if futures_util::poll!(fut.as_mut()).is_ready() {
-            panic!("finished before the drop")
+    let pipeline = "steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]";
+    fixtures::project(&app.db, "p", "https://h/r", "", pipeline).await?;
+    // The client hangs up after one poll, two, three and so on. Wherever it does, a run
+    // that was made is in the log, and one that was not, is not: they are one transaction.
+    for polls in [1, 2, 3, 5, 8, 13, 21] {
+        let mut fut = Box::pin(send(&app, form("/api/v1/projects/1/runs", &boss, "")?));
+        for _ in 0..polls {
+            if futures_util::poll!(fut.as_mut()).is_ready() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(3)).await;
         }
-        let q = n(&app, "SELECT COUNT(*) FROM runs");
-        tokio::pin!(q);
-        // Keep the request moving while our query waits for the one connection.
-        let count = tokio::select! { biased; c = &mut q => c?, _ = tokio::time::sleep(Duration::from_millis(20)) => {
-        tokio::select! { c = &mut q => c?, _ = &mut fut => panic!("finished") } } };
-        if count == 1 {
-            break;
-        }
+        drop(fut);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let runs = n(&app, "SELECT COUNT(*) FROM runs").await?;
+        let logged = n(
+            &app,
+            "SELECT COUNT(*) FROM audit_entries WHERE action = 'run.triggered'",
+        )
+        .await?;
+        assert_eq!(runs, logged, "after {polls} polls");
     }
-    drop(fut); // the client hung up
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let runs = n(&app, "SELECT COUNT(*) FROM runs").await?;
-    let logged = n(
-        &app,
-        "SELECT COUNT(*) FROM audit WHERE action='run_started'",
-    )
-    .await?;
-    assert_eq!(runs, logged);
     Ok(())
 }
 
@@ -234,5 +232,54 @@ async fn disabled_admin_loses_a_request_that_is_still_hashing() -> anyhow::Resul
         n(&app, "SELECT COUNT(*) FROM users WHERE username='backdoor'").await?,
         0
     );
+    Ok(())
+}
+
+/// The webhook route is open to everyone, so only a signature may unlock it: not an admin's
+/// session, not an origin of ours, and not a broken record.
+#[tokio::test]
+async fn a_session_is_no_substitute_for_a_signature() -> anyhow::Result<()> {
+    let (app, _d) = test_app().await?;
+    let (_, boss) = mk(&app, "boss", true).await?;
+    let id = fixtures::github_project(&app.db, "o/r", 1, 9).await?;
+    sqlx::query(
+        "INSERT INTO project_hooks (project_id, hook_key, hook_secret, forge_hook_id)
+         VALUES (?, 'mghook_k', X'00', '1')",
+    )
+    .bind(id)
+    .execute(&app.db)
+    .await?;
+    let before = n(&app, "SELECT COUNT(*) FROM audit_entries").await?;
+    for headers in [
+        vec![],
+        vec![("cookie", boss.as_str()), ("origin", "https://ci.example")],
+        vec![
+            ("cookie", boss.as_str()),
+            ("x-hub-signature-256", "sha256=ab"),
+        ],
+        vec![(
+            "x-hub-signature-256",
+            "sha256=00000000000000000000000000000000000000000000000000000000000000ab",
+        )],
+    ] {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/v1/hooks/mghook_k");
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        // The record's secret cannot be opened: refused, not a server error.
+        let (code, _) = send(&app, request.body(Body::from("{}"))?).await?;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+    }
+    let get = Request::builder()
+        .uri("/api/v1/hooks/mghook_k")
+        .body(Body::empty())?;
+    assert_eq!(send(&app, get).await?.0, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        n(&app, "SELECT last_delivery_at FROM project_hooks").await?,
+        0
+    );
+    assert_eq!(n(&app, "SELECT COUNT(*) FROM audit_entries").await?, before);
     Ok(())
 }

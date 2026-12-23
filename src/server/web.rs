@@ -8,8 +8,9 @@ use axum::response::{IntoResponse, Response};
 
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/ui_files.rs"));
 
-/// The one page whose form leaves this origin: GitHub's app manifest flow. The UI loads it
-/// with a full page load, so that this policy applies.
+/// The one page whose form leaves this origin: the hand-off of GitHub's app manifest flow
+/// (`/github/handoff`). The UI loads it with a full page load, so that this policy applies. The
+/// GitHub page itself is an ordinary page with the ordinary policy.
 const GITHUB_POLICY: &str = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; \
                              base-uri 'none'; form-action 'self' https://github.com";
 

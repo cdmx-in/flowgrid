@@ -1,0 +1,22 @@
+kind: freestyle
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: chat-notifier, nodejs, ssh
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal unsupported_builder:SSHBuilder: 
+  blocker parameters_not_supported_yet: HOST_ENV (string)
+  blocker post_actions: ChatNotifier
+  blocker scm_missing: 
+  blocker unsupported_wrapper:NodeJSBuildWrapper: 
+  warn unsupported_plugin:chat-notifier: 
+  warn unsupported_plugin:nodejs: 
+  warn unsupported_plugin:ssh: 
+facts:
+  Type: Freestyle
+  Parameters: HOST_ENV (string)
+--- no draft

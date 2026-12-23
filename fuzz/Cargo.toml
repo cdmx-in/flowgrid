@@ -10,6 +10,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 granit-parser = { version = "3.1.1", default-features = false, features = ["std", "error_messages"] }
+base64 = "0.22.1"
+roxmltree = "0.21.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
@@ -27,6 +29,24 @@ bench = false
 [[bin]]
 name = "forge_answers"
 path = "fuzz_targets/forge_answers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "id_token"
+path = "fuzz_targets/id_token.rs"
+
+[[bin]]
+name = "jenkins_config"
+path = "fuzz_targets/jenkins_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jenkins_script"
+path = "fuzz_targets/jenkins_script.rs"
 test = false
 doc = false
 bench = false

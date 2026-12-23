@@ -1,0 +1,15 @@
+kind: declarative_pipeline
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal groovy_code line 3: line 3: Groovy code
+  blocker scm_missing: 
+facts:
+  Type: Declarative pipeline
+--- no draft

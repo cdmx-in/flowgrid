@@ -1,0 +1,197 @@
+/* Migrate from Jenkins. Everything is scoped to .jenkins. Colours, radii, shadows and space come from style.css. */
+.jenkins {
+  --tone-ok: var(--ok);
+  --tone-note: var(--ok);
+  --tone-warn: var(--accent);
+  --tone-bad: var(--bad);
+  --tone-info: var(--queued);
+  --tone-muted: var(--muted);
+  --field: 2.5rem;
+  --gap: 1rem;
+  min-width: 0;
+}
+.jenkins h2 { font-size: 1.05rem; font-weight: 600; color: var(--bright); margin: var(--space-5) 0 var(--space-3); }
+.jenkins h3 { font-size: 0.95rem; font-weight: 600; color: var(--bright); margin: var(--space-4) 0 var(--space-2); }
+.jenkins .jcard h2, .jenkins .panel h2:first-child { margin-top: 0; }
+.jenkins button, .jenkins a.button, .jenkins input, .jenkins textarea { border-radius: var(--radius-sm); font-size: 0.875rem; }
+.jenkins button { font-weight: 600; min-height: var(--field); }
+.jenkins input:not([type="checkbox"]) { min-height: var(--field); font-family: var(--sans); }
+.jenkins textarea { font-family: var(--mono); font-size: 0.8rem; }
+.jenkins label { font-size: 0.875rem; font-weight: 600; color: var(--ink); }
+.jenkins label small { font-size: 0.8rem; font-weight: 400; color: var(--muted); }
+.jenkins .panel, .jenkins .jcard { border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
+.jenkins .panel::before, .jenkins .panel::after { content: none; }
+.jenkins .lead { max-width: 68ch; color: var(--muted); }
+.jenkins .wrap { overflow-wrap: anywhere; min-width: 0; }
+.jenkins .actions { flex-wrap: wrap; align-items: center; }
+.jenkins .actions.start { justify-content: start; }
+.jenkins .panel > .actions, .jenkins > .actions { margin-top: var(--space-4); }
+.jenkins progress { width: 100%; height: 0.6rem; appearance: none; border: 0; border-radius: var(--radius-sm); background: var(--raised); overflow: hidden; }
+.jenkins progress::-webkit-progress-bar { background: var(--raised); }
+.jenkins progress::-webkit-progress-value { background: var(--accent); }
+.jenkins progress::-moz-progress-bar { background: var(--accent); }
+
+/* Buttons that are really links, and links that look like buttons. */
+.jenkins button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); font-weight: 500; text-align: left; text-decoration: underline; text-underline-offset: 0.18em; }
+.jenkins button.link:hover:enabled { border: 0; text-decoration-thickness: 2px; }
+.jenkins a.button {
+  display: inline-flex; align-items: center; min-height: var(--field); padding: var(--space-2) var(--space-4); border: 1px solid var(--line-strong); background: var(--raised);
+  color: var(--ink); text-decoration: none; font-weight: 600;
+}
+.jenkins a.button:hover { border-color: var(--accent); }
+
+/* Tones. One variable, set by the class, read by tags, chips and finding borders. */
+.jenkins .tone-ok { --tone: var(--tone-ok); }
+.jenkins .tone-note { --tone: var(--tone-note); }
+.jenkins .tone-warn { --tone: var(--tone-warn); }
+.jenkins .tone-bad { --tone: var(--tone-bad); }
+.jenkins .tone-info { --tone: var(--tone-info); }
+.jenkins .tone-muted { --tone: var(--tone-muted); }
+.jenkins .tag {
+  display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; font-size: 0.8rem; font-weight: 600;
+  color: var(--tone, var(--tone-muted)); background: color-mix(in srgb, var(--tone, var(--tone-muted)) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone, var(--tone-muted)) 50%, transparent); border-radius: var(--radius-sm); padding: var(--space-0) var(--space-2) var(--space-0) var(--space-2);
+}
+.jenkins .tag svg { width: 0.9rem; height: 0.9rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.jenkins .chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; min-width: 0; }
+.jenkins ul.chips { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
+.jenkins .chip {
+  display: inline-block; font-size: 0.8rem; font-weight: 500; color: var(--ink); background: var(--raised);
+  border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-0) var(--space-2); overflow-wrap: anywhere;
+}
+.jenkins button.chip { cursor: pointer; min-height: 0; padding: var(--space-1) var(--space-2); }
+.jenkins button.chip:hover:enabled, .jenkins button.chip[aria-pressed="true"] { border-color: var(--accent); }
+.jenkins button.chip[aria-pressed="true"] { color: var(--accent); }
+
+/* Connections, cards, numbers. */
+.jenkins .conns { list-style: none; margin: var(--space-4) 0; padding: 0; display: grid; gap: var(--gap); }
+.jenkins .conns .jcard { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); justify-content: space-between; align-items: center; }
+.jenkins .conns .jcard > div:first-child { flex: 1 1 18rem; min-width: 0; }
+.jenkins .conns h2 { margin: 0 0 var(--space-1); }
+.jenkins .conns p { margin: var(--space-0) 0; }
+.jenkins .jcard { background: var(--surface); border: 1px solid var(--line); padding: var(--space-4) var(--space-4); min-width: 0; }
+.jenkins .jcard > :last-child { margin-bottom: 0; }
+.jenkins .jcard summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; }
+.jenkins .jcard summary + * { margin-top: var(--space-3); }
+.jenkins .grid { display: grid; gap: var(--gap); margin: 0 0 var(--gap); }
+.jenkins .grid.cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.jenkins .grid.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); align-items: start; }
+.jenkins .stats { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.jenkins .stats li { display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
+.jenkins .stats b { font-variant-numeric: tabular-nums; min-width: 2.2ch; text-align: right; color: var(--bright); }
+.jenkins .stats.cols { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: var(--space-1) var(--space-5); }
+.jenkins .stats.compact { max-height: 14rem; overflow: auto; }
+.jenkins .bars { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-2); }
+.jenkins .bars li { display: grid; grid-template-columns: 1fr 3ch; gap: var(--space-1) var(--space-2); align-items: center; }
+.jenkins .bars li progress { grid-column: 1 / -1; grid-row: 2; }
+.jenkins .bars b { text-align: right; font-variant-numeric: tabular-nums; }
+.jenkins .nodes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); max-height: 14rem; overflow: auto; }
+
+/* Forms. */
+.jenkins .pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); align-items: start; }
+.jenkins form.panel { max-width: none; }
+.jenkins .panel > p { max-width: 68ch; }
+.jenkins label.check { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; font-weight: 500; font-size: 0.875rem; }
+.jenkins input[type="checkbox"] { accent-color: var(--accent); }
+.jenkins label.check input { flex: none; width: 1.1rem; height: 1.1rem; min-height: 0; margin: var(--space-0) 0 0; }
+.jenkins label.check small { display: block; margin-top: var(--space-0); }
+.jenkins label.stored { margin-bottom: var(--space-4); }
+.jenkins .notice.caution { border-color: var(--accent); border-left-width: 4px; background: color-mix(in srgb, var(--accent) 8%, var(--raised)); margin-bottom: var(--space-4); border-radius: var(--radius-sm); }
+.jenkins .notice.caution p { margin: 0 0 var(--space-2); }
+.jenkins .notice, .jenkins .alert { border-radius: var(--radius-sm); }
+.jenkins .test { margin: 0 0 var(--space-4); padding: var(--space-4) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--raised); }
+.jenkins .test h3 { margin-top: 0; }
+.jenkins .perms { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.jenkins .inline { align-items: end; }
+.jenkins .inline label { margin-bottom: 0; }
+.jenkins .progress { margin: var(--space-4) 0; }
+.jenkins .progress p { margin: 0 0 var(--space-2); }
+
+
+/* The jobs table: toolbar above, pagination below. */
+.jenkins .toolbar { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: end; margin: 0 0 var(--space-3); }
+.jenkins .toolbar .search { flex: 2 1 16rem; display: grid; gap: var(--space-1); margin: 0; min-width: 0; }
+.jenkins .count { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; color: var(--muted); }
+.jenkins .bulk { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-3); }
+.jenkins .tablewrap { container: jk / inline-size; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-1); }
+.jenkins .jtable { width: 100%; border-collapse: collapse; table-layout: auto; }
+.jenkins .jtable th, .jenkins .jtable td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-3); font-size: 0.875rem; font-weight: 400; min-width: 0; }
+.jenkins .jtable thead th { color: var(--muted); font-size: 0.8rem; font-weight: 600; border-bottom: 1px solid var(--line); background: var(--raised); white-space: nowrap; padding-block: var(--space-2); }
+.jenkins .jtable thead th:first-child { border-top-left-radius: var(--radius-md); }
+.jenkins .jtable thead th:last-child { border-top-right-radius: var(--radius-md); }
+.jenkins .jtable thead th { position: sticky; top: 0; z-index: 1; }
+.jenkins .jtable tbody tr + tr { border-top: 1px solid var(--line); }
+.jenkins .jtable tbody tr.clickable { cursor: pointer; }
+.jenkins .jtable tbody tr.clickable:hover { background: var(--raised); }
+.jenkins .jtable tbody tr.picked { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.jenkins .jtable tbody th.name { font-weight: 500; min-width: 14rem; width: 32%; }
+.jenkins .jtable td.found { min-width: 13rem; }
+.jenkins .jtable td.found .chips { max-width: 18rem; }
+.jenkins .jtable td.kind { color: var(--muted); }
+.jenkins .jtable tbody button.link { min-height: 1.75rem; display: inline-flex; align-items: center; }
+.jenkins .jtable .why { display: block; font-size: 0.8rem; font-weight: 400; }
+.jenkins .jtable .pickcol { width: 2.6rem; }
+.jenkins .jtable thead th.pickcol { vertical-align: middle; }
+.jenkins .jtable .pickcol input { width: 1.1rem; height: 1.1rem; min-height: 0; margin: var(--space-0) 0 0; }
+.jenkins .jtable tr.none td { padding: var(--space-6) var(--space-4); text-align: center; color: var(--muted); }
+.jenkins .sorter { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 2rem; padding: var(--space-0) var(--space-1); margin-left: calc(-1 * var(--space-1)); background: none; border: 0; color: inherit; font-size: inherit; }
+.jenkins .sorter:hover:enabled { color: var(--ink); border: 0; }
+.jenkins [aria-sort="ascending"] .sorter, .jenkins [aria-sort="descending"] .sorter { color: var(--accent); }
+.jenkins .sorter svg { width: 0.9rem; height: 0.9rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.jenkins .pager { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; justify-content: space-between; margin: var(--space-3) 0 var(--space-4); }
+.jenkins .pages { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.jenkins .pagebox { display: inline-flex; align-items: center; gap: var(--space-2); }
+.jenkins .pagebox input { width: 3.6rem; text-align: center; }
+
+/* Findings. */
+.jenkins .findings { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+.jenkins .findings li { border-left: 3px solid var(--tone, var(--tone-muted)); background: var(--raised); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; padding: var(--space-2) var(--space-4); min-width: 0; }
+.jenkins .findings p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.jenkins .findings .head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; margin: 0; }
+.jenkins .suggest span { font-weight: 600; color: var(--bright); }
+
+/* A job's details. */
+.jenkins .meta2 { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; margin: 0 0 var(--space-3); }
+.jenkins .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin: 0 0 var(--space-3); }
+.jenkins .facts > div { display: contents; }
+.jenkins .facts dt { color: var(--muted); }
+.jenkins .facts dd { margin: 0; min-width: 0; }
+.jenkins .editor { border-radius: var(--radius-sm); overflow: hidden; }
+.jenkins .outline { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+.jenkins .valid { display: flex; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-2); }
+.jenkins .problem { text-align: left; font-size: 0.85rem; font-family: var(--sans); margin-bottom: var(--space-3); }
+
+/* Import and report. */
+.jenkins .plan { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: var(--space-3); }
+.jenkins .plan li { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--raised); padding: var(--space-3) var(--space-4); min-width: 0; }
+.jenkins .plan p { margin: var(--space-1) 0 0; }
+.jenkins .plan .head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: center; margin: 0; }
+.jenkins .plan .ack { margin-top: var(--space-2); }
+.jenkins .notice.caution > label.check { margin-top: var(--space-1); }
+.jenkins .flags { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.jenkins .made { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-2); max-height: 18rem; overflow: auto; }
+.jenkins .made.all { max-height: none; overflow: visible; }
+.jenkins .made li { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; min-width: 0; }
+.jenkins .checklist { list-style: none; margin: 0 0 var(--space-3); padding: 0; display: grid; gap: var(--space-3); }
+
+/* Narrow: a job is a card. It is still a table in the DOM, so a reader keeps its headers. */
+@container jk (max-width: 60rem) {
+  .jenkins .jtable, .jenkins .jtable tbody, .jenkins .jtable tr, .jenkins .jtable td, .jenkins .jtable th { display: block; }
+  .jenkins .jtable thead { position: sticky; top: 0; z-index: 1; }
+  .jenkins .jtable thead tr { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-1) var(--space-3); background: var(--raised); border-bottom: 1px solid var(--line); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+  .jenkins .jtable thead th { display: block; position: static; border: 0; background: none; padding: 0; }
+  .jenkins .jtable tbody tr { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); }
+  .jenkins .jtable tbody th.name { flex: 1 1 100%; width: auto; min-width: 0; padding: 0; }
+  .jenkins .jtable.picking tbody th.name { flex-basis: calc(100% - 2.2rem); }
+  .jenkins .jtable tbody td { padding: 0; }
+  .jenkins .jtable tbody td.pickcol { flex: none; width: auto; }
+  .jenkins .jtable tbody td.found { flex: 1 1 100%; }
+  .jenkins .jtable td.found .chips { max-width: none; }
+  .jenkins .jtable tr.none td { flex: 1 1 100%; }
+}
+@media (max-width: 45rem) {
+  .jenkins .toolbar .search { grid-column: 1 / -1; }
+  .jenkins .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .jenkins .facts dd { margin-bottom: var(--space-2); }
+  .jenkins .conns .jcard .actions { justify-content: start; }
+}

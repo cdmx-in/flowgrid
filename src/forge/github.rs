@@ -1,63 +1,22 @@
 //! The GitHub API: app authentication, short-lived tokens, conditional requests, rate
-//! limits. Requests go one at a time.
+//! limits. Requests go one at a time (see `Http`).
 
 use super::answers;
-use anyhow::Context;
+use super::{Answer, Http};
+pub use super::{Error, now, other};
 use aws_lc_rs::{rand, signature};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use reqwest::{Method, StatusCode, header};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 pub const API: &str = "https://api.github.com";
-/// Largest answer read.
-const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_PAGES: usize = 50;
 const PER_PAGE: usize = 100;
 /// Installation tokens last an hour.
 const TOKEN_SECS: i64 = 50 * 60;
-
-#[derive(Debug)]
-pub enum Error {
-    /// No request is made until this time.
-    RateLimited(i64),
-    Status(u16),
-    Other(anyhow::Error),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::RateLimited(until) => {
-                write!(f, "GitHub rate limit, waiting {}s", (until - now()).max(0))
-            }
-            Error::Status(code) => write!(f, "GitHub answered {code}"),
-            Error::Other(e) => write!(f, "{e:#}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-fn other(error: impl Into<anyhow::Error>) -> Error {
-    Error::Other(error.into())
-}
-
-fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs().cast_signed())
-}
-
-struct Answer {
-    body: Arc<Vec<u8>>,
-    etag: Option<String>,
-    next: Option<String>,
-}
 
 #[derive(Clone)]
 struct Cached {
@@ -67,29 +26,10 @@ struct Cached {
 }
 
 pub struct Client {
-    http: reqwest::Client,
-    api: String,
-    serial: tokio::sync::Mutex<()>,
-    blocked_until: AtomicI64,
-    strikes: AtomicU32,
+    http: Http,
     etags: Mutex<HashMap<String, Cached>>,
     /// Per repository ID, with the time it stops being used.
     tokens: Mutex<HashMap<i64, (String, i64)>>,
-}
-
-/// Another base URL is for tests: only loopback, so that no setting can send the app's
-/// credentials elsewhere.
-pub fn check_api(url: &str) -> anyhow::Result<String> {
-    if url == API {
-        return Ok(url.to_owned());
-    }
-    let parsed = reqwest::Url::parse(url).context("the GitHub API URL is not a URL")?;
-    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
-    anyhow::ensure!(
-        parsed.scheme() == "http" && loopback,
-        "another GitHub API URL is accepted only as http on loopback, for tests"
-    );
-    Ok(url.trim_end_matches('/').to_owned())
 }
 
 /// The `rel="next"` URL of a `Link` header, only if it stays on the API.
@@ -104,32 +44,6 @@ fn next_page(link: &str, api: &str) -> Option<String> {
     url.strip_prefix(api)
         .is_some_and(|rest| rest.starts_with('/'))
         .then(|| url.to_owned())
-}
-
-/// How long to wait, if this answer says "rate limited".
-fn wait_for(
-    status: StatusCode,
-    headers: &header::HeaderMap,
-    body: &[u8],
-    strikes: u32,
-) -> Option<i64> {
-    let number = |name: &str| headers.get(name)?.to_str().ok()?.parse::<i64>().ok();
-    let exhausted = number("x-ratelimit-remaining") == Some(0);
-    let limited = status == StatusCode::TOO_MANY_REQUESTS
-        || (status == StatusCode::FORBIDDEN
-            && (exhausted
-                || headers.contains_key("retry-after")
-                || String::from_utf8_lossy(body)
-                    .to_ascii_lowercase()
-                    .contains("rate limit")));
-    if !limited {
-        return None;
-    }
-    let wait = number("retry-after")
-        .or_else(|| exhausted.then(|| number("x-ratelimit-reset").map(|t| t - now()))?)
-        // Neither: at least a minute, and longer each time it repeats.
-        .unwrap_or_else(|| 60 << strikes.min(6));
-    Some(wait.clamp(1, 2 * 3600))
 }
 
 /// The signed token that proves we are the app.
@@ -167,28 +81,8 @@ pub fn jwt(client_id: &str, pem: &str) -> anyhow::Result<String> {
 
 impl Client {
     pub fn new(api: &str) -> anyhow::Result<Self> {
-        let api = check_api(api)?;
-        let origin = reqwest::Url::parse(&api)?.origin();
-        let mut builder = reqwest::Client::builder()
-            .user_agent(concat!("millgate/", env!("CARGO_PKG_VERSION")))
-            .timeout(Duration::from_secs(30))
-            // A renamed repository redirects. The token never leaves the API's origin.
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() < 3 && attempt.url().origin() == origin {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }));
-        if api != API {
-            builder = builder.no_proxy();
-        }
         Ok(Self {
-            http: builder.build()?,
-            api,
-            serial: tokio::sync::Mutex::new(()),
-            blocked_until: AtomicI64::new(0),
-            strikes: AtomicU32::new(0),
+            http: Http::new(api, API, Some(("x-github-api-version", "2022-11-28")))?,
             etags: Mutex::default(),
             tokens: Mutex::default(),
         })
@@ -196,8 +90,12 @@ impl Client {
 
     /// The end of the current rate-limit pause, if there is one.
     pub fn blocked_until(&self) -> Option<i64> {
-        let until = self.blocked_until.load(Ordering::Relaxed);
-        (until > now()).then_some(until)
+        self.http.blocked_until()
+    }
+
+    /// What the last answer said was left of the budget. For the health page and metrics.
+    pub fn remaining(&self) -> Option<i64> {
+        self.http.remaining()
     }
 
     async fn send(
@@ -209,59 +107,7 @@ impl Client {
         body: Option<&Value>,
         etag: Option<&str>,
     ) -> Result<(StatusCode, Answer), Error> {
-        let _one_at_a_time = self.serial.lock().await;
-        if let Some(until) = self.blocked_until() {
-            return Err(Error::RateLimited(until));
-        }
-        let mut request = self
-            .http
-            .request(method, url)
-            .header(header::ACCEPT, accept)
-            .header("x-github-api-version", "2022-11-28");
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
-        if let Some(body) = body {
-            request = request.json(body);
-        }
-        if let Some(etag) = etag {
-            request = request.header(header::IF_NONE_MATCH, etag);
-        }
-        let mut response = request.send().await.map_err(|e| other(e.without_url()))?;
-        let status = response.status();
-        let headers = response.headers().clone();
-        let text = |name| {
-            headers
-                .get(name)
-                .and_then(|v: &header::HeaderValue| v.to_str().ok())
-        };
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| other(e.without_url()))? {
-            if data.len() + chunk.len() > MAX_BODY {
-                return Err(other(anyhow::anyhow!("GitHub's answer is too large")));
-            }
-            data.extend_from_slice(&chunk);
-        }
-        let strikes = self.strikes.load(Ordering::Relaxed);
-        if let Some(wait) = wait_for(status, &headers, &data, strikes) {
-            let until = now() + wait;
-            self.blocked_until.store(until, Ordering::Relaxed);
-            self.strikes.fetch_add(1, Ordering::Relaxed);
-            tracing::warn!(wait, "GitHub rate limit");
-            return Err(Error::RateLimited(until));
-        }
-        if !status.is_success() && status != StatusCode::NOT_MODIFIED {
-            return Err(Error::Status(status.as_u16()));
-        }
-        self.strikes.store(0, Ordering::Relaxed);
-        Ok((
-            status,
-            Answer {
-                body: Arc::new(data),
-                etag: text(header::ETAG).map(str::to_owned),
-                next: text(header::LINK).and_then(|l| next_page(l, &self.api)),
-            },
-        ))
+        self.http.send(method, url, token, accept, body, etag).await
     }
 
     /// A conditional request: what has not changed costs no rate-limit budget. `key` is the
@@ -279,7 +125,10 @@ impl Client {
         let fresh = Cached {
             etag: answer.etag.unwrap_or_default(),
             body: answer.body,
-            next: answer.next,
+            next: answer
+                .link
+                .as_deref()
+                .and_then(|l| next_page(l, &self.http.api)),
         };
         if !fresh.etag.is_empty()
             && let Ok(mut cache) = self.etags.lock()
@@ -296,7 +145,7 @@ impl Client {
         token: &str,
         parse: fn(&[u8]) -> Result<Vec<T>, String>,
     ) -> Result<Vec<T>, Error> {
-        let mut url = Some(format!("{}{path}", self.api));
+        let mut url = Some(format!("{}{path}", self.http.api));
         let mut all = Vec::new();
         for _ in 0..MAX_PAGES {
             let Some(current) = url else {
@@ -344,7 +193,7 @@ impl Client {
         accept: &str,
         body: Option<&Value>,
     ) -> Result<Arc<Vec<u8>>, Error> {
-        let url = format!("{}{path}", self.api);
+        let url = format!("{}{path}", self.http.api);
         let (_, answer) = self.send(method, &url, token, accept, body, None).await?;
         Ok(answer.body)
     }
@@ -401,6 +250,48 @@ impl Client {
         Ok(())
     }
 
+    /// Asks GitHub to call `url` on pushes and pull requests of this repository, signed with
+    /// `secret`. The token needs the repository permission "Webhooks". The hook's ID.
+    pub async fn create_hook(
+        &self,
+        repo: &str,
+        token: &str,
+        url: &str,
+        secret: &str,
+    ) -> Result<String, Error> {
+        let body = json!({
+            "name": "web", "active": true, "events": ["push", "pull_request"],
+            "config": {"url": url, "content_type": "json", "secret": secret, "insecure_ssl": "0"},
+        });
+        let path = format!("/repos/{repo}/hooks");
+        let accept = "application/vnd.github+json";
+        let answer = self
+            .call(Method::POST, &path, Some(token), accept, Some(&body))
+            .await?;
+        answers::hook_id(&answer).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
+    /// The hooks the repository has, as (number, address). The first 100.
+    pub async fn hooks(&self, repo: &str, token: &str) -> Result<Vec<(String, String)>, Error> {
+        let body = self
+            .get(&format!("/repos/{repo}/hooks?per_page=100"), token)
+            .await?;
+        answers::hooks(&body).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
+    /// A hook that is already gone is as good as removed.
+    pub async fn delete_hook(&self, repo: &str, id: &str, token: &str) -> Result<(), Error> {
+        let path = format!("/repos/{repo}/hooks/{id}");
+        let accept = "application/vnd.github+json";
+        match self
+            .call(Method::DELETE, &path, Some(token), accept, None)
+            .await
+        {
+            Ok(_) | Err(Error::Status(404)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Ends the manifest flow: the temporary code for the app's credentials.
     pub async fn convert(&self, code: &str) -> Result<answers::App, Error> {
         let path = format!("/app-manifests/{code}/conversions");
@@ -425,7 +316,7 @@ impl Client {
     /// What the repository with this ID is called now. Names can be given up and claimed by
     /// someone else, the ID cannot. `token` must be limited to `id`.
     pub async fn name_of(&self, id: i64, token: &str) -> Result<String, Error> {
-        let url = format!("{}/installation/repositories?per_page=100", self.api);
+        let url = format!("{}/installation/repositories?per_page=100", self.http.api);
         let page = self.page(&url, &format!("{url}#{id}"), token).await?;
         answers::repos(&page.body)
             .map_err(|e| other(anyhow::anyhow!(e)))?
@@ -497,6 +388,10 @@ impl Client {
 mod tests {
     use super::*;
 
+    fn check_api(url: &str) -> anyhow::Result<String> {
+        crate::forge::check_api(url, API)
+    }
+
     #[test]
     fn only_loopback_replaces_the_api() {
         assert!(check_api(API).is_ok());
@@ -515,39 +410,6 @@ mod tests {
         assert_eq!(
             next_page("<https://api.github.com.evil/x>; rel=\"next\"", API),
             None
-        );
-    }
-
-    #[test]
-    fn rate_limits_are_told_from_refusals() {
-        let none = header::HeaderMap::new();
-        let forbidden = StatusCode::FORBIDDEN;
-        assert_eq!(
-            wait_for(forbidden, &none, b"Resource not accessible", 0),
-            None
-        );
-        assert_eq!(
-            wait_for(forbidden, &none, b"secondary rate limit", 0),
-            Some(60)
-        );
-        assert_eq!(
-            wait_for(forbidden, &none, b"secondary rate limit", 2),
-            Some(240)
-        );
-        let mut headers = header::HeaderMap::new();
-        headers.insert(
-            "x-ratelimit-remaining",
-            header::HeaderValue::from_static("0"),
-        );
-        headers.insert("x-ratelimit-reset", header::HeaderValue::from(now() + 100));
-        assert!(matches!(
-            wait_for(forbidden, &headers, b"", 0),
-            Some(98..=100)
-        ));
-        headers.insert("retry-after", header::HeaderValue::from_static("7"));
-        assert_eq!(
-            wait_for(StatusCode::TOO_MANY_REQUESTS, &headers, b"", 0),
-            Some(7)
         );
     }
 }

@@ -1,0 +1,158 @@
+/* The detail pages (entity-ui.tsx): a person, a runner, a project, an API token. One header card, soft cards of facts, tabs.
+   Every rule starts with `ent-`, `.tabs-inline` or `.tabs`, so that none of it reaches another page. Colours, radii, shadows and space
+   are the tokens of style.css. A tone (`ent-t-ok`, ...) sets `--tone`, and what is tinted takes it from there: no outlines on controls,
+   soft fills in their place. */
+
+/* ---- The header card */
+.ent-back { margin: 0 0 var(--space-1); font-size: 0.875rem; }
+.ent-back a { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--tap); padding-right: var(--space-3); color: var(--muted); text-decoration: none; border-radius: var(--radius-md); }
+.ent-back a:hover { color: var(--bright); text-decoration: underline; }
+.ent-back .ico { width: 1rem; height: 1rem; }
+
+.ent-head {
+  --tone: var(--accent); container-type: inline-size; margin-bottom: var(--space-5); border-radius: var(--radius-lg); overflow: clip;
+  background: linear-gradient(100deg, color-mix(in srgb, var(--tone) 16%, var(--surface)), var(--surface) 62%); box-shadow: var(--shadow-1);
+}
+.ent-id { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4) var(--space-5); padding: var(--space-5); }
+.ent-tile {
+  display: grid; place-items: center; width: 4.5rem; height: 4.5rem; overflow: hidden; border-radius: var(--radius-lg);
+  color: var(--tone); background: color-mix(in srgb, var(--tone) 20%, transparent);
+}
+.ent-tile > .ico { width: 2.25rem; height: 2.25rem; stroke-width: 1.6; }
+.ent-tile > .avatar { width: 100%; height: 100%; border: 0; border-radius: 0; font-size: 1.625rem; background: color-mix(in srgb, var(--hue) 22%, var(--surface)); }
+.ent-main { display: grid; gap: var(--space-2); min-width: 0; }
+.ent-titlerow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+.ent-titlerow h1 { min-width: 0; font-size: 1.75rem; line-height: 1.2; }
+.ent-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ent-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 0.875rem; line-height: 1.4; }
+.ent-meta li { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.ent-meta .ico { width: 1rem; height: 1rem; opacity: 0.85; }
+.ent-meta time { color: var(--ink); }
+.ent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+/* The actions: the main one solid, the others soft flat pills, the dangerous one in its colour. */
+.ent-actions :is(button, .btn) { border-radius: var(--radius-pill); padding-inline: var(--space-4); }
+.ent-actions :is(button, .btn):not(.primary) { --bg: color-mix(in srgb, var(--ink) 8%, transparent); --bd: transparent; --bd-hover: transparent; }
+.ent-actions :is(button, .btn).danger { --bg: color-mix(in srgb, var(--bad) 13%, transparent); }
+.ent-actions .ico { width: 1.05rem; height: 1.05rem; }
+/* On a header too narrow for the actions beside the name, they go under it. */
+@container (max-width: 62rem) {
+  .ent-id { grid-template-columns: auto minmax(0, 1fr); }
+  .ent-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+@container (max-width: 34rem) {
+  .ent-id { padding: var(--space-4); gap: var(--space-3) var(--space-4); }
+  .ent-tile { width: 3.5rem; height: 3.5rem; }
+  .ent-tile > .ico { width: 1.75rem; height: 1.75rem; }
+  .ent-tile > .avatar { font-size: 1.25rem; }
+  .ent-titlerow h1 { font-size: 1.375rem; }
+  .ent-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); }
+  .ent-actions :is(button, .btn) { padding-inline: var(--space-2); font-size: 0.8125rem; white-space: normal; }
+}
+
+/* ---- Chips: the tags of the tables, with an icon and a soft fill */
+.tag.ent-chip { --state: var(--tone, var(--muted)); gap: var(--space-1); min-height: 1.5rem; padding: var(--space-0) var(--space-3) var(--space-0) var(--space-2); border-color: transparent; background: color-mix(in srgb, var(--state) 16%, transparent); font-weight: 600; }
+.tag.ent-chip .ico { width: 0.9rem; height: 0.9rem; stroke-width: 2.1; }
+
+/* ---- Tabs: shared by the Tabs of tabs.tsx (buttons) and the links of a project's tabs (activity.tsx) */
+.tabs-inline, .tabs { display: flex; gap: var(--space-1); max-width: 100%; margin: 0 0 var(--space-5); border-bottom: 1px solid var(--line); }
+.tabs-inline { overflow-x: auto; scrollbar-width: none; }
+.tabs { flex-wrap: wrap; }
+.tabs-inline > :is(button, a), .tabs > a {
+  --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); flex: none; min-height: 2.75rem; padding: var(--space-2) var(--space-4);
+  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--fg); font: 500 0.9375rem/1.2 var(--sans); text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+.tabs-inline > :is(button, a) .ico, .tabs > a .ico { width: 1.1rem; height: 1.1rem; }
+.tabs-inline > :is(button, a):hover:enabled, .tabs > a:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); border-color: transparent; }
+.tabs-inline > :is(button, a):focus-visible, .tabs > a:focus-visible { outline-offset: calc(var(--space-1) * -1); border-radius: var(--radius-md); }
+/* The accent rule under the chosen tab: a rounded bar on the foot of the bar, drawn in from the middle. */
+.tabs-inline > :is(button, a)::after, .tabs > a::after {
+  content: ""; position: absolute; inset: auto var(--space-3) 0; height: 0.1875rem; border-radius: var(--radius-pill) var(--radius-pill) 0 0; background: var(--accent);
+  transform: scaleX(0); transition: transform var(--ease);
+}
+.tabs-inline > :is(button, a)[aria-selected="true"], .tabs > a[aria-current] { color: var(--bright); background: transparent; }
+.tabs-inline > :is(button, a)[aria-selected="true"]::after, .tabs > a[aria-current]::after { transform: scaleX(1); }
+.tab-text { display: inline-flex; align-items: center; gap: var(--space-2); }
+.tab-count {
+  display: inline-grid; place-items: center; min-width: 1.375rem; height: 1.375rem; padding-inline: var(--space-1); border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font: 600 0.75rem/1 var(--sans);
+}
+.tabs-inline > [aria-selected="true"] .tab-count, .tabs > [aria-current] .tab-count { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+/* Inside the header card the tabs are its foot: a hairline above, the card's own corners below. */
+.ent-head > :is(.tabs-inline, .tabs) { margin: 0; padding-inline: var(--space-4); border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent); border-bottom: 0; }
+/* On a narrow screen the tabs share the width, each with its icon over its word. */
+@media (max-width: 40rem) {
+  .tabs-inline > :is(button, a), .tabs > a { flex: 1 1 0; flex-direction: column; gap: var(--space-0); min-height: 3.5rem; padding-inline: var(--space-1); font-size: 0.8125rem; }
+  .tabs-inline > :is(button, a)::after, .tabs > a::after { inset-inline: var(--space-2); }
+  .tab-text { gap: var(--space-1); }
+  .ent-head > :is(.tabs-inline, .tabs) { padding-inline: var(--space-2); }
+}
+
+/* ---- Cards of facts */
+.ent-wrap { container-type: inline-size; min-width: 0; }
+.ent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--space-4); }
+/* Two columns hold three cards badly: the last one, alone in its row, takes the whole of it. */
+@container (min-width: 41rem) and (max-width: 61.99rem) { .ent-grid.fill > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
+.ent-split { display: grid; gap: var(--space-5); }
+@container (min-width: 64rem) { .ent-split { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
+.ent-card, .ent-link { --tone: var(--accent); }
+.ent-card {
+  display: grid; align-content: start; gap: var(--space-4); min-width: 0; padding: var(--pad-card); border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface)); box-shadow: var(--shadow-1);
+}
+.ent-sec { display: grid; gap: var(--space-3); min-width: 0; }
+.ent-card-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.ent-card-head :is(h2, h3) { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 1rem; line-height: 1.3; }
+.ent-card-aside { flex: none; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ent-ico { display: inline-grid; place-items: center; flex: none; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-md); color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); }
+.ent-ico .ico { width: 1.2rem; height: 1.2rem; }
+.ent-card > p, .ent-sec > p { margin: 0; }
+
+.ent-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-5); margin: 0; }
+.ent-fact { display: contents; }
+.ent-facts dt, .ent-facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; min-height: 1.75rem; margin: 0; }
+.ent-facts dt { align-self: start; color: var(--muted); font-size: 0.875rem; flex-wrap: nowrap; }
+.ent-facts dt .ico { width: 1rem; height: 1rem; opacity: 0.85; }
+.ent-facts dd { color: var(--bright); font-weight: 500; overflow-wrap: anywhere; }
+.ent-facts dd a { font-weight: 500; }
+.ent-none, .ent-rel, .ent-sub { color: var(--muted); font-weight: 400; }
+/* Label over value, in as many columns as fit. */
+.ent-facts.cols { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-3) var(--space-4); }
+.ent-facts.cols .ent-fact { display: grid; align-content: start; gap: var(--space-0); min-width: 0; }
+.ent-facts.cols dt, .ent-facts.cols dd { min-height: 0; }
+.ent-note { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
+.ent-big { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; color: var(--bright); font-size: 2.25rem; font-weight: 650; line-height: 1.1; }
+.ent-big small { color: var(--muted); font-size: 0.875rem; font-weight: 400; }
+.ent-bar { appearance: none; display: block; width: 100%; height: 0.5rem; border: 0; border-radius: var(--radius-pill); overflow: hidden; background: color-mix(in srgb, var(--ink) 11%, transparent); }
+.ent-bar::-webkit-progress-bar { background: transparent; }
+.ent-bar::-webkit-progress-value { border-radius: var(--radius-pill); background: var(--tone, var(--accent)); }
+.ent-bar::-moz-progress-bar { border-radius: var(--radius-pill); background: var(--tone, var(--accent)); }
+.ent-bar-row { display: grid; gap: var(--space-2); }
+.ent-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.ent-list a { display: inline-flex; align-items: center; min-height: 1.5rem; padding: var(--space-0) var(--space-3); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 500; text-decoration: none; }
+.ent-list a:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.ent-bar-text { display: flex; justify-content: space-between; gap: var(--space-3); color: var(--muted); font-size: 0.875rem; }
+.ent-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-4); }
+.ent-toolbar p { margin: 0; color: var(--muted); }
+.ent-toolbar button { border-radius: var(--radius-pill); --bd: transparent; --bd-hover: transparent; --bg: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ent-toolbar button .ico { width: 1.05rem; height: 1.05rem; }
+
+/* A way to somewhere else, as a card. */
+.ent-link {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); min-width: 0; padding: var(--pad-card); border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface)); box-shadow: var(--shadow-1); color: var(--ink); text-decoration: none; transition: background-color var(--ease);
+}
+.ent-link:hover { background: color-mix(in srgb, var(--tone) 14%, var(--surface)); }
+.ent-link-text { display: grid; gap: var(--space-0); min-width: 0; }
+.ent-link-text strong { color: var(--bright); font-weight: 600; }
+.ent-link-text span { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+.ent-link .ent-go { width: 1.1rem; height: 1.1rem; color: var(--muted); transition: transform var(--ease), color var(--ease); }
+.ent-link:hover .ent-go { color: var(--tone); transform: translateX(var(--space-1)); }
+
+/* A person's single sign-on, in the sessions tab: the same soft card as the rest. */
+.ent-body .sso-signins { align-content: start; gap: var(--space-3); padding: var(--pad-card); border-top: 0; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--teal) 7%, var(--surface)); box-shadow: var(--shadow-1); }
+
+/* ---- Tones: after the rules that read them, so that they win */
+.ent-t-muted { --tone: var(--muted); } .ent-t-ok { --tone: var(--ok); } .ent-t-bad { --tone: var(--bad); } .ent-t-warn { --tone: var(--warn); }
+.ent-t-violet { --tone: var(--queued); } .ent-t-accent { --tone: var(--accent); } .ent-t-teal { --tone: var(--teal); } .ent-t-rose { --tone: var(--rose); } .ent-t-sand { --tone: var(--sand); }

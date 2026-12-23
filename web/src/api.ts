@@ -1,4 +1,5 @@
 // The server's JSON API. Nothing here ever turns a response into markup.
+import type { Button } from "./sso";
 
 export type State =
   | "pending" | "queued" | "running" | "success" | "failure"
@@ -6,24 +7,67 @@ export type State =
 
 /** In one project. `admin` is the instance-wide flag. */
 export type Role = "viewer" | "operator" | "maintainer" | "admin";
-export interface Me { id: number; username: string; admin: boolean }
-export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null }
-export interface ProjectRow { id: number; name: string; repo_url: string; last_state: State | null; role: Role }
+export interface Me {
+  id: number; username: string; admin: boolean;
+  /** The address an admin set for the account, if any. */
+  email: string | null;
+  /** Whether a password can sign this account in. `false`: it signs in only through single sign-on. */
+  password: boolean;
+  /** The single sign-on provider this session was made through, if any. */
+  sso_provider: string | null;
+}
+export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null; /** Providers to offer on the sign-in page. */ sso?: Button[]; /** The version of the server. */ version?: string }
+export interface ProjectRow { id: number; name: string; repo_url: string; last_state: State | null; role: Role; labels: string }
+/** A session of the user's own, as `/account/sessions` lists it. `id` is its public id. */
+export interface SessionInfo {
+  id: string; current: boolean; user_agent: string; address: string;
+  created_at: number; last_seen_at: number; expires_at: number;
+}
+/** `/home`: one scoped read for the dashboard. */
+export interface HomeMark { run_id: number; number: number; state: State; at: number }
+export interface HomeData {
+  now: number;
+  /** How many there are, which is more than `attention` holds once that list is capped. */
+  attention_total: number;
+  attention: {
+    kind: "failed" | "stuck"; project_id: number; project: string; run_id: number; number: number;
+    state: State; at: number; reason: string;
+  }[];
+  active: {
+    run_id: number; number: number; project_id: number; project: string; state: State;
+    created_at: number; started_at: number | null; reason: string;
+  }[];
+  active_total: number;
+  projects: {
+    id: number; name: string; source: string; forge: "" | "github" | "bitbucket"; role: Role; can_run: boolean;
+    last: HomeMark | null; strip: HomeMark[];
+  }[];
+  projects_total: number;
+  tiles: {
+    since: number; runs: number; finished: number; succeeded: number; failed: number;
+    success_rate: number | null; median_secs: number | null;
+  };
+}
 export interface User {
   id: number; username: string; admin: boolean; disabled: boolean;
   access: { project_id: number; project: string; role: Exclude<Role, "admin"> }[];
-}
-export interface AuditRow {
-  id: number; at: number; actor: string; action: string; detail: string;
-  user: string | null; project: string | null; runner: string | null;
+  /** From the audit log: null for an account that predates it, or one that never signed in. */
+  created_at: number | null; last_login_at: number | null;
+  /** The single sign-on providers linked to the account, and how many sessions are open. */
+  providers: string[]; sessions: number;
 }
 export interface RunRow { id: number; number: number; state: State; trigger: string; message: string }
 export interface Project {
   id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;
-  labels: string; github: boolean; baselined: boolean; poll_error: string; paused: string;
+  labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;
+  baselined: boolean; poll_error: string; paused: string;
   runs: RunRow[]; role: Role;
 }
-export interface Step { idx: number; name: string; state: State; exit_code: number | null; log: string }
+export interface Step {
+  idx: number; name: string; state: State; exit_code: number | null; log: string;
+  /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
+  skipped: number;
+}
 export interface Run {
   id: number; number: number; trigger: string; commit: string; author: string; message: string;
   project_id: number; project: string; state: State; note: string; live: boolean;
@@ -32,6 +76,14 @@ export interface Run {
 export interface Runner {
   id: number; name: string; labels: string; capacity: number; status: string;
   paused: boolean; revoked: boolean; restricted: boolean; projects: number[];
+  /** The protocol it speaks, when the server last heard of it (Unix seconds, 0 never), and the runs it holds now. */
+  protocol: number; last_seen: number; in_use: number;
+}
+export interface Bitbucket {
+  workspace: string; paused: string; note: string;
+  /** What runners clone with: a token that only reads, the admin token (accepted), or nothing. */
+  clone_with: "token" | "admin" | "none"; clone_scopes: string; clone_note: string;
+  repos: { uuid: string; full_name: string }[];
 }
 export interface Github {
   slug: string; paused: string; note: string;
@@ -39,7 +91,7 @@ export interface Github {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code = "") {
     super(message);
   }
 }
@@ -61,11 +113,17 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   const text = await response.text();
   if (!response.ok) {
     let message = text || response.statusText;
-    try { message = JSON.parse(text).error ?? message; } catch { /* a plain-text refusal */ }
+    let code = "";
+    try {
+      // `{"error": {"code", "message"}}`, or an older plain string.
+      const error = JSON.parse(text).error;
+      message = typeof error === "string" ? error : (error?.message ?? message);
+      code = error?.code ?? "";
+    } catch { /* a plain-text refusal */ }
     // A wrong password is a 401 too, and is not a lost session.
     if (response.status === 401 && path !== "/login") onSignedOut();
     if (response.status === 403) onRefused();
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, code);
   }
   return (text ? JSON.parse(text) : undefined) as T;
 }

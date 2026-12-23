@@ -2,62 +2,151 @@
 import { type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { EmptyIcon, Spinner } from "./art";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { buildQuery, entityPath, match, needsFullLoad, parseQuery, split } from "./routes";
 
-let unsaved = false;
-const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-/** While `dirty`, leaving the page asks first. Returns the way to stop asking. */
-export function guardLeaving(dirty: boolean): () => void {
-  unsaved = dirty;
-  if (dirty) addEventListener("beforeunload", warn);
-  else removeEventListener("beforeunload", warn);
+// ---- leaving a page with unsaved work
+
+let explicit = false;
+const touched = new Set<HTMLFormElement>();
+const dirty = () => {
+  for (const form of touched) if (!form.isConnected) touched.delete(form);
+  return explicit || touched.size > 0;
+};
+// Asked at the moment of leaving, so that a form that was cleaned in the meantime does not stop anyone.
+addEventListener("beforeunload", (e) => { if (dirty()) e.preventDefault(); });
+/** While `on`, leaving the page asks first. Returns the way to stop asking. Saying `false` forgets every form too. */
+export function guardLeaving(on: boolean): () => void {
+  explicit = on;
+  if (!on) touched.clear();
   return () => { guardLeaving(false); };
 }
-
-export function go(path: string, replace = false) {
-  if (unsaved && !confirm("Leave without saving your changes?")) return;
-  guardLeaving(false);
-  const show = () => {
-    history[replace ? "replaceState" : "pushState"](null, "", path);
-    flushSync(() => dispatchEvent(new PopStateEvent("popstate")));
-    scrollTo(0, 0);
-  };
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (document.startViewTransition && !reduced) document.startViewTransition(show);
-  else show();
+// A form that has been typed in and not sent is unsaved work, so that no page has to remember to ask.
+// A form that is only a filter says `data-clean`.
+const formOf = (e: Event) => (e.target instanceof Element ? e.target.closest("form") : null);
+document.addEventListener("input", (e) => {
+  const form = formOf(e);
+  if (form && form.dataset.clean === undefined) touched.add(form);
+}, true);
+for (const event of ["submit", "reset"]) {
+  document.addEventListener(event, (e) => { const form = formOf(e); if (form) touched.delete(form); }, true);
 }
 
-export function usePath() {
-  const [path, setPath] = useState(location.pathname);
+// ---- moving between pages
+
+// Scroll is kept per history entry. Going back puts the page where it was, going forward to a new page starts at the top.
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+let saving: ReturnType<typeof setTimeout>;
+addEventListener("scroll", () => {
+  clearTimeout(saving);
+  saving = setTimeout(() => history.replaceState({ y: scrollY }, ""), 120);
+}, { passive: true });
+function restore(y: number) {
+  // The page may still be loading: wait for it to be tall enough, but not for ever.
+  let frames = 0;
+  const step = () => {
+    if (!y || document.documentElement.scrollHeight >= y + innerHeight || ++frames > 40) scrollTo(0, y);
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+addEventListener("popstate", (e) => { if (!(e.state && e.state.synthetic)) restore(history.state?.y ?? 0); });
+
+let askLeave: ((proceed: () => void) => void) | null = null;
+/** The shell says how to ask "Leave without saving?": it shows a dialog and calls `proceed` if the answer is yes. */
+export function onLeaveAsk(ask: (proceed: () => void) => void): () => void {
+  askLeave = ask;
+  return () => { if (askLeave === ask) askLeave = null; };
+}
+
+/**
+ * Go to `to` (a path, with its query) with the History API: no reload. `replace` does not add a history
+ * entry. `scroll: false` stays where it is, for a change of query on the same page.
+ */
+export function navigate(to: string, opts: { replace?: boolean; scroll?: boolean } = {}) {
+  const leaving = split(to).path !== location.pathname;
+  // Unsaved work: the shell asks (a dialog), and comes back here once the person has said to leave.
+  if (leaving && dirty() && askLeave) { askLeave(() => { guardLeaving(false); navigate(to, opts); }); return; }
+  if (leaving) guardLeaving(false);
+  // A page with its own security policy is loaded, not swapped in: the policy belongs to the document.
+  if (leaving && needsFullLoad(to)) { if (opts.replace) location.replace(to); else location.assign(to); return; }
+  const show = () => {
+    history[opts.replace ? "replaceState" : "pushState"](null, "", to);
+    flushSync(() => dispatchEvent(new PopStateEvent("popstate", { state: { synthetic: true } })));
+    if (opts.scroll !== false) scrollTo(0, 0);
+  };
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (document.startViewTransition && !reduced && leaving) document.startViewTransition(show);
+  else show();
+}
+export const go = (path: string, replace = false) => navigate(path, { replace });
+
+/** Where the page is: the path, and the query with its `?`. Renders again when either changes. */
+export function useLocation() {
+  const [at, setAt] = useState({ path: location.pathname, search: location.search });
   useEffect(() => {
-    const changed = () => setPath(location.pathname);
+    const changed = () => setAt((a) => (a.path === location.pathname && a.search === location.search ? a : { path: location.pathname, search: location.search }));
     addEventListener("popstate", changed);
     return () => removeEventListener("popstate", changed);
   }, []);
-  return path;
+  return at;
+}
+export const usePath = () => useLocation().path;
+/** The params of the current route: `{ id: "42" }` on /runs/42, decoded. */
+export const useParams = () => match(useLocation().path).params;
+
+type Patch = Record<string, string | undefined>;
+/** The query of the page, and a way to change some of it. A change replaces the history entry and keeps the scroll. */
+export function useQuery(): [Record<string, string>, (patch: Patch, opts?: { replace?: boolean }) => void] {
+  const { path, search } = useLocation();
+  const set = useCallback((patch: Patch, opts?: { replace?: boolean }) =>
+    navigate(path + buildQuery({ ...parseQuery(location.search), ...patch }), { replace: opts?.replace ?? true, scroll: false }), [path]);
+  return [parseQuery(search), set];
+}
+/** One value kept in the URL, for a filter or a tab: `?state=failed`. The default is not written, so it never clutters the address. */
+export function useQueryState(key: string, fallback = ""): [string, (value: string) => void] {
+  const [query, set] = useQuery();
+  return [query[key] ?? fallback, (value) => set({ [key]: value === fallback ? undefined : value })];
 }
 
-export function Link({ to, children, ...rest }: { to: string; children: ReactNode; className?: string; "aria-current"?: "page" }) {
+/**
+ * A real `<a href>`: middle click, ctrl or cmd click and "open in a new tab" work. A plain click uses the
+ * History API. `current` marks it (with aria-current) while the page is it ("exact") or below it ("prefix").
+ */
+export function Link({ to, children, current, ...rest }: {
+  to: string; children: ReactNode; className?: string; title?: string; current?: "exact" | "prefix"; "aria-current"?: "page";
+}) {
+  const here = usePath();
   const click = (e: MouseEvent) => {
-    if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || needsFullLoad(to)) return;
     e.preventDefault();
-    go(to);
+    navigate(to);
   };
-  return <a href={to} onClick={click} {...rest}>{children}</a>;
+  const dest = split(to).path;
+  const on = current === "exact" ? here === dest : current === "prefix" ? here === dest || here.startsWith(dest === "/" ? "/" : dest + "/") : false;
+  const { "aria-current": given, ...other } = rest;
+  return <a href={to} onClick={click} aria-current={given ?? (on ? "page" : undefined)} {...other}>{children}</a>;
+}
+
+/** The link to a thing, wherever its name is shown: one mapping from kind to address (routes.ts). */
+export function EntityLink({ type, id, children, className }: { type: string; id: string | number; children: ReactNode; className?: string }) {
+  const to = entityPath(type, id);
+  return to ? <Link to={to} className={className}>{children}</Link> : <>{children}</>;
 }
 
 /** Loads `path`, and again every `every` ms while the page is visible. */
 export function useData<T>(path: string, every = 0) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
+  const [status, setStatus] = useState(0);
   const current = useRef(path);
   current.current = path;
   const reload = useCallback(async () => {
     try {
       const got = await api<T>(path);
-      if (current.current === path) { setData(got); setError(""); }
+      if (current.current === path) { setData(got); setError(""); setStatus(0); }
     } catch (e) {
-      if (current.current === path) setError((e as Error).message);
+      if (current.current === path) { setError((e as Error).message); setStatus(e instanceof ApiError ? e.status : 0); }
     }
   }, [path]);
   useEffect(() => {
@@ -66,7 +155,7 @@ export function useData<T>(path: string, every = 0) {
     const timer = setInterval(() => document.hidden || reload(), every);
     return () => clearInterval(timer);
   }, [reload, every]);
-  return { data, error, reload };
+  return { data, error, status, reload };
 }
 
 /** A button or form action: busy while it runs, and says why it failed. */
@@ -83,7 +172,9 @@ export function useAction() {
     }
     setBusy(false);
   };
-  return { busy, error, run };
+  /** Forget a failure that was shown and dealt with. */
+  const reset = () => setError("");
+  return { busy, error, run, reset };
 }
 
 export const fields = (e: FormEvent<HTMLFormElement>) => {
@@ -91,21 +182,42 @@ export const fields = (e: FormEvent<HTMLFormElement>) => {
   return Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
 };
 
-export const Alert = ({ children }: { children: ReactNode }) =>
-  children ? <p className="alert" role="alert">{children}</p> : null;
+/** An error. It scrolls into view: the button that caused it may be a screen away from where it is drawn. */
+export function Alert({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (children) ref.current?.scrollIntoView({ block: "nearest" }); }, [children]);
+  return children ? <p ref={ref} className="alert" role="alert">{children}</p> : null;
+}
 
-export function Loading({ error }: { error: string }) {
+/** "linux,gpu" as "linux, gpu", so that a long list wraps between labels and not inside one. */
+export const labelList = (labels: string) => labels.split(",").join(", ");
+
+/** A page the server said no to. A page that is not there and one that is not yours look the same on purpose. */
+export const NoAccess = () => (
+  <>
+    <Title>Not found or no access</Title>
+    <Empty title="Not found, or you have no access">The page does not exist, or you may not see it. <Link to="/projects">Back to your projects</Link></Empty>
+  </>
+);
+
+export function Loading({ error, status }: { error: string; status?: number }) {
+  if (status === 403 || status === 404) return <NoAccess />;
   return error
-    ? <Empty title="Could not load this page"><span role="alert">{error}</span>. <Link to="/">Back to your projects</Link></Empty>
+    ? <Empty title="Could not load this page"><span role="alert">{error}</span>. <Link to="/projects">Back to your projects</Link></Empty>
     : <Spinner />;
 }
 
-export function Empty({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * Nothing to show: an icon, a title, a line of text, and the way forward in `action`. One rhythm for all of them (style.css).
+ * `action` is never a primary button: the page already has its own, and two of them side by side is one too many.
+ */
+export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
       <EmptyIcon />
       <h3>{title}</h3>
-      <p>{children}</p>
+      {children && <p>{children}</p>}
+      {action && <div className="empty-action">{action}</div>}
     </div>
   );
 }

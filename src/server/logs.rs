@@ -6,8 +6,17 @@ use std::io::SeekFrom;
 use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-fn path(app: &Inner, run_id: i64, idx: i64) -> PathBuf {
-    app.data_dir.join(format!("logs/{run_id}-{idx}.log"))
+/// What a page load returns of one step's log, at most. A step may hold 10 MiB, and a run has up
+/// to 33 steps: without a cap, one request for a run would build hundreds of MiB.
+pub const STEP_VIEW: usize = 256 * 1024;
+/// The same for all the steps of a run together: the steps share it, each up to `STEP_VIEW`.
+pub const RUN_VIEW: usize = 2 * 1024 * 1024;
+/// What the live stream sends of one step in one tick, and of all steps together.
+pub const STREAM_STEP: usize = 64 * 1024;
+pub const STREAM_TICK: usize = 256 * 1024;
+
+fn path(app: &Inner, run_id: i64, step_index: i64) -> PathBuf {
+    app.data_dir.join(format!("logs/{run_id}-{step_index}.log"))
 }
 
 async fn len(path: &PathBuf) -> std::io::Result<u64> {
@@ -18,16 +27,24 @@ async fn len(path: &PathBuf) -> std::io::Result<u64> {
     }
 }
 
+/// One append at a time. The length that decides what to skip and what to cap is read from the
+/// file, so two requests that overlap would both see the old length and both write: more than
+/// the cap, and the same bytes twice.
+// ponytail: one lock for every step. An append is one chunk of at most 256 KiB; a lock for each
+// file if the log traffic of many runners ever waits on it.
+static APPEND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Appends what the runner sent from `offset`, and returns the offset wanted next.
 /// Resending is harmless: bytes already stored are skipped.
 pub async fn append(
     app: &Inner,
     run_id: i64,
-    idx: i64,
+    step_index: i64,
     offset: u64,
     data: &[u8],
 ) -> std::io::Result<u64> {
-    let path = path(app, run_id, idx);
+    let path = path(app, run_id, step_index);
+    let _one_at_a_time = APPEND.lock().await;
     let stored = len(&path).await?;
     let end = offset.saturating_add(data.len() as u64);
     if stored >= LOG_CAP {
@@ -53,27 +70,105 @@ pub async fn append(
     Ok(end)
 }
 
-/// Text stored after `offset`, and the offset it ends at. A character that is still
-/// incomplete is left for the next read.
+/// What one read of a step's log found.
+pub struct Piece {
+    /// Plain text, never markup.
+    pub text: String,
+    /// Where the next read starts.
+    pub end: u64,
+    /// Bytes between the offset asked for and the start of `text` that were left out because
+    /// more than the limit was waiting. Zero for a read that is not cut.
+    pub skipped: u64,
+}
+
+/// Up to `limit` bytes of text stored after `offset`, oldest first, and where they end. A
+/// character that is still incomplete is left for the next read. This is the read of a stream:
+/// nothing is skipped, the rest comes on the next call.
 pub async fn read(
     app: &Inner,
     run_id: i64,
-    idx: i64,
+    step_index: i64,
     offset: u64,
-) -> std::io::Result<(String, u64)> {
-    let mut file = match tokio::fs::File::open(path(app, run_id, idx)).await {
+    limit: usize,
+) -> std::io::Result<Piece> {
+    piece(app, run_id, step_index, offset, limit, false).await
+}
+
+/// The same, but when more than `limit` bytes are waiting after `offset` it returns the newest
+/// `limit` of them and says how many it left out. This is the read of a page: what is on screen
+/// now matters more than what came first.
+pub async fn read_newest(
+    app: &Inner,
+    run_id: i64,
+    step_index: i64,
+    offset: u64,
+    limit: usize,
+) -> std::io::Result<Piece> {
+    piece(app, run_id, step_index, offset, limit, true).await
+}
+
+async fn piece(
+    app: &Inner,
+    run_id: i64,
+    step_index: i64,
+    offset: u64,
+    limit: usize,
+    newest: bool,
+) -> std::io::Result<Piece> {
+    let mut file = match tokio::fs::File::open(path(app, run_id, step_index)).await {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((String::new(), offset)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Piece {
+                text: String::new(),
+                end: offset,
+                skipped: 0,
+            });
+        }
         Err(e) => return Err(e),
     };
-    file.seek(SeekFrom::Start(offset)).await?;
+    let mut start = offset;
+    if newest {
+        let size = file.metadata().await?.len();
+        if size.saturating_sub(offset) > limit as u64 {
+            start = size - limit as u64;
+        }
+    }
+    file.seek(SeekFrom::Start(start)).await?;
     let mut bytes = Vec::new();
-    file.take(LOG_CAP + 64).read_to_end(&mut bytes).await?;
-    let keep = complete_utf8(&bytes);
-    Ok((
-        String::from_utf8_lossy(&bytes[..keep]).into_owned(),
-        offset + keep as u64,
-    ))
+    // One more than a character can need, so that a cut in the middle of one can be skipped.
+    file.take(limit as u64 + 4).read_to_end(&mut bytes).await?;
+    // A cut can land inside a character: begin at the next whole one.
+    let lead = if start == offset {
+        0
+    } else {
+        bytes
+            .iter()
+            .take(3)
+            .take_while(|b| (0x80..=0xBF).contains(*b))
+            .count()
+    };
+    let bytes = &bytes[lead..];
+    let bytes = &bytes[..bytes.len().min(limit)];
+    let keep = complete_utf8(bytes);
+    Ok(Piece {
+        text: String::from_utf8_lossy(&bytes[..keep]).into_owned(),
+        end: start + (lead + keep) as u64,
+        skipped: start + lead as u64 - offset,
+    })
+}
+
+/// The whole log of a step as a stream, read in chunks, so that nothing holds it all.
+/// `None` for a step that has written nothing yet.
+pub async fn open(
+    app: &Inner,
+    run_id: i64,
+    step_index: i64,
+) -> std::io::Result<Option<tokio::fs::File>> {
+    match tokio::fs::File::open(path(app, run_id, step_index)).await {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Length of `bytes` without a trailing, not yet complete character.
@@ -95,6 +190,35 @@ fn complete_utf8(bytes: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::protocol::LOG_CHUNK;
+    use crate::server::tests::test_app;
+
+    /// A runner that sends many chunks at once, each from the same offset, must not make the
+    /// file longer than the one chunk that counts: the rest is "already stored", and the cap
+    /// holds however many requests are in the air.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parallel_posts_from_one_offset_store_it_once_and_never_pass_the_cap()
+    -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let chunk = vec![b'x'; LOG_CHUNK];
+        let mut tasks = Vec::new();
+        for _ in 0..300 {
+            let (app, chunk) = (app.clone(), chunk.clone());
+            tasks.push(tokio::spawn(
+                async move { append(&app, 1, 0, 0, &chunk).await },
+            ));
+        }
+        for task in tasks {
+            task.await??;
+        }
+        let size = std::fs::metadata(path(&app, 1, 0))?.len();
+        std::fs::remove_dir_all(dir)?;
+        assert_eq!(size, LOG_CHUNK as u64);
+        assert!(size <= LOG_CAP);
+        Ok(())
+    }
+
     #[test]
     fn holds_back_a_split_character() {
         let euro = "a€".as_bytes();

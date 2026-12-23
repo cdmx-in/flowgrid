@@ -1,0 +1,29 @@
+kind: declarative_pipeline
+class: partial
+repository: https://git.example.invalid/team/app.git
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  blocker jenkins_variable: BRANCH_NAME (closest: MILLGATE_BRANCH), WORKSPACE
+  blocker options_unmapped:lock: 
+  blocker scm_multiple: a checkout into the directory lib
+  warn scm_branch: the branch release
+  warn scm_poll_builtin: H/5 * * * *
+  info checkout_step: git step
+facts:
+  Type: Declarative pipeline
+  Repository: https://git.example.invalid/team/app.git
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "zz_decl_branch_env".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Deploy"
+    image: "alpine:3"
+    run: |-
+      if [ "$BRANCH_NAME" = release ]; then ./deploy.sh "$WORKSPACE/out"; fi

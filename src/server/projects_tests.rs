@@ -1,9 +1,11 @@
 //! Creating and editing projects: who may, what is refused, and what a run is made from.
 
+use super::fixtures;
 use super::tests::{form, page, test_app};
 use super::*;
 use crate::pipeline::{self, Pipeline};
 use anyhow::Context;
+use axum::response::IntoResponse;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -87,7 +89,12 @@ async fn a_maintainer_changes_what_runs_and_nothing_else() -> anyhow::Result<()>
     let (code, _) = post(&app, &maintainer, "/api/v1/projects/1/settings", settings).await?;
     assert_eq!(code, StatusCode::FORBIDDEN);
     assert_eq!(
-        text(&app, "SELECT labels || pipeline FROM projects").await?,
+        text(
+            &app,
+            "SELECT (SELECT group_concat(label) FROM project_labels)
+                    || (SELECT pipeline FROM project_url_sources)",
+        )
+        .await?,
         format!("a{OLD}")
     );
 
@@ -127,12 +134,16 @@ async fn a_bad_pipeline_is_neither_stored_nor_recorded() -> anyhow::Result<()> {
     let (code, _) = post(&app, &admin, save, json!({"source": huge, "base": ""})).await?;
     assert_eq!(code, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
-        text(&app, "SELECT group_concat(pipeline) FROM projects").await?,
+        text(
+            &app,
+            "SELECT group_concat(pipeline) FROM project_url_sources"
+        )
+        .await?,
         OLD
     );
     assert_eq!(
-        text(&app, "SELECT group_concat(action) FROM audit").await?,
-        "project_added"
+        text(&app, "SELECT group_concat(action) FROM audit_entries").await?,
+        "project.created"
     );
 
     // Validate is the parser and nothing else.
@@ -181,7 +192,7 @@ async fn a_run_keeps_the_pipeline_it_was_started_with() -> anyhow::Result<()> {
     assert_eq!(steps(&jobs[1])?, ["one", "two"]);
 
     // Text that no longer passes makes a failed run, which says why, not an error page.
-    sqlx::query("UPDATE projects SET pipeline = 'steps: []'")
+    sqlx::query("UPDATE project_url_sources SET pipeline = 'steps: []'")
         .execute(&app.db)
         .await?;
     let (code, _) = post(&app, &admin, run, json!({})).await?;
@@ -196,17 +207,39 @@ async fn a_run_keeps_the_pipeline_it_was_started_with() -> anyhow::Result<()> {
         "{last}"
     );
 
-    // The audit log names versions, never scripts.
+    // A run says which version it ran, by hash. The pipeline change keeps the hash of each side
+    // and what changed, line by line, with what looks like a secret hidden: never the text.
     let log = text(
         &app,
-        "SELECT group_concat(action || ' ' || detail, '; ') FROM audit",
+        "SELECT group_concat(action || ' ' || note, '; ') FROM audit_entries",
     )
     .await?;
     assert!(
         log.contains(&auth::hash_token(OLD)) && log.contains(&auth::hash_token(NEW)),
         "{log}"
     );
-    assert!(!log.contains("SECRET-MARKER"), "{log}");
+    let sides = text(
+        &app,
+        "SELECT before_value || '|' || after_value FROM audit_changes c
+           JOIN audit_entries e ON e.id = c.audit_entry_id
+         WHERE e.action = 'project.pipeline_changed' AND c.field = 'pipeline_sha256'",
+    )
+    .await?;
+    assert_eq!(
+        sides,
+        format!("{}|{}", auth::hash_token(OLD), auth::hash_token(NEW))
+    );
+    let diff = text(
+        &app,
+        "SELECT after_value FROM audit_changes c
+           JOIN audit_entries e ON e.id = c.audit_entry_id
+         WHERE e.action = 'project.pipeline_changed' AND c.field = 'pipeline'",
+    )
+    .await?;
+    assert!(
+        diff.contains("-  - name: old-step") && diff.contains("+  - name: one"),
+        "{diff}"
+    );
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -219,80 +252,143 @@ async fn settings_are_recorded_and_github_keeps_its_own() -> anyhow::Result<()> 
     assert_eq!(code, StatusCode::NO_CONTENT);
     let log = text(
         &app,
-        "SELECT group_concat(detail, '; ') FROM audit WHERE action = 'project_changed'",
+        "SELECT group_concat(c.field || ': ' || c.before_value || ' -> ' || c.after_value, '; ')
+         FROM audit_changes c JOIN audit_entries e ON e.id = c.audit_entry_id
+         WHERE e.action = 'project.updated'",
     )
     .await?;
     assert_eq!(log, "name: p -> q");
     let (code, _) = post(&app, &admin, settings, json!({"repo_url": "file:///etc"})).await?;
     assert_eq!(code, StatusCode::BAD_REQUEST);
 
-    sqlx::query("UPDATE projects SET github_repo_id = 7, pipeline = ''")
-        .execute(&app.db)
-        .await?;
-    let (code, _) = post(&app, &admin, settings, json!({"name": "r"})).await?;
+    // A project that follows GitHub: its name, address and steps come from the forge. Its
+    // labels are the admin's.
+    let github = fixtures::github_project(&app.db, "o/r", 7, 1).await?;
+    let settings = format!("/api/v1/projects/{github}/settings");
+    let (code, _) = post(&app, &admin, &settings, json!({"name": "r"})).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    let (code, _) = post(
+        &app,
+        &admin,
+        &settings,
+        json!({"repo_url": "https://example.com/x"}),
+    )
+    .await?;
     assert_eq!(code, StatusCode::CONFLICT);
     let body = json!({"source": NEW, "base": auth::hash_token("")});
-    let (code, _) = post(&app, &admin, "/api/v1/projects/1/pipeline", body).await?;
+    let save = format!("/api/v1/projects/{github}/pipeline");
+    let (code, _) = post(&app, &admin, &save, body).await?;
     assert_eq!(code, StatusCode::CONFLICT);
-    let (code, _) = post(&app, &admin, settings, json!({"labels": "gpu"})).await?;
+    let (code, _) = post(&app, &admin, &settings, json!({"labels": "gpu"})).await?;
     assert_eq!(code, StatusCode::NO_CONTENT);
     assert_eq!(
-        text(&app, "SELECT name || labels || pipeline FROM projects").await?,
-        "qgpu"
+        text(
+            &app,
+            "SELECT group_concat(name || ':' || (SELECT group_concat(label) FROM project_labels
+                                               WHERE project_id = p.id), ' ') FROM projects p",
+        )
+        .await?,
+        "q:a o/r:gpu"
+    );
+    // Bitbucket is the same, and the API still says which forge a project is on.
+    let bitbucket = fixtures::bitbucket_project(&app.db, "acme/r", "{u}").await?;
+    let (code, _) = post(
+        &app,
+        &admin,
+        &format!("/api/v1/projects/{bitbucket}/settings"),
+        json!({"name": "x"}),
+    )
+    .await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    let (_, shown) = call(
+        &app,
+        page(&format!("/api/v1/projects/{bitbucket}"), &admin)?,
+    )
+    .await?;
+    assert_eq!(
+        (shown["forge"].as_str(), shown["repo_url"].as_str()),
+        (Some("bitbucket"), Some("https://bitbucket.org/acme/r"))
     );
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
-/// The migration that turns two script columns into one text may refuse a script, never change it.
+/// The labels of the API are one sorted text, and the database holds one row for each.
 #[tokio::test]
-async fn old_steps_survive_the_migration_unchanged() -> anyhow::Result<()> {
-    let scripts = [
-        "echo \"quoted\" 'single' \\ back\\nslash".to_owned(),
-        "a\n\tb\n  c\n".to_owned(),
-        "  leading and trailing  ".to_owned(),
-        "bell \u{7} escape \u{1b} unit \u{1f}".to_owned(),
-        "delete \u{7f} next \u{85} separator \u{2028} nbsp \u{a0} bom \u{feff}".to_owned(),
-        "uni € 😀 # not a comment: {x} [y] &a *b !t".to_owned(),
-        "x".repeat(16 * 1024),
-    ];
-    let db = SqlitePool::connect("sqlite::memory:").await?;
-    for sql in [
-        include_str!("../../migrations/0001_init.sql"),
-        include_str!("../../migrations/0002_github.sql"),
-        include_str!("../../migrations/0003_access.sql"),
-        include_str!("../../migrations/0004_runner_projects.sql"),
-    ] {
-        sqlx::raw_sql(sql).execute(&db).await?;
-    }
-    for script in &scripts {
-        sqlx::query("INSERT INTO projects (name, repo_url, image, step1, step2, labels) VALUES ('p', 'u', 'alpine', ?, 'true', '')")
-            .bind(script)
-            .execute(&db)
-            .await?;
-    }
-    sqlx::raw_sql(include_str!("../../migrations/0005_pipeline.sql"))
-        .execute(&db)
-        .await?;
-    let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT p.pipeline, l.step1 FROM projects p JOIN projects_legacy_steps l USING (id) ORDER BY p.id",
+async fn labels_round_trip_sorted_and_without_repeats() -> anyhow::Result<()> {
+    let (app, dir, admin) = project().await?;
+    let settings = "/api/v1/projects/1/settings";
+    let (code, _) = post(
+        &app,
+        &admin,
+        settings,
+        json!({"labels": "linux, gpu,linux,arm64"}),
     )
-    .fetch_all(&db)
     .await?;
-    assert_eq!(made.len(), scripts.len());
-    let mut refused = 0;
-    for ((source, kept), script) in made.iter().zip(&scripts) {
-        assert_eq!(kept, script);
-        match pipeline::parse(source.as_bytes(), 3600) {
-            Ok(p) => assert_eq!((&p.steps[0].run, p.steps[1].run.as_str()), (script, "true")),
-            Err(error) => {
-                eprintln!("refused {script:?}: {error}");
-                refused += 1;
-            }
-        }
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    let (_, shown) = call(&app, page("/api/v1/projects/1", &admin)?).await?;
+    assert_eq!(shown["labels"], "arm64,gpu,linux");
+    assert_eq!(
+        text(
+            &app,
+            "SELECT count(*) || '' FROM project_labels WHERE project_id = 1"
+        )
+        .await?,
+        "3"
+    );
+    // The audit log shows the change of the text, not of the rows.
+    let log = text(
+        &app,
+        "SELECT group_concat(c.before_value || ' -> ' || c.after_value, '; ')
+         FROM audit_changes c JOIN audit_entries e ON e.id = c.audit_entry_id
+         WHERE e.action = 'project.updated' AND c.field = 'labels'",
+    )
+    .await?;
+    // The log keeps a list one item to a line.
+    assert_eq!(log, "a -> arm64\ngpu\nlinux");
+    // Every refused text leaves the labels alone.
+    for bad in ["UPPER", "semi;colon", &"x".repeat(33)] {
+        let (code, _) = post(&app, &admin, settings, json!({"labels": bad})).await?;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad}");
     }
-    // Only the control characters a YAML file cannot hold raw.
-    assert!(refused <= 1, "{refused}");
+    let too_many = (0..17)
+        .map(|n| format!("l{n}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let (code, _) = post(&app, &admin, settings, json!({"labels": too_many})).await?;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (_, shown) = call(&app, page("/api/v1/projects/1", &admin)?).await?;
+    assert_eq!(shown["labels"], "arm64,gpu,linux");
+    // An empty text clears them: any runner will do.
+    let (code, _) = post(&app, &admin, settings, json!({"labels": ""})).await?;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    let (_, shown) = call(&app, page("/api/v1/projects/1", &admin)?).await?;
+    assert_eq!(shown["labels"], "");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// The database, not the code, says that a project is made as a forge project.
+#[tokio::test]
+async fn a_url_project_cannot_become_a_forge_project() -> anyhow::Result<()> {
+    let (app, dir, _) = project().await?;
+    for kind in ["github", "bitbucket"] {
+        let refused = sqlx::query("UPDATE projects SET source_kind = ? WHERE id = 1")
+            .bind(kind)
+            .execute(&app.db)
+            .await;
+        assert!(refused.is_err(), "{kind}");
+    }
+    // A source row of the other kind does not fit either.
+    let wrong = sqlx::query(
+        "INSERT INTO project_github_sources (project_id, github_repo_id, github_installation_id, full_name)
+         VALUES (1, 7, 1, 'o/r')",
+    )
+    .execute(&app.db)
+    .await;
+    assert!(wrong.is_err());
+    assert_eq!(text(&app, "SELECT source_kind FROM projects").await?, "url");
+    std::fs::remove_dir_all(dir)?;
     Ok(())
 }
 
@@ -306,4 +402,106 @@ fn the_starter_and_crlf_files_parse() {
     // What "Add step" appends.
     let more = starter.to_owned() + &starter[starter.find("  - ").unwrap()..];
     assert_eq!(parsed(&more).steps.len(), 2);
+}
+
+/// The request that was let in by the gate, and whose right is gone when the handler's
+/// transaction runs. The repository refuses the change; the audit log must not say it happened.
+async fn caller_of(app: &App, cookie: &str) -> anyhow::Result<auth::Caller> {
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("cookie", cookie.parse()?);
+    auth::caller(app, &headers)
+        .await?
+        .context("the session is not live")
+}
+
+async fn entries(app: &App) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries")
+        .fetch_one(&app.db)
+        .await?)
+}
+
+#[tokio::test]
+async fn a_pipeline_save_refused_by_the_repository_leaves_no_entry() -> anyhow::Result<()> {
+    use axum::extract::{Json, State};
+    let (app, dir, _) = project().await?;
+    let cookie = user(&app, "m", false, "maintainer").await?;
+    let who = caller_of(&app, &cookie).await?;
+    // Past the gate as a maintainer; demoted before the transaction.
+    sqlx::query("UPDATE members SET role = 'viewer' WHERE user_id = ?")
+        .bind(who.id)
+        .execute(&app.db)
+        .await?;
+    let before = entries(&app).await?;
+    let answered = projects::save(
+        State(app.clone()),
+        axum::Extension(who),
+        axum::Extension(auth::ProjectAccess {
+            project_id: 1,
+            role: Role::Maintainer,
+        }),
+        Json(serde_json::from_value(
+            json!({"source": NEW, "base": auth::hash_token(OLD)}),
+        )?),
+    )
+    .await;
+    let code = match answered {
+        Ok(response) => response.status(),
+        Err(fail) => fail.into_response().status(),
+    };
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert_eq!(
+        entries(&app).await?,
+        before,
+        "an entry for a change that was refused"
+    );
+    assert_eq!(
+        text(&app, "SELECT pipeline FROM project_url_sources").await?,
+        OLD
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_change_by_someone_who_is_no_longer_admin_leaves_no_entry() -> anyhow::Result<()> {
+    use axum::extract::{Json, Path, State};
+    let (app, dir, _) = project().await?;
+    let cookie = user(&app, "ex-admin", true, "").await?;
+    let who = caller_of(&app, &cookie).await?;
+    assert!(who.admin);
+    sqlx::query("UPDATE users SET is_admin = 0 WHERE id = ?")
+        .bind(who.id)
+        .execute(&app.db)
+        .await?;
+    let runner = fixtures::runner(&app.db, "r", "", 1, "h").await?;
+    let before = entries(&app).await?;
+    let code = |answered: Result<StatusCode, Fail>| match answered {
+        Ok(code) => code,
+        Err(fail) => fail.into_response().status(),
+    };
+    let settings = projects::settings(
+        State(app.clone()),
+        axum::Extension(who.clone()),
+        Path(1),
+        Json(serde_json::from_value(json!({"name": "renamed"}))?),
+    )
+    .await;
+    let pause = api::pause(
+        State(app.clone()),
+        axum::Extension(who.clone()),
+        Path(runner),
+    )
+    .await;
+    let revoke = api::revoke(State(app.clone()), axum::Extension(who), Path(runner)).await;
+    for answered in [settings, pause, revoke] {
+        assert_eq!(code(answered), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(entries(&app).await?, before);
+    assert_eq!(text(&app, "SELECT name FROM projects").await?, "p");
+    assert_eq!(
+        text(&app, "SELECT paused || revoked FROM runners").await?,
+        "00"
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
 }

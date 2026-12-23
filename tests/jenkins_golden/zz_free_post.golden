@@ -1,0 +1,31 @@
+kind: freestyle
+class: partial
+repository: https://git.example.invalid/team/app.git
+labels: 
+runner labels: 
+plugins: git, mailer, publish-over-ssh
+placeholder image: true
+credentials: false
+disabled: false
+findings:
+  blocker post_actions: GitPublisher, BapSshPublisherPlugin
+  warn image_required: 
+  warn notification_step: Mailer
+  warn scm_poll_builtin: H/5 * * * *
+  warn unsupported_plugin:publish-over-ssh: 
+  info scm_branch: the branch main
+facts:
+  Type: Freestyle
+  Repository: https://git.example.invalid/team/app.git
+  Branch: main
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "zz_free_post".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Build"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |-
+      make package

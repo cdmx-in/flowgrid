@@ -4,7 +4,8 @@
 !build.rs
 !src
 !migrations
-!.sqlx
 !web
+!LICENSE
+!packaging
 web/node_modules
 web/dist
