@@ -63,9 +63,6 @@ export const FactGrid = ({ children, fill = false }: { children: ReactNode; fill
   <div className="ent-wrap"><div className={fill ? "ent-grid fill" : "ent-grid"}>{children}</div></div>
 );
 
-/** Two columns on a wide screen: the main thing, and what goes with it. */
-export const Split = ({ children }: { children: ReactNode }) => <div className="ent-wrap"><div className="ent-split">{children}</div></div>;
-
 /** A soft card in its own colour, with its icon in a tile. `level` is the heading's: 2 under the page's title, 3 inside a section. */
 export function FactCard({ icon, tone = "accent", title, aside, level = 2, children }: {
   icon: string; tone?: Tone; title: ReactNode; aside?: ReactNode; level?: 2 | 3; children: ReactNode;

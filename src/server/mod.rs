@@ -384,11 +384,6 @@ fn routes() -> Vec<Route> {
             Admin,
             post(sso_admin::unlink),
         ),
-        p(
-            "/api/v1/sso/users/{id}/email",
-            Admin,
-            post(sso_admin::set_email),
-        ),
         p("/api/v1/password", User, post(users::password)),
         g("/api/v1/home", User, get(home::get)),
         g("/api/v1/account/sessions", User, get(sessions_list::list)),
@@ -411,6 +406,7 @@ fn routes() -> Vec<Route> {
         p("/api/v1/users", Admin, post(users::add)),
         p("/api/v1/users/{id}", Admin, post(users::change)),
         p("/api/v1/users/{id}/access", Admin, post(users::set_access)),
+        g("/api/v1/users/{id}/avatar", User, get(users::avatar)),
         g("/api/v1/audit", Admin, get(audit::api::list)),
         g("/api/v1/audit/integrity", Admin, get(audit::api::integrity)),
         g("/api/v1/audit/facets", Admin, get(audit::api::facets)),
@@ -1176,7 +1172,7 @@ mod tests {
                 .uri("/api/v1/login")
                 .header(name, value)
                 .header("content-type", "application/json")
-                .body(Body::from(r#"{"username":"a","password":"b"}"#))
+                .body(Body::from(r#"{"email":"a","password":"b"}"#))
         };
         for (name, value) in [
             ("origin", "https://evil.example"),
@@ -1244,9 +1240,9 @@ mod tests {
 
     /// Creates the admin and returns a function's worth of login: the new session cookie.
     pub async fn log_in(app: &App, old_cookie: &str) -> anyhow::Result<String> {
-        const USER: &str = r#"{"username":"admin","password":"correct horse battery"}"#;
+        const USER: &str = r#"{"email":"admin@example.com","password":"correct horse battery"}"#;
         const SETUP: &str =
-            r#"{"token":"t","username":"admin","password":"correct horse battery"}"#;
+            r#"{"token":"t","email":"admin@example.com","password":"correct horse battery"}"#;
         router(app.clone())
             .oneshot(form("/api/v1/setup", "", SETUP)?)
             .await?;

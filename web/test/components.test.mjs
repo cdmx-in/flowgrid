@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { components, draw, React, shim } from "./render.mjs";
 
-const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs } = components;
+const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs, ProjectPipeline } = components;
 const h = React.createElement;
 
 test("Select: a field, a filter, a multiple choice, the form, and its states", () => {
@@ -144,4 +144,25 @@ test("Tabs: one tab in the tab order, each tied to its panel", () => {
   assert.match(html, /role="tablist" aria-label="About"/);
   assert.match(html, /id="u-tab-a" aria-controls="u-panel-a" aria-selected="false" tabindex="-1"/);
   assert.match(html, /id="u-tab-b" aria-controls="u-panel-b" aria-selected="true" tabindex="0"/);
+});
+
+test("ProjectPipeline: stage headings, and a built-in step's inputs instead of commands", () => {
+  const step = (over) => ({ name: "a", image: "", run: "", timeout_secs: null, stage: "", uses: "", with: {}, headers: {}, ...over });
+  const steps = [step({ image: "alpine:3", run: "make" }), step({ name: "Notify", stage: "Notify", uses: "webhook", with: { url: "https://h.example.com" }, headers: { "X-Team": "payments" } })];
+  const html = draw(h(ProjectPipeline, { p: { id: 1, role: "viewer", github: false, pipeline: "", check: { problem: null, warnings: [], steps } } }));
+  assert.equal((html.match(/class="pl-stage"/g) ?? []).length, 1);
+  assert.match(html, /<h3>Notify<\/h3>/);
+  assert.match(html, /<dt>URL<\/dt><dd><code>https:\/\/h\.example\.com<\/code>/);
+  assert.match(html, /<dt>Header X-Team<\/dt><dd><code>payments/);
+  assert.equal((html.match(/class="pl-code"/g) ?? []).length, 1);
+});
+
+test("Avatar: initials from the name, else the address, with the picture over them when there is one", () => {
+  const { Avatar } = components;
+  const bare = draw(h(Avatar, { user: { email: "ada.lovelace@example.com", name: "", avatar: null } }));
+  assert.match(bare, /^<span class="avatar av[0-5]" aria-hidden="true">AL<\/span>$/);
+  const named = draw(h(Avatar, { user: { email: "ada.lovelace@example.com", name: "Grace Brewster Hopper", avatar: "/api/v1/users/3/avatar?v=ab12" }, large: true }));
+  assert.match(named, /class="avatar av[0-5] large" aria-hidden="true">GH<img src="\/api\/v1\/users\/3\/avatar\?v=ab12" alt=""\/><\/span>$/);
+  // The colour follows the address, not the name.
+  assert.equal(bare.match(/av[0-5]"/)[0], draw(h(Avatar, { user: { email: "ada.lovelace@example.com", name: "Someone Else" } })).match(/av[0-5]"/)[0]);
 });

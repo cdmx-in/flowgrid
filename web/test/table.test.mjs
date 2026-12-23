@@ -128,6 +128,10 @@ test("csv: quoting, and spreadsheet formulas", () => {
   }
   const csv = toCsv([columns[0], columns[3]], [{ name: "=cmd", tags: ["x", "y,z"] }]);
   assert.equal(csv, "\ufeffName,Tags\r\n'=cmd,\"x; y,z\"\r\n");
+  // One column on screen may be two in the file: the name and the address of a person, each still safe.
+  const person = { id: "user", header: "User", accessor: (r) => r.name || r.email, csvColumns: [{ header: "Name", value: (r) => r.name }, { header: "Email", value: (r) => r.email }] };
+  assert.equal(toCsv([person, columns[1]], [{ name: "=Ada", email: "ada@example.com", role: "admin" }, { name: "", email: "bob@example.com", role: "member" }]),
+    "\ufeffName,Email,Role\r\n'=Ada,ada@example.com,admin\r\n,bob@example.com,member\r\n");
 });
 
 test("url: round trip, defaults left out, garbage ignored", () => {

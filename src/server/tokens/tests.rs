@@ -53,14 +53,12 @@ fn from(mut request: Request, address: &str) -> Request {
 
 /// A user, and a session cookie. The password hash is empty: like a user who signs in with SSO.
 async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)> {
-    sqlx::query(
-        "INSERT OR IGNORE INTO users (username, password_hash, is_admin) VALUES (?, '', ?)",
-    )
-    .bind(name)
-    .bind(admin)
-    .execute(&app.db)
-    .await?;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+    sqlx::query("INSERT OR IGNORE INTO users (email, password_hash, is_admin) VALUES (?, '', ?)")
+        .bind(name)
+        .bind(admin)
+        .execute(&app.db)
+        .await?;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
         .bind(name)
         .fetch_one(&app.db)
         .await?;
@@ -911,7 +909,7 @@ async fn an_admins_write_token_is_refused_on_every_route_that_is_not_declared() 
         let uri = path.replace("{id}", "1").replace("{idx}", "1");
         let bodies = [
             "{}",
-            r#"{"username":"x","password":"a long enough password","admin":true}"#,
+            r#"{"email":"x","password":"a long enough password","admin":true}"#,
         ];
         for body in bodies {
             let request = from(
@@ -1501,7 +1499,7 @@ async fn a_token_is_refused_on_a_public_route_that_changes_something() -> anyhow
                     method.as_str(),
                     path,
                     &token,
-                    r#"{"username":"bob","password":"x"}"#,
+                    r#"{"email":"bob","password":"x"}"#,
                 );
                 if !cookie.is_empty() {
                     request.headers_mut().insert("cookie", cookie.parse()?);
@@ -1523,7 +1521,7 @@ async fn a_token_is_refused_on_a_public_route_that_changes_something() -> anyhow
         .method("POST")
         .uri("/api/v1/login")
         .header("content-type", "application/json")
-        .body(Body::from(r#"{"username":"bob","password":"x"}"#))?;
+        .body(Body::from(r#"{"email":"bob","password":"x"}"#))?;
     assert_eq!(call(&app, login).await?.0, StatusCode::FORBIDDEN);
     let mut get = api("GET", "/api/v1/session", &good, "");
     get.headers_mut().insert("cookie", bob.parse()?);
@@ -2964,7 +2962,7 @@ async fn every_name_in_the_database_is_snake_case() -> anyhow::Result<()> {
     .await?;
     assert_eq!(lookup, 1);
     // The checks the table makes itself: a scope, a flag and a hash that are wrong are refused.
-    sqlx::query("INSERT INTO users (username, password_hash) VALUES ('u', '')")
+    sqlx::query("INSERT INTO users (email, password_hash) VALUES ('u', '')")
         .execute(&app.db)
         .await?;
     for (scope, flag, hash) in [

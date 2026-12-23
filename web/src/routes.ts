@@ -18,7 +18,7 @@ export type RouteId =
   | "home" | "projects" | "project" | "edit" | "run" | "jobs"
   | "account" | "account-tokens" | "help" | "help-api"
   | "overview" | "users" | "user" | "runners" | "runner" | "mgmt-projects" | "new-project"
-  | "sso" | "auth-tokens"
+  | "sso" | "sso-new" | "sso-edit" | "auth-tokens"
   | "github" | "github-handoff" | "bitbucket" | "notifications" | "jenkins"
   | "log-shipping" | "log-shipping-setup"
   | "audit" | "audit-entry" | "activity" | "activity-entry" | "project-activity" | "project-activity-entry" | "mgmt-settings"
@@ -76,6 +76,8 @@ export const routes: Route[] = [
   { id: "new-project", path: "/mgmt/projects/new", guard: "admin", title: "New project", crumbs: admin({ label: "Projects", to: "/mgmt/projects" }, { label: "New project" }) },
   { id: "mgmt-projects", path: "/mgmt/projects", guard: "admin", title: "Projects", crumbs: admin({ label: "Projects" }) },
   // Authentication
+  { id: "sso-new", path: "/mgmt/auth/sso/new", guard: "admin", title: "Add a provider", crumbs: () => [ADMIN, { label: "Authentication" }, { label: "Single sign-on", to: "/mgmt/auth/sso" }, { label: "Add a provider" }] },
+  { id: "sso-edit", path: "/mgmt/auth/sso/:id(\\d+)", guard: "admin", title: (p, n) => n.name("provider", p.id!) ?? "Provider", crumbs: (p, n) => [ADMIN, { label: "Authentication" }, { label: "Single sign-on", to: "/mgmt/auth/sso" }, { label: n.name("provider", p.id!) ?? "Provider" }] },
   { id: "sso", path: "/mgmt/auth/sso", guard: "admin", title: "Single sign-on", crumbs: () => grouped("Authentication", "Single sign-on", "/mgmt/auth/sso") },
 
   { id: "auth-tokens", path: "/mgmt/auth/tokens", guard: "admin", title: "API tokens", crumbs: () => grouped("Authentication", "API tokens", "/mgmt/auth/tokens") },

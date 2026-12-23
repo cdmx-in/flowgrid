@@ -265,7 +265,7 @@ pub fn entries() -> Vec<Entry> {
             "a user's name: users belong to no project",
         ),
         Entry::open(
-            "audit::names::user_by_name",
+            "audit::names::user_by_email",
             "the lookup by the name typed at sign-in, before anyone is signed in",
         ),
         Entry::open(

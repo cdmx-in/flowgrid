@@ -1,12 +1,19 @@
-// The person in the top bar: initials, a colour that is the same for the same name, and the menu.
+// A person: the name shown for them, their initials and colour (the avatar without a picture), and the menu in the top bar.
 import type { Me } from "./api";
 import type { Portal } from "./routes";
 
-/** Up to two letters: the first letters of the first two words, or the first two letters of one. */
-export function initials(name: string): string {
-  const parts = name.trim().split(/[\s._\-@+]+/).filter(Boolean);
+/** A person as a page knows them. `name` is "" and `avatar` null when the provider gave none. */
+export interface Person { email: string; name?: string; avatar?: string | null }
+/** The name, else the address. */
+export const displayName = (p: Person) => p.name || p.email;
+/** Both, where one alone could be mistaken: a tooltip, a confirmation. */
+export const fullName = (p: Person) => (p.name ? `${p.name} (${p.email})` : p.email);
+
+/** Up to two letters of a name, or of an address's part before the "@": the first letters of the first and last word, or the first two letters of one. */
+export function initials(person: string): string {
+  const parts = person.split("@")[0]!.split(/[\s._\-+,()[\]]+/).filter(Boolean);
   const first = (s: string) => Array.from(s)[0] ?? "";
-  const letters = parts.length > 1 ? first(parts[0]!) + first(parts[1]!) : Array.from(parts[0] ?? "").slice(0, 2).join("");
+  const letters = parts.length > 1 ? first(parts[0]!) + first(parts[parts.length - 1]!) : Array.from(parts[0] ?? "").slice(0, 2).join("");
   return Array.from(letters.toLocaleUpperCase()).slice(0, 2).join("") || "?";
 }
 

@@ -237,14 +237,12 @@ async fn seed(db: Db) -> anyhow::Result<Fixture> {
         (4, "user_ab", 0),
         (5, "user_none", 0),
     ] {
-        sqlx::query(
-            "INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, 'x', ?)",
-        )
-        .bind(id)
-        .bind(name)
-        .bind(admin)
-        .execute(&pool)
-        .await?;
+        sqlx::query("INSERT INTO users (id, email, password_hash, is_admin) VALUES (?, ?, 'x', ?)")
+            .bind(id)
+            .bind(name)
+            .bind(admin)
+            .execute(&pool)
+            .await?;
     }
     let names = ["alpha", "bravo", "charlie"];
     for (i, name) in names.iter().enumerate() {

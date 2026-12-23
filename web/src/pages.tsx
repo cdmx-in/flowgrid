@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Bitbucket, type Github, type Me, type Project, type ProjectRow } from "./api";
-import { Logo, Pill, Scene, sentence } from "./art";
+import { api, type Bitbucket, type Github, type Me, type Project } from "./api";
+import { Logo, Pill, Scene } from "./art";
 import { ConfirmDialog } from "./dialog";
 import { useRemember } from "./entities";
-import { Section, Split } from "./entity-ui";
+import { Section } from "./entity-ui";
 import { Icon } from "./icons";
+import { copyText } from "./logbits";
 import { ProjectNotifications } from "./notify";
-import { failureReference, nextOf, type Button } from "./sso";
+import { nextOf, signInFailure, type Button } from "./sso";
 import { SignInButtons } from "./sso-parts";
 import { ProjectHeader } from "./activity";
-import { Editor } from "./wizard";
-import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData } from "./ui";
+import { ProjectPipeline } from "./pipeline-ui";
+import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
+import { EMAIL_MAX, emailProblem } from "./userlogic";
 
 function Welcome({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
   return (
@@ -26,20 +28,36 @@ function Welcome({ title, lead, children }: { title: string; lead: string; child
   );
 }
 
+/** A provider sign-in that failed: what happened and what to do (sso.ts). A reference is shown only when an administrator needs it. */
+function SignInFailed({ title, text, reference }: { title: string; text: string; reference: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="alert signin-failed" role="alert">
+      <strong>{title}</strong>
+      <p>{text}</p>
+      {reference && (
+        <p className="signin-ref">
+          <code>{reference}</code>
+          <button type="button" onClick={() => void copyText(reference).then(setCopied)}>{copied ? "Copied" : "Copy"}</button>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function Login({ signedIn, providers }: { signedIn: () => void; providers: Button[] }) {
   const { busy, error, run } = useAction();
-  // A provider sign-in that failed comes back here with a reference, and no reason.
-  const failed = failureReference(location.search);
+  const failed = signInFailure(location.search);
   return (
     <Welcome title="Log in" lead="Log in to run and watch your builds.">
-      <Alert>{failed && `Sign-in failed. Ask your administrator. Reference: ${failed}`}</Alert>
+      {failed && <SignInFailed {...failed} />}
       <SignInButtons providers={providers} next={nextOf(location.search)} />
       <form onSubmit={(e) => {
         const form = fields(e);
         run(async () => { await api("/login", form); signedIn(); });
       }}>
         <Alert>{error}</Alert>
-        <label>Username<input name="username" required autoComplete="username" autoFocus /></label>
+        <label>Email<input name="email" type="email" required autoComplete="username" autoFocus /></label>
         <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
         <button type="submit" className="primary" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
       </form>
@@ -53,11 +71,16 @@ export function Setup({ done }: { done: () => void }) {
     <Welcome title="Create the admin" lead="The server printed a one-time setup token in its log.">
       <form onSubmit={(e) => {
         const form = fields(e);
-        run(async () => { await api("/setup", form); done(); });
+        run(async () => {
+          const wrong = emailProblem(form.email ?? "");
+          if (wrong) throw new Error(wrong);
+          await api("/setup", form);
+          done();
+        });
       }}>
         <Alert>{error}</Alert>
         <label>Setup token<input name="token" required autoComplete="off" autoFocus /></label>
-        <label>Username<input name="username" required maxLength={64} autoComplete="username" /></label>
+        <label>Email<input name="email" type="email" required maxLength={EMAIL_MAX} autoComplete="username" /></label>
         <label>Password<input name="password" type="password" required minLength={12} maxLength={256} autoComplete="new-password" />
           <small>12 characters or more.</small></label>
         <button type="submit" className="primary" disabled={busy}>{busy ? "Creating…" : "Create the admin"}</button>
@@ -66,39 +89,12 @@ export function Setup({ done }: { done: () => void }) {
   );
 }
 
-export function Projects({ me }: { me: Me }) {
-  const { data, error } = useData<ProjectRow[]>("/projects", 5000);
-  if (!data) return <Loading error={error} />;
-  return (
-    <>
-      <Title>Projects</Title>
-      <Alert>{error}</Alert>
-      {data.length === 0 ? (
-        <Empty title="No projects yet">
-          {me.admin ? <>Add one in the <Link to="/mgmt/projects">admin portal</Link>.</> : "Ask an admin for access."}
-        </Empty>
-      ) : (
-        <ul className="rows">
-          {data.map((p, i) => (
-            <li key={p.id} style={nth(i)}>
-              <Link to={`/projects/${p.id}`} className="row">
-                <strong>{p.name}</strong>
-                <span className="muted sub">{!me.admin && <span className="badge">{sentence(p.role)}</span>} {p.repo_url}</span>
-                {p.last_state ? <Pill state={p.last_state} /> : <span className="muted end">No runs yet</span>}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
 export function ProjectPage({ id }: { id: string }) {
   const { data: p, error, status } = useData<Project>(`/projects/${id}`, 3000);
   const action = useAction();
   const [disconnecting, setDisconnecting] = useState(false);
   const [said, setSaid] = useState("");
+  const [tab] = useQueryState("tab");
   useRemember("project", id, p?.name);
   if (!p) return <Loading error={error} status={status} />;
   const runs = (
@@ -122,7 +118,7 @@ export function ProjectPage({ id }: { id: string }) {
   );
   return (
     <>
-      <ProjectHeader p={p} at="runs" actions={<>
+      <ProjectHeader p={p} at={tab === "pipeline" ? "pipeline" : "runs"} actions={<>
         {!p.github && p.role !== "viewer" && (
           <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () =>
             go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
@@ -149,8 +145,8 @@ export function ProjectPage({ id }: { id: string }) {
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
       {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
       {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
-      {p.github ? runs : <Split>{runs}<Section icon="file_code" tone="teal" title="Pipeline"><Editor value={p.pipeline} /></Section></Split>}
-      {(p.role === "admin" || p.role === "maintainer") && <ProjectNotifications id={id} admin={p.role === "admin"} />}
+      {tab === "pipeline" ? <ProjectPipeline p={p} /> : runs}
+      {tab !== "pipeline" && (p.role === "admin" || p.role === "maintainer") && <ProjectNotifications id={id} admin={p.role === "admin"} />}
     </>
   );
 }

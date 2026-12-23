@@ -706,7 +706,7 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     p.one(
         "millgate_login_failures_total",
         "counter",
-        "Logins with a wrong name or password since the server started.",
+        "Logins with a wrong email or password since the server started.",
         failed,
     );
     p.one(

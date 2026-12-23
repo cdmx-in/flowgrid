@@ -312,7 +312,7 @@ pub async fn delete(c: &impl Conn, access: &Access, id: i64) -> Result<Option<De
 pub struct Linked {
     pub id: i64,
     pub user_id: i64,
-    pub username: String,
+    pub user_email: String,
     pub provider_id: i64,
     pub provider: String,
     pub email: String,
@@ -339,12 +339,12 @@ pub struct Overview {
 pub async fn overview(c: &impl Conn, access: &Access) -> Result<Overview> {
     access.require_admin()?;
     let identities = Sql::new(
-        "SELECT i.id AS id, i.user_id AS user_id, u.username AS username,
+        "SELECT i.id AS id, i.user_id AS user_id, u.email AS user_email,
                 i.sso_provider_id AS provider_id, p.name AS provider, i.email AS email,
                 i.created_at AS created_at, i.last_login_at AS last_login_at
          FROM user_identities i
            JOIN users u ON u.id = i.user_id JOIN sso_providers p ON p.id = i.sso_provider_id
-         ORDER BY u.username, p.name",
+         ORDER BY u.email, p.name",
     )
     .all(c)
     .await?;
@@ -440,7 +440,7 @@ pub async fn own_sign_ins(c: &impl Conn, access: &Access) -> Result<Vec<SignIn>>
 pub struct Known {
     pub id: i64,
     pub user_id: i64,
-    pub username: String,
+    pub user_email: String,
     pub password_hash: String,
     pub disabled: bool,
 }
@@ -454,7 +454,7 @@ pub async fn identity(
     sub: &str,
 ) -> Result<Option<Known>> {
     Sql::new(
-        "SELECT i.id AS id, u.id AS user_id, u.username AS username,
+        "SELECT i.id AS id, u.id AS user_id, u.email AS user_email,
                 u.password_hash AS password_hash, u.disabled AS disabled
          FROM user_identities i JOIN users u ON u.id = i.user_id
          WHERE i.sso_provider_id = ",

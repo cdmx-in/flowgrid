@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { domainList, failureReference, logoutTarget, nextOf, presetFor, presets, problem, safePath, startUrl } from "../src/sso.ts";
+import { domainList, failureReference, logoutTarget, nextOf, presetFor, presets, problem, safePath, signInFailure, startUrl } from "../src/sso.ts";
 
 test("a path is ours or nothing", () => {
   assert.equal(safePath("/runs/5?x=1"), "/runs/5?x=1");
@@ -24,6 +24,21 @@ test("only a reference of the right shape is shown", () => {
   for (const bad of ["?sso_error=<script>", "?sso_error=short", "?sso_error=waytoolongreference", "?sso_error=", "?x=1"]) {
     assert.equal(failureReference(bad), "", bad);
   }
+});
+
+test("a failed sign-in says what to do, and gives a reference only for a set-up fault", () => {
+  const at = (why) => signInFailure(`?sso_error=hQvEh-z_${why}`);
+  assert.deepEqual(at("&why=access"), { title: "You don't have access", text: "This account has no access to MillGate. Ask your administrator to add you.", reference: "" });
+  assert.equal(at("&why=email").title, "No verified email address");
+  assert.equal(at("&why=email").reference, "");
+  assert.equal(at("&why=retry").title, "Please try again");
+  assert.equal(at("&why=retry").reference, "");
+  for (const why of ["", "&why=", "&why=other", "&why=constructor", "&why=__proto__", "&why=Access"]) {
+    assert.equal(at(why).title, "Single sign-on is not working", why);
+    assert.equal(at(why).reference, "hQvEh-z_", why);
+  }
+  // No reference of the right shape: the sign-in page was not sent here by a failure.
+  for (const none of ["", "?why=access", "?sso_error=short&why=access"]) assert.equal(signInFailure(none), null, none);
 });
 
 test("the provider's logout is https, or http on this machine", () => {

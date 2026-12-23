@@ -1,0 +1,149 @@
+/* The pipeline as steps and as code (code.tsx, pipeline-ui.tsx, the wizard). Every rule starts with `pl-` or `.pw`, the
+   project wizard. Flat soft controls without outlines; colours, radii, shadows and space are the tokens of style.css. */
+
+/* ---- Code: a file tab, numbered lines, a foot */
+.pl-code { margin: 0; min-width: 0; border-radius: var(--radius-lg); overflow: clip; background: var(--log-bg); box-shadow: var(--shadow-1); }
+.pl-strip { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) 0; background: color-mix(in srgb, var(--ink) 9%, var(--surface)); }
+.pl-tab { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; margin-right: auto; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md) var(--radius-md) 0 0; background: var(--log-bg); color: var(--bright); font: 500 0.8125rem/1.5 var(--mono); }
+.pl-tab span { min-width: 0; overflow-wrap: anywhere; }
+.pl-tab .ico { flex: none; width: 1rem; height: 1rem; color: var(--teal); }
+button.pl-copy { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted); min-width: 6.5rem; min-height: 1.75rem; padding: var(--space-0) var(--space-2); margin-bottom: var(--space-1); font-size: 0.8125rem; }
+button.pl-copy:hover { --fg: var(--ink); }
+button.pl-copy .ico { width: 0.95rem; height: 0.95rem; }
+.pl-body { max-height: 28rem; overflow: auto; padding-block: var(--space-2); font: 400 0.8125rem/1.5rem var(--mono); tab-size: 2; }
+.pl-row { position: relative; display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); }
+.pl-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.pl-no { padding-right: var(--space-2); border-right: 1px solid var(--line); color: var(--muted); text-align: right; user-select: none; }
+.pl-line { min-width: 0; padding: 0 var(--space-3); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.pl-row.error { background: linear-gradient(90deg, color-mix(in srgb, var(--bad) 24%, transparent), transparent 75%); }
+.pl-row.warning { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, transparent), transparent 75%); }
+.pl-row.error::before, .pl-row.warning::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--bad); }
+.pl-row.warning::before { background: var(--accent); }
+.pl-row.error .pl-no { color: var(--bad); font-weight: 600; }
+.pl-row.warning .pl-no { color: var(--accent); font-weight: 600; }
+.pl-foot { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-3); border-top: 1px solid var(--line); color: var(--muted); font: 400 0.75rem/1.6 var(--mono); }
+.pl-t-c { color: var(--muted); font-style: italic; }
+.pl-t-k { color: var(--rose); }
+.pl-t-s { color: var(--ok); }
+.pl-t-n { color: var(--accent); }
+.pl-t-key { color: var(--warn); }
+.pl-t-cmd { color: var(--queued); }
+.pl-t-v { color: var(--teal); background: color-mix(in srgb, var(--teal) 14%, transparent); border-radius: var(--radius-sm); }
+.pl-t-p { color: var(--muted); }
+/* The text box lies over the coloured lines. Its letters are not drawn, its caret and selection are. */
+.pl-edit { position: relative; min-height: 4.5rem; }
+.pl-edit .pl-row:hover:not(.error, .warning) { background: none; }
+textarea.pl-input {
+  position: absolute; top: 0; left: 2.75rem; width: calc(100% - 2.75rem); height: 100%; min-height: 0; margin: 0; padding: 0 var(--space-3); resize: none; overflow: hidden;
+  border: 0; border-radius: 0; background: transparent; color: transparent; caret-color: var(--bright);
+  font: inherit; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+textarea.pl-input::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: transparent; }
+textarea.pl-input:focus-visible { outline: none; }
+.pl-code:has(textarea.pl-input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- The steps of a pipeline, on the project's page and in the wizard */
+.pl { display: grid; gap: var(--space-4); min-width: 0; }
+.pl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.pl-bar > .btn { margin-left: auto; }
+.pl-switch { display: inline-flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-md); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.pl-switch button { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted); min-height: 2rem; }
+.pl-switch button[aria-pressed="true"] { --bg: color-mix(in srgb, var(--accent) 18%, var(--surface)); --bd: transparent; --fg: var(--bright); }
+.pl .btn, button.pl-icon, .pw .actions button:not(.primary) { --bg: color-mix(in srgb, var(--ink) 8%, transparent); --bd: transparent; --bd-hover: transparent; }
+
+.pl-source { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--pad-card); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--teal) 8%, var(--surface)); box-shadow: var(--shadow-1); }
+.pl-source div { min-width: 0; overflow-wrap: anywhere; }
+.pl-source p { margin: var(--space-1) 0 0; color: var(--muted); }
+
+.pl-problems { --tone: var(--accent); display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--tone) 9%, var(--surface)); }
+.pl-problems:has(.pl-problem.error) { --tone: var(--bad); }
+.pl-problems.fine { --tone: var(--ok); }
+.pl-count { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-weight: 600; }
+.pl-count .ico { flex: none; width: 1.1rem; height: 1.1rem; color: var(--tone); }
+.pl-problems ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+button.pl-more { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted); justify-self: start; min-height: 2rem; padding: var(--space-0) var(--space-2); }
+button.pl-problem { --bg: transparent; --bd: transparent; --bd-hover: transparent; --tone: var(--bad); justify-content: flex-start; align-items: flex-start; width: 100%; padding: var(--space-1) var(--space-2); text-align: left; white-space: normal; font-weight: 400; }
+button.pl-problem.warning { --tone: var(--accent); }
+button.pl-problem .ico { width: 1rem; height: 1rem; color: var(--tone); }
+button.pl-problem span { min-width: 0; overflow-wrap: anywhere; }
+
+.pl-steps { display: grid; gap: var(--space-4); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.pl-step { position: relative; display: grid; grid-template-columns: 2rem minmax(0, 1fr); align-items: start; gap: var(--space-3); }
+/* The line that ties a step to the next. */
+.pl-step:not(:last-child)::before { content: ""; position: absolute; left: calc(1rem - 1px); top: calc(var(--space-3) + 2rem); bottom: calc(-1 * (var(--space-4) + var(--space-3))); width: 2px; background: var(--line); }
+.pl-node { display: grid; place-items: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--tone) 22%, var(--surface)); color: var(--tone); font: 600 0.875rem/1 var(--mono); }
+.pl-card { min-width: 0; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--tone) 6%, var(--surface)); box-shadow: var(--shadow-1); }
+.pl-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3); }
+button.pl-toggle { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--bright); flex: 0 1 auto; justify-content: flex-start; max-width: 100%; min-width: 0; padding: 0 var(--space-2) 0 0; text-align: left; white-space: normal; }
+button.pl-toggle > .ico { flex: none; width: 1rem; height: 1rem; color: var(--muted); }
+button.pl-toggle .ent-ico { width: 2rem; height: 2rem; }
+button.pl-toggle strong { min-width: 0; overflow-wrap: anywhere; font-size: 1rem; }
+/* The chips take what is left and wrap among themselves, so that the actions stay at the end of the first row. */
+.pl-chips { display: flex; flex: 1 1 8rem; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+/* A long image reference wraps: a box then, not a pill. */
+.pl-chips .tag:has(.pl-image) { min-width: 0; border-radius: var(--radius-md); white-space: normal; }
+.pl-image { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); }
+.pl-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; }
+.pl-stepbody { display: grid; gap: var(--space-3); min-width: 0; padding: 0 var(--space-3) var(--space-3); }
+.pl-stepbody[hidden] { display: none; }
+
+/* A heading above the steps of one stage. The rail stops before it. */
+.pl-stage h3 { color: var(--muted); font-size: 0.875rem; }
+.pl-step:has(+ .pl-stage)::before { display: none; }
+.pl-stepbody .review code { white-space: pre-wrap; }
+
+/* ---- Messages and fields of a step */
+.pl-note { --tone: var(--bad); display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; color: var(--bad); font-size: 0.8125rem; line-height: 1.4; }
+.pl-note.warning { --tone: var(--accent); color: var(--ink); }
+.pl-note .ico { flex: none; width: 1rem; height: 1rem; color: var(--tone); }
+.pl-note span { min-width: 0; overflow-wrap: anywhere; }
+.pl-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
+/* The image reference is the long one. */
+.pl-fields > div { display: grid; flex: 2 1 16rem; align-content: start; gap: var(--space-1); min-width: 0; }
+.pl-fields > div.pl-wide { flex: 3 1 18rem; }
+.pl-fields > div:last-child { flex: 1 1 16rem; }
+.pl-fields label { margin: 0; }
+.pl-fields input[aria-invalid] { border-color: var(--bad); }
+.pl-timeout { display: flex; align-items: flex-end; gap: var(--space-2); }
+.pl-timeout label { flex: 1; margin: 0; }
+.pl-timeout .select { flex: none; width: 8.5rem; }
+fieldset.pl-commands { min-width: 0; margin: 0; padding: 0; border: 0; }
+fieldset.pl-commands:disabled { opacity: 0.7; }
+fieldset.pl-inputs { display: grid; gap: var(--space-3); }
+.pl-pair > label { align-content: start; }
+.pl-pair label.check small { display: block; }
+button.pl-icon { min-width: var(--tap); padding: 0; }
+button.pl-icon .ico { width: 1rem; height: 1rem; }
+button.pl-remove:hover:enabled { --fg: var(--bad); }
+button.pl-add { --bg: color-mix(in srgb, var(--accent) 14%, transparent); --bd: transparent; --bd-hover: transparent; --fg: var(--accent); justify-self: start; margin-top: var(--space-3); margin-left: calc(2rem + var(--space-3)); }
+
+@media (max-width: 40rem) {
+  .pl-step { grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--space-2); }
+  .pl-step:not(:last-child)::before { left: calc(0.75rem - 1px); }
+  .pl-node { width: 1.5rem; height: 1.5rem; margin-top: var(--space-4); font-size: 0.75rem; }
+  button.pl-add { margin-left: 0; }
+  .pl-head { gap: var(--space-2); }
+  /* The button keeps its name for a screen reader; only the icon is drawn, so that the file's name has the room. */
+  button.pl-copy { gap: 0; min-width: var(--tap); padding: 0; font-size: 0; }
+  /* The name and the actions on one row, the facts under them at full width (they hold nothing to tab to). */
+  .pl-actions { order: 1; }
+  .pl-chips { order: 2; flex-basis: 100%; }
+  /* The word is still read out: only the pencil is drawn. */
+  .pl .pl-actions .btn { min-width: var(--tap); gap: 0; padding: 0; font-size: 0; }
+}
+
+/* ---- The pipeline stage of the project wizard (`.pw`) */
+.pw .actions { justify-content: start; margin-top: var(--space-4); }
+.pl-hint { margin: 0; font-size: 0.8125rem; }
+
+/* ---- The types to add a step of, and the headers of a webhook */
+.pl-types { display: grid; gap: var(--space-2); }
+button.pl-type { --bg: color-mix(in srgb, var(--ink) 6%, transparent); --bd: transparent; justify-content: flex-start; width: 100%; padding: var(--space-2) var(--space-3); text-align: left; white-space: normal; }
+button.pl-type .ico { flex: none; width: 1.25rem; height: 1.25rem; color: var(--accent); }
+button.pl-type span { display: grid; min-width: 0; }
+button.pl-type small { color: var(--muted); font-weight: 400; }
+fieldset.pl-headers { display: grid; justify-items: start; gap: var(--space-2); margin: 0; }
+.pl-header { display: flex; gap: var(--space-2); width: 100%; }
+.pl-header input { flex: 1; }
+.pl-header input + input { flex: 2; }
+.alert.pl-differs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0; }

@@ -1,6 +1,6 @@
 //! The container executor: a network and a workspace volume per run, a container per step.
 
-use super::{Refused, RunOptions, Server, clone};
+use super::{Refused, RunOptions, Server, clone, native};
 use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
 use anyhow::{Context, bail};
 use bollard::Docker;
@@ -97,13 +97,28 @@ struct Scope {
     labels: HashMap<String, String>,
 }
 
-struct Container<'a> {
-    image: &'a str,
+struct Container {
+    image: String,
     command: Vec<String>,
     env: Vec<String>,
     /// Cache volumes and where they go.
     caches: Vec<(String, String)>,
     timeout: Duration,
+}
+
+/// What a step's end does to the run: `Some` ends it here. A failure that the run goes on
+/// past (`continue`) is kept in `failed`, to be the run's state at the end. A cancel always ends.
+fn after(state: State, on_failure: &str, failed: &mut Option<State>) -> Option<State> {
+    match (state, on_failure) {
+        (State::Success, _) => None,
+        (State::Cancelled, _) => Some(state),
+        (_, "ignore") => None,
+        (_, "continue") => {
+            failed.get_or_insert(state);
+            None
+        }
+        _ => Some(state),
+    }
 }
 
 impl Executor {
@@ -283,8 +298,10 @@ impl Executor {
 
         let mut env = clone::env();
         env.extend(clone::credential(&job.repo_url, &job.clone_token));
-        let mut containers = vec![Container {
-            image: clone::IMAGE,
+        // Without the checkout there is nothing to go on with.
+        let mut on_failures = vec![String::new()];
+        let mut containers = vec![anyhow::Ok(Container {
+            image: clone::IMAGE.to_owned(),
             command: clone::command(&job.repo_url, &job.commit, job.depth),
             env,
             // Elsewhere, so that the checkout starts from an empty workspace.
@@ -294,7 +311,7 @@ impl Executor {
                 .map(|(i, (name, _))| (name.clone(), format!("/cache/{i}")))
                 .collect(),
             timeout: self.step_timeout,
-        }];
+        })];
         for step in &job.steps {
             let mut env: Vec<String> = [
                 "CI=true",
@@ -306,11 +323,10 @@ impl Executor {
             .to_vec();
             // Values from the repository, such as a branch name, are only ever values.
             env.extend(job.env.iter().map(|(k, v)| format!("{k}={v}")));
-            containers.push(Container {
-                image: &step.image,
+            let built = if step.uses.is_empty() {
                 // The script is an argument, never spliced into the wrapper. The umask lets
                 // later steps of another user change what this one wrote.
-                command: [
+                let command = [
                     "/bin/sh",
                     "-c",
                     r#"umask 000; exec /bin/sh -e -c "$1""#,
@@ -318,19 +334,38 @@ impl Executor {
                     &step.script,
                 ]
                 .map(String::from)
-                .to_vec(),
-                env,
-                caches: volumes
-                    .iter()
-                    .map(|(name, path)| (name.clone(), format!("{WORKSPACE}/{path}")))
-                    .collect(),
-                timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
-                    self.step_timeout.min(Duration::from_secs(s))
-                }),
-            });
+                .to_vec();
+                Ok(native::Action {
+                    image: step.image.clone(),
+                    command,
+                    env: Vec::new(),
+                })
+            } else {
+                native::action(&step.uses, &step.with, &step.headers, |name| {
+                    std::env::var(name).ok()
+                })
+            };
+            // A step this runner cannot build fails as that step, and `on_failure` applies.
+            containers.push(built.map(|built| {
+                Container {
+                    image: built.image,
+                    command: built.command,
+                    // Last, so that nothing of the run's can stand in for them.
+                    env: env.into_iter().chain(built.env).collect(),
+                    caches: volumes
+                        .iter()
+                        .map(|(name, path)| (name.clone(), format!("{WORKSPACE}/{path}")))
+                        .collect(),
+                    timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
+                        self.step_timeout.min(Duration::from_secs(s))
+                    }),
+                }
+            }));
+            on_failures.push(step.on_failure.clone());
         }
 
-        for (idx, container) in containers.into_iter().enumerate() {
+        let mut failed = None;
+        for (idx, (container, on_failure)) in containers.into_iter().zip(on_failures).enumerate() {
             if *cancel.borrow() {
                 return Ok(State::Cancelled);
             }
@@ -347,9 +382,13 @@ impl Executor {
                 sent: 0,
             };
             let step_name = format!("{}-{idx}", scope.name);
-            let result = self
-                .step(server, &step_name, &scope, container, &mut log, cancel)
-                .await;
+            let result = match container {
+                Ok(container) => {
+                    self.step(server, &step_name, &scope, container, &mut log, cancel)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
             let (state, exit_code) = match &result {
                 Err(error) if error.downcast_ref::<Gone>().is_some() => return Err(Gone.into()),
                 Ok(done) => *done,
@@ -367,11 +406,11 @@ impl Executor {
             deliver(server, || server.post(&path).json(&done))
                 .await
                 .map_err(|_| Gone)?;
-            if state != State::Success {
-                return Ok(state);
+            if let Some(end) = after(state, &on_failure, &mut failed) {
+                return Ok(end);
             }
         }
-        Ok(State::Success)
+        Ok(failed.unwrap_or(State::Success))
     }
 
     /// A step's image must be pullable, so that a pipeline cannot run whatever happens to
@@ -413,13 +452,13 @@ impl Executor {
         server: &Server,
         name: &str,
         scope: &Scope,
-        container: Container<'_>,
+        container: Container,
         log: &mut Log,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(State, Option<i64>)> {
         let deadline = Instant::now() + container.timeout;
         tokio::select! {
-            result = self.pull(container.image) => result?,
+            result = self.pull(&container.image) => result?,
             () = cancelled(cancel) => return Ok((State::Cancelled, None)),
             () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
         }
@@ -434,7 +473,7 @@ impl Executor {
             })
             .collect();
         let body = ContainerCreateBody {
-            image: Some(container.image.to_owned()),
+            image: Some(container.image),
             entrypoint: Some(command.by_ref().take(1).collect()),
             cmd: Some(command.collect()),
             env: Some(container.env),
@@ -543,3 +582,31 @@ impl std::fmt::Display for Gone {
 }
 
 impl std::error::Error for Gone {}
+
+#[cfg(test)]
+mod tests {
+    use super::{State, after};
+
+    #[test]
+    fn a_failure_stops_goes_on_or_is_ignored() {
+        let mut failed = None;
+        for (state, how) in [(State::Success, ""), (State::Failure, "ignore")] {
+            assert_eq!(after(state, how, &mut failed), None);
+        }
+        assert_eq!(failed, None);
+        assert_eq!(after(State::TimedOut, "continue", &mut failed), None);
+        assert_eq!(after(State::Failure, "continue", &mut failed), None);
+        assert_eq!(
+            failed,
+            Some(State::TimedOut),
+            "the first failure is the run's"
+        );
+        for how in ["", "continue", "ignore"] {
+            assert_eq!(
+                after(State::Cancelled, how, &mut failed),
+                Some(State::Cancelled)
+            );
+        }
+        assert_eq!(after(State::Failure, "", &mut failed), Some(State::Failure));
+    }
+}

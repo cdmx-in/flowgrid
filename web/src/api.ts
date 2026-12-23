@@ -1,5 +1,6 @@
 // The server's JSON API. Nothing here ever turns a response into markup.
 import type { Button } from "./sso";
+import type { Checked } from "./steps";
 
 export type State =
   | "pending" | "queued" | "running" | "success" | "failure"
@@ -8,9 +9,11 @@ export type State =
 /** In one project. `admin` is the instance-wide flag. */
 export type Role = "viewer" | "operator" | "maintainer" | "admin";
 export interface Me {
-  id: number; username: string; admin: boolean;
-  /** The address an admin set for the account, if any. */
-  email: string | null;
+  id: number; email: string; admin: boolean;
+  /** From the person or their provider: "" when there is none. */
+  name: string;
+  /** A picture, as a path on this server, or null. */
+  avatar: string | null;
   /** Whether a password can sign this account in. `false`: it signs in only through single sign-on. */
   password: boolean;
   /** The single sign-on provider this session was made through, if any. */
@@ -49,7 +52,7 @@ export interface HomeData {
   };
 }
 export interface User {
-  id: number; username: string; admin: boolean; disabled: boolean;
+  id: number; email: string; name: string; avatar: string | null; admin: boolean; disabled: boolean;
   access: { project_id: number; project: string; role: Exclude<Role, "admin"> }[];
   /** From the audit log: null for an account that predates it, or one that never signed in. */
   created_at: number | null; last_login_at: number | null;
@@ -62,9 +65,13 @@ export interface Project {
   labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;
   baselined: boolean; poll_error: string; paused: string;
   runs: RunRow[]; role: Role;
+  /** The pipeline, read and checked. Null where the project has none of its own (a forge project). */
+  check?: Checked | null;
 }
 export interface Step {
   idx: number; name: string; state: State; exit_code: number | null; log: string;
+  /** "" when the step has none, as the checkout. `on_failure` "": the run stops. */
+  stage: string; on_failure: string;
   /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
   skipped: number;
 }

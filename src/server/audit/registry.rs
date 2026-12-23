@@ -105,8 +105,11 @@ const F_PASSWORD: &[Field] = &[f("password", "Password", V::Secret)];
 const F_DISABLED: &[Field] = &[f("disabled", "Disabled", V::Bool)];
 const F_ADMIN: &[Field] = &[f("admin", "Administrator", V::Bool)];
 const F_ROLE: &[Field] = &[f("role", "Access", V::Role)];
+const F_EMAIL: &[Field] = &[f("email", "Email", V::Text)];
+const F_NAME: &[Field] = &[f("name", "Name", V::Text)];
 const F_USER: &[Field] = &[
-    f("username", "Username", V::Text),
+    f("email", "Email", V::Text),
+    f("name", "Name", V::Text),
     f("admin", "Administrator", V::Bool),
     f("password", "Password", V::Secret),
 ];
@@ -139,7 +142,7 @@ const F_RETENTION: &[Field] = &[
     f("audit_retention_days", "Audit retention (days)", V::Number),
 ];
 const F_GITHUB: &[Field] = &[f("slug", "App", V::Text)];
-const F_SETUP: &[Field] = &[f("username", "Username", V::Text)];
+const F_SETUP: &[Field] = &[f("email", "Email", V::Text)];
 const F_ATTEMPTS: &[Field] = &[f("attempts", "Failed attempts in 10 minutes", V::Number)];
 const F_EXPORT: &[Field] = &[f("format", "Format", V::Text)];
 const F_BROKEN: &[Field] = &[f("broken_entry", "First broken entry", V::Number)];
@@ -802,7 +805,7 @@ pub static DEFS: &[Def] = &[
         Warning,
         I::ShieldAlert,
         None,
-        "{count} sign-in attempts with unknown names from {address}",
+        "{count} sign-in attempts with unknown emails from {address}",
     ),
     d(
         Event,
@@ -1045,7 +1048,19 @@ pub static DEFS: &[Def] = &[
         I::User,
         Some(T::User),
         "{actor} set the email of {target}",
-    ),
+    )
+    .fields(F_EMAIL),
+    d(
+        Audit,
+        "user.name_changed",
+        "Set a user's name",
+        Users,
+        Info,
+        I::User,
+        Some(T::User),
+        "{actor} set the name of {target}",
+    )
+    .fields(F_NAME),
     d(
         Audit,
         "notification.channel_added",

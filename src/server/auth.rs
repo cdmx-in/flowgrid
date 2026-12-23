@@ -69,15 +69,15 @@ pub async fn hash_password(app: &App, password: String) -> Result<String, Fail> 
     Ok(hash)
 }
 
-/// Returns the `Set-Cookie` value of a new session, or `None` for a wrong name or password.
+/// Returns the `Set-Cookie` value of a new session, or `None` for a wrong address or password.
 pub async fn login(
     app: &App,
-    username: &str,
+    email: &str,
     password: String,
     client: &Client,
 ) -> Result<Option<(i64, String)>, Fail> {
-    // A disabled user is as unknown as a name nobody has: same work, same answer.
-    let user = db::users::login_by_name(&app.store, username).await?;
+    // A disabled user is as unknown as an address nobody has: same work, same answer.
+    let user = db::users::login_by_email(&app.store, email).await?;
     // An unknown user costs the same one verification as a wrong password. So does an account
     // with no password: that it exists is not for a stranger to learn.
     let decoy = app
@@ -236,12 +236,10 @@ pub enum Need {
 #[derive(Clone, Serialize)]
 pub struct Caller {
     pub id: i64,
-    pub username: String,
+    pub email: String,
     pub admin: bool,
     /// Whether a password can sign this account in. SSO accounts have none.
     pub password: bool,
-    /// The address an admin set for the account, if any.
-    pub email: Option<String>,
     /// The single sign-on provider this session was made through, if any.
     pub sso_provider: Option<String>,
     #[serde(skip)]
@@ -286,10 +284,9 @@ async fn session_user(
     }
     Ok(row.map(|u| Caller {
         id: u.id,
-        username: u.username,
+        email: u.email,
         admin: u.admin,
         password: u.password,
-        email: u.email,
         sso_provider: u.sso_provider,
         session_hash,
         via: Via::Session,
@@ -560,7 +557,7 @@ fn address_key(address: &str) -> (String, u32) {
 }
 
 fn keys(account: &str, address: &str) -> [(String, u32); 2] {
-    let account: String = account.to_lowercase().chars().take(64).collect();
+    let account: String = account.to_lowercase().chars().take(254).collect();
     [(format!("a:{account}"), PER_ACCOUNT), address_key(address)]
 }
 

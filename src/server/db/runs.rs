@@ -525,20 +525,24 @@ pub struct ProjectRow {
     pub id: i64,
     pub name: String,
     pub repo_url: String,
-    /// State of the newest run, if there is one.
+    /// State of the newest run, if there is one, and its number and when it was made.
     pub last_state: Option<String>,
+    pub last_number: Option<i64>,
+    pub last_at: Option<i64>,
     /// `None` for an access that has no role (a runner).
     pub role: Option<String>,
     /// The labels a runner needs to take its runs, comma separated.
     pub labels: String,
+    /// The text a run of a URL project starts from. Empty for a project that follows a forge.
+    pub pipeline: String,
 }
 
 /// The projects the access sees, by name.
 pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>> {
     Sql::new(
         "SELECT p.id AS id, p.name AS name, u.repo_url AS repo_url, \
-                (SELECT state FROM runs r WHERE r.project_id = p.id ORDER BY id DESC LIMIT 1) \
-                  AS last_state, \
+                lr.state AS last_state, lr.number AS last_number, lr.created_at AS last_at, \
+                COALESCE(s.pipeline, '') AS pipeline, \
                 CASE WHEN ",
     )
     .bind(access.is_admin())
@@ -548,6 +552,8 @@ pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>>
                     WHERE project_id = p.id), '') AS labels \
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
+           LEFT JOIN project_url_sources s ON s.project_id = p.id \
+           LEFT JOIN runs lr ON lr.id = (SELECT MAX(id) FROM runs WHERE project_id = p.id) \
            LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ",
     )
     .bind(access.user().unwrap_or(0))
@@ -688,13 +694,16 @@ pub struct Detail {
     pub project_id: i64,
     pub name: String,
     pub labels: String,
+    /// The pipeline the run was made with, as JSON. `""`: it never had one.
+    pub job: String,
 }
 
 pub async fn detail(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Detail>> {
     Sql::new(
         "SELECT r.state AS state, r.error AS error, r.cancel_requested AS cancel, \
                 r.number AS number, r.kind AS kind, r.ref_name AS ref_name, r.sha AS sha, \
-                r.author AS author, r.message AS message, p.id AS project_id, p.name AS name, \
+                r.author AS author, r.message AS message, r.job AS job, p.id AS project_id, \
+                p.name AS name, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels \
          FROM runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ",

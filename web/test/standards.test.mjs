@@ -18,7 +18,7 @@ const ALLOWED = [
   { rule: "tracking", file: "style.css", match: /h1 \{[^}]*letter-spacing: -0\.01em/, why: "a heading is set a hair tighter; nothing is spaced out and nothing is upper case" },
   { rule: "uppercase", file: "art.tsx", match: /toUpperCase\(\)/, why: "sentence(): the first letter of a state word is a capital" },
   { rule: "uppercase", file: "jenkins.ts", match: /toUpperCase\(\)/, why: "sentence(): the first letter of a finding is a capital (a pure file: node runs it, so it cannot import art.tsx)" },
-  { rule: "uppercase", file: "auditlib.ts", match: /charAt\(0\)\.toUpperCase\(\)|\.toUpperCase\(\) \|\| "\?"/, why: "sentenceCase(), and the initials of an actor: the first letters are capitals" },
+  { rule: "uppercase", file: "auditlib.ts", match: /charAt\(0\)\.toUpperCase\(\)/, why: "sentenceCase(): the first letter is a capital" },
   { rule: "uppercase", file: "time.ts", match: /toUpperCase\(\)/, why: "AM and PM" },
   { rule: "uppercase", file: "user.ts", match: /toLocaleUpperCase\(\)/, why: "the initials of a name" },
   { rule: "uppercase", file: "openapi.ts", match: /method\.toUpperCase\(\)/, why: "an HTTP method is written in capitals: GET, POST" },

@@ -27,10 +27,11 @@ test("the home page's clock takes its offset once per answer", () => {
   assert.ok(!/data\.now - Math\.floor\(Date\.now/.test(text), "the offset is taken again at every render");
 });
 
-test("the profile shows no email row for a user the server has none for", () => {
+test("the profile names the account by its address, once", () => {
   const text = read("account.tsx");
   assert.ok(!text.includes("Not recorded"));
-  assert.ok(/\{me\.email && </.test(text));
+  assert.equal(text.match(/<dt>Email<\/dt>/g)?.length, 1);
+  assert.ok(!/username/i.test(text));
 });
 
 test("what a missing page offers goes to the project list, which is not home", () => {

@@ -18,15 +18,15 @@ export interface Preset {
 export const presets: Preset[] = [
   {
     kind: "google", label: "Google", name: "Google", issuer: "https://accounts.google.com", scopes: "openid email profile",
-    hint: "In the Google Cloud console, create an OAuth client of type Web application, with the redirect address above as an authorized redirect URI. Google then gives you the client ID and secret.",
+    hint: "In the Google Cloud console, create an OAuth client of type Web application, with the redirect address shown here as an authorized redirect URI. Google then gives you the client ID and secret.",
   },
   {
     kind: "authbridge", label: "AuthBridge", name: "AuthBridge", issuer: "", scopes: "openid email profile",
-    hint: "In AuthBridge, create an application with the redirect address above, and add the sign-out address to its post-logout redirect URIs, which are a separate list. AuthBridge then gives you the client ID and secret.",
+    hint: "In AuthBridge, create an application with the redirect address shown here, and add the sign-out address to its post-logout redirect URIs, which are a separate list. AuthBridge then gives you the client ID and secret.",
   },
   {
     kind: "generic", label: "Generic OpenID Connect", name: "", issuer: "", scopes: "openid email profile",
-    hint: "Any provider with a discovery document at the issuer address plus /.well-known/openid-configuration. Register the addresses above with it first.",
+    hint: "Any provider with a discovery document at the issuer address plus /.well-known/openid-configuration. Register these addresses with it first.",
   },
 ];
 
@@ -54,6 +54,22 @@ export function startUrl(id: number, next = ""): string {
 export function failureReference(search: string): string {
   const ref = new URLSearchParams(search).get("sso_error") ?? "";
   return /^[A-Za-z0-9_-]{8}$/.test(ref) ? ref : "";
+}
+
+/** What a failed sign-in is called, by the `why` the server gives. Anything else is a fault of the set-up. */
+const FAILURES: Record<string, { title: string; text: string }> = {
+  access: { title: "You don't have access", text: "This account has no access to MillGate. Ask your administrator to add you." },
+  email: { title: "No verified email address", text: "Your sign-in provider did not send a verified email address. Verify your email there, then try again." },
+  retry: { title: "Please try again", text: "That sign-in could not be completed. Wait a moment, then try again." },
+};
+const SETUP_FAULT = { title: "Single sign-on is not working", text: "This is a set-up problem, not your account. Give your administrator this reference." };
+
+/** What to say after a sign-in that failed, or nothing. Only a set-up fault has a reference to hand on: the others say what to do. */
+export function signInFailure(search: string): { title: string; text: string; reference: string } | null {
+  const reference = failureReference(search);
+  if (!reference) return null;
+  const why = new URLSearchParams(search).get("why") ?? "";
+  return Object.hasOwn(FAILURES, why) ? { ...FAILURES[why]!, reference: "" } : { ...SETUP_FAULT, reference };
 }
 
 /** Where the provider's logout is: an https address, or http on this machine. Anything else is ignored. */
@@ -88,7 +104,8 @@ export interface Provider {
 }
 export interface Listing { unavailable: string | null; next_redirect_uri: string | null; post_logout_uri: string | null; providers: Provider[] }
 export interface Linked {
-  id: number; user_id: number; username: string; provider_id: number; provider: string;
+  id: number; user_id: number; user_email: string; provider_id: number; provider: string;
+  /** The address the provider gave. `user_email` is the user's own. */
   email: string; created_at: number; last_login_at: number;
 }
 export interface Identities {

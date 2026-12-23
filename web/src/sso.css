@@ -15,8 +15,32 @@
 .or { display: flex; align-items: center; gap: var(--space-4); margin: var(--space-5) 0 0; color: var(--muted); }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .or + form { margin-top: var(--space-5); }
+.signin-failed { display: grid; gap: var(--space-1); margin: var(--space-4) 0 0; }
+.signin-failed p { margin: 0; color: var(--muted); }
+.signin-failed .signin-ref { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.signin-ref code { padding: var(--space-1) var(--space-3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink); user-select: all; }
 
-/* The provider form, in a dialog: the addresses to register, and the options. */
+/* The provider page: numbered steps, each with what it is on the left and its fields on the right. */
+.sso-form { display: grid; gap: var(--space-4); max-width: 68rem; counter-reset: sso-step; }
+.panel.sso-step { display: grid; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); gap: var(--space-4) var(--space-6); margin: 0; }
+.sso-step h2 { display: flex; align-items: center; gap: var(--space-3); margin: 0; font-size: 1rem; }
+.sso-step h2::before {
+  counter-increment: sso-step; content: counter(sso-step); flex: none; display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem;
+  border-radius: var(--radius-pill); background: var(--accent); color: var(--on-accent); font-size: 0.8125rem; font-weight: 600;
+}
+.sso-step header p { margin: var(--space-2) 0 0; color: var(--muted); }
+.sso-step .option + .option { border-top: 1px solid var(--line); margin-top: var(--space-3); padding-top: var(--space-3); }
+.sso-step .sso-kinds { grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); }
+.sso-kinds .tk-choice { align-content: start; }
+.sso-kinds strong { display: flex; align-items: center; gap: var(--space-2); }
+.sso-bar {
+  position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2);
+  padding: var(--space-3) 0; background: var(--bg); border-top: 1px solid var(--line);
+}
+.sso-bar .alert { flex: 1 0 100%; margin: 0; }
+@media (max-width: 64rem) { .panel.sso-step { grid-template-columns: minmax(0, 1fr); } }
+
+/* The addresses to register, and the options. */
 .option { display: grid; gap: var(--space-1); }
 .option label.check { margin: 0; min-height: 2rem; }
 .option p { margin: 0 0 0 var(--space-5); max-width: 66ch; color: var(--muted); }
@@ -33,7 +57,6 @@
 .sso-signins { display: grid; gap: var(--space-2); border-top: 1px solid var(--line); padding-top: var(--space-3); }
 .sso-signins h3 { margin: 0; }
 .sso-signins p { margin: 0; }
-.inline input[type="email"] { width: auto; flex: 1 1 14rem; max-width: 22rem; }
 @media (max-width: 30rem) {
   .uri-box { flex-wrap: wrap; }
   .option p, .option .caution { margin-left: 0; }

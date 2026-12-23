@@ -29,7 +29,7 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
         post(
             "/api/v1/users",
             &admin,
-            &json!({"username": "raj", "password": secrets[0]}),
+            &json!({"email": "raj@example.com", "password": secrets[0]}),
         ),
     )
     .await?;
@@ -61,8 +61,8 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
     .await?;
     assert_eq!(code, StatusCode::NO_CONTENT);
     for (name, password) in [
-        ("raj", secrets[4]),
-        ("SENTINEL-name-of-a-stranger-0007", secrets[5]),
+        ("raj@example.com", secrets[4]),
+        ("sentinel-name-of-a-stranger-0007", secrets[5]),
     ] {
         let (code, ..) = call(
             &app,
@@ -71,7 +71,7 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
                 post(
                     "/api/v1/login",
                     "",
-                    &json!({"username": name, "password": password}),
+                    &json!({"email": name, "password": password}),
                 ),
             ),
         )
@@ -81,7 +81,7 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
     let again = post(
         "/api/v1/login",
         "",
-        &json!({"username": "admin", "password": secrets[2]}),
+        &json!({"email": "admin@example.com", "password": secrets[2]}),
     );
     let cookie = {
         let response = router(app.clone()).oneshot(again).await?;
@@ -146,7 +146,7 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
     let mut hidden: Vec<String> = secrets.iter().map(|s| (*s).to_owned()).collect();
     hidden.extend(pasted.iter().map(|s| (*s).to_owned()));
     hidden.extend([
-        "SENTINEL-name-of-a-stranger-0007".to_owned(),
+        "sentinel-name-of-a-stranger-0007".to_owned(),
         token,
         session_token,
         cookie.split('=').nth(1).unwrap_or_default().to_owned(),

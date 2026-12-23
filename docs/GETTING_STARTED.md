@@ -33,7 +33,7 @@ cargo build --release
 
 # Server. It prints a one-time setup token in its log.
 ./target/release/millgate server --data-dir ./data
-# Open http://localhost:8080/setup, create the admin, log in,
+# Open http://localhost:8080/setup, create the admin (email and password), log in,
 # then Runners > New registration token.
 
 # Runner, in another shell
@@ -92,8 +92,10 @@ docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
 - **Runners on other hosts:** *Runners > New registration token* shows the install commands, with
   the token filled in. The host needs no MillGate: the server serves the packages itself. See
   [Install a runner](#install-a-runner).
-- **Users:** *Admin > Users*. A user sees only the projects they are given, as **viewer**
-  (read), **operator** (also run and cancel) or **maintainer**. Admins see everything.
+- **Users:** *Admin > Users*. A user is added with an email address and a password, and signs in
+  with them (the case of the address does not matter). An admin can change either later. A user
+  sees only the projects they are given, as **viewer** (read), **operator** (also run and cancel)
+  or **maintainer**. Admins see everything.
 - **Your own pages, for everyone signed in:** *Home* (what needs attention, what runs now, your
   projects with their last ten runs and *Run now*, the last seven days), *Jobs* (every run of the
   projects you may see, newest first, with filters), *Account* (profile, password, your sessions
@@ -325,12 +327,15 @@ at the provider:
 - the **sign-out address**, `<external URL>/login`, for a provider that has a sign-out
 
 Per provider you choose the allowed email domains, whether a first sign-in **creates a user**
-(off by default: a new user has no password, no admin right and no project, and an admin grants
-access under *Users*), and whether it **links to an existing user with the same verified email**
-(off by default, and it trusts the provider: set the address on the user first, under *Users*.
-The address a provider gives is never written onto a user, an admin is never linked this way,
-and neither is a user who already signs in through a provider). A person is known by the
-provider's `sub`, never by their address. Switching a provider off, deleting it or changing
+(off by default: the new user has the provider's verified email, no password, no admin right and
+no project, and an admin grants access under *Users*; without a verified email, or when an
+account has that address already, the sign-in is refused), and whether it **links to an existing
+user with the same verified email** (off by default, and it trusts the provider: every account
+has an email, so this covers every user who is not an admin and does not already sign in through
+a provider). A person is known by the provider's `sub`, never by their address. Their name and
+picture are taken from the provider at each sign-in (scope `profile`), replacing what was there.
+A picture is fetched by the server: from the issuer's own host, or from a public one, directly
+and not through `HTTPS_PROXY`. Switching a provider off, deleting it or changing
 its issuer ends the sessions it started.
 
 A generic provider must list `S256` in `code_challenge_methods_supported`, as Google and
@@ -375,7 +380,7 @@ To check either one, and tick the boxes in the plan:
 | Steps above, then *Check the provider* | "Reached the provider, issuer matches" and the number of signing keys |
 | Sign in with the button, with *Create users* on | You land on the projects page as a new user with no projects. *Users* shows the linked sign-in |
 | Sign in again | The same user, not another |
-| Sign in with an address outside *Allowed email domains* | The login page says "Sign-in failed" with a reference. *Audit* has `sso_login_failed` with the reason and the same reference |
+| Sign in with an address outside *Allowed email domains* | The login page says "You don't have access". *Audit* has `sso_login_failed` with the reason and the reference from the page's address |
 | Disable the user, then try | Refused, and the first session ended |
 | *Log out* from an SSO session (AuthBridge) | You end on the MillGate login page and AuthBridge no longer has the session |
 | Stop the provider, then sign in as the admin with the password | Works |
@@ -416,6 +421,65 @@ steps:                     # in order, each in its own container, stopping at th
 
 Unknown keys, anchors, aliases, tags and files over 64 KiB are refused with file and line.
 `millgate lint` says the same before you push.
+
+### Stages, failures and built-in steps
+
+Under **Edit project, Pipeline**, **Add step** offers these and fills in the file for you.
+
+```yaml
+steps:
+  - name: unit tests
+    stage: QA                  # optional. Groups steps on the pages; the order is still the list's
+    image: node:24
+    run: npm test
+    on_failure: continue       # stop (default) | continue (run the rest, still fail) | ignore
+  - name: secrets
+    stage: Security
+    uses: secret-scan          # built into the runner: no image, no script
+  - name: scan
+    stage: Security
+    uses: zscan
+    with: {profile: 0b6c1c1e-0000-4000-8000-000000000000, fail_on: high, wait: true}
+  - name: tell the team
+    stage: Notify
+    uses: webhook
+    with: {url: 'https://hooks.example.com/x', body: '{"text": "build passed"}'}
+    headers: {X-Team: payments}
+```
+
+| `uses` | Runs | `with` (**bold**: required) | Fails when |
+|---|---|---|---|
+| `secret-scan` | gitleaks on the checkout | none | it finds a secret |
+| `dependency-scan` | Trivy: vulnerable packages and misconfiguration | `severity` (`HIGH,CRITICAL`) | it finds one of those severities |
+| `code-scan` | Semgrep | `ruleset` (`p/default`) | it has a finding |
+| `api-test` | Newman, a Postman collection | **`collection`**, `environment` | a test fails |
+| `browser-test` | `npm ci && npx playwright test` | **`version`** (your Playwright version), `directory` | a test fails |
+| `webhook` | one HTTP request | **`url`**, `method` (`POST`), `body`, `expect` (any 2xx) | the status is not the expected one |
+| `zscan` | a ZScan scan profile | **`profile`**, `kind` (`web` or `code`), `fail_on` (`high`), `wait` (`true`) | findings at `fail_on` or above, or the scan fails |
+| `qa-sephire` | a QA Sephire test plan, with its saved settings | **`plan`**, `wait` (`true`) | a case fails, or none ran |
+
+With `wait: false`, `zscan` and `qa-sephire` start the run, print its link and pass. ZScan's
+severity counts include findings already marked false positive or mitigated.
+
+The images are pinned by digest in the runner, except Playwright's, which follows `version`.
+The scanners fetch their rules or database from the internet at each run.
+They also honour the repository's own ignore files (`.gitleaksignore`, `.trivyignore`,
+`.semgrepignore`), so whoever can push can silence a finding.
+
+`zscan` and `qa-sephire` need the service's address and an API key **on the runner host**, in
+`/etc/millgate/runner.env` (`MILLGATE_ZSCAN_URL`, `MILLGATE_ZSCAN_KEY`,
+`MILLGATE_QASEPHIRE_URL`, `MILLGATE_QASEPHIRE_KEY`), then restart the runner. The address must
+be reachable from a step container, so not `127.0.0.1`.
+
+**A `webhook` header is stored as plain text** in the pipeline: MillGate has no secrets for
+steps yet. Do not put a token there.
+
+A runner from before built-in steps speaks an older protocol and is refused: upgrade the
+server, then each runner.
+
+The pipeline editor and `millgate lint` also warn, without refusing anything, about a variable
+that nothing sets, Jenkins variables and syntax, the importer's placeholders, paths of a Jenkins
+host, `sudo`, a script with no command and two steps of one name.
 
 Every step sees `CI=true`, `MILLGATE_COMMIT`, `MILLGATE_RUN_NUMBER`, `MILLGATE_RUN_URL`, and
 by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or

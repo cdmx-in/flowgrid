@@ -15,7 +15,7 @@ fn as_runner(path: &str, credential: &str, body: &Value) -> Request<Body> {
         .method("POST")
         .uri(path)
         .header("authorization", format!("Bearer {credential}"))
-        .header("millgate-protocol", "2")
+        .header("millgate-protocol", crate::protocol::VERSION.to_string())
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("request")
@@ -210,7 +210,7 @@ async fn a_flood_is_counted_in_one_row_for_its_window() -> anyhow::Result<()> {
     // Sign-in attempts with names nobody has: one event row and one entry, whatever the
     // number, and the names that were tried are kept nowhere.
     for i in 0..30 {
-        let body = json!({"username": format!("guess-{i}"), "password": "SENTINEL-typed-password"});
+        let body = json!({"email": format!("guess-{i}"), "password": "SENTINEL-typed-password"});
         let (code, ..) = call(&app, from("203.0.113.7", post("/api/v1/login", "", &body))).await?;
         assert!(code == StatusCode::UNAUTHORIZED || code == StatusCode::TOO_MANY_REQUESTS);
     }

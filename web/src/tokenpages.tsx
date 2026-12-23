@@ -30,7 +30,7 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 const date = formatDate;
 
 /** Copies where the browser allows it, and by the old way where it does not (plain http beyond localhost). */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -340,7 +340,7 @@ const statuses: [string, string][] = [["", "Any status"], ["active", "Active"], 
 
 function AllTokens({ owner, status, text, users }: { owner: string; status: string; text: string; users: User[] }) {
   const query = new URLSearchParams({ limit: "50" });
-  const user = users.find((u) => u.username === owner);
+  const user = users.find((u) => u.email === owner);
   if (user) query.set("user", String(user.id));
   if (status) query.set("state", status === "expiring" ? "active" : status);
   const first = useData<AdminListing>(`/admin/tokens?${query}`);
@@ -414,7 +414,7 @@ export function AdminTokens({ me }: { me: Me }) {
         </ConfirmDialog>
       </section>
       <form className="tk-filters" role="search" aria-label="Filter tokens" onSubmit={(e) => e.preventDefault()}>
-        <FilterSelect label="Owner" allLabel="Everyone" value={owner} onChange={setOwner} options={users.data.map((u) => ({ value: u.username, label: u.username }))} />
+        <FilterSelect label="Owner" allLabel="Everyone" value={owner} onChange={setOwner} options={users.data.map((u) => ({ value: u.email, label: u.email }))} />
         <FilterSelect label="Status" allLabel="Any status" value={status} onChange={setStatus} options={statuses.filter(([value]) => value).map(([value, label]) => ({ value, label }))} />
         <label>Search
           <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Name, owner or id" />

@@ -26,8 +26,9 @@ import { Help } from "./help";
 import { Home } from "./home";
 import { JenkinsPage } from "./jenkins-page";
 import { JobsPage } from "./jobs";
-import { BitbucketPage, GithubHandoff, GithubPage, Login, ProjectPage, Projects, Setup } from "./pages";
+import { BitbucketPage, GithubHandoff, GithubPage, Login, ProjectPage, Setup } from "./pages";
 import { ProjectsAdmin } from "./mgmtprojects";
+import { Projects } from "./projects";
 import { RunnerPage, Runners } from "./runners";
 import { Notifications } from "./notify";
 import { NotFound, SettingsIndex } from "./portal";
@@ -38,7 +39,7 @@ import { forgetRemembered } from "./shipping";
 import { LogShipping } from "./shipping-status";
 import { ShippingWizard } from "./shipping-wizard";
 import { logoutTarget } from "./sso";
-import { SsoSettings } from "./sso-page";
+import { SsoProviderPage, SsoSettings } from "./sso-page";
 import { AdminTokens, ApiTokens } from "./tokenpages";
 import { UserPage, Users } from "./users";
 import { EditProject, NewProject } from "./wizard";
@@ -106,6 +107,8 @@ function Page({ path, me }: { path: string; me: Me }): ReactNode {
     }
 
     case "sso": return <SsoSettings />;
+    case "sso-new": return <SsoProviderPage key="new" />;
+    case "sso-edit": return <SsoProviderPage key={params.id} id={params.id!} />;
 
     case "jenkins": return <JenkinsPage me={me} />;
 

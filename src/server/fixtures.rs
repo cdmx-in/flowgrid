@@ -126,11 +126,12 @@ pub async fn runner(
 ) -> sqlx::Result<i64> {
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO runners (name, capacity, credential_hash, protocol_version)
-         VALUES (?, ?, ?, 2) RETURNING id",
+         VALUES (?, ?, ?, ?) RETURNING id",
     )
     .bind(name)
     .bind(capacity)
     .bind(credential_hash)
+    .bind(crate::protocol::VERSION)
     .fetch_one(db)
     .await?;
     runner_labels(db, id, labels).await?;

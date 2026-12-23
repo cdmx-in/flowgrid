@@ -1,7 +1,7 @@
 //! Users, their roles, their own password, and the audit log. All but the password are the
 //! admin's: the route table says so.
 
-use super::api::{Id, bad, password_ok};
+use super::api::{Id, avatar_url, bad, email_ok, name_ok, password_ok};
 use super::audit::events::{self, Event};
 use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{self, Caller, Role, still_admin};
@@ -25,7 +25,11 @@ struct Access {
 #[derive(Serialize)]
 pub struct User {
     id: i64,
-    username: String,
+    email: String,
+    /// `""`: none.
+    name: String,
+    /// Where their picture is, or `null`.
+    avatar: Option<String>,
     admin: bool,
     disabled: bool,
     access: Vec<Access>,
@@ -49,7 +53,9 @@ pub async fn list(
         .into_iter()
         .map(|u| User {
             id: u.id,
-            username: u.username,
+            email: u.email,
+            name: u.name,
+            avatar: avatar_url(u.id, u.avatar),
             admin: u.admin,
             disabled: u.disabled,
             access: Vec::new(),
@@ -76,10 +82,32 @@ pub async fn list(
     Ok(Json(users))
 }
 
+/// The picture a user's provider gave. A token is refused by the route table.
+pub async fn avatar(
+    State(app): State<App>,
+    Extension(by): Extension<Caller>,
+    Path(id): Path<i64>,
+) -> Result<Response, Fail> {
+    let found = db::users::avatar(&app.store, &db::Access::of(&by), id)
+        .await?
+        .ok_or(Fail::Status(StatusCode::NOT_FOUND, "not found"))?;
+    let headers = [
+        (header::CONTENT_TYPE, found.mime),
+        // The address changes with the bytes, so the browser may keep them.
+        (header::CACHE_CONTROL, "private, max-age=86400".to_owned()),
+    ];
+    Ok((headers, found.image).into_response())
+}
+
+fn taken() -> Fail {
+    Fail::Status(StatusCode::CONFLICT, "that address is taken")
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewUser {
-    username: String,
+    email: String,
+    name: Option<String>,
     password: String,
     #[serde(default)]
     admin: bool,
@@ -90,28 +118,26 @@ pub async fn add(
     Extension(by): Extension<Caller>,
     Json(form): Json<NewUser>,
 ) -> Result<Json<Id>, Fail> {
-    let name_ok = (1..=64).contains(&form.username.len())
-        && form
-            .username
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
-    if !name_ok {
-        return Err(bad("username: 1 to 64 of a-z 0-9 . _ -"));
-    }
+    let email = email_ok(&form.email)?;
+    let name = name_ok(form.name.as_deref().unwrap_or_default())?;
     password_ok(&form.password)?;
     let hash = auth::hash_password(&app, form.password).await?;
     let access = db::Access::of(&by);
     let tx = app.store.begin().await?;
     still_admin(&tx, &by).await?;
-    let id = db::users::add(&tx, &access, &form.username, &hash, form.admin)
+    let id = db::users::add(&tx, &access, &email, &hash, form.admin)
         .await?
-        .ok_or(Fail::Status(StatusCode::CONFLICT, "that name is taken"))?;
+        .ok_or_else(taken)?;
     let mut changes = Changes::default();
-    changes.text("username", None, Some(&form.username));
+    changes.text("email", None, Some(&email));
+    if !name.is_empty() {
+        db::users::set_name(&tx, &access, id, &name).await?;
+        changes.text("name", None, Some(&name));
+    }
     changes.bool("admin", None, Some(form.admin));
     changes.secret("password");
     let entry = Entry::new("user.created", Actor::user(&by))
-        .target(Subject::user(id, &form.username))
+        .target(Subject::user(id, &email))
         .changes(changes);
     audit::change(&tx, entry).await?;
     tx.commit().await?;
@@ -121,6 +147,9 @@ pub async fn add(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
+    email: Option<String>,
+    /// The display name. `""` clears it.
+    name: Option<String>,
     admin: Option<bool>,
     disabled: Option<bool>,
     password: Option<String>,
@@ -134,6 +163,8 @@ pub async fn change(
     Path(id): Path<i64>,
     Json(form): Json<Change>,
 ) -> Result<StatusCode, Fail> {
+    let email = form.email.as_deref().map(email_ok).transpose()?;
+    let full_name = form.name.as_deref().map(name_ok).transpose()?;
     let hash = match form.password {
         Some(password) => {
             password_ok(&password)?;
@@ -154,11 +185,31 @@ pub async fn change(
         return Err(Fail::Status(StatusCode::CONFLICT, "this is the last admin"));
     }
     // One entry for each thing that was done, each with its before and after.
-    let name = db::audit::names::user_name(&tx, id)
+    let mut entries = Vec::new();
+    let mut name = db::audit::names::user_name(&tx, id)
         .await?
         .unwrap_or_default();
+    if let Some(email) = email.filter(|e| *e != name) {
+        // The flags above found the row, so what is left to go wrong is another's address.
+        if db::users::set_email(&tx, &access, id, &email).await? != db::users::EmailSet::Done {
+            return Err(taken());
+        }
+        let mut changes = Changes::default();
+        changes.text("email", Some(&name), Some(&email));
+        entries.push(("user.email_changed", changes));
+        name = email;
+    }
+    if let Some(new) = full_name {
+        let old = db::users::set_name(&tx, &access, id, &new)
+            .await?
+            .unwrap_or_default();
+        if old != new {
+            let mut changes = Changes::default();
+            changes.text("name", Some(&old), Some(&new));
+            entries.push(("user.name_changed", changes));
+        }
+    }
     let who = Subject::user(id, &name);
-    let mut entries = Vec::new();
     if admin != old.admin {
         let mut changes = Changes::default();
         changes.bool("admin", Some(old.admin), Some(admin));
@@ -294,7 +345,7 @@ pub async fn password(
     password_ok(&form.new)?;
     let address = super::api::address(peer);
     let client = Client::new(&headers, address.clone());
-    if let Err(wait) = app.limiter.attempt(&user.username, &address, now()) {
+    if let Err(wait) = app.limiter.attempt(&user.email, &address, now()) {
         return Ok(super::api::too_many(wait));
     }
     let access = db::Access::of(&user);
@@ -308,7 +359,7 @@ pub async fn password(
             "Wrong current password.",
         ));
     }
-    app.limiter.forgive(&user.username, &address);
+    app.limiter.forgive(&user.email, &address);
     let hash = auth::hash_password(&app, form.new).await?;
     let tx = app.store.begin().await?;
     if !db::users::change_password(&tx, &access, &hash, &checked).await? {
@@ -322,7 +373,7 @@ pub async fn password(
         .cast_signed();
     let mut changes = Changes::default();
     changes.secret("password");
-    let who = Subject::user(user.id, &user.username);
+    let who = Subject::user(user.id, &user.email);
     let entry = Entry::new("auth.password_changed", Actor::user(&user))
         .target(who.clone())
         .changes(changes);

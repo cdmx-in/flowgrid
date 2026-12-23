@@ -3,19 +3,26 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { adminNav, allItems, isActive, navFor, portals, userNav } from "../src/nav.ts";
 import { buildQuery, clean, describe, entityPath, FULL_LOAD, match, matchPath, moved, needsFullLoad, parseQuery, portalOf, resolve, routes, safeNext, signIn, split } from "../src/routes.ts";
-import { AVATAR_COLOURS, avatarColour, initials, menuFor, roleLabel } from "../src/user.ts";
+import { AVATAR_COLOURS, avatarColour, displayName, fullName, initials, menuFor, roleLabel } from "../src/user.ts";
 
-const admin = { id: 1, username: "root", admin: true };
-const member = { id: 2, username: "ada", admin: false };
+const admin = { id: 1, email: "root@example.com", admin: true };
+const member = { id: 2, email: "ada@example.com", admin: false };
 const labels = (list) => list.map((i) => i.label);
 
 test("initials: two words, one word, separators, unicode, empty, long", () => {
   assert.equal(initials("Ada Lovelace"), "AL");
   assert.equal(initials("jane.doe"), "JD");
-  assert.equal(initials("viewer-user-with-a-fairly-long-name-and-then-some-more-characters"), "VU");
+  // An address: the domain gives no letters.
+  assert.equal(initials("jane.doe@example.com"), "JD");
+  assert.equal(initials("admin@example.com"), "AD");
+  assert.equal(initials("x@example.com"), "X");
+  assert.equal(initials("viewer-user-with-a-fairly-long-name-and-then-some-more-characters"), "VC");
   assert.equal(initials("admin"), "AD");
   assert.equal(initials("x"), "X");
-  assert.equal(initials("  ada   byron  lovelace "), "AB");
+  // The first and the last word: a middle name gives no letter.
+  assert.equal(initials("  ada   byron  lovelace "), "AL");
+  assert.equal(initials("Ada Lovelace (ci)"), "AC");
+  assert.equal(initials("ada.byron.lovelace@example.com"), "AL");
   assert.equal(initials("élodie"), "ÉL");
   assert.equal(initials("日本語 テスト"), "日テ");
   assert.equal(initials("😀 party"), "😀P");
@@ -23,6 +30,16 @@ test("initials: two words, one word, separators, unicode, empty, long", () => {
   assert.equal(initials(""), "?");
   assert.equal(initials("  ._-  "), "?");
   assert.equal(initials("a".repeat(5000)).length, 2);
+});
+
+test("the name is shown, else the address", () => {
+  const both = { email: "ada@example.com", name: "Ada Lovelace" };
+  assert.equal(displayName(both), "Ada Lovelace");
+  assert.equal(fullName(both), "Ada Lovelace (ada@example.com)");
+  for (const p of [{ email: "ada@example.com", name: "" }, { email: "ada@example.com" }]) {
+    assert.equal(displayName(p), "ada@example.com");
+    assert.equal(fullName(p), "ada@example.com");
+  }
 });
 
 test("avatarColour: stable, in range, spread", () => {
@@ -72,7 +89,7 @@ test("every item of every sidebar has an icon, an id and a path of its own", () 
 test("every page of the admin sidebar is a route, and every admin route is in the sidebar or is a page below one", () => {
   const leaves = allItems(adminNav).filter((i) => !i.children);
   for (const i of leaves) assert.notEqual(match(i.path).id, "none", `${i.path} is a route`);
-  const below = new Set(["new-project", "user", "runner", "log-shipping-setup", "audit-entry", "activity-entry", "github-handoff"]);
+  const below = new Set(["new-project", "user", "runner", "log-shipping-setup", "audit-entry", "activity-entry", "github-handoff", "sso-new", "sso-edit"]);
   const paths = new Set(leaves.map((i) => i.path));
   for (const r of routes.filter((r) => r.guard === "admin" && !r.redirect)) {
     assert.ok(paths.has(r.path) || below.has(r.id), `${r.id} (${r.path}) is in no sidebar`);
@@ -170,6 +187,8 @@ test("routes: the page, the params and the portal", () => {
   is("/help/api", "help-api");
   is("/mgmt", "overview");
   is("/mgmt/auth/sso", "sso");
+  is("/mgmt/auth/sso/new", "sso-new");
+  is("/mgmt/auth/sso/3", "sso-edit", { id: "3" });
   is("/mgmt/auth/tokens", "auth-tokens");
   is("/mgmt/integrations/github", "github");
   is("/mgmt/integrations/jenkins", "jenkins");
@@ -288,6 +307,8 @@ test("titles and breadcrumbs follow the route and what is loaded", () => {
   assert.deepEqual(describe("/mgmt/auth/sso", empty).crumbs.map((c) => c.label), ["Admin", "Authentication", "Single sign-on"]);
   assert.deepEqual(describe("/mgmt/logs/shipping", empty).crumbs.map((c) => c.label), ["Admin", "Audit and logs", "Log shipping"]);
   assert.equal(describe("/mgmt/auth/sso", empty).title, "Single sign-on");
+  assert.deepEqual(describe("/mgmt/auth/sso/new", empty).crumbs.map((c) => c.label), ["Admin", "Authentication", "Single sign-on", "Add a provider"]);
+  assert.equal(describe("/mgmt/auth/sso/3", names({ "provider:3": "Google" })).title, "Google");
   const people = names({ "user:5": "raj", "runner:3": "builder-1" });
   assert.deepEqual(describe("/mgmt/users/5", people).crumbs, [{ label: "Admin", to: "/mgmt" }, { label: "Users", to: "/mgmt/users" }, { label: "raj" }]);
   assert.equal(describe("/mgmt/users/5", people).title, "raj");

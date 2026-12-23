@@ -403,11 +403,10 @@ pub async fn authenticate(
     };
     let caller = Caller {
         id: token.user_id,
-        username: token.username.clone(),
+        email: token.email.clone(),
         admin: token.admin,
         // A request with a token is not a page of the UI: it is told nothing of how its user signs in.
         password: false,
-        email: None,
         sso_provider: None,
         session_hash: String::new(),
         via: Via::Token(Info {
@@ -438,7 +437,7 @@ async fn expired_use(app: &App, token: &db::tokens::Found, address: &str, time: 
     let Ok(tx) = app.store.begin().await else {
         return;
     };
-    let by = Some((token.user_id, token.username.as_str()));
+    let by = Some((token.user_id, token.email.as_str()));
     let recorded = audit::record(
         &tx,
         by,

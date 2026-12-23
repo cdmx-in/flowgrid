@@ -11,7 +11,7 @@ use super::auth;
 use super::db;
 use super::sessions_list::Client;
 use super::{App, Fail, audit, now};
-use crate::oidc::{self, Alg, Discovery, Expect, Identity, Jwk, Pick, Secret, Why};
+use crate::oidc::{self, Alg, Discovery, Expect, Identity, Jwk, Kind, Pick, Secret, Why};
 use axum::Extension;
 use axum::extract::{ConnectInfo, Path, Query, State as Axum};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -438,7 +438,8 @@ fn see_other(location: &str, cookies: Vec<String>) -> Response {
         .into_response()
 }
 
-/// Why a sign-in was refused. The person sees none of it, only a reference.
+/// Why a sign-in was refused. The person sees none of it, only a reference and, at most, the
+/// kind of refusal it was.
 pub struct Refused {
     why: Why,
     provider: Option<String>,
@@ -485,8 +486,8 @@ async fn record_failed(app: &App, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The one answer to every failure: back to the sign-in page with a reference. What went
-/// wrong is in the server log under that reference. The audit log has it too, for the first
+/// The one answer to every failure: back to the sign-in page with a reference, and the kind of
+/// refusal if it has one (`why`). What went wrong is in the server log under that reference. The audit log has it too, for the first
 /// few failures of an address in a window, and a count of the rest.
 async fn refuse(app: &App, refused: Refused, id: Option<i64>, address: &str) -> Response {
     let reference = oidc::random(6).unwrap_or_else(|_| "00000000".to_owned());
@@ -527,9 +528,16 @@ async fn refuse(app: &App, refused: Refused, id: Option<i64>, address: &str) -> 
         }
         _ => tracing::warn!(detail = line, address, "sign-in refused"),
     }
+    // A fixed word, never anything of the reason.
+    let why = match refused.why.1 {
+        Some(Kind::Access) => "&why=access",
+        Some(Kind::Email) => "&why=email",
+        Some(Kind::Retry) => "&why=retry",
+        None => "",
+    };
     // No cookie here: a page that makes our callback fail must not wipe the one of a
     // sign-in somebody has under way.
-    see_other(&format!("/login?sso_error={reference}"), Vec::new())
+    see_other(&format!("/login?sso_error={reference}{why}"), Vec::new())
 }
 
 #[derive(Deserialize)]
@@ -669,7 +677,7 @@ struct Done {
     binding_cookie: String,
     next: String,
     user: i64,
-    username: String,
+    email: String,
     provider: String,
 }
 
@@ -686,7 +694,8 @@ pub async fn callback(
     let address = api::address(peer);
     if app.limiter.check_address(&address, now()).is_err() {
         tracing::warn!(address, "too many failed sign-ins");
-        return Ok(refuse(&app, Why::new("too many attempts").into(), None, &address).await);
+        let why = Why::of(Kind::Retry, "too many attempts");
+        return Ok(refuse(&app, why.into(), None, &address).await);
     }
     let outcome = match read_query(pairs) {
         Ok(back) => finish(&app, id, back, &headers, &address).await,
@@ -697,7 +706,7 @@ pub async fn callback(
             auth::end_session(&app, &headers).await?;
             let tx = app.store.begin().await?;
             let target = audit::user(done.user);
-            let actor = Some((done.user, done.username.as_str()));
+            let actor = Some((done.user, done.email.as_str()));
             audit::record(&tx, actor, "sso_login", target, &done.provider).await?;
             tx.commit().await?;
             Ok(see_other(
@@ -724,12 +733,12 @@ async fn finish(
     let flow = app
         .sso
         .take(&auth::hash_token(&back.state))
-        .ok_or_else(|| Why::new("the state is unknown, expired or already used"))?;
+        .ok_or_else(|| Why::of(Kind::Retry, "the state is unknown, expired or already used"))?;
     if flow.provider != id {
-        return Err(Why::new("the state belongs to another provider").into());
+        return Err(Why::of(Kind::Retry, "the state belongs to another provider").into());
     }
     if flow.expires < now() {
-        return Err(Why::new("the state has expired").into());
+        return Err(Why::of(Kind::Retry, "the state has expired").into());
     }
     let tokens = bindings(headers);
     let mine = tokens.iter().position(|t| {
@@ -740,7 +749,7 @@ async fn finish(
         .is_ok()
     });
     let Some(mine) = mine else {
-        return Err(Why::new("the sign-in was not started in this browser").into());
+        return Err(Why::of(Kind::Retry, "the sign-in was not started in this browser").into());
     };
     let others: Vec<&str> = tokens
         .iter()
@@ -767,9 +776,10 @@ async fn finish(
         } else {
             "unrecognised".to_owned()
         };
-        return Err(refuse(Why::new(format!(
-            "the provider answered with the error {error}"
-        ))));
+        // The person, or the provider for them, said no. Any other code is a fault.
+        let kind = (error == "access_denied").then_some(Kind::Access);
+        let text = format!("the provider answered with the error {error}");
+        return Err(refuse(Why(text, kind)));
     }
     let d = discovery(app, &p, false).await.map_err(&refuse)?;
     match &back.iss {
@@ -835,13 +845,14 @@ async fn finish(
     )
     .await
     .map_err(|_| internal("the session could not be made"))?
-    .ok_or_else(|| named(Why::new("the user changed while signing in")))?;
+    .ok_or_else(|| named(Why::of(Kind::Retry, "the user changed while signing in")))?;
+    update_profile(app, &p, &d, &who, tokens.access_token.as_deref(), user.id).await;
     Ok(Done {
         cookie,
         binding_cookie: binding_cookie(&others),
         next: flow.next,
         user: user.id,
-        username: user.username,
+        email: user.email,
         provider: p.name,
     })
 }
@@ -852,7 +863,8 @@ fn allowed(p: &Provider, who: &Identity) -> Result<(), Why> {
         return Ok(());
     }
     let Some(email) = &who.email else {
-        return Err(Why::new(
+        return Err(Why::of(
+            Kind::Email,
             "no verified email, and the provider allows only some domains",
         ));
     };
@@ -860,7 +872,10 @@ fn allowed(p: &Provider, who: &Identity) -> Result<(), Why> {
     // another. A name outside ASCII has to be listed, and matched, in its punycode form.
     let domain = email.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
     if !domain.is_ascii() || !p.domains.contains(&domain.to_ascii_lowercase()) {
-        return Err(Why::new("the email domain is not on the allowed list"));
+        return Err(Why::of(
+            Kind::Access,
+            "the email domain is not on the allowed list",
+        ));
     }
     // A Google account can carry any address. Only a Workspace account says which domain
     // hosts it, and that has to be one of ours.
@@ -870,7 +885,8 @@ fn allowed(p: &Provider, who: &Identity) -> Result<(), Why> {
             .as_ref()
             .is_some_and(|hd| hd.is_ascii() && p.domains.contains(&hd.to_ascii_lowercase()))
     {
-        return Err(Why::new(
+        return Err(Why::of(
+            Kind::Access,
             "the hosted domain (hd) is missing or not on the allowed list",
         ));
     }
@@ -879,24 +895,8 @@ fn allowed(p: &Provider, who: &Identity) -> Result<(), Why> {
 
 struct Found {
     id: i64,
-    username: String,
+    email: String,
     password_hash: String,
-}
-
-fn username_from(email: Option<&str>) -> String {
-    let base: String = email
-        .and_then(|e| e.split('@').next())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(*c))
-        .take(40)
-        .collect();
-    if base.is_empty() {
-        "user".to_owned()
-    } else {
-        base
-    }
 }
 
 /// Who the subject is here. The subject, never the email, is the key. A new user has no
@@ -914,7 +914,7 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
         .map_err(db_error)?;
     if let Some(known) = known {
         if known.disabled {
-            return Err(Why::new("the user is disabled"));
+            return Err(Why::of(Kind::Access, "the user is disabled"));
         }
         db::sso::touch_identity(&tx, known.id, &email, time)
             .await
@@ -922,50 +922,56 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
         tx.commit().await.map_err(db_error)?;
         return Ok(Found {
             id: known.user_id,
-            username: known.username,
+            email: known.user_email,
             password_hash: known.password_hash,
         });
     }
 
     // Linking by email trusts what the provider says, so it is held to the least it can be:
-    // it matches only an address an admin put on a user (SSO never writes one), never an
-    // admin, and never a user who has a sign-in anywhere already, because an address can
-    // change hands and one that a provider made up for somebody proves nothing.
-    let candidate = if p.link_by_email && !email.is_empty() {
-        db::users::link_candidate(&tx, &email)
-            .await
-            .map_err(db_error)?
-    } else {
-        None
+    // never an admin, and never a user who has a sign-in anywhere already, because an address
+    // can change hands and one that a provider made up for somebody proves nothing. The address
+    // it matches is the account's: the one an admin gave it, or the verified one of the
+    // provider whose first sign-in made it (which writes it here, and nowhere else does SSO).
+    let address = api::email_address(&email);
+    let candidate = match &address {
+        Some(a) => db::users::link_candidate(&tx, a).await.map_err(db_error)?,
+        None => None,
     };
-    if candidate.as_ref().is_some_and(|c| c.admin) {
-        return Err(Why::new(
+    if p.link_by_email && candidate.as_ref().is_some_and(|c| c.admin) {
+        return Err(Why::of(
+            Kind::Access,
             "the address belongs to an admin, and admins are never linked by email",
         ));
     }
-    let link = candidate.filter(|c| c.identities == 0);
+    let taken = candidate.is_some();
+    let link = candidate.filter(|c| p.link_by_email && c.identities == 0);
     let (found, action, detail) = if let Some(user) = link {
         if user.disabled {
-            return Err(Why::new("the user is disabled"));
+            return Err(Why::of(Kind::Access, "the user is disabled"));
         }
         let found = Found {
             id: user.id,
-            username: user.username,
+            email: user.email,
             password_hash: user.password_hash,
         };
         (found, "sso_identity_linked", format!("{} by email", p.name))
     } else if p.create_users {
-        let base = username_from(who.email.as_deref());
-        let mut name = base.clone();
-        for _ in 0..8 {
-            if !db::users::name_taken(&tx, &name).await.map_err(db_error)? {
-                break;
-            }
-            let suffix = oidc::random(3).map_err(|_| Why::new("an internal error"))?;
-            name = format!("{base}-{}", suffix.to_lowercase().replace(['_', '-'], "x"));
+        // `who.email` is set only when the provider says it is verified.
+        let Some(address) = address else {
+            return Err(Why::of(
+                Kind::Email,
+                "the provider sent no verified email address",
+            ));
+        };
+        // Never a second account for an address, and never a way into the first.
+        if taken {
+            return Err(Why::of(
+                Kind::Access,
+                "an account with that address already exists",
+            ));
         }
         let hash = auth::NO_PASSWORD;
-        let made = db::users::create_sso(&tx, &name, hash)
+        let made = db::users::create_sso(&tx, &address, hash)
             .await
             .map_err(db_error)?;
         audit::record(&tx, None, "sso_user_created", audit::user(made), &p.name)
@@ -973,7 +979,7 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
             .map_err(db_error)?;
         let found = Found {
             id: made,
-            username: name,
+            email: address,
             password_hash: hash.to_owned(),
         };
         (
@@ -982,7 +988,8 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
             format!("{} on first sign-in", p.name),
         )
     } else {
-        return Err(Why::new(
+        return Err(Why::of(
+            Kind::Access,
             "no matching user: this provider does not create users, or link them by email",
         ));
     };
@@ -1000,6 +1007,49 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
         .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok(found)
+}
+
+// --- Name and picture ----------------------------------------------------------------------
+
+/// What the person is shown as, as the provider has it now: the ID token's name and picture, and
+/// the userinfo endpoint's for what that lacks. A name sent and a picture fetched replace the
+/// stored ones; otherwise those stay. Nothing here fails a sign-in: trouble is logged.
+async fn update_profile(
+    app: &App,
+    p: &Provider,
+    d: &Discovery,
+    who: &Identity,
+    access_token: Option<&str>,
+    user: i64,
+) {
+    let usable = |name: Option<String>| name.map(|n| api::clean_name(&n)).filter(|n| !n.is_empty());
+    let mut name = usable(who.name.clone());
+    let mut picture = who.picture.clone().filter(|a| !a.is_empty());
+    if (name.is_none() || picture.is_none())
+        && let (Some(url), Some(token)) = (&d.userinfo_endpoint, access_token)
+    {
+        match oidc::userinfo(&app.sso.http, url, token, &who.sub).await {
+            Ok(info) => {
+                name = name.or_else(|| usable(info.name));
+                picture = picture.or_else(|| info.picture.filter(|a| !a.is_empty()));
+            }
+            Err(why) => tracing::warn!(user, %why, "sign-in: no profile from userinfo"),
+        }
+    }
+    let picture = match picture {
+        Some(address) => oidc::picture::fetch(&app.sso.http, &p.issuer, &address)
+            .await
+            .inspect_err(|why| tracing::warn!(user, %why, "sign-in: no picture"))
+            .ok(),
+        None => None,
+    };
+    let hash = picture.as_ref().map(|f| crate::hash::sha256_hex(&f.bytes));
+    let picture = picture
+        .zip(hash.as_deref())
+        .map(|(f, hash)| (f.mime, f.bytes, hash));
+    if let Err(error) = db::users::set_profile(&app.store, user, name.as_deref(), picture).await {
+        tracing::error!(user, %error, "sign-in: cannot store the name or picture");
+    }
 }
 
 // --- Logout ------------------------------------------------------------------------------

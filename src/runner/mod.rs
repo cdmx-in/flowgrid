@@ -2,6 +2,7 @@
 
 mod clone;
 mod docker;
+mod native;
 
 use crate::net::is_loopback;
 use crate::protocol::{self, Heartbeat, HeartbeatReply, Job, Register, Registered};

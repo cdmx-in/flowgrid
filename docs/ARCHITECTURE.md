@@ -38,7 +38,8 @@ installs it. A host that needs both runs two runner services.
 | Runner | Server, HTTPS | Claim jobs, send logs and results, upload and download artifacts |
 | Server | Forge API, HTTPS | Poll, fetch the pipeline file, set commit status, mint clone tokens |
 | Runner (build) | Forge and registries, HTTPS | Clone, pull images |
-| Server | Identity provider, HTTPS, only if an admin set one up | OIDC login: discovery, keys, the token request. `HTTPS_PROXY` is honoured |
+| Server | Identity provider, HTTPS, only if an admin set one up | OIDC login: discovery, keys, the token request, userinfo. `HTTPS_PROXY` is honoured |
+| Server | The host of a person's picture, HTTPS, at sign-in | The picture. A host other than the issuer's must be on the public internet and is reached directly, **not** through `HTTPS_PROXY` |
 | Server | Identity provider (v0.2) | OIDC login |
 | Server | OpenSearch, HTTPS, only if an admin turned log shipping on | Send step logs, audit events and run events. See [Log shipping](#log-shipping) |
 

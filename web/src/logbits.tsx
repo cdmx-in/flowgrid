@@ -2,8 +2,9 @@
 // sentence, who, when, and how an outcome looks.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
-import { actorLabel, avatarClass, initials, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
+import { actorLabel, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
+import { Avatar as UserAvatar } from "./shell";
 
 // ---- The address bar: the query string is the state of the page.
 
@@ -69,7 +70,8 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
   if (kind === "system") return <span className="al-avatar av-sys" aria-hidden="true"><Icon name="settings" /></span>;
   if (kind === "runner") return <span className="al-avatar av-run" aria-hidden="true"><Icon name="server" /></span>;
   if (kind === "anonymous") return <span className="al-avatar av-anon" aria-hidden="true"><Icon name="user" /></span>;
-  return <span className={`al-avatar ${avatarClass(name)}`} aria-hidden="true">{initials(name)}</span>;
+  // A person looks the same here as everywhere: the shared avatar. An entry holds no picture, only the address.
+  return <UserAvatar user={{ email: name }} />;
 }
 
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {

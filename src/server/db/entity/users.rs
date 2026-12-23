@@ -8,9 +8,9 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
-    pub username: String,
-    pub password_hash: String,
     pub email: String,
+    pub name: String,
+    pub password_hash: String,
     pub is_admin: bool,
     pub disabled: bool,
 }
@@ -21,9 +21,9 @@ impl std::fmt::Debug for Model {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Model")
             .field("id", &self.id)
-            .field("username", &self.username)
-            .field("password_hash", &format_args!("[redacted]"))
             .field("email", &self.email)
+            .field("name", &self.name)
+            .field("password_hash", &format_args!("[redacted]"))
             .field("is_admin", &self.is_admin)
             .field("disabled", &self.disabled)
             .finish()

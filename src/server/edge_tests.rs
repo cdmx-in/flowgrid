@@ -61,7 +61,7 @@ async fn a_body_that_is_too_slow_is_let_go_on_every_kind_of_route() -> anyhow::R
 #[tokio::test]
 async fn a_body_in_time_is_not_touched() -> anyhow::Result<()> {
     let (app, dir) = test_app().await?;
-    let body = r#"{"username":"a","password":"b"}"#;
+    let body = r#"{"email":"a","password":"b"}"#;
     let code = router(app.clone())
         .oneshot(form("/api/v1/login", "", body)?)
         .await?
@@ -137,9 +137,9 @@ async fn only_so_many_log_streams_are_open_at_once() -> anyhow::Result<()> {
 }
 
 /// A request that comes from `peer`, with the forwarded address a proxy (or a client) wrote.
-fn from(peer: &str, forwarded: Option<&str>, username: &str) -> Request {
+fn from(peer: &str, forwarded: Option<&str>, email: &str) -> Request {
     // Longer than a password may be: it is counted against the address and never hashed.
-    let body = serde_json::json!({"username": username, "password": "x".repeat(300)});
+    let body = serde_json::json!({"email": email, "password": "x".repeat(300)});
     let mut request = form("/api/v1/login", "", body.to_string()).unwrap();
     if let Some(forwarded) = forwarded {
         request
@@ -211,7 +211,7 @@ async fn without_a_trusted_proxy_the_forwarded_header_is_ignored() -> anyhow::Re
 async fn the_audit_log_names_the_client_not_the_proxy() -> anyhow::Result<()> {
     let (mut app, dir) = test_app().await?;
     only(&mut app).trusted_proxies = vec!["10.0.0.0/8".parse().unwrap()];
-    let body = r#"{"username":"a","password":"b"}"#;
+    let body = r#"{"email":"a","password":"b"}"#;
     let mut request = form("/api/v1/login", "", body)?;
     request
         .headers_mut()

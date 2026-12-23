@@ -26,14 +26,6 @@
   display: inline-grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: var(--radius-pill); font-size: 0.72rem; font-weight: 700; color: var(--bright);
   border: 1px solid var(--line-strong); background: var(--raised);
 }
-.av-0 { background: color-mix(in srgb, var(--ok) 28%, var(--surface)); }
-.av-1 { background: color-mix(in srgb, var(--accent) 28%, var(--surface)); }
-.av-2 { background: color-mix(in srgb, var(--warn) 28%, var(--surface)); }
-.av-3 { background: color-mix(in srgb, var(--bad) 24%, var(--surface)); }
-.av-4 { background: color-mix(in srgb, var(--queued, var(--muted)) 30%, var(--surface)); }
-.av-5 { background: color-mix(in srgb, var(--ok) 15%, color-mix(in srgb, var(--warn) 20%, var(--surface))); }
-.av-6 { background: color-mix(in srgb, var(--accent) 18%, color-mix(in srgb, var(--bad) 18%, var(--surface))); }
-.av-7 { background: color-mix(in srgb, var(--warn) 18%, color-mix(in srgb, var(--accent) 18%, var(--surface))); }
 .av-sys, .av-run, .av-anon { color: var(--muted); }
 .al-avatar .ico { width: 1rem; height: 1rem; }
 
@@ -127,7 +119,7 @@
 .al .al-menu-item, .al .al-menu-pop button { justify-content: flex-start; width: 100%; }
 
 .al-view { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4); padding: var(--space-4) var(--space-4); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius-lg); background: var(--surface); }
-.al-view .al-avatar { width: 2.6rem; height: 2.6rem; }
+.al-view :is(.al-avatar, .avatar) { width: 2.6rem; height: 2.6rem; }
 .al-view-text { flex: 1 1 18rem; min-width: 0; }
 .al-view-text h2 { margin: 0; font-size: 1.05rem; color: var(--bright); font-weight: 600; overflow-wrap: anywhere; }
 .al-view-text p { margin: var(--space-0) 0 0; font-size: 0.85rem; }
@@ -166,7 +158,7 @@
 .al-table td { padding: var(--space-3) var(--space-4); vertical-align: top; border-bottom: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere; }
 .al-compact td { padding: var(--space-1) var(--space-4); vertical-align: middle; }
 .al-compact .al-badge { width: 1.5rem; height: 1.5rem; }
-.al-compact .al-avatar { width: 1.5rem; height: 1.5rem; font-size: 0.62rem; }
+.al-compact :is(.al-avatar, .avatar) { width: 1.5rem; height: 1.5rem; font-size: 0.62rem; }
 .al-compact .al-when-rel, .al-compact .al-hint, .al-compact .al-who-sub { display: none; }
 .al-table tbody:last-child tr:last-child td { border-bottom: 0; }
 .al-day th { text-align: left; padding: var(--space-2) var(--space-4); background: color-mix(in srgb, var(--bg) 70%, var(--surface)); color: var(--muted); font-size: 0.78rem; font-weight: 600; border-bottom: 1px solid var(--line); font-family: var(--sans); }

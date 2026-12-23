@@ -20,11 +20,6 @@ export function insertion(key: string, text: string, at: number): string | null 
   return "\n" + /^ */.exec(line)![0];
 }
 
-/** The pipeline with one more step, a copy of the starter's. Only right while `steps:` is last. */
-export function addStep(text: string, starter: string): string {
-  return text.replace(/\n*$/, "\n") + starter.slice(starter.indexOf("  - "));
-}
-
 interface Taker { labels: string; status: string; revoked: boolean; restricted: boolean; projects: number[] }
 
 /** How many online runners would take a project with these labels. `id` is 0 for a new one. */

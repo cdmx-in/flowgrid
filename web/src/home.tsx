@@ -178,7 +178,7 @@ export function Home({ me }: { me: Me }) {
   const now = serverNow(clock, Date.now());
   return (
     <div className="up">
-      <Title>Hello, {me.username}</Title>
+      <Title>Hello, {me.name || me.email}</Title>
       {!data ? (
         error ? <Failed what="your dashboard" message={error} retry={reload} /> : <Skeleton />
       ) : (

@@ -43,7 +43,7 @@ test("Fact: a value that is missing reads as a dash and the reason, never as a b
     h(Fact, { label: "Last sign-in", none: "Never signed in" }),
     h(Fact, { label: "Created", none: "Not recorded" }, ""),
     h(Fact, { label: "Sessions", none: "No open sessions" }, null),
-    h(Fact, { label: "Username" }, "maria"),
+    h(Fact, { label: "Email" }, "maria"),
     h(Fact, { label: "Count" }, 0),
   ));
   assert.match(html, /<dd><span class="ent-none"><span aria-hidden="true">–<\/span> Never signed in<\/span><\/dd>/);

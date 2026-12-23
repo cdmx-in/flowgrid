@@ -1,9 +1,12 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, type Run, type State, type Step } from "./api";
 import { Pill } from "./art";
+import { failureChip } from "./catalog";
+import { Chip } from "./entity-ui";
 import { append, type Block } from "./log";
 import { useRemember } from "./entities";
 import { bytes } from "./format";
+import { stageHeadings } from "./steps";
 import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
 
 /** The run and its logs, kept live over the event stream while the run is. */
@@ -103,6 +106,7 @@ function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; bl
       <summary>
         <h2>{step.name}</h2>
         <Pill state={step.state} />
+        {failureChip(step.on_failure) && <Chip icon="skip">{failureChip(step.on_failure)}</Chip>}
         {step.exit_code !== null && <span className="muted">Exit {step.exit_code}</span>}
       </summary>
       {blocks.length > 0 && (
@@ -148,6 +152,7 @@ export function RunPage({ id }: { id: string }) {
   useRemember("project", run?.project_id, run?.project);
   useRemember("run", id, run && `Run #${run.number}`, run && { type: "project", id: run.project_id });
   if (!run) return <Loading error={error} status={status} />;
+  const headings = stageHeadings(run.steps.map((s) => s.stage));
   return (
     <>
       <Title aside={run.live && !run.cancelling && run.role !== "viewer" && (
@@ -178,7 +183,12 @@ export function RunPage({ id }: { id: string }) {
           ))}
         </ol>
       )}
-      {run.steps.map((s, i) => <Log key={s.idx} runId={id} step={s} blocks={logs[i] ?? []} cut={cut[i] ?? 0} live={run.live} />)}
+      {run.steps.map((s, i) => (
+        <Fragment key={s.idx}>
+          {headings[i] && <h2>{headings[i]}</h2>}
+          <Log runId={id} step={s} blocks={logs[i] ?? []} cut={cut[i] ?? 0} live={run.live} />
+        </Fragment>
+      ))}
     </>
   );
 }

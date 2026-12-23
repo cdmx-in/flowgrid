@@ -55,6 +55,7 @@ pub mod sso_provider_domains;
 pub mod sso_provider_scopes;
 pub mod sso_providers;
 pub mod steps;
+pub mod user_avatars;
 pub mod user_identities;
 pub mod users;
 
@@ -114,6 +115,7 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<sso_provider_scopes::Entity>(),
         describe::<sso_providers::Entity>(),
         describe::<steps::Entity>(),
+        describe::<user_avatars::Entity>(),
         describe::<user_identities::Entity>(),
         describe::<users::Entity>(),
     ]

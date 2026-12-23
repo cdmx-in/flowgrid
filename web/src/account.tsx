@@ -14,6 +14,8 @@ import { AmbientToggle } from "./ambient-toggle";
 import { Alert, Empty, Link, Title, useAction, useData } from "./ui";
 import { ConfirmAction, Failed, Section, Skel } from "./userui";
 import { ROW_CHOICES, type ThemePref } from "./prefs";
+import { Avatar } from "./shell";
+import { displayName } from "./user";
 
 const TABS = [["profile", "Profile"], ["security", "Security"], ["access", "Your access"], ["preferences", "Preferences"]] as const;
 type Tab = (typeof TABS)[number][0];
@@ -52,15 +54,21 @@ function Profile({ me }: { me: Me }) {
   return (
     <>
       <Section id="profile" title="Profile">
-        <dl className="kv ucard">
-          <dt>Username</dt><dd><code>{me.username}</code></dd>
-          {me.email && <><dt>Email</dt><dd>{me.email}</dd></>}
-          <dt>Role</dt><dd>{me.admin ? "Instance administrator" : "Member"}
-            <small className="muted"> {me.admin ? "Admin in every project." : "Your role in each project is under Your access."}</small></dd>
-          <dt>Instance admin</dt><dd>{me.admin ? "Yes" : "No"}</dd>
-          <dt>How you sign in</dt><dd>{signInLabel(me)}</dd>
-        </dl>
-        <p className="muted">These details are read-only. {hasPassword(me) ? <>You can change your password under <a href="#security">Security</a>.</> : "An administrator of your sign-in provider manages them."}</p>
+        <div className="ucard">
+          <div className="person">
+            <Avatar user={me} large />
+            <div><strong className="wrap">{displayName(me)}</strong>{me.name && <span className="muted wrap">{me.email}</span>}</div>
+          </div>
+          <dl className="kv">
+            <dt>Name</dt><dd>{me.name || <span className="muted">Not set</span>}</dd>
+            <dt>Email</dt><dd>{me.email}</dd>
+            <dt>Role</dt><dd>{me.admin ? "Instance administrator" : "Member"}
+              <small className="muted"> {me.admin ? "Admin in every project." : "Your role in each project is under Your access."}</small></dd>
+            <dt>Instance admin</dt><dd>{me.admin ? "Yes" : "No"}</dd>
+            <dt>How you sign in</dt><dd>{signInLabel(me)}</dd>
+          </dl>
+        </div>
+        <p className="muted">These details are read-only. {hasPassword(me) ? <>You can change your password under <a href="#security">Security</a>.</> : "An administrator of this server can change your name and email."}</p>
       </Section>
       <Section id="linked" title="Linked sign-ins">
         <LinkedSignIns />

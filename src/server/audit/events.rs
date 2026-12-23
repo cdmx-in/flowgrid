@@ -333,14 +333,14 @@ pub fn start(app: App) {
 /// A flood is one row per window, and the first of it one entry: ten minutes, as the limit.
 const WINDOW: i64 = 600;
 
-/// A sign-in that failed. A name that exists is kept; a name that does not is not, because
-/// people type passwords into the username field. Those are counted by address.
+/// A sign-in that failed. An address that has an account is kept; one that has none is not,
+/// because people type passwords into the email field. Those are counted by address.
 pub async fn login_failed(app: &App, typed: &str) -> Result<(), Fail> {
     let db = &app.store;
     let sys = system();
     let req = current();
     let since = now() - WINDOW;
-    match names::user_by_name(db, typed).await? {
+    match names::user_by_email(db, typed).await? {
         Some((id, name, disabled)) => {
             let attempts = read::count_since(db, &sys, "auth.login_failed", id, since).await? + 1;
             let mut changes = Changes::default();
@@ -396,7 +396,7 @@ pub async fn locked_out(app: &App, typed: &str) {
         let sys = system();
         let req = current();
         let since = now() - WINDOW;
-        match names::user_by_name(db, typed).await? {
+        match names::user_by_email(db, typed).await? {
             Some((id, name, _)) => {
                 let target = Subject::user(id, &name);
                 let ev = Event::new("auth.locked_out")
@@ -572,7 +572,7 @@ pub async fn password_change_failed(
         return Ok(());
     }
     let entry = Entry::new("auth.password_change_failed", Actor::user(user))
-        .target(Subject::user(user.id, &user.username))
+        .target(Subject::user(user.id, &user.email))
         .outcome(Outcome::Failed, ErrorKind::WrongPassword);
     change(db, entry).await?;
     Ok(())

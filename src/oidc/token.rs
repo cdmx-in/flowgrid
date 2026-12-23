@@ -33,6 +33,8 @@ pub struct Claims {
     pub email_verified: bool,
     pub hd: Option<String>,
     pub name: Option<String>,
+    /// The address of the person's picture.
+    pub picture: Option<String>,
 }
 
 pub struct Jwt {
@@ -132,6 +134,7 @@ pub fn parse(token: &str) -> Result<Jwt, Fail> {
             email_verified: matches!(claims.get("email_verified"), Some(Value::Bool(true))),
             hd: display(&claims, "hd"),
             name: display(&claims, "name"),
+            picture: display(&claims, "picture"),
         },
         signed: format!("{head}.{body}"),
         signature,

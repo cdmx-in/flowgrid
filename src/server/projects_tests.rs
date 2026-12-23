@@ -30,7 +30,7 @@ async fn post(
 
 async fn user(app: &App, name: &str, admin: bool, role: &str) -> anyhow::Result<String> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO users (username, password_hash, is_admin) VALUES (?, '', ?) RETURNING id",
+        "INSERT INTO users (email, password_hash, is_admin) VALUES (?, '', ?) RETURNING id",
     )
     .bind(name)
     .bind(admin)
@@ -159,10 +159,10 @@ async fn a_bad_pipeline_is_neither_stored_nor_recorded() -> anyhow::Result<()> {
                     answer["steps"].as_array().context("steps")?.len(),
                     p.steps.len()
                 ),
-                Err(e) => assert_eq!(
-                    answer["problem"],
-                    json!({"line": e.line, "message": e.message})
-                ),
+                Err(e) => {
+                    assert_eq!(answer["problem"]["line"], e.line);
+                    assert_eq!(answer["problem"]["message"], e.message);
+                }
             }
         }
     }

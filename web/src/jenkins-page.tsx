@@ -4,7 +4,6 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./jenkins.css";
 import { api, type Me } from "./api";
-import { lineRange } from "./editor";
 import {
   type Action, acknowledgeList, actionLabel, actionTone, ariaSort, canApply, classHint, classLabel, classTone, clampPage, codeOptions, countBy,
   type Filters, filtered, filterJobs, findingCount, findingLabel, type Finding, flagLabel, importable, invertVisible, type JenkinsConnection,
@@ -17,7 +16,9 @@ import {
 import { MigrateDrawer, useMigrateConfirm } from "./migrate-dialog";
 import { MigrateSelect } from "./migrate-select";
 import { Alert, Empty, guardLeaving, Loading, Title, useAction, useData } from "./ui";
-import { Editor } from "./wizard";
+import { CodeEditor, selectLine } from "./code";
+import { fileMarks } from "./pipeline-ui";
+import { type Checked, issuesOf } from "./steps";
 
 // ---- small parts ----
 
@@ -700,8 +701,6 @@ function Select({ data, sel, setSel, saved, next, back }: {
   );
 }
 
-interface Checked { problem: { line: number; message: string } | null; steps: { name: string; image: string; timeout_secs: number | null }[] }
-
 /** A job in a drawer: what MillGate understood, and its draft, editable and checked as you type. */
 function JobDrawer({ id, close, saved }: { id: number; close: () => void; saved: () => void }) {
   const { data: job, error } = useData<JobDetail>(`/jenkins/jobs/${id}`);
@@ -722,10 +721,7 @@ function JobDrawer({ id, close, saved }: { id: number; close: () => void; saved:
     return () => { stale = true; clearTimeout(timer); };
   }, [text, job?.has_draft]);
   const bad = checked?.problem;
-  const select = (line: number) => {
-    box.current?.focus();
-    box.current?.setSelectionRange(...lineRange(text, line));
-  };
+  const select = (line: number) => selectLine(box.current, line);
   const request = async () => {
     const yes = !dirty || await ask({
       title: "Discard your changes?", action: "Discard", danger: true,
@@ -764,7 +760,8 @@ function JobDrawer({ id, close, saved }: { id: number; close: () => void; saved:
             ) : (
               <>
                 {job.placeholder_image && <p className="notice caution">The image is a placeholder. Choose the image the build needs before the first run.</p>}
-                <Editor value={text} onChange={(v) => { setText(v); setDone(false); }} bad={bad?.line} box={box} />
+                <CodeEditor name=".millgate.yml" lang="yaml" label="Pipeline" value={text} onChange={(v) => { setText(v); setDone(false); }} box={box}
+                  marks={fileMarks(issuesOf(checked))} invalid={!!bad} />
                 <div aria-live="polite">
                   {bad ? <button type="button" className="alert problem" onClick={() => select(bad.line)}>Line {bad.line}: {bad.message}</button>
                     : checked && (

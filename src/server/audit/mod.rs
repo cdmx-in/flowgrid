@@ -18,7 +18,7 @@
 //! audit::change(
 //!     &tx,
 //!     audit::Entry::new("user.disabled", audit::Actor::user(&by))
-//!         .target(audit::Subject::user(id, &old.username))
+//!         .target(audit::Subject::user(id, &old.email))
 //!         .changes(changes),
 //! ).await?;
 //! tx.commit().await?;
@@ -122,7 +122,7 @@ impl Actor {
         Actor {
             kind: ActorKind::User,
             id: Some(by.id),
-            name: by.username.clone(),
+            name: by.email.clone(),
             role: if by.admin { "admin" } else { "member" },
             is_admin: by.admin,
             via,
@@ -549,5 +549,5 @@ async fn resolve_target(
 }
 
 pub fn by(user: &Caller) -> Option<(i64, &str)> {
-    Some((user.id, &user.username))
+    Some((user.id, &user.email))
 }

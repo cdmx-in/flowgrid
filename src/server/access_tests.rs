@@ -21,14 +21,12 @@ async fn call(app: &App, request: Request) -> anyhow::Result<(StatusCode, String
 
 /// A user with a session, made directly: no password is hashed.
 pub(super) async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)> {
-    sqlx::query(
-        "INSERT OR IGNORE INTO users (username, password_hash, is_admin) VALUES (?, '', ?)",
-    )
-    .bind(name)
-    .bind(admin)
-    .execute(&app.db)
-    .await?;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+    sqlx::query("INSERT OR IGNORE INTO users (email, password_hash, is_admin) VALUES (?, '', ?)")
+        .bind(name)
+        .bind(admin)
+        .execute(&app.db)
+        .await?;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
         .bind(name)
         .fetch_one(&app.db)
         .await?;
@@ -125,7 +123,6 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/sso/providers/{id}/check", Admin),
         ("GET", "/api/v1/sso/identities", Admin),
         ("POST", "/api/v1/sso/identities/{id}/unlink", Admin),
-        ("POST", "/api/v1/sso/users/{id}/email", Admin),
         ("POST", "/api/v1/password", User),
         ("GET", "/api/v1/home", User),
         ("GET", "/api/v1/account/sessions", User),
@@ -136,6 +133,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/users", Admin),
         ("POST", "/api/v1/users/{id}", Admin),
         ("POST", "/api/v1/users/{id}/access", Admin),
+        ("GET", "/api/v1/users/{id}/avatar", User),
         ("GET", "/api/v1/audit", Admin),
         ("GET", "/api/v1/audit/integrity", Admin),
         ("GET", "/api/v1/audit/facets", Admin),
@@ -449,20 +447,55 @@ async fn access_ends_at_once() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn another_case_is_the_same_account_and_the_same_login_limit() -> anyhow::Result<()> {
+    let (app, dir) = two_projects().await?;
+    let (_, admin) = user(&app, "admin", true).await?;
+    let new = r#"{"email":" Carol@Example.COM ","password":"carol's long password"}"#;
+    let (code, body) = call(&app, form("/api/v1/users", &admin, new)?).await?;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    // Stored in lower case, and taken whatever case is asked for.
+    let again = r#"{"email":"CAROL@example.com","password":"carol's long password"}"#;
+    let (code, body) = call(&app, form("/api/v1/users", &admin, again)?).await?;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(body.contains("that address is taken"), "{body}");
+    let login = |name: &str, password: &str| {
+        let body = serde_json::json!({"email": name, "password": password}).to_string();
+        form("/api/v1/login", "", body)
+    };
+    let right = "carol's long password";
+    let (code, _) = call(&app, login("cArOl@eXaMpLe.CoM ", right)?).await?;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    // Ten guesses spread over ways of writing it use up the one budget.
+    for n in 0..10 {
+        let typed = [
+            "carol@example.com",
+            "CAROL@EXAMPLE.COM",
+            " Carol@example.com ",
+        ][n % 3];
+        let (code, _) = call(&app, login(typed, "guess")?).await?;
+        assert_eq!(code, StatusCode::UNAUTHORIZED, "{n}");
+    }
+    let (code, _) = call(&app, login("caroL@example.com", right)?).await?;
+    assert_eq!(code, StatusCode::TOO_MANY_REQUESTS);
+    drop(dir);
+    Ok(())
+}
+
+#[tokio::test]
 async fn logins_are_limited_and_changes_audited() -> anyhow::Result<()> {
     let (app, dir) = two_projects().await?;
     let (_, admin) = user(&app, "admin", true).await?;
-    let new = r#"{"username":"carol","password":"carol's long password"}"#;
+    let new = r#"{"email":"carol@example.com","password":"carol's long password"}"#;
     let (code, body) = call(&app, form("/api/v1/users", &admin, new)?).await?;
     assert_eq!(code, StatusCode::OK, "{body}");
     let (code, _) = call(&app, form("/api/v1/users", &admin, new)?).await?;
     assert_eq!(code, StatusCode::CONFLICT);
 
     let login = |name: &str, password: &str| {
-        let body = serde_json::json!({"username": name, "password": password}).to_string();
+        let body = serde_json::json!({"email": name, "password": password}).to_string();
         form("/api/v1/login", "", body)
     };
-    let wrong = call(&app, login("carol", "guess")?).await?;
+    let wrong = call(&app, login("carol@example.com", "guess")?).await?;
     assert_eq!(wrong.0, StatusCode::UNAUTHORIZED);
     assert_eq!(call(&app, login("hunter2-oops", "guess")?).await?, wrong);
     // Disabled: the same answer as a wrong password, even with the right one.
@@ -472,16 +505,21 @@ async fn logins_are_limited_and_changes_audited() -> anyhow::Result<()> {
     )
     .await?;
     let right = "carol's long password";
-    assert_eq!(call(&app, login("carol", right)?).await?, wrong);
+    assert_eq!(call(&app, login("carol@example.com", right)?).await?, wrong);
     call(
         &app,
         form("/api/v1/users/2", &admin, r#"{"disabled":false}"#)?,
     )
     .await?;
     for _ in 0..8 {
-        assert_eq!(call(&app, login("carol", "guess")?).await?, wrong);
+        assert_eq!(
+            call(&app, login("carol@example.com", "guess")?).await?,
+            wrong
+        );
     }
-    let response = router(app.clone()).oneshot(login("carol", right)?).await?;
+    let response = router(app.clone())
+        .oneshot(login("carol@example.com", right)?)
+        .await?;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(response.headers().contains_key("retry-after"));
 

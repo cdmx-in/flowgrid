@@ -8,6 +8,7 @@ use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{Caller, ProjectAccess};
 use super::db::{self, Access, Tx};
 use super::{App, Fail};
+use crate::checks::{self, Checked, Problem};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol;
 use axum::Json;
@@ -47,17 +48,13 @@ pub(super) fn check_labels(labels: String) -> Result<String, Fail> {
         .join(","))
 }
 
-#[derive(Serialize)]
-pub(super) struct Problem {
-    pub(super) line: u64,
-    pub(super) message: String,
-}
-
 /// The same parser, with the same limits, as a run and `millgate lint`.
 pub(super) fn parse(app: &App, source: &str) -> Result<Pipeline, Problem> {
     pipeline::parse(source.as_bytes(), app.max_step_timeout).map_err(|e| Problem {
         line: e.line,
         message: e.message,
+        step: e.step,
+        field: e.field,
     })
 }
 
@@ -215,39 +212,9 @@ pub struct Source {
     source: String,
 }
 
-#[derive(Serialize)]
-struct StepOutline {
-    name: String,
-    image: String,
-    timeout_secs: Option<u64>,
-}
-
-#[derive(Serialize)]
-pub struct Checked {
-    problem: Option<Problem>,
-    steps: Vec<StepOutline>,
-}
-
-/// Parses what was typed. Nothing is stored, run or fetched.
+/// The parser and the warnings. Nothing is stored, run or fetched.
 pub async fn validate(State(app): State<App>, Json(form): Json<Source>) -> Json<Checked> {
-    Json(match parse(&app, &form.source) {
-        Ok(p) => Checked {
-            problem: None,
-            steps: p
-                .steps
-                .into_iter()
-                .map(|s| StepOutline {
-                    name: s.name,
-                    image: s.image,
-                    timeout_secs: s.timeout_secs,
-                })
-                .collect(),
-        },
-        Err(problem) => Checked {
-            problem: Some(problem),
-            steps: Vec::new(),
-        },
-    })
+    Json(checks::check(&form.source, app.max_step_timeout))
 }
 
 #[derive(Deserialize)]

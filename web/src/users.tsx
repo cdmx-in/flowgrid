@@ -17,7 +17,8 @@ import { SignIns, useIdentities } from "./sso-parts";
 import { panelId, type TabItem, Tabs } from "./tabs";
 import { Time } from "./timeview";
 import { Alert, Empty, EntityLink, Link, Loading, navigate, Title, useAction, useData, useLocation, useQueryState } from "./ui";
-import { generatePassword, lengthMeter, passwordProblem, PASSWORD_MAX, usernameProblem, USERNAME_MAX, whyNot } from "./userlogic";
+import { displayName, fullName } from "./user";
+import { addUserWhy, generatePassword, lengthMeter, nameProblem, NAME_MAX, passwordProblem, PASSWORD_MAX, emailProblem, EMAIL_MAX, userChanges, whyNot } from "./userlogic";
 
 const ROLE_OPTIONS = [
   { value: "viewer", label: "Viewer", description: "Read the project, its runs and logs." },
@@ -52,6 +53,34 @@ function PasswordField({ value, onChange, label = "Password" }: { value: string;
   );
 }
 
+/** What the person is called. It may be left empty; a provider that sends one fills it in. */
+function NameField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const id = useId();
+  const bad = nameProblem(value);
+  return (
+    <div className="field">
+      <label htmlFor={id}>Name</label>
+      <input id={id} data-autofocus value={value} maxLength={NAME_MAX * 2} autoComplete="off" spellCheck={false} aria-invalid={!!bad}
+        aria-describedby={`${id}-hint`} onChange={(e) => onChange(e.target.value)} />
+      <small id={`${id}-hint`} className={bad ? "bad" : ""}>{bad || "Optional."}</small>
+    </div>
+  );
+}
+
+/** The address a person logs in with. `problem` is said only once something is typed, or at once with `eager` (an edit). */
+function EmailField({ value, onChange, problem, hint, eager }: { value: string; onChange: (v: string) => void; problem: string; hint: string; eager?: boolean }) {
+  const id = useId();
+  const bad = value || eager ? problem : "";
+  return (
+    <div className="field">
+      <label htmlFor={id}>Email</label>
+      <input id={id} type="email" value={value} maxLength={EMAIL_MAX + 8} autoComplete="off" spellCheck={false} aria-invalid={!!bad}
+        aria-describedby={`${id}-hint`} onChange={(e) => onChange(e.target.value)} />
+      <small id={`${id}-hint`} className={bad ? "bad" : ""}>{bad || hint}</small>
+    </div>
+  );
+}
+
 /** The password, once, with the way to hand it over. */
 function Shown({ password }: { password: string }) {
   const [copied, setCopied] = useState(false);
@@ -65,29 +94,58 @@ function Shown({ password }: { password: string }) {
   );
 }
 
+/** The projects a new user joins: a search and how many are chosen, over a list that fills the pane. A chosen one has its role. */
+function ProjectPicker({ projects, grants, onGrant }: { projects: ProjectRow[]; grants: Record<number, string>; onGrant: (id: number, role: string | null) => void }) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLocaleLowerCase();
+  const shown = q ? projects.filter((p) => p.name.toLocaleLowerCase().includes(q)) : projects;
+  const chosen = projects.filter((p) => p.id in grants).length;
+  if (!projects.length) return <p className="muted">There are no projects yet. You can add this user to one later.</p>;
+  return (
+    <>
+      <div className="picker-head">
+        <p className="muted" role="status">{chosen} of {projects.length} selected</p>
+        <input type="search" aria-label="Search projects" placeholder="Search projects" value={query} autoComplete="off" spellCheck={false}
+          onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
+      </div>
+      {shown.length === 0 ? <p className="muted">No project matches.</p> : (
+        <ul className="picker-list">
+          {shown.map((p) => (
+            <li key={p.id} className={p.id in grants ? "grant on" : "grant"}>
+              <label className="check"><input type="checkbox" checked={p.id in grants} onChange={(e) => onGrant(p.id, e.target.checked ? "viewer" : null)} /><span className="wrap">{p.name}</span></label>
+              {p.id in grants && <Select size="sm" aria-label={`Role on ${p.name}`} value={grants[p.id]} options={ROLE_OPTIONS} onChange={(role) => onGrant(p.id, role)} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function AddUserDialog({ open, onClose, users, projects, onCreated }: {
   open: boolean; onClose: () => void; users: User[]; projects: ProjectRow[]; onCreated: (id: number) => Promise<void>;
 }) {
-  const blank = { username: "", password: "", admin: false, grants: {} as Record<number, string> };
+  const blank = { name: "", email: "", password: "", admin: false, grants: {} as Record<number, string> };
   const [form, setForm] = useState(blank);
-  const [made, setMade] = useState<{ username: string; password: string; note: string } | null>(null);
+  const [made, setMade] = useState<{ email: string; password: string; note: string } | null>(null);
   const action = useAction();
-  const taken = users.map((u) => u.username);
-  const problem = usernameProblem(form.username, taken);
-  const ok = !problem && !passwordProblem(form.password);
-  const dirty = !!(form.username || form.password || form.admin || Object.keys(form.grants).length);
+  const heading = useId();
+  const email = form.email.trim().toLowerCase();
+  const problem = emailProblem(form.email, users.map((u) => u.email));
+  const why = addUserWhy(form.name, form.email, form.password, users.map((u) => u.email));
+  const dirty = !!(form.name || form.email || form.password || form.admin || Object.keys(form.grants).length);
   const close = () => { setForm(blank); setMade(null); action.reset(); onClose(); };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!ok) return;
+    if (why) return;
     action.run(async () => {
-      const { id } = await api<{ id: number }>("/users", { username: form.username, password: form.password, admin: form.admin });
+      const { id } = await api<{ id: number }>("/users", { email, name: form.name.trim() || undefined, password: form.password, admin: form.admin });
       const failed: string[] = [];
-      for (const [pid, role] of Object.entries(form.grants)) {
+      for (const [pid, role] of Object.entries(form.admin ? {} : form.grants)) {
         try { await api(`/users/${id}/access`, { project_id: Number(pid), role }); } catch (err) { failed.push(`${projects.find((p) => p.id === Number(pid))?.name ?? pid}: ${(err as Error).message}`); }
       }
       await onCreated(id);
-      setMade({ username: form.username, password: form.password, note: failed.length ? `The user was added, but access was refused for ${failed.join("; ")}.` : "" });
+      setMade({ email, password: form.password, note: failed.length ? `The user was added, but access was refused for ${failed.join("; ")}.` : "" });
       setForm(blank);
     });
   };
@@ -97,39 +155,36 @@ function AddUserDialog({ open, onClose, users, projects, onCreated }: {
     return { ...f, grants };
   });
   return (
-    <Dialog open={open} onClose={close} title={made ? "User added" : "Add user"} size="md" busy={action.busy} dirty={dirty && !made} error={made ? "" : action.error}
+    <Dialog open={open} onClose={close} title={made ? "User added" : "Add user"} size={made ? "md" : "xl"} busy={action.busy} dirty={dirty && !made} error={made ? "" : action.error}
       footer={made ? (
         <><button type="button" onClick={() => setMade(null)}>Add another</button><button type="button" className="primary" onClick={close}>Done</button></>
       ) : (
-        <><button type="button" disabled={action.busy} onClick={close}>Cancel</button><button type="submit" form="add-user" className="primary" disabled={!ok || action.busy}>{action.busy ? "Adding…" : "Add user"}</button></>
+        <>
+          {why && <p className="foot-why" id="add-user-why">{why}</p>}
+          <button type="button" disabled={action.busy} onClick={close}>Cancel</button>
+          <button type="submit" form="add-user" className="primary" disabled={!!why || action.busy} aria-describedby={why ? "add-user-why" : undefined}>{action.busy ? "Adding…" : "Add user"}</button>
+        </>
       )}>
       {made ? (
         <div className="stack">
-          <p><strong>{made.username}</strong> can now log in.</p>
+          <p><strong>{made.email}</strong> can now log in.</p>
           {made.note && <p className="notice">{made.note}</p>}
           <Shown password={made.password} />
         </div>
       ) : (
-        <form id="add-user" className="stack" onSubmit={submit} noValidate>
-          <div className="field">
-            <label htmlFor="new-username">Username</label>
-            <input id="new-username" data-autofocus value={form.username} maxLength={USERNAME_MAX + 8} autoComplete="off" spellCheck={false} aria-invalid={!!form.username && !!problem}
-              aria-describedby="new-username-hint" onChange={(e) => setForm({ ...form, username: e.target.value })} />
-            <small id="new-username-hint" className={form.username && problem ? "bad" : ""}>{form.username && problem ? problem : "a-z, 0-9, dot, dash and underscore. Up to 64 characters."}</small>
+        <form id="add-user" className="panes" onSubmit={submit} noValidate>
+          <div className="stack">
+            <NameField value={form.name} onChange={(name) => setForm({ ...form, name })} />
+            <EmailField value={form.email} onChange={(email) => setForm({ ...form, email })} problem={problem} hint="They log in with this address." />
+            <PasswordField value={form.password} onChange={(password) => setForm({ ...form, password })} />
+            <label className="check"><input type="checkbox" checked={form.admin} onChange={(e) => setForm({ ...form, admin: e.target.checked })} />Administrator of this server</label>
           </div>
-          <PasswordField value={form.password} onChange={(password) => setForm({ ...form, password })} />
-          <label className="check"><input type="checkbox" checked={form.admin} onChange={(e) => setForm({ ...form, admin: e.target.checked })} />Administrator of this server</label>
-          {form.admin && <p className="notice">An administrator can do everything: manage users, runners, projects and integrations, and see every project.</p>}
-          {!form.admin && projects.length > 0 && (
-            <fieldset className="grants"><legend>Add to projects</legend>
-              {projects.map((p) => (
-                <div key={p.id} className="grant">
-                  <label className="check"><input type="checkbox" checked={p.id in form.grants} onChange={(e) => setGrant(p.id, e.target.checked ? "viewer" : null)} />{p.name}</label>
-                  {p.id in form.grants && <Select size="sm" aria-label={`Role on ${p.name}`} value={form.grants[p.id]} options={ROLE_OPTIONS} onChange={(role) => setGrant(p.id, role)} />}
-                </div>
-              ))}
-            </fieldset>
-          )}
+          <section className="pane-side" aria-labelledby={heading}>
+            <h3 id={heading}>Add to projects</h3>
+            {form.admin
+              ? <p className="notice">An administrator sees every project, so there is nothing to choose. They can also manage users, runners and integrations.</p>
+              : <ProjectPicker projects={projects} grants={form.grants} onGrant={setGrant} />}
+          </section>
         </form>
       )}
     </Dialog>
@@ -143,19 +198,47 @@ function ResetDialog({ user, onClose, onDone }: { user: User | null; onClose: ()
   const action = useAction();
   const close = () => { setPassword(""); setDone(""); setRevokeTokens(true); action.reset(); onClose(); };
   return (
-    <Dialog open={!!user} onClose={close} title={done ? "Password reset" : `Reset password for ${user?.username ?? ""}`} size="md" busy={action.busy} dirty={!!password && !done} error={done ? "" : action.error}
+    <Dialog open={!!user} onClose={close} title={done ? "Password reset" : `Reset password for ${user ? displayName(user) : ""}`} size="md" busy={action.busy} dirty={!!password && !done} error={done ? "" : action.error}
       footer={done ? <button type="button" className="primary" onClick={close}>Done</button> : (
         <><button type="button" disabled={action.busy} onClick={close}>Cancel</button>
           <button type="submit" form="reset-password" className="primary" disabled={!!passwordProblem(password) || action.busy}>{action.busy ? "Saving…" : "Reset password"}</button></>
       )}>
       {done ? (
-        <div className="stack"><p>The password of <strong>{user?.username}</strong> is changed. Their other sessions are signed out.</p><Shown password={done} /></div>
+        <div className="stack"><p>The password of <strong>{user?.email}</strong> is changed. Their other sessions are signed out.</p><Shown password={done} /></div>
       ) : (
         <form id="reset-password" className="stack" noValidate onSubmit={(e) => { e.preventDefault(); action.run(async () => { await api(`/users/${user!.id}`, { password, revoke_tokens: revokeTokens }); await onDone(); setDone(password); setPassword(""); }); }}>
           <PasswordField value={password} onChange={setPassword} label="New password" />
           <label className="check"><input type="checkbox" checked={revokeTokens} onChange={(e) => setRevokeTokens(e.target.checked)} />Also revoke their API tokens</label>
         </form>
       )}
+    </Dialog>
+  );
+}
+
+/** Changes someone's name, and the address they log in with. Only what changed is sent. */
+function EditDialog({ user, users, onClose, onDone }: { user: User | null; users: User[]; onClose: () => void; onDone: () => Promise<void> }) {
+  const [typed, setTyped] = useState<{ name?: string; email?: string }>({});
+  const action = useAction();
+  const name = typed.name ?? user?.name ?? "";
+  const email = typed.email ?? user?.email ?? "";
+  const changes = user ? userChanges(user, name, email) : {};
+  const changed = Object.keys(changes).length > 0;
+  // An address that stays as it is was accepted once: it is not judged again, and does not stop a change of name.
+  const problem = changes.email === undefined ? "" : emailProblem(email, users.filter((u) => u.id !== user?.id).map((u) => u.email));
+  const ok = changed && !problem && !nameProblem(name);
+  const close = () => { setTyped({}); action.reset(); onClose(); };
+  return (
+    <Dialog open={!!user} onClose={close} title="Edit user" size="sm" busy={action.busy} dirty={changed} error={action.error}
+      footer={<><button type="button" disabled={action.busy} onClick={close}>Cancel</button>
+        <button type="submit" form="edit-user" className="primary" disabled={!ok || action.busy}>{action.busy ? "Saving…" : "Save changes"}</button></>}>
+      <form id="edit-user" className="stack" noValidate onSubmit={(e) => {
+        e.preventDefault();
+        if (!ok) return;
+        action.run(async () => { await api(`/users/${user!.id}`, changes); await onDone(); close(); });
+      }}>
+        <NameField value={name} onChange={(name) => setTyped((t) => ({ ...t, name }))} />
+        <EmailField value={email} onChange={(email) => setTyped((t) => ({ ...t, email }))} problem={problem} eager hint="They log in with this address." />
+      </form>
     </Dialog>
   );
 }
@@ -169,7 +252,7 @@ function AccessDialog({ user, projects, onClose, onChanged }: { user: User | nul
   const free = projects.filter((p) => !user?.access.some((a) => a.project_id === p.id));
   const close = () => { action.reset(); onClose(); };
   return (
-    <Dialog open={!!user} onClose={close} title={`Access of ${user?.username ?? ""}`} size="md" busy={action.busy} error={action.error}
+    <Dialog open={!!user} onClose={close} title={`Access of ${user ? displayName(user) : ""}`} size="md" busy={action.busy} error={action.error}
       footer={<button type="button" className="primary" disabled={action.busy} onClick={close}>Done</button>}>
       {user && (
         <div className="stack">
@@ -194,7 +277,7 @@ function AccessDialog({ user, projects, onClose, onChanged }: { user: User | nul
           )}
           <ConfirmDialog open={!!remove} onClose={() => setRemove(null)} title="Remove access" tone="danger" confirm="Remove" busy={action.busy}
             onConfirm={async () => { await grant(remove!.project_id, null); setRemove(null); }}>
-            <p>Remove <strong>{user.username}</strong> from <strong>{remove?.project}</strong>? They lose access at once.</p>
+            <p>Remove <strong>{fullName(user)}</strong> from <strong>{remove?.project}</strong>? They lose access at once.</p>
           </ConfirmDialog>
         </div>
       )}
@@ -204,9 +287,9 @@ function AccessDialog({ user, projects, onClose, onChanged }: { user: User | nul
 
 interface Ask { title: string; body: string; confirm: string; tone: "default" | "danger"; run: () => Promise<unknown> }
 const roleAsk = (u: User, me: Me, change: (b: object) => Promise<unknown>): Ask => u.admin
-  ? { title: "Remove admin", body: u.id === me.id ? "You are about to remove your own admin role. You will lose the admin portal, and only another admin can give it back." : `${u.username} will no longer be able to manage the server.`, confirm: "Remove admin", tone: "danger", run: () => change({ admin: false }) }
-  : { title: "Make admin", body: `${u.username} will be able to do everything on this server, and to see every project.`, confirm: "Make admin", tone: "default", run: () => change({ admin: true }) };
-const disableAsk = (u: User, change: (b: object) => Promise<unknown>): Ask => ({ title: "Disable user", body: `${u.username} is signed out at once and cannot log in until they are enabled again.`, confirm: "Disable", tone: "danger", run: () => change({ disabled: true }) });
+  ? { title: "Remove admin", body: u.id === me.id ? "You are about to remove your own admin role. You will lose the admin portal, and only another admin can give it back." : `${fullName(u)} will no longer be able to manage the server.`, confirm: "Remove admin", tone: "danger", run: () => change({ admin: false }) }
+  : { title: "Make admin", body: `${fullName(u)} will be able to do everything on this server, and to see every project.`, confirm: "Make admin", tone: "default", run: () => change({ admin: true }) };
+const disableAsk = (u: User, change: (b: object) => Promise<unknown>): Ask => ({ title: "Disable user", body: `${fullName(u)} is signed out at once and cannot log in until they are enabled again.`, confirm: "Disable", tone: "danger", run: () => change({ disabled: true }) });
 
 /** How a person gets in: a password, and the providers linked to them. A person with no password signs in through a provider only. */
 const signIns = (u: User): string[] => (u.providers.length ? u.providers : ["Password"]);
@@ -227,22 +310,24 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
   const [tab, setTab] = useQueryState("tab", "overview");
   const [reset, setReset] = useState(false);
   const [manage, setManage] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [asked, setAsked] = useState<Ask | null>(null);
   const action = useAction();
   const sso = useIdentities();
   const user = users.data?.find((u) => String(u.id) === id);
-  useRemember("user", id, user?.username);
+  useRemember("user", id, user && displayName(user));
   if (!users.data || !projects.data) return <Loading error={users.error || projects.error} status={users.status} />;
   const back = `/mgmt/users${/^\?[\w.~%,=&+*!'()-]{0,600}$/.test(parseQuery(search).from ?? "") ? parseQuery(search).from : ""}`;
   if (!user) {
     return (
       <>
         <Title>User not found</Title>
-        <Empty title="No such user" action={<Link to={back} className="btn">Back to users</Link>}>There is no user with this address. They may have been removed.</Empty>
+        <Empty title="No such user" action={<Link to={back} className="btn">Back to users</Link>}>There is no such user. They may have been removed.</Empty>
       </>
     );
   }
   const list = users.data;
+  const who = displayName(user);
   const change = (body: object) => api(`/users/${user.id}`, body).then(() => users.reload());
   const ask = (a: Ask) => { action.reset(); setAsked(a); };
   const demote = whyNot("demote", user, me, list), disable = whyNot("disable", user, me, list);
@@ -254,13 +339,14 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
   return (
     <>
       <EntityHeader back={{ to: back, label: "Back to users" }} tone={user.disabled ? "bad" : user.admin ? "violet" : "accent"}
-        tile={<Avatar name={user.username} large />} title={user.username}
+        tile={<Avatar user={user} large />} title={who}
         chips={<>
           <Chip tone={user.admin ? "violet" : "muted"} icon={user.admin ? "shield_check" : "user"}>{user.admin ? "Admin" : "Member"}</Chip>
           <Chip tone={user.disabled ? "bad" : "ok"} icon={user.disabled ? "ban" : "check_circle"}>{user.disabled ? "Disabled" : "Active"}</Chip>
           {user.id === me.id && <Chip tone="accent" icon="user">You</Chip>}
         </>}
         summary={<>
+          {user.name && <Meta icon="mail" title="Email">{user.email}</Meta>}
           <Meta icon="key" title="How they sign in">Signs in with {methods.join(", ")}</Meta>
           <Meta icon="clock">{user.last_login_at ? <>Last sign-in <Time at={user.last_login_at} relative /></> : "Never signed in"}</Meta>
           <Meta icon="calendar">{user.created_at ? <>Created <Time at={user.created_at} /></> : "Creation date not recorded"}</Meta>
@@ -269,6 +355,7 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
           {user.disabled
             ? <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(() => change({ disabled: false }))}><Icon name="play" />Enable</button>
             : <button type="button" className="primary" onClick={() => setManage(true)}><Icon name="shield" />Manage access</button>}
+          <button type="button" onClick={() => setEditing(true)}><Icon name="pencil" />Edit user</button>
           <button type="button" onClick={() => setReset(true)}><Icon name="key" />Reset password</button>
           <button type="button" disabled={!!demote} title={demote || undefined} onClick={() => ask(roleAsk(user, me, change))}><Icon name={user.admin ? "shield_alert" : "shield_check"} />{user.admin ? "Remove admin" : "Make admin"}</button>
           {!user.disabled && <button type="button" className="danger" disabled={!!disable} title={disable || undefined} onClick={() => ask(disableAsk(user, change))}><Icon name="ban" />Disable</button>}
@@ -280,7 +367,8 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
           <FactGrid fill>
             <FactCard icon="user" tone="accent" title="Account">
               <FactList>
-                <Fact label="Username">{user.username}</Fact>
+                <Fact label="Name" none="No name given">{user.name}</Fact>
+                <Fact label="Email">{user.email}</Fact>
                 <Fact label="Sign-in">{methods.map((m) => <Chip key={m} icon={m === "Password" ? "lock" : "plug"}>{m}</Chip>)}</Fact>
                 <Fact label="Status">
                   <Chip tone={user.disabled ? "bad" : "ok"} icon={user.disabled ? "ban" : "check_circle"}>{user.disabled ? "Disabled" : "Active"}</Chip>
@@ -313,7 +401,7 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
           {user.admin ? (
             <FactGrid><FactCard icon="shield_check" tone="violet" title="Administrator"><p className="ent-note">Administrators can reach every project, so there are no roles to set one by one.</p></FactCard></FactGrid>
           ) : user.access.length === 0 ? (
-            <Empty title="No projects yet" action={<button type="button" onClick={() => setManage(true)}>Manage access</button>}>{user.username} cannot see any project until they are added to one.</Empty>
+            <Empty title="No projects yet" action={<button type="button" onClick={() => setManage(true)}>Manage access</button>}>{who} cannot see any project until they are added to one.</Empty>
           ) : (
             <>
               <div className="ent-toolbar">
@@ -352,12 +440,15 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
       {tabName === "activity" && (
         <div {...panel("activity")}>
           <FactGrid fill>
-            <LinkCard to={`/mgmt/audit?target=user:${user.id}`} icon="shield_check" tone="rose" title={`What was done to ${user.username}`}>Sign-ins, role and access changes, password resets.</LinkCard>
-            <LinkCard to={`/mgmt/audit?actor=user:${user.id}`} icon="pencil" tone="accent" title={`What ${user.username} did`}>Every change they made.</LinkCard>
+            <LinkCard to={`/mgmt/audit?target=user:${user.id}`} icon="shield_check" tone="rose" title={`What was done to ${who}`}>Sign-ins, role and access changes, password resets.</LinkCard>
+            <LinkCard to={`/mgmt/audit?actor=user:${user.id}`} icon="pencil" tone="accent" title={`What ${who} did`}>Every change they made.</LinkCard>
             <LinkCard to={`/mgmt/activity?actor=user:${user.id}`} icon="activity" tone="teal" title="Their activity">What happened because of them: runs, runners and polling.</LinkCard>
           </FactGrid>
         </div>
       )}
+      {/* Your own name and address are also in the top bar, which reads the session: load the page again. */}
+      <EditDialog user={editing ? user : null} users={list} onClose={() => setEditing(false)}
+        onDone={async () => { if (user.id === me.id) location.reload(); else await users.reload(); }} />
       <ResetDialog user={reset ? user : null} onClose={() => setReset(false)} onDone={users.reload} />
       <AccessDialog user={manage ? user : null} projects={projects.data} onClose={() => setManage(false)} onChanged={users.reload} />
       <ConfirmDialog open={!!asked} onClose={() => setAsked(null)} title={asked?.title ?? ""} tone={asked?.tone} confirm={asked?.confirm} busy={action.busy} error={action.error}
@@ -381,8 +472,15 @@ export function Users({ me }: { me: Me }) {
   const all = projects.data ?? NONE;
   const providerNames = useMemo(() => [...new Set((users.data ?? []).flatMap((u) => u.providers))].sort(), [users.data]);
   const columns = useMemo<DataColumn<User>[]>(() => [
-    { id: "user", header: "User", accessor: (u) => u.username, sortable: true, searchable: true, hideable: false,
-      render: (u) => <span className="who"><Avatar name={u.username} /><span className="wrap"><strong>{u.username}</strong></span>{u.id === me.id && <span className="badge">You</span>}</span> },
+    { id: "user", header: "User", accessor: displayName, searchBy: (u) => [u.name, u.email], sortable: true, hideable: false,
+      csvColumns: [{ header: "Name", value: (u) => u.name }, { header: "Email", value: (u) => u.email }],
+      render: (u) => (
+        <span className="who" title={fullName(u)}>
+          <Avatar user={u} />
+          <span className="who-text"><strong className="clip">{displayName(u)}</strong>{u.name && <span className="clip muted">{u.email}</span>}</span>
+          {u.id === me.id && <span className="badge">You</span>}
+        </span>
+      ) },
     { id: "role", header: "Role", accessor: (u) => (u.admin ? "admin" : "member"), sortable: true,
       filter: { type: "select", label: "Role", options: [{ value: "admin", label: "Admin" }, { value: "member", label: "Member" }] },
       render: (u) => <Tag tone={u.admin ? "violet" : "muted"}>{u.admin ? "Admin" : "Member"}</Tag> },
@@ -397,7 +495,7 @@ export function Users({ me }: { me: Me }) {
       render: (u) => u.admin ? <span className="muted">All projects</span>
         : u.access.length === 0 ? <span className="muted">None</span>
         : <span title={u.access.map((a) => `${a.project} (${a.role})`).join(", ")}>{u.access.length} {u.access.length === 1 ? "project" : "projects"}</span> },
-    { id: "created", header: "Created", accessor: (u) => u.created_at ?? 0, sortable: true, priority: 3, render: (u) => (u.created_at ? <Time at={u.created_at} /> : <span className="muted">Not recorded</span>) },
+    { id: "created", header: "Created", accessor: (u) => u.created_at ?? 0, sortable: true, priority: 3, defaultHidden: true, render: (u) => (u.created_at ? <Time at={u.created_at} /> : <span className="muted">Not recorded</span>) },
     { id: "last", header: "Last sign-in", accessor: (u) => u.last_login_at ?? 0, sortable: true, priority: 3, render: (u) => (u.last_login_at ? <Time at={u.last_login_at} relative /> : <span className="muted">Never</span>) },
     { id: "sessions", header: "Sessions", accessor: (u) => u.sessions, sortable: true, align: "end", priority: 3, defaultHidden: true },
   ], [all, me.id, providerNames]);
@@ -427,7 +525,7 @@ export function Users({ me }: { me: Me }) {
     run: async () => {
       const refused: string[] = [];
       for (const u of rows.filter((r) => r.id !== me.id && r.disabled !== disabled)) {
-        try { await api(`/users/${u.id}`, { disabled }); } catch (e) { refused.push(`${u.username}: ${(e as Error).message}`); }
+        try { await api(`/users/${u.id}`, { disabled }); } catch (e) { refused.push(`${u.email}: ${(e as Error).message}`); }
       }
       await users.reload();
       if (refused.length) setNotice(`Refused by the server: ${refused.join("; ")}.`);
@@ -438,7 +536,7 @@ export function Users({ me }: { me: Me }) {
       <Title aside={<span className="inline"><span className="muted" aria-hidden="true">{list.length} {list.length === 1 ? "user" : "users"}</span><button type="button" className="primary" onClick={() => setAdding(true)}>Add user</button></span>}>Users</Title>
       {notice && <p className="notice" role="status">{notice} <button type="button" className="ghost" onClick={() => setNotice("")}>Dismiss</button></p>}
       {!asked && action.error && <Alert>{action.error}</Alert>}
-      <DataTable tableKey="users" rows={list} rowId={(u) => String(u.id)} rowLabel={(u) => u.username} columns={columns} noun={["user", "users"]} csvName="millgate-users"
+      <DataTable tableKey="users" rows={list} rowId={(u) => String(u.id)} rowLabel={fullName} columns={columns} noun={["user", "users"]} csvName="millgate-users"
         error={users.error && !users.data ? users.error : undefined} onRetry={users.reload} highlightId={made} onHighlighted={() => setTimeout(() => setMade(""), 2600)}
         rowActions={actions} rowHref={href} selectable={(u) => u.id !== me.id} bulkActions={[{ id: "disable", label: "Disable", tone: "danger", run: bulk(true) }, { id: "enable", label: "Enable", run: bulk(false) }]}
         defaultSort={[{ id: "user", dir: "asc" }]}

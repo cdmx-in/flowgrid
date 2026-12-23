@@ -14,12 +14,11 @@ use sea_orm::{ColumnTrait, EntityTrait, FromQueryResult, QueryFilter};
 #[derive(Clone, Debug, FromQueryResult)]
 pub struct SessionUser {
     pub id: i64,
-    pub username: String,
+    pub email: String,
     pub admin: bool,
     pub last_seen_at: i64,
     /// Whether a password can sign this account in.
     pub password: bool,
-    pub email: Option<String>,
     /// The name of the provider the session was made through, if any.
     pub sso_provider: Option<String>,
 }
@@ -28,10 +27,9 @@ pub struct SessionUser {
 /// user goes stale.
 pub async fn by_token(c: &impl Conn, token_hash: &str, now: i64) -> Result<Option<SessionUser>> {
     Sql::new(
-        "SELECT u.id AS id, u.username AS username, u.is_admin AS admin,
+        "SELECT u.id AS id, u.email AS email, u.is_admin AS admin,
                 s.last_seen_at AS last_seen_at,
                 substr(u.password_hash, 1, 7) = '$argon2' AS password,
-                NULLIF(u.email, '') AS email,
                 (SELECT p.name FROM sso_providers p WHERE p.id = s.sso_provider_id) AS sso_provider
          FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ",
