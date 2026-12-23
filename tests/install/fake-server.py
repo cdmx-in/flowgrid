@@ -5,7 +5,8 @@ one archive and its checksum list (the wrong checksum in mode `badsum`), and wri
 it gets to a log, so that a test can see what the script did or did not ask for.
 
 usage: fake-server.py PORT CLAIMED_ADDRESS MODE ARCHIVE TEMPLATE LOG
-(MODE: good; badsum, a wrong checksum; dup, the archive listed twice; slash, a name with a slash)
+(MODE: good; badsum, a wrong checksum; dup, the archive listed twice; slash, a name with a slash;
+redirect_sums and redirect_package, the list or the archive is behind a 302 to /elsewhere/...)
 """
 import hashlib
 import http.server
@@ -37,7 +38,20 @@ class Fake(http.server.BaseHTTPRequestHandler):
             "/install/runner.sh": script.encode(),
             "/install/SHA256SUMS": listed.encode(),
             f"/install/packages/{NAME}": body,
+            # Where a redirect leads: the right bytes, at an address the script never asked for.
+            "/elsewhere/SHA256SUMS": listed.encode(),
+            f"/elsewhere/{NAME}": body,
         }
+        moved = {
+            "redirect_sums": {"/install/SHA256SUMS": "/elsewhere/SHA256SUMS"},
+            "redirect_package": {f"/install/packages/{NAME}": f"/elsewhere/{NAME}"},
+        }.get(MODE, {})
+        if self.path in moved:
+            self.send_response(302)
+            self.send_header("Location", moved[self.path])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         answer = routes.get(self.path)
         self.send_response(200 if answer is not None else 404)
         self.send_header("Content-Length", str(len(answer or b"")))

@@ -135,6 +135,7 @@ millgate/
 │   │   │   ├── audit/          ✓ both logs: `write.rs`, `read.rs`, `maintain.rs`, `names.rs` (the facts an entry names)
 │   │   │   ├── entity_tests.rs ✓ the entity files and the compiled entities against the schema
 │   │   │   ├── conventions_tests.rs ✓ nothing outside `db/` names sqlx or sea_orm; the files that may make `Access::system()`
+│   │   │   ├── debug_tests.rs  ✓ a type that holds a sealed secret prints `[redacted]`, not its bytes
 │   │   │   └── leak_tests/     ✓ the leak matrix: the fixture, and one file per area with its seed rows and an entry for every repository function
 │   │   └── audit/           ★  ✓ the audit log and the event log
 │   │       ├── mod.rs          ✓ `change` (the way to write an entry), `record` (the first interface, kept), Actor, Subject, Changes, request context

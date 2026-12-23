@@ -4,6 +4,7 @@
 
 use super::analyze::{Analysis, Kind, analyze};
 use super::findings::{Class, Severity};
+use super::scan;
 use crate::pipeline;
 use std::path::PathBuf;
 
@@ -92,6 +93,11 @@ fn every_sample_matches_its_golden_file() {
         if let Some(draft) = &a.draft {
             let parsed = pipeline::parse(draft.as_bytes(), pipeline::DEFAULT_MAX_TIMEOUT);
             assert!(parsed.is_ok(), "{name}: {parsed:?}\n{draft}");
+            // A secret is taken out when the draft is made, so it is in no copy of it.
+            assert!(
+                scan::scan(draft).is_empty(),
+                "{name}: the draft holds a secret\n{draft}"
+            );
             assert!(
                 !a.findings.iter().any(|f| f.severity == Severity::Fatal),
                 "{name}"
@@ -103,6 +109,10 @@ fn every_sample_matches_its_golden_file() {
                 "{name}: {f:?}"
             );
             assert!(!f.detail.contains('\n'), "{name}");
+            assert!(scan::scan(&f.detail).is_empty(), "{name}: {f:?}");
+        }
+        for (label, value) in &a.facts {
+            assert!(scan::scan(value).is_empty(), "{name}: {label}: {value}");
         }
         assert!(
             !show(&a).contains("hunter2"),
@@ -379,4 +389,96 @@ fn a_huge_list_of_labels_and_plugins_stays_within_bounds() {
     assert!(a.labels.len() <= 64, "{} labels", a.labels.len());
     assert!(a.plugins.len() <= 1000, "{} plugins", a.plugins.len());
     assert!(a.findings.len() <= 200, "{} findings", a.findings.len());
+}
+
+fn freestyle(command: &str) -> Vec<u8> {
+    format!(
+        "<project><scm class=\"hudson.plugins.git.GitSCM\" plugin=\"git@5.2.0\"><configVersion>2</configVersion><userRemoteConfigs><hudson.plugins.git.UserRemoteConfig><url>https://git.example.invalid/team/app.git</url></hudson.plugins.git.UserRemoteConfig></userRemoteConfigs><branches><hudson.plugins.git.BranchSpec><name>*/main</name></hudson.plugins.git.BranchSpec></branches><extensions></extensions></scm><builders><hudson.tasks.Shell><command>{command}</command><configuredLocalRules/></hudson.tasks.Shell></builders></project>"
+    )
+    .into_bytes()
+}
+
+/// A secret is taken out when the draft is made, so that the database, the browser and the files
+/// of the command line never hold it. The finding stays, and its line is a line of that draft.
+#[test]
+fn a_secret_is_taken_out_when_the_draft_is_made_and_the_finding_says_where_it_was() {
+    // Built from parts: the text of this file is scanned for secrets too.
+    let header = format!("-----BEGIN {} PRIVATE KEY-----", "RSA");
+    let footer = format!("-----END {} PRIVATE KEY-----", "RSA");
+    let body = "MIIEowIBAAKCAQEAxyz0123456789qwertyuiopASDFGH";
+    let token = ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
+    let script = format!(
+        "echo start\ncat > id &lt;&lt;EOF\n{header}\n{body}\n{footer}\nEOF\nexport TOKEN={token}\necho done\n"
+    );
+    let a = analyze("with a key", &freestyle(&script));
+    let draft = a
+        .draft
+        .as_deref()
+        .unwrap_or_else(|| panic!("no draft: {:?}", a.findings));
+    for gone in [body, token.as_str(), "BEGIN RSA", "END RSA"] {
+        assert!(!draft.contains(gone), "{gone} is in the draft:\n{draft}");
+    }
+    assert!(scan::scan(draft).is_empty(), "{draft}");
+    assert!(pipeline::parse(draft.as_bytes(), pipeline::DEFAULT_MAX_TIMEOUT).is_ok());
+    // What was around the secrets is as it was.
+    assert!(draft.contains("      echo start\n") && draft.ends_with("      echo done\n"));
+    assert!(draft.contains("      EOF\n"), "{draft}");
+    // The findings are kept, and each line is a line of the draft that holds the placeholder.
+    let lines: Vec<&str> = draft.lines().collect();
+    let found: Vec<_> = a
+        .findings
+        .iter()
+        .filter(|f| f.code == "possible_secret")
+        .collect();
+    assert!(found.len() >= 3, "{:?}", a.findings);
+    for f in found {
+        let line = lines[f.line.expect("a line") as usize - 1];
+        assert!(line.contains(scan::REDACTED), "{f:?}: {line}");
+        assert!(scan::scan(&f.detail).is_empty() && !f.detail.contains(&token));
+    }
+}
+
+/// A script with a character that YAML will not take in a block is a draft of one quoted line,
+/// and a line holds more than one secret. Both are taken out, and the draft still reads back.
+#[test]
+fn a_draft_of_one_quoted_line_has_every_secret_it_can_be_found_to_hold_taken_out() {
+    let token = ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
+    let script = format!(
+        "echo start&#8232;\nexport T={token}\ncurl -u admin:\"S3cretPassw0rd\" -d 'password=hunter2hunter2' https://x.example.invalid\necho done\n"
+    );
+    let a = analyze("quoted", &freestyle(&script));
+    let draft = a
+        .draft
+        .as_deref()
+        .unwrap_or_else(|| panic!("no draft: {:?}", a.findings));
+    assert!(draft.contains("    run: \""), "not a quoted line:\n{draft}");
+    for gone in [token.as_str(), "S3cretPassw0rd", "hunter2hunter2"] {
+        assert!(!draft.contains(gone), "{gone} is in the draft:\n{draft}");
+    }
+    assert!(scan::scan(draft).is_empty(), "{draft}");
+    let parsed = pipeline::parse(draft.as_bytes(), pipeline::DEFAULT_MAX_TIMEOUT).unwrap();
+    assert!(parsed.steps[0].run.ends_with("echo done\n"));
+    assert!(a.findings.iter().any(|f| f.code == "possible_secret"));
+}
+
+/// The options of a docker agent are not in the draft, and they are the text of a finding. A
+/// secret in them is taken out of the finding as well.
+#[test]
+fn a_secret_in_what_a_finding_quotes_is_taken_out_too() {
+    let secret = "s3cr3tdeploytoken1234";
+    let config = format!(
+        "<flow-definition plugin=\"workflow-job@1385.vb_58b_86ea_fff1\"><definition class=\"org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition\"><script>pipeline {{\n  agent {{ docker {{ image 'alpine:3'\n    args '-e DEPLOY_TOKEN={secret} -v /a:/b' }} }}\n  stages {{ stage('Go') {{ steps {{ sh 'true' }} }} }}\n}}\n</script><sandbox>true</sandbox></definition></flow-definition>"
+    );
+    let a = analyze("args", config.as_bytes());
+    let finding = a
+        .findings
+        .iter()
+        .find(|f| f.name() == "docker_agent_args")
+        .expect("the options are reported");
+    assert!(finding.detail.contains("DEPLOY_TOKEN"), "{finding:?}");
+    for f in &a.findings {
+        let v = super::findings::view(f);
+        let shown = format!("{} {} {} {}", f.detail, v.title, v.explain, v.suggestion);
+        assert!(!shown.contains(secret), "{f:?}");
+    }
 }

@@ -830,7 +830,7 @@ function Import({ conn, data, sel, ack, setAck, preview, setPreview, back, done 
           {waiting.length > 0 && (
             <div className="notice caution">
               <p><strong>{plural(waiting.length, "job")} {waiting.length === 1 ? "has" : "have"} what looks like a secret in {waiting.length === 1 ? "its" : "their"} script, so {waiting.length === 1 ? "it is" : "they are"} not created yet.</strong></p>
-              <p>If you agree, the project is created with that text replaced by <code>__REDACTED_SECRET__</code> in its pipeline, so nobody who can see the project reads it. Add the real value later as a MillGate secret. Then preview again.</p>
+              <p>MillGate already took that text out of the draft and put <code>__REDACTED_SECRET__</code> in its place, so nobody who can see the project reads it. If you agree, the project is created with the placeholder, and its build cannot work until the real value is given to it. Rotate the credential: it was written in a script. Then preview again.</p>
               <label className="check"><input type="checkbox" checked={waiting.every((i) => ack.has(i.job_id))} onChange={() => setAck(toggleAllAck(ack, waiting))} />
                 Tick all {waiting.length} shown below</label>
             </div>

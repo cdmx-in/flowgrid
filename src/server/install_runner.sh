@@ -47,8 +47,9 @@ usage() {
   say "MillGate runner installer for $SERVER"
   say ""
   say "Usage: sh runner.sh [options]"
-  say "  --token TOKEN      one-time registration token (better: set MILLGATE_TOKEN, so that"
-  say "                     it is not in the process list or your shell history)"
+  say "  The one-time registration token is read from the environment, as MILLGATE_TOKEN. A"
+  say "  --token option is refused: a token on the command line is shown to every user of this"
+  say "  host by ps, and kept in your shell history."
   say "  --server URL       must be this server's address, $SERVER. It exists so that a"
   say "                     command that names the server is checked, not obeyed"
   say "  --name NAME        name shown in the UI (default: this host's name)"
@@ -86,8 +87,8 @@ parse_args() {
   PURGE=0
   while [ $# -gt 0 ]; do
     case $1 in
-      --token) need_value "$@"; TOKEN=$2; shift 2 ;;
-      --token=*) TOKEN=${1#--token=}; shift ;;
+      # Never echo what follows it: that is the token.
+      --token | --token=*) die "--token is not accepted: a token on the command line is shown to every user of this host by ps and kept in your shell history. Set MILLGATE_TOKEN in the environment instead, for example: MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN sh runner.sh" ;;
       --server) need_value "$@"; ASKED_SERVER=$2; shift 2 ;;
       --server=*) ASKED_SERVER=${1#--server=}; shift ;;
       --name) need_value "$@"; NAME=$2; shift 2 ;;
@@ -205,17 +206,27 @@ sha256() {
   if have sha256sum; then as_root sha256sum "$1" | cut -d' ' -f1; else as_root shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-# fetch URL DEST: https only (plain http on loopback, for a local trial), with the server's
-# private CA when given. A redirect cannot lead to another scheme. -q first: no .curlrc, of
-# the person's or of root, decides anything here. Run as root, into the directory of root's.
+# fetch URL DEST SECONDS: https only (plain http on loopback, for a local trial), with the server's
+# private CA when given. No redirect is followed: the package list and the packages come from
+# this server's own address, the one it was configured with, and not from wherever an answer
+# points, so that a redirect cannot move the downloads (and the checksums that vouch for them)
+# to another host. Only a 200 counts. SECONDS bounds the whole transfer of one attempt, so that
+# a server that stalls cannot hold the install for ever. -q first: no .curlrc, of the person's
+# or of root, decides anything here. Run as root, into the directory of root's.
 fetch() {
-  set -- -q --proto "$PROTO" --proto-redir "$PROTO" --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1"
+  set -- -q --proto "$PROTO" --tlsv1.2 -fsS --retry 3 --connect-timeout 20 --max-time "$3" -w '%{http_code}' -o "$2" "$1"
   if [ -n "$CA_FILE" ]; then set -- "$@" --cacert "$CA_FILE"; fi
-  as_root curl "$@"
+  code=$(as_root curl "$@") || return 1
+  [ "$code" = 200 ] && return 0
+  case $code in
+    3??) warn "the server answered with a redirect (HTTP $code). Redirects are not followed: the downloads must come from $SERVER itself" ;;
+    *) warn "the server answered with HTTP $code, not 200" ;;
+  esac
+  return 1
 }
 
 fetch_or_die() {
-  fetch "$1" "$2" || die "cannot download $1. Is the server reachable from this host over https, and is its certificate trusted here (see --ca-file)?"
+  fetch "$1" "$2" "$3" || die "cannot download $1. Is the server reachable from this host over https, and is its certificate trusted here (see --ca-file)?"
 }
 
 detect_platform() {
@@ -292,7 +303,7 @@ select_file() {
 
 choose_package() {
   STEP="reading the server's package list"
-  fetch "$SERVER/install/SHA256SUMS" "$TMP/SHA256SUMS" || die "cannot read the package list at $SERVER/install/SHA256SUMS. The server may be unreachable from this host, its certificate may not be trusted here (see --ca-file), or it may have no runner packages."
+  fetch "$SERVER/install/SHA256SUMS" "$TMP/SHA256SUMS" 60 || die "cannot read the package list at $SERVER/install/SHA256SUMS. The server may be unreachable from this host, its certificate may not be trusted here (see --ca-file), or it may have no runner packages."
   select_file
   # Another format only when there is none of this one, not when its version was not found.
   if [ -z "$FILE" ] && [ "$SEEN" -eq 0 ] && [ "$FORMAT_AUTO" -eq 1 ] && [ "$FORMAT" != tar ]; then
@@ -310,7 +321,7 @@ choose_package() {
 
 download_and_verify() {
   STEP="downloading $FILE"
-  fetch_or_die "$SERVER/install/packages/$FILE" "$TMP/$FILE"
+  fetch_or_die "$SERVER/install/packages/$FILE" "$TMP/$FILE" 900
   STEP="checking the SHA-256 of $FILE"
   got=$(sha256 "$TMP/$FILE")
   if [ "$got" != "$SUM" ]; then
@@ -581,7 +592,7 @@ main() {
   need_tools
   detect_platform
   if [ "$NO_REGISTER" -eq 0 ] && [ -z "$TOKEN" ] && ! registered; then
-    die "no registration token. Create one on the server's Runners page, then pass it as MILLGATE_TOKEN in the environment (or --token), or use --no-register to install only."
+    die "no registration token. Create one on the server's Runners page, then pass it as MILLGATE_TOKEN in the environment, or use --no-register to install only."
   fi
   # Made by root, in /tmp, whatever TMPDIR says: everything below is read and installed as root
   # from a directory that nobody else can write to.

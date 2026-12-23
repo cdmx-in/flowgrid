@@ -99,11 +99,27 @@ async fn read_schema(pool: &sqlx::SqlitePool) -> Vec<Table> {
     out
 }
 
+/// A column that holds a secret: a sealed one (every BLOB, as the schema says) or the hash of a
+/// password, a token or a credential. The `Debug` of its model prints `[redacted]` in its place,
+/// so that a `{:?}` in a log line or a failed assertion cannot leak it.
+fn secret(c: &Col) -> bool {
+    c.sql == "BLOB"
+        || matches!(
+            c.name.as_str(),
+            "password_hash" | "token_hash" | "secret_hash" | "credential_hash"
+        )
+}
+
 fn render_table(t: &Table) -> String {
     let keys = t.cols.iter().filter(|c| c.pk > 0).count();
+    let sealed = t.cols.iter().any(secret);
     let mut s = String::from(HEADER);
     s.push_str("\nuse sea_orm::entity::prelude::*;\n\n");
-    s.push_str("#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]\n");
+    s.push_str(if sealed {
+        "#[derive(Clone, PartialEq, DeriveEntityModel)]\n"
+    } else {
+        "#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]\n"
+    });
     let _ = writeln!(s, "#[sea_orm(table_name = \"{}\")]", t.name);
     s.push_str("pub struct Model {\n");
     for c in &t.cols {
@@ -119,6 +135,21 @@ fn render_table(t: &Table) -> String {
         let _ = writeln!(s, "    pub {}: {},", field(&c.name), c.rust());
     }
     s.push_str("}\n\n");
+    if sealed {
+        s.push_str("// Not derived: `{:?}` of a derived one prints a secret, byte by byte.\n#[rustfmt::skip]\nimpl std::fmt::Debug for Model {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        f.debug_struct(\"Model\")\n");
+        for c in &t.cols {
+            if secret(c) {
+                let _ = writeln!(
+                    s,
+                    "            .field(\"{}\", &format_args!(\"[redacted]\"))",
+                    c.name
+                );
+            } else {
+                let _ = writeln!(s, "            .field(\"{0}\", &self.{0})", field(&c.name));
+            }
+        }
+        s.push_str("            .finish()\n    }\n}\n\n");
+    }
     s.push_str("#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]\npub enum Relation {}\n\n");
     s.push_str("impl ActiveModelBehavior for ActiveModel {}\n");
     s

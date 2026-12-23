@@ -146,6 +146,24 @@ async fn a_dry_run_writes_drafts_and_a_report_only_under_out_and_never_the_token
     assert_eq!(result.status.code(), Some(10), "{stderr}");
     assert!(!stdout.contains(SENTINEL) && !stderr.contains(SENTINEL));
     assert!(!all_text(&out)?.contains(SENTINEL));
+    // The samples have secrets typed into their scripts: no file, no report and no line on the
+    // screen has one. Each draft has the placeholder where it was. Built from parts: the text
+    // of this file is scanned for secrets too.
+    let (written, shown) = (all_text(&out)?, format!("{stdout}{stderr}"));
+    assert!(
+        written.contains("__REDACTED_SECRET__"),
+        "the placeholder is not in any draft"
+    );
+    for secret in [
+        "AKIAIOSFODNN7EXAMPLE",
+        "correct-horse-battery-staple",
+        "S3cretPassw0rd",
+        &["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat(),
+        "abcdef0123456789abcdef",
+    ] {
+        assert!(!written.contains(secret), "{secret} was written");
+        assert!(!shown.contains(secret), "{secret} was printed");
+    }
     // Nothing next to `out`.
     let siblings: Vec<_> = std::fs::read_dir(&parent)?
         .map(|e| e.map(|e| e.file_name()))

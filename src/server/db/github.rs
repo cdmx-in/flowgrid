@@ -5,10 +5,20 @@ use super::{Access, Conn, Result, Sql};
 use sea_orm::FromQueryResult;
 
 /// What proves we are the app. The key is sealed.
-#[derive(Clone, Debug, FromQueryResult)]
+#[derive(Clone, FromQueryResult)]
 pub struct Credentials {
     pub client_id: String,
     pub private_key: Vec<u8>,
+}
+
+// Not derived: `{:?}` of a derived one prints the sealed key, byte by byte.
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("client_id", &self.client_id)
+            .field("private_key", &format_args!("[redacted]"))
+            .finish()
+    }
 }
 
 /// The app's credentials, `None` while GitHub is not connected. Takes no access: it is the

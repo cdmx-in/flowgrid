@@ -27,7 +27,7 @@ pub const JOBS_PER_TRANSACTION: usize = 100;
 /// A scan that never reports back is `failed` after this long.
 pub const STALE_SECS: i64 = 2 * 60 * 60;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Connection {
     pub id: i64,
     pub name: String,
@@ -36,6 +36,27 @@ pub struct Connection {
     pub token_sealed: Option<Vec<u8>>,
     pub ca_pem: String,
     pub allow_plain_http: bool,
+}
+
+// Not derived: `{:?}` of a derived one prints the sealed token, byte by byte.
+impl std::fmt::Debug for Connection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connection")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("base_url", &self.base_url)
+            .field("username", &self.username)
+            .field(
+                "token_sealed",
+                &self
+                    .token_sealed
+                    .as_ref()
+                    .map(|_| format_args!("[redacted]")),
+            )
+            .field("ca_pem", &self.ca_pem)
+            .field("allow_plain_http", &self.allow_plain_http)
+            .finish()
+    }
 }
 
 impl From<jenkins_connections::Model> for Connection {

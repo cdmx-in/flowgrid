@@ -916,7 +916,9 @@ pub async fn job(
         .ok_or_else(missing)?;
     Ok(Json(JobDetail {
         job: view(&job),
-        draft: job.draft.clone().unwrap_or_default(),
+        // Drafts are made without secrets and edits are refused with them. A row from before
+        // that is cleaned on its way out: the page is not where an old secret is shown.
+        draft: scan::redact(job.draft.as_deref().unwrap_or_default()),
         facts: job
             .facts
             .into_iter()
@@ -931,6 +933,32 @@ pub struct Draft {
     source: String,
 }
 
+/// Which kind of secret is on which line, for the person who typed it: never the text, and not
+/// the preview, which is a piece of it.
+fn secrets_refused(hits: &[scan::Hit]) -> Option<String> {
+    if hits.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = hits
+        .iter()
+        .take(5)
+        .map(|h| format!("line {} ({})", h.line, h.kind.replace('_', " ")))
+        .collect();
+    let more = match hits.len() - listed.len() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let (verb, noun) = if hits.len() == 1 {
+        ("looks", "a secret")
+    } else {
+        ("look", "secrets")
+    };
+    Some(format!(
+        "Not saved: {}{more} {verb} like {noun}. A draft is stored as plain text, so it must not hold any. Take the text out, put a variable such as $NAME in its place, and save again.",
+        listed.join(", ")
+    ))
+}
+
 pub async fn save_draft(
     State(app): State<App>,
     Extension(user): Extension<Caller>,
@@ -941,6 +969,15 @@ pub async fn save_draft(
     let (_, job) = store::job(&app.store, &access, id)
         .await?
         .ok_or_else(missing)?;
+    // The staging table is not a place for secrets: what the scanner takes out when a draft is
+    // made, a person does not get to put back.
+    if let Some(message) = secrets_refused(&scan::scan(&form.source)) {
+        return Ok(super::error_response(
+            StatusCode::BAD_REQUEST,
+            "possible_secret",
+            &message,
+        ));
+    }
     if let Err(problem) = projects::parse(&app, &form.source) {
         return Ok(projects::refused(&problem));
     }
@@ -1050,7 +1087,8 @@ async fn plan(
             item.flags.push("placeholder_image");
         }
         item.pipeline = draft.to_owned();
-        if c.has_secret {
+        // A draft of an earlier version, or one edited since, may hold a secret with no finding.
+        if c.has_secret || !scan::scan(draft).is_empty() {
             item.flags.push("possible_secret");
             if !acknowledged.contains(&c.id) {
                 item.action = "needs_acknowledgement";

@@ -286,19 +286,31 @@ and digits, high entropy, not a hash length and not an image digest).
 
 A hit becomes `possible_secret`, a **blocker** (the class is partial at least), with the kind
 and a line of the draft, and a preview of at most four characters: two characters of a long
-value and stars, or only stars. The value is never shown or stored in a finding. The draft the
-wizard shows and edits (admins only) keeps the text as written, and so do the files the command
-writes (mode 0600).
+value and stars, or only stars. The value is never shown or stored in a finding.
+
+**The text is taken out when the draft is made.** Every text the scanner finds is replaced by
+`__REDACTED_SECRET__` in the draft (a private key from its header to its footer, one placeholder
+for each of its lines, so the line numbers of the findings stay right), before the draft is
+stored, shown or written. So the draft the wizard shows and edits, the database column behind it,
+the reports and the files and the screen of the command hold none of it. What a finding quotes
+(the options of a docker agent, for one) is cleaned the same way. If the draft would not read
+back as the same steps after that, there is no draft (`draft_not_faithful`). The step needs the
+real value before it can work.
+
+**A draft you edit may not hold one either.** Saving a draft in which the scanner finds a secret
+is refused with `400` and the code `possible_secret`; the message names the kind and the line of
+each, never the text. Put a variable such as `$NAME` in its place.
 
 **Importing such a job is refused unless you agree.** The preview shows the action
 `needs_acknowledgement`. If you tick the agreement for that job, the request names it in
 `acknowledge_secrets`, the action becomes `create` with the flag `secret_redacted`, and the
-project's stored pipeline has every matched text replaced by `__REDACTED_SECRET__` (a private key
-from its header to its footer). The reason: people who can view a project can read its pipeline
-through the API, and they are not all admins. The import's audit entry says how many projects had
-secret text taken out. Then create the secret in MillGate, rewrite the step to use it, and rotate
-the credential: it was written in a script, so treat it as exposed. If redaction would leave a
-match behind, the job is `invalid_draft` instead.
+project is created with the placeholder. The reason: people who can view a project can read its
+pipeline through the API, and they are not all admins. A draft that an earlier version stored,
+with the text still in it, is cleaned again on its way out and waits for the agreement in the
+same way. The import's audit entry says how many projects had secret text taken out. Then create
+the secret in MillGate, rewrite the step to use it, and rotate the credential: it was written in
+a script, so treat it as exposed. If taking the text out would leave a match behind, the job is
+`invalid_draft` instead.
 
 It does not find: secrets split over lines or built by concatenation, secrets in files the
 script reads, values it does not recognise by shape, and anything in a script it could not
@@ -395,8 +407,9 @@ It is a dry run, always. It writes under `--out`, and nowhere else:
   path with every character outside letters, digits, `-`, `_` and `.` replaced by `_` (a `/`
   by `__`), without leading dots, at most 80 characters, and made unique.
 - `report.txt`, `report.json` or `report.md` (as `--format`) and `report.csv`.
-- Files have mode 0600 and the directory 0700, because a draft can hold a script with a secret
-  (the command does not redact: the text is as written). Each file is written as a new file and
+- Files have mode 0600 and the directory 0700, because a draft can hold a script, and the
+  scanner is a net. Secret text it finds is already replaced by `__REDACTED_SECRET__` in the
+  drafts, the report and what the command prints. Each file is written as a new file and
   moved over the old name, so nothing is written through a symbolic link and an older file
   with wider permissions is replaced.
 

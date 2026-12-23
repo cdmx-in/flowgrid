@@ -353,7 +353,7 @@ impl Kinds {
 }
 
 /// One row of `log_shipping_destinations`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Settings {
     pub enabled: bool,
     pub paused: bool,
@@ -381,6 +381,44 @@ pub struct Settings {
     pub documents_shipped: i64,
     pub documents_skipped: i64,
     pub last_success_at: Option<i64>,
+}
+
+// Not derived: `{:?}` of a derived one prints the sealed secret, byte by byte, and its hint.
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let sealed = self
+            .sealed_secret
+            .as_ref()
+            .map(|_| format_args!("[redacted]"));
+        f.debug_struct("Settings")
+            .field("enabled", &self.enabled)
+            .field("paused", &self.paused)
+            .field("url", &self.url)
+            .field("auth_kind", &self.auth_kind)
+            .field("username", &self.username)
+            .field("sealed_secret", &sealed)
+            .field("secret_hint", &format_args!("[redacted]"))
+            .field("ca_pem", &self.ca_pem)
+            .field("index_prefix", &self.index_prefix)
+            .field("rotation", &self.rotation)
+            .field("instance", &self.instance)
+            .field("kinds", &self.kinds)
+            .field("ship_existing", &self.ship_existing)
+            .field("batch_documents", &self.batch_documents)
+            .field("batch_bytes", &self.batch_bytes)
+            .field("flush_seconds", &self.flush_seconds)
+            .field("gzip", &self.gzip)
+            .field("shards", &self.shards)
+            .field("replicas", &self.replicas)
+            .field("refresh_seconds", &self.refresh_seconds)
+            .field("retention_days", &self.retention_days)
+            .field("dashboards_url", &self.dashboards_url)
+            .field("first_run_id", &self.first_run_id)
+            .field("documents_shipped", &self.documents_shipped)
+            .field("documents_skipped", &self.documents_skipped)
+            .field("last_success_at", &self.last_success_at)
+            .finish()
+    }
 }
 
 impl Settings {
@@ -534,6 +572,21 @@ impl Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sealed_secret_and_its_hint_are_not_printed() {
+        let mut settings = crate::server::shipper::tests::settings_for("logs");
+        settings.sealed_secret = Some(vec![251, 252, 253, 254]);
+        settings.secret_hint = "hint-ab".into();
+        let shown = format!("{settings:?}");
+        assert!(
+            shown.contains("[redacted]") && shown.contains("os.example"),
+            "{shown}"
+        );
+        for secret in ["251, 252", "hint-ab"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+    }
 
     #[test]
     fn index_suffix_at_the_edges_of_a_day_a_month_and_a_year() {

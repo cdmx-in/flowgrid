@@ -2,8 +2,9 @@
 # The install script against a fake server (fake-server.py): no MillGate and no database, and a
 # fake `millgate` in the archive that writes down how it was called. Runs in an Alpine
 # container with --network host. Checks that a checksum mismatch aborts, that plain http on
-# another host is refused, that --server and --token are accepted, and that the token is neither
-# echoed nor on any command line the script starts. Needs docker, python3. Port: FAKE_PORT (8205).
+# another host is refused, that a redirect is not followed, that --server is accepted and --token
+# refused, and that the token is neither echoed nor on any command line the script starts.
+# Needs docker, python3. Port: FAKE_PORT (8205).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -50,6 +51,10 @@ run_phase() {
   kill "$PID" 2>/dev/null || true
   wait "$PID" 2>/dev/null || true
   PID=""
+  case $phase in redirect_*)
+    # It must not have gone where it was sent.
+    if grep -q '^/elsewhere/' "$WORK/requests"; then echo "FAIL the script followed a redirect"; failed=1; else echo "ok   no redirect was followed"; fi ;;
+  esac
   if [ "$phase" = refuse ]; then
     # It must have refused before it asked for a package.
     if grep -q '/install/packages/' "$WORK/requests"; then echo "FAIL the script asked for a package of a server it refuses"; failed=1; else echo "ok   no package was requested from the refused server"; fi
@@ -60,6 +65,8 @@ run_phase good "http://127.0.0.1:$PORT" good
 run_phase badsum "http://127.0.0.1:$PORT" badsum
 run_phase dup "http://127.0.0.1:$PORT" dup
 run_phase slash "http://127.0.0.1:$PORT" slash
+run_phase redirect_sums "http://127.0.0.1:$PORT" redirect_sums
+run_phase redirect_package "http://127.0.0.1:$PORT" redirect_package
 run_phase refuse "http://192.168.1.20:8080" good
 if [ "$failed" -eq 0 ]; then echo "ALL PASSED"; else echo "SOMETHING FAILED"; fi
 exit "$failed"

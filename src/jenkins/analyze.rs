@@ -1084,6 +1084,21 @@ fn make_draft(w: &mut Work) -> Option<Drafted> {
     }
 }
 
+/// The draft with every secret that `scan` finds replaced by a placeholder, and nothing else
+/// changed: the same steps, read back by the strict parser. `None` when that cannot be done,
+/// because a draft that may hold a secret is not kept at all.
+fn without_secrets(yaml: &str) -> Option<String> {
+    let limit = pipeline::DEFAULT_MAX_TIMEOUT;
+    let before = pipeline::parse(yaml.as_bytes(), limit).ok()?;
+    let clean = scan::redact(yaml);
+    let after = pipeline::parse(clean.as_bytes(), limit).ok()?;
+    let same = before.steps.len() == after.steps.len()
+        && before.steps.iter().zip(&after.steps).all(|(a, b)| {
+            a.name == b.name && a.image == b.image && a.timeout_secs == b.timeout_secs
+        });
+    (same && scan::scan(&clean).is_empty()).then_some(clean)
+}
+
 fn conclude(mut w: Work, plugins: Vec<String>) -> Analysis {
     script_problems(&mut w);
     let labels = std::mem::take(&mut w.labels);
@@ -1136,6 +1151,17 @@ fn conclude(mut w: Work, plugins: Vec<String>) -> Analysis {
             }
         }
     }
+    // The draft leaves here without a secret in it: the findings below say where each was.
+    let in_draft = hits.iter().any(|(_, _, in_script)| !in_script);
+    let drafted = drafted.and_then(|mut d| {
+        if in_draft {
+            d.yaml = without_secrets(&d.yaml)?;
+        }
+        Some(d)
+    });
+    if in_draft && drafted.is_none() {
+        w.note("draft_not_faithful", Severity::Fatal, "");
+    }
     for (line, hit, in_script) in hits {
         let detail = if in_script {
             format!("{}, line {} of a script", hit.kind, hit.line)
@@ -1180,5 +1206,36 @@ fn conclude(mut w: Work, plugins: Vec<String>) -> Analysis {
         placeholder_image,
         facts: w.facts,
         uses_credentials: w.uses_credentials,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(first_name: &str, first_run: &str) -> String {
+        format!(
+            "clone: {{ depth: 1 }}\nsteps:\n  - name: \"{first_name}\"\n    image: \"alpine:3\"\n    run: |\n      {first_run}\n  - name: \"second\"\n    image: \"alpine:3\"\n    run: |\n      echo second\n"
+        )
+    }
+
+    #[test]
+    fn a_draft_is_kept_only_when_the_secret_can_be_taken_out_and_nothing_else_changes() {
+        // Built from parts: the text of this file is scanned for secrets too.
+        let token = ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
+        let out = without_secrets(&draft("one", &format!("export T={token}"))).expect("a draft");
+        assert!(!out.contains(&token) && out.contains("export T=__REDACTED_SECRET__"));
+        assert!(out.ends_with("      echo second\n"));
+        // A header with no footer is not a reason to cut the rest of the draft off.
+        let header = format!("echo '-----BEGIN {} PRIVATE KEY-----'", "RSA");
+        let out = without_secrets(&draft("one", &header)).expect("a draft");
+        let parsed = pipeline::parse(out.as_bytes(), pipeline::DEFAULT_MAX_TIMEOUT).unwrap();
+        assert_eq!(parsed.steps.len(), 2);
+        assert!(!out.contains("BEGIN RSA"), "{out}");
+        // A secret in a name would change the step, so there is no draft at all.
+        assert_eq!(without_secrets(&draft(&token, "true")), None);
+        // Nothing to take out: the same text.
+        let plain = draft("one", "make test");
+        assert_eq!(without_secrets(&plain).as_deref(), Some(plain.as_str()));
     }
 }

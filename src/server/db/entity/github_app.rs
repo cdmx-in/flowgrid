@@ -3,7 +3,7 @@
 
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+#[derive(Clone, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "github_app")]
 pub struct Model {
     #[sea_orm(primary_key)]
@@ -12,6 +12,20 @@ pub struct Model {
     pub slug: String,
     pub github_client_id: String,
     pub private_key: Vec<u8>,
+}
+
+// Not derived: `{:?}` of a derived one prints a secret, byte by byte.
+#[rustfmt::skip]
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model")
+            .field("id", &self.id)
+            .field("github_app_id", &self.github_app_id)
+            .field("slug", &self.slug)
+            .field("github_client_id", &self.github_client_id)
+            .field("private_key", &format_args!("[redacted]"))
+            .finish()
+    }
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

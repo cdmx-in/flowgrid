@@ -107,7 +107,9 @@ impl Finding {
             severity,
             line: None,
             preview: None,
-            detail: clean(&detail.into()),
+            // Text of a job that a finding quotes, the options of a docker agent among it, may
+            // hold a secret: a finding is stored, shown and written to a report.
+            detail: clean(&super::scan::redact(&detail.into())),
         }
     }
 
@@ -504,7 +506,7 @@ fn words(name: &str) -> Words {
         ),
         "possible_secret" => (
             "Possible secret in the script",
-            "A line looks like a secret ({detail}). The draft keeps the text exactly as written. Importing the job is refused unless you accept it: the project is then created with the matched text replaced by __REDACTED_SECRET__, so that people who can read the project do not see it.",
+            "A line looks like a secret ({detail}). MillGate took the text out and put __REDACTED_SECRET__ in its place, in the draft, in the report and in the files it writes, so none of them holds it. The step cannot work until the real value is given to it. Importing the job is refused unless you accept that.",
             "Create a MillGate secret and rotate the credential: it was written in a script, so treat it as exposed.",
         ),
         "image_required" => (

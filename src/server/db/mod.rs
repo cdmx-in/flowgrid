@@ -37,6 +37,8 @@ pub mod users;
 #[cfg(test)]
 mod conventions_tests;
 #[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
 mod entity_tests;
 #[cfg(test)]
 mod leak_tests;

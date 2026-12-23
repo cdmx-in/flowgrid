@@ -50,12 +50,32 @@ fn capped(line: &str) -> &str {
 /// What stands in the place of a secret that was taken out of a script.
 pub const REDACTED: &str = "__REDACTED_SECRET__";
 
+/// A private key, one [`REDACTED`] for each of its lines, so that what is around it keeps its
+/// line numbers: a finding says "line 12", and line 12 is still where the key was.
+fn mask_lines(key: &str) -> String {
+    let lines: Vec<String> = key
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            let indent = if i == 0 {
+                ""
+            } else {
+                &line[..line.len() - line.trim_start().len()]
+            };
+            format!("{indent}{REDACTED}")
+        })
+        .collect();
+    lines.join("\n")
+}
+
 /// The text with everything `scan` finds replaced by [`REDACTED`], the whole of a private key
-/// included. Used when a job with a secret in its script is imported on purpose: the project's
-/// pipeline is readable by more people than the admin.
+/// included. It keeps the number of lines. Used when a draft is made, so that no secret is stored
+/// or shown, and when a job that had one is imported on purpose: the project's pipeline is
+/// readable by more people than the admin.
 pub fn redact(text: &str) -> String {
     let mut out = text.to_owned();
-    // Private keys, from header to footer.
+    // Private keys, from header to footer. A header with no footer is taken out alone: what
+    // follows it may be anything, and a script is not cut short for a line that says "BEGIN".
     let mut from = 0;
     while let Some(at) = out[from..].find("-----BEGIN ") {
         let begin = from + at;
@@ -71,22 +91,29 @@ pub fn redact(text: &str) -> String {
                 let footer = header_end + e + 9;
                 out[footer..].find("-----").map(|f| footer + f + 5)
             })
-            .unwrap_or(out.len());
-        out.replace_range(begin..end, REDACTED);
-        from = begin + REDACTED.len();
+            .unwrap_or(header_end);
+        let masked = mask_lines(&out[begin..end]);
+        out.replace_range(begin..end, &masked);
+        from = begin + masked.len();
     }
     let mut result = String::with_capacity(out.len());
     for line in out.split_inclusive('\n') {
         let body = line.strip_suffix('\n').unwrap_or(line);
-        let mut values: Vec<String> = line_findings(capped(body))
-            .into_iter()
-            .filter(|(kind, value)| *kind != "private_key" && !value.is_empty())
-            .map(|(_, value)| value)
-            .collect();
-        values.sort_by_key(|v| std::cmp::Reverse(v.len()));
         let mut changed = body.to_owned();
-        for value in values {
-            changed = changed.replace(&value, REDACTED);
+        // `assignment` names one value of a line, so a second is found when the first is gone.
+        for _ in 0..16 {
+            let mut values: Vec<String> = line_findings(capped(&changed))
+                .into_iter()
+                .filter(|(kind, value)| *kind != "private_key" && !value.is_empty())
+                .map(|(_, value)| value)
+                .collect();
+            if values.is_empty() {
+                break;
+            }
+            values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+            for value in values {
+                changed = changed.replace(&value, REDACTED);
+            }
         }
         result.push_str(&changed);
         if body.len() != line.len() {
@@ -339,7 +366,7 @@ fn assignment(line: &str) -> Option<String> {
                 _ => value
                     .chars()
                     .take(520)
-                    .take_while(|c| !c.is_whitespace() && !";),\\".contains(*c))
+                    .take_while(|c| !c.is_whitespace() && !";),\\'\"".contains(*c))
                     .collect(),
             };
             if literal(&taken) {
@@ -364,6 +391,9 @@ fn assignment(line: &str) -> Option<String> {
         for pair in words.windows(2) {
             if (pair[0] == "-u" || pair[0] == "--user")
                 && let Some((_, p)) = pair[1].trim_matches(['\'', '"']).split_once(':')
+                // Not the quotes round it, nor the backslashes that escape them in a draft that
+                // is one quoted line: what is taken out leaves the quotes balanced.
+                && let p = p.trim_matches(['\'', '"', '\\'])
                 && literal(p)
             {
                 return Some(p.to_owned());
@@ -623,6 +653,59 @@ mod tests {
         );
         assert_eq!(redact("nothing to hide\n"), "nothing to hide\n");
         assert_eq!(redact("no newline at the end"), "no newline at the end");
+    }
+
+    #[test]
+    fn redaction_keeps_every_line_where_it_was() {
+        // Built from parts: the text of this file is scanned for secrets too.
+        let key = format!(
+            "-----BEGIN {0} PRIVATE KEY-----\n  MIIEowIBAAKCAQEAxyz\n  abcdefgh\n  -----END {0} PRIVATE KEY-----",
+            "RSA"
+        );
+        let text = format!("a\n  {key}\nb\nexport K=AKIAIOSFODNN7EXAMPLE\nc\n");
+        let before = scan(&text);
+        let out = redact(&text);
+        assert_eq!(out.lines().count(), text.lines().count(), "{out}");
+        // Each finding names a line of the text it was found in, and that line holds the
+        // placeholder in the redacted one.
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(before.len() >= 2);
+        for hit in &before {
+            assert!(lines[hit.line as usize - 1].contains(REDACTED), "{hit:?}");
+        }
+        assert_eq!(lines[0], "a");
+        for line in &lines[1..5] {
+            assert_eq!(*line, format!("  {REDACTED}"));
+        }
+        assert_eq!(lines[5], "b");
+        // A header with no footer is taken out alone: the rest of the text is not.
+        let open = "echo '-----BEGIN RSA PRIVATE KEY-----'\nstep two\nstep three\n";
+        assert_eq!(
+            redact(open),
+            format!("echo '{REDACTED}'\nstep two\nstep three\n")
+        );
+        // A bearer token with an underscore in it is taken out whole.
+        let bearer = "curl -H 'Authorization: Bearer abcdef_ghijklmnop' h";
+        let out = redact(bearer);
+        assert!(!out.contains("ghijkl") && !out.contains("abcdef"), "{out}");
+    }
+
+    #[test]
+    fn redaction_takes_out_every_value_of_a_line_and_leaves_the_quotes_balanced() {
+        // `assignment` names one value of a line: the second is found once the first is gone.
+        let line = "curl -u admin:\"S3cretPassw0rd\" -d 'password=hunter2hunter2' h";
+        let out = redact(line);
+        assert!(scan(&out).is_empty(), "{out}");
+        assert!(!out.contains("S3cret") && !out.contains("hunter2"), "{out}");
+        assert_eq!(out.matches('"').count(), 2, "{out}");
+        assert_eq!(out.matches('\'').count(), 2, "{out}");
+        // A draft that is one quoted line escapes its quotes with a backslash.
+        let quoted = "run: \"curl -u admin:\\\"S3cretPassw0rd\\\" h\\n\"";
+        let out = redact(quoted);
+        assert_eq!(
+            out,
+            format!("run: \"curl -u admin:\\\"{REDACTED}\\\" h\\n\"")
+        );
     }
 
     #[test]

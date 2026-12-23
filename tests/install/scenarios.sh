@@ -114,18 +114,13 @@ purge() { MILLGATE_TOKEN='' sh /tmp/runner.sh --uninstall --purge >/dev/null 2>&
 
 summary() {
   kill "$SAMPLER" 2>/dev/null
-  # No token was ever in a command line that a ps could have shown. The one exception is the
-  # token that a scenario gave to the installer itself with --token, which is the person's own
-  # choice of the less careful way: that one may be in the installer's line, and in no other.
+  # No token was ever in a command line that a ps could have shown, the installer's own
+  # included: the one that a scenario gives to --token is not a real one (it is refused).
   leaked=0
   for n in 1 2 3 4 5 6 7 8; do
     t=$(token "$n")
     [ -n "$t" ] || continue
-    if [ "$n" -eq 2 ]; then
-      lines=$(grep -F -- "$t" /tmp/ps-samples 2>/dev/null | grep -v '^sh /tmp/runner.sh ' | sort -u)
-    else
-      lines=$(grep -F -- "$t" /tmp/ps-samples 2>/dev/null | sort -u)
-    fi
+    lines=$(grep -F -- "$t" /tmp/ps-samples 2>/dev/null | sort -u)
     if [ -n "$lines" ]; then
       leaked=1
       # What carried it, with the token itself hidden.
@@ -288,9 +283,21 @@ main_phase() {
   expect "  the settings file is gone" absent /etc/millgate/runner.env
   expect "  nothing of the package is left" absent "$(unit_file)"
 
-  # --- A second host: --token on the command line works too, and the token stays out of the output.
-  run --no-start --token "$T2" --name second
-  says "fresh install with --token: exit status 0" "rc=$RC" "rc=0"
+  # --- --token is refused, in both forms, before anything is installed, and what followed it is
+  # not echoed. (Not a real token: a real one would be in a sampled command line, as the summary checks.)
+  NOT_A_TOKEN=mgreg_not_a_real_token_0123456789abcdef
+  for form in separate joined; do
+    if [ "$form" = separate ]; then run --no-start --token "$NOT_A_TOKEN"; else run --no-start "--token=$NOT_A_TOKEN"; fi
+    expect "--token ($form): exit status is not 0" test "$RC" -ne 0
+    says "  says that it is not accepted, and to use MILLGATE_TOKEN" "$OUT" "--token is not accepted"
+    says "  and what to do" "$OUT" "Set MILLGATE_TOKEN in the environment"
+    lacks "  the value is not echoed" "$OUT" "$NOT_A_TOKEN"
+    expect "  nothing was installed or registered" absent /var/lib/millgate-runner/runner.json
+  done
+
+  # --- A second host: the token in the environment, and it stays out of the output.
+  run_with "$T2" --no-start --name second
+  says "fresh install with the token in the environment: exit status 0" "rc=$RC" "rc=0"
   lacks "  the token is not echoed" "$OUT" "$T2"
   expect "  registered" exists /var/lib/millgate-runner/runner.json
   purge

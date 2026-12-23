@@ -1282,3 +1282,216 @@ async fn testing_a_connection_is_audited_keeps_plain_http_to_saved_connections_a
     t.done();
     Ok(())
 }
+
+/// What the secret samples of `tests/jenkins_golden` hold, written the way they are. Built from
+/// parts: the text of this file is scanned for secrets too.
+fn sample_secrets() -> Vec<String> {
+    vec![
+        "AKIAIOSFODNN7EXAMPLE".into(),
+        "correct-horse-battery-staple".into(),
+        "S3cretPassw0rd".into(),
+        ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat(),
+        "abcdef0123456789abcdef".into(),
+    ]
+}
+
+/// Everything the importer keeps about the jobs, as one text.
+async fn stored_text(t: &T) -> anyhow::Result<String> {
+    let mut all = String::new();
+    for sql in [
+        "SELECT coalesce(group_concat(draft, char(10)), '') FROM jenkins_jobs",
+        "SELECT coalesce(group_concat(coalesce(preview, '') || ' ' || coalesce(detail, ''), char(10)), '') FROM jenkins_job_findings",
+        "SELECT coalesce(group_concat(fact_value, char(10)), '') FROM jenkins_job_facts",
+        "SELECT coalesce(group_concat(coalesce(actor_name, '') || action || coalesce(note, ''), char(10)), '') FROM audit_entries",
+    ] {
+        all.push_str(
+            &sqlx::query_scalar::<_, String>(sql)
+                .fetch_one(&t.app.db)
+                .await?,
+        );
+        all.push('\n');
+    }
+    Ok(all)
+}
+
+#[tokio::test]
+async fn a_secret_in_a_job_is_in_no_stored_row_no_answer_no_report_and_no_log() -> anyhow::Result<()>
+{
+    let logs = captured_logs();
+    let (t, fake) = seeded().await?;
+    let id = t.connect(&fake, true).await?;
+    t.scan(id, None).await?;
+    let (_, all) = t
+        .get(&format!("/api/v1/jenkins/connections/{id}/jobs"))
+        .await?;
+    for name in ["freestyle_secrets_in_script", "declarative_secrets"] {
+        let job = jobs_named(&all, name)["id"].as_i64().unwrap();
+        let (code, detail) = t.get(&format!("/api/v1/jenkins/jobs/{job}")).await?;
+        assert_eq!(code, StatusCode::OK);
+        // The draft is there, with the placeholder where the secret was, and the findings say where.
+        let draft = detail["draft"].as_str().unwrap();
+        assert!(draft.contains("__REDACTED_SECRET__"), "{name}: {draft}");
+        let secrets = detail["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "possible_secret")
+            .count();
+        assert!(secrets >= 2, "{name}: {detail}");
+    }
+    for path in ["markdown", "csv"] {
+        let (code, _) = t
+            .text(&format!(
+                "/api/v1/jenkins/connections/{id}/report?format={path}"
+            ))
+            .await?;
+        assert_eq!(code, StatusCode::OK);
+    }
+    let kept = format!("{}{}", stored_text(&t).await?, t.seen.lock().unwrap());
+    let logged = String::from_utf8_lossy(&logs.lock().unwrap()).into_owned();
+    for secret in sample_secrets() {
+        assert!(!kept.contains(&secret), "{secret} is stored or was sent");
+        assert!(!logged.contains(&secret), "{secret} is in a log line");
+    }
+    t.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edited_draft_with_a_secret_in_it_is_refused_by_kind_and_line_and_never_stored()
+-> anyhow::Result<()> {
+    let (t, fake) = seeded().await?;
+    let id = t.connect(&fake, true).await?;
+    t.scan(id, None).await?;
+    let (_, all) = t
+        .get(&format!("/api/v1/jenkins/connections/{id}/jobs"))
+        .await?;
+    let job = jobs_named(&all, "freestyle_basic")["id"].as_i64().unwrap();
+    let path = format!("/api/v1/jenkins/jobs/{job}/draft");
+    let (_, detail) = t.get(&format!("/api/v1/jenkins/jobs/{job}")).await?;
+    let draft = detail["draft"]
+        .as_str()
+        .unwrap()
+        .replace("replace-with-your-build-image", "alpine:3");
+    let before = draft.clone();
+    // Saved as it is: fine.
+    let (code, saved) = t.post(&path, json!({"source": draft})).await?;
+    assert_eq!(code, StatusCode::OK, "{saved}");
+    // With a secret typed in: refused, and the answer names the kind and the line, not the text.
+    let secret = "correct-horse-battery-staple";
+    let bad = draft.replacen(
+        "      make test\n",
+        &format!("      make test\n      export DB_PASSWORD='{secret}'\n"),
+        1,
+    );
+    let line = bad.lines().position(|l| l.contains(secret)).unwrap() + 1;
+    let drafts_audited = "SELECT COUNT(*) FROM audit_entries WHERE action LIKE '%draft%'";
+    let audited = t.count(drafts_audited).await?;
+    assert!(audited >= 1);
+    let (code, answer) = t.post(&path, json!({"source": bad})).await?;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(answer["error"]["code"], "possible_secret");
+    assert_eq!(
+        t.count(drafts_audited).await?,
+        audited,
+        "a refusal is not a change"
+    );
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("line {line}")) && message.contains("hardcoded credential"),
+        "{message}"
+    );
+    assert!(!answer.to_string().contains(secret));
+    // Nothing of it was stored or audited, and what was stored before is still there.
+    let (_, after) = t.get(&format!("/api/v1/jenkins/jobs/{job}")).await?;
+    assert_eq!(after["draft"].as_str().unwrap(), before);
+    assert!(!stored_text(&t).await?.contains(secret));
+    // A secret of another kind, in a line of its own, is named by its kind too.
+    let token = ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat();
+    let bad = draft.replacen(
+        "      make test\n",
+        &format!("      make test {token}\n"),
+        1,
+    );
+    let (code, answer) = t.post(&path, json!({"source": bad})).await?;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("github token")
+    );
+    assert!(!answer.to_string().contains(&token));
+    // Two at once are listed together.
+    let both = draft.replacen(
+        "      make test\n",
+        &format!("      make test {token}\n      export DB_PASSWORD='{secret}'\n"),
+        1,
+    );
+    let (_, answer) = t.post(&path, json!({"source": both})).await?;
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("secrets") && message.contains("github token"),
+        "{message}"
+    );
+    assert!(!message.contains(secret) && !message.contains(&token));
+    // The placeholder is not a secret: a draft the importer made from a job that had them
+    // can be edited and saved.
+    let other = jobs_named(&all, "freestyle_secrets_in_script")["id"]
+        .as_i64()
+        .unwrap();
+    let (_, detail) = t.get(&format!("/api/v1/jenkins/jobs/{other}")).await?;
+    let edited = detail["draft"]
+        .as_str()
+        .unwrap()
+        .replace("replace-with-your-build-image", "alpine:3");
+    let (code, saved) = t
+        .post(
+            &format!("/api/v1/jenkins/jobs/{other}/draft"),
+            json!({"source": edited}),
+        )
+        .await?;
+    assert_eq!(code, StatusCode::OK, "{saved}");
+    t.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_draft_stored_by_an_earlier_version_is_shown_and_imported_without_its_secret()
+-> anyhow::Result<()> {
+    let (t, fake) = seeded().await?;
+    let id = t.connect(&fake, true).await?;
+    t.scan(id, None).await?;
+    let (_, all) = t
+        .get(&format!("/api/v1/jenkins/connections/{id}/jobs"))
+        .await?;
+    let job = jobs_named(&all, "freestyle_basic")["id"].as_i64().unwrap();
+    // A row as it was before drafts were made without secrets: the text typed in, no finding.
+    let secret = "correct-horse-battery-staple";
+    let (_, detail) = t.get(&format!("/api/v1/jenkins/jobs/{job}")).await?;
+    let old = detail["draft"].as_str().unwrap().replace(
+        "      make test\n",
+        &format!("      make test\n      export DB_PASSWORD='{secret}'\n"),
+    );
+    sqlx::query("UPDATE jenkins_jobs SET draft = ? WHERE id = ?")
+        .bind(&old)
+        .bind(job)
+        .execute(&t.app.db)
+        .await?;
+    let (_, shown) = t.get(&format!("/api/v1/jenkins/jobs/{job}")).await?;
+    assert!(!shown.to_string().contains(secret), "{shown}");
+    assert!(
+        shown["draft"]
+            .as_str()
+            .unwrap()
+            .contains("__REDACTED_SECRET__")
+    );
+    // Importing it is not a way round: it waits for the agreement, as a job with a finding does.
+    let import = format!("/api/v1/jenkins/connections/{id}/import");
+    let (_, preview) = t
+        .post(&import, json!({"jobs": [job], "dry_run": true}))
+        .await?;
+    assert_eq!(preview["items"][0]["action"], "needs_acknowledgement");
+    t.done();
+    Ok(())
+}

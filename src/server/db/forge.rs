@@ -281,12 +281,23 @@ pub async fn github_renamed(
 // ---- Webhooks ----------------------------------------------------------------------------------
 
 /// A delivery's hook, found by the key in its address.
-#[derive(Clone, Debug, FromQueryResult)]
+#[derive(Clone, FromQueryResult)]
 pub struct Hook {
     pub project: i64,
     pub forge: String,
     /// Sealed.
     pub secret: Vec<u8>,
+}
+
+// Not derived: `{:?}` of a derived one prints the sealed secret, byte by byte.
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hook")
+            .field("project", &self.project)
+            .field("forge", &self.forge)
+            .field("secret", &format_args!("[redacted]"))
+            .finish()
+    }
 }
 
 /// The hook of a project that follows a forge, by its key. Takes no access: a delivery is

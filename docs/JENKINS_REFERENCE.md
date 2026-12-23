@@ -363,7 +363,7 @@ How it is used: [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md).
 | `build`, other steps | 3 | `build` is a downstream trigger. Anything unknown is manual | `downstream_trigger`, `unsupported_step` |
 | Git SCM: address, branch, options | 10 | https address without credentials becomes the source. Others: no source. A branch other than `main`, `master` or `HEAD` is a warning. An inline declarative pipeline that never names a repository has no source (blocker) | `scm_not_https`, `scm_missing`, `scm_multiple`, `scm_branch`, `scm_extension`, `scm_credentials`, `scm_unsupported` |
 | Plugins | 6 | Every plugin the job files name, minus the plain ones, is listed | `unsupported_plugin` |
-| Secrets typed into scripts | 8 | Found by a scanner (blocker). Importing is refused unless agreed, and then the project's pipeline has the text replaced. The admin-only draft keeps it | `possible_secret` |
+| Secrets typed into scripts | 8 | Found by a scanner (blocker). The text is taken out of the draft when it is made, and a draft with a secret in it is refused when saved. Importing is refused unless agreed | `possible_secret` |
 | Disabled job | 1 | Imported like any other, with a note | `disabled_job` |
 | Build history, artifacts, credentials' values | 11 | Not read | none |
 
