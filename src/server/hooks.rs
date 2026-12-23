@@ -53,10 +53,12 @@ fn tag(value: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// What a key looks like: `mghook_` and 64 hexadecimal characters, as `auth::random_token`
+/// What a key looks like: `fghook_` and 64 hexadecimal characters, as `auth::random_token`
 /// makes them. Anything else cannot be one of ours, and costs no query.
 fn key_shaped(key: &str) -> bool {
-    key.strip_prefix("mghook_")
+    key.strip_prefix("fghook_")
+        // Registered at the forge under the old name, and not registered again.
+        .or_else(|| key.strip_prefix("mghook_"))
         .is_some_and(|rest| rest.len() == 64 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
@@ -147,8 +149,8 @@ pub async fn register(app: &App, access: &Access, p: &Project) -> anyhow::Result
     if let Ok(mut clock) = app.clock.lock() {
         clock.hook_tried.insert(p.id, now());
     }
-    let key = auth::random_token("mghook")?;
-    let secret = auth::random_token("mgsec")?;
+    let key = auth::random_token("fghook")?;
+    let secret = auth::random_token("fgsec")?;
     let sealed = app.key.seal(&purpose(p.id), secret.as_bytes())?;
     let repo = p.repo.key();
     // In the database first: the forge may call before it has finished answering. Only while
@@ -314,8 +316,9 @@ mod tests {
 
     #[test]
     fn only_a_key_we_made_is_looked_up() {
+        assert!(super::key_shaped(&format!("fghook_{}", "0f".repeat(32))));
         assert!(super::key_shaped(&format!("mghook_{}", "0f".repeat(32))));
-        for bad in ["", "mghook_", "mghook_zz", "short"] {
+        for bad in ["", "fghook_", "fghook_zz", "short"] {
             assert!(!super::key_shaped(bad), "{bad}");
         }
     }

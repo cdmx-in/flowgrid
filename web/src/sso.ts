@@ -50,26 +50,31 @@ export function startUrl(id: number, next = ""): string {
   return `/api/auth/oidc/${id}/start${path ? `?next=${encodeURIComponent(path)}` : ""}`;
 }
 
-/** The reference the server puts on a failed sign-in, or nothing. Shown as text only. */
-export function failureReference(search: string): string {
-  const ref = new URLSearchParams(search).get("sso_error") ?? "";
-  return /^[A-Za-z0-9_-]{8}$/.test(ref) ? ref : "";
+/** What a failed sign-in says, by the `why` the server gives. */
+const FAILURES: Record<string, string> = {
+  access: "Account not found or inactive. Contact your administrator.",
+  email: "No verified email address from your sign-in provider.",
+  retry: "Sign-in did not finish. Try again.",
+};
+
+/** What to say on the sign-in page after a provider sign-in that failed, or "". */
+export function signInFailure(search: string): string {
+  const query = new URLSearchParams(search);
+  if (!query.has("sso_error")) return "";
+  const why = query.get("why") ?? "";
+  return Object.hasOwn(FAILURES, why) ? FAILURES[why]! : "Could not sign you in. Contact your administrator.";
 }
 
-/** What a failed sign-in is called, by the `why` the server gives. Anything else is a fault of the set-up. */
-const FAILURES: Record<string, { title: string; text: string }> = {
-  access: { title: "You don't have access", text: "This account has no access to Flowgrid. Ask your administrator to add you." },
-  email: { title: "No verified email address", text: "Your sign-in provider did not send a verified email address. Verify your email there, then try again." },
-  retry: { title: "Please try again", text: "That sign-in could not be completed. Wait a moment, then try again." },
-};
-const SETUP_FAULT = { title: "Single sign-on is not working", text: "This is a set-up problem, not your account. Give your administrator this reference." };
+/** `/settings/signin`: whether people may sign in with a password. */
+export interface SignInSetting { password_login: boolean; forced_on: boolean; sso_available: boolean; can_turn_off: boolean }
 
-/** What to say after a sign-in that failed, or nothing. Only a set-up fault has a reference to hand on: the others say what to do. */
-export function signInFailure(search: string): { title: string; text: string; reference: string } | null {
-  const reference = failureReference(search);
-  if (!reference) return null;
-  const why = new URLSearchParams(search).get("why") ?? "";
-  return Object.hasOwn(FAILURES, why) ? { ...FAILURES[why]!, reference: "" } : { ...SETUP_FAULT, reference };
+/** Why the password switch cannot be moved, in a line, or "". */
+export function switchLocked(s: SignInSetting): string {
+  if (s.forced_on) return "Forced on by FLOWGRID_FORCE_PASSWORD_LOGIN.";
+  // Stored off, but passwords are accepted while no provider can be used.
+  if (!s.password_login && !s.sso_available) return "On for now: no single sign-on provider is enabled.";
+  if (!s.password_login || s.can_turn_off) return "";
+  return s.sso_available ? "Sign in through single sign-on first, then you can turn this off." : "No single sign-on provider. Add one before turning this off.";
 }
 
 /** Where the provider's logout is: an https address, or http on this machine. Anything else is ignored. */
@@ -86,13 +91,17 @@ export const domainList = (text: string): string[] =>
   text.split(/[\s,]+/).map((d) => d.toLowerCase()).filter(Boolean);
 
 /** Why the form cannot be sent yet, in a sentence, or nothing. */
-export function problem(f: { name: string; issuer: string; client_id: string; scopes: string; domains: string }): string {
+export function problem(f: { name: string; issuer: string; client_id: string; scopes: string; domains: string; kind?: Kind; allowed_groups?: string; admin_groups?: string }): string {
   if (!f.name.trim()) return "Give the provider a name. It is on the sign-in button.";
   if (!/^https:\/\/[^\s/?#@]+[^\s?#]*$/.test(f.issuer.trim()) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?([^\s?#]*)$/.test(f.issuer.trim())) {
     return "The issuer is an https address, such as https://accounts.google.com. Plain http works only for localhost.";
   }
   if (!f.client_id.trim()) return "Enter the client ID the provider gave you.";
-  if (!f.scopes.trim().split(/\s+/).includes("openid")) return "The scopes must include openid.";
+  const scopes = f.scopes.trim().split(/\s+/);
+  if (!scopes.includes("openid")) return "The scopes must include openid.";
+  if (f.kind === "authbridge" && `${f.allowed_groups ?? ""}${f.admin_groups ?? ""}`.trim() && !scopes.includes("groups")) {
+    return "Add groups to the scopes. Without it, AuthBridge sends no group names.";
+  }
   if (domainList(f.domains).some((d) => !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d))) return "Domains look like example.com, separated by spaces.";
   return "";
 }
@@ -100,6 +109,8 @@ export function problem(f: { name: string; issuer: string; client_id: string; sc
 export interface Provider {
   id: number; name: string; kind: Kind; issuer: string; client_id: string; has_secret: boolean;
   scopes: string; domains: string; create_users: boolean; link_by_email: boolean; enabled: boolean;
+  /** Group names, comma separated: who may sign in ("" is anyone), and who is an admin. */
+  allowed_groups: string; admin_groups: string;
   redirect_uri: string | null; identities: number;
 }
 export interface Listing { unavailable: string | null; next_redirect_uri: string | null; post_logout_uri: string | null; providers: Provider[] }

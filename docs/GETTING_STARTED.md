@@ -24,7 +24,7 @@ section below says "has not been tried", that is still true. Details: [STATUS.md
 
 ## Run it
 
-Needs Rust (the version in `rust-toolchain.toml`), Node 20.19+ or 22.12+ to build the web UI,
+Needs Rust (the version in `rust-toolchain.toml`), Node 26 to build the web UI,
 and, on the runner host, Docker.
 
 ```sh
@@ -323,8 +323,8 @@ cannot be read.
 
 People can sign in with Google, AuthBridge or any provider that speaks OpenID Connect (a
 discovery document at `<issuer>/.well-known/openid-configuration`). Flowgrid is the client. It
-uses the authorization code flow with PKCE, and the admin password login stays as the way in
-when a provider is down. Needs `--external-url`, with `https` (plain `http` works on
+uses the authorization code flow with PKCE. Password sign-in stays on unless an admin
+[turns it off](#turning-password-sign-in-off). Needs `--external-url`, with `https` (plain `http` works on
 `localhost`, to try it). Add a provider under *Admin > Authentication > Single sign-on*: pick Google,
 AuthBridge or Generic, and the page fills in what it can and shows the two addresses to register
 at the provider:
@@ -333,16 +333,47 @@ at the provider:
 - the **sign-out address**, `<external URL>/login`, for a provider that has a sign-out
 
 Per provider you choose the allowed email domains, whether a first sign-in **creates a user**
-(off by default: the new user has the provider's verified email, no password, no admin right and
-no project, and an admin grants access under *Users*; without a verified email, or when an
+(off by default: the new user has the provider's verified email, no password, no project and, unless
+an [admin group](#who-may-sign-in-and-who-is-an-admin) says so, no admin right, and an admin grants
+access under *Users*; without a verified email, or when an
 account has that address already, the sign-in is refused), and whether it **links to an existing
 user with the same verified email** (off by default, and it trusts the provider: every account
 has an email, so this covers every user who is not an admin and does not already sign in through
-a provider). A person is known by the provider's `sub`, never by their address. Their name and
+a provider, and an admin too when the provider has them in an admin group). A person is known by the provider's `sub`, never by their address. Their name and
 picture are taken from the provider at each sign-in (scope `profile`), replacing what was there.
 A picture is fetched by the server: from the issuer's own host, or from a public one, directly
 and not through `HTTPS_PROXY`. Switching a provider off, deleting it or changing
 its issuer ends the sessions it started.
+
+### Who may sign in, and who is an admin
+
+Two optional lists per provider (not for Google, which sends no groups), matched exactly, letter
+case included, against the `groups` claim of the ID token, or of the userinfo endpoint when the
+token has none. Separate names with commas or new lines.
+
+- **Allowed groups:** only members of one of these, or of an admin group, may sign in. Asked at
+  every sign-in, also of someone who has signed in before.
+- **Admin groups:** an account **with no password** (one single sign-on made) is an admin while the
+  person is in one of these, and stops being one at the first sign-in after they leave it, even if
+  an admin of Flowgrid had ticked the box. Accounts with a password are never changed, and the
+  last admin is never demoted. With *link by email* on, a member of an admin group may also be
+  linked to an existing admin account.
+
+With both lists empty, nothing in a token grants anything. Make sure the provider sends the claim
+(AuthBridge: add `groups` to the scopes): without it nobody is a member of anything. A change at the
+provider counts from the next sign-in; until then a session lasts up to 12 hours and API tokens
+keep working, so disable the user in Flowgrid when someone has to be out at once.
+
+### Turning password sign-in off
+
+An admin who is signed in **through single sign-on** (which shows that it works) turns it off under
+*Admin > Settings*. It comes back by itself while no provider is enabled. It does not end sessions
+already made with a password, and API tokens keep working.
+
+**If you are locked out** (the provider is down, or a group list shuts everybody out), start the
+server with `--force-password-login`, or set `FLOWGRID_FORCE_PASSWORD_LOGIN=true` (with compose: in
+`.env`, then `docker compose up -d`). Sign in with the password of an admin account that has one, such
+as the one made at `/setup`, fix the provider, and remove the setting again.
 
 A generic provider must list `S256` in `code_challenge_methods_supported`, as Google and
 AuthBridge do. **Neither provider has been tried for real.** The code is tested against a fake provider, and the
@@ -389,7 +420,7 @@ To check either one, and tick the boxes in the plan:
 | Sign in with an address outside *Allowed email domains* | The login page says "You don't have access". *Audit* has `sso_login_failed` with the reason and the reference from the page's address |
 | Disable the user, then try | Refused, and the first session ended |
 | *Log out* from an SSO session (AuthBridge) | You end on the Flowgrid login page and AuthBridge no longer has the session |
-| Stop the provider, then sign in as the admin with the password | Works |
+| Stop the provider, then sign in as the admin with the password | Works, unless password sign-in was turned off: then see [the way back in](#turning-password-sign-in-off) |
 
 ## Migrate from Jenkins
 
@@ -436,7 +467,7 @@ Under **Edit project, Pipeline**, **Add step** offers these and fills in the fil
 steps:
   - name: unit tests
     stage: QA                  # optional. Groups steps on the pages; the order is still the list's
-    image: node:24
+    image: node:26
     run: npm test
     on_failure: continue       # stop (default) | continue (run the rest, still fail) | ignore
   - name: secrets
@@ -519,6 +550,7 @@ create the first admin. Change anything with the shell or a `.env` file next to 
 | `FLOWGRID_MEMORY` | `256m` | memory limit, with swap equal to it (none). Login hashing (Argon2) takes about 20 MiB per attempt, four at once, and is the largest user |
 | `FLOWGRID_EXTERNAL_URL` | unset | the https address people open. Set it behind a proxy: the origin check, the runner install script and the Runners page use it |
 | `FLOWGRID_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
+| `FLOWGRID_FORCE_PASSWORD_LOGIN` | unset | `true` offers password sign-in although an admin turned it off: [the way back in](#turning-password-sign-in-off) |
 | `FLOWGRID_IMAGE` | `flowgrid:local` | the image to run |
 
 What the file does and why:

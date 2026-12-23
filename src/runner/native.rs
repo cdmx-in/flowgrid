@@ -11,12 +11,12 @@ const GITLEAKS: &str =
 const TRIVY: &str =
     "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36";
 const SEMGREP: &str =
-    "semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40";
+    "semgrep/semgrep@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402";
 const NEWMAN: &str =
     "postman/newman@sha256:d9b5e780ead0026bbb37f3759cd7b10fc8a88cd4030c8266a7c5e343d75a5198";
 const CURL: &str =
     "curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c";
-const NODE: &str = "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f";
+const NODE: &str = "node@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33";
 
 /// Starts a ZScan scan or a QA Sephire test plan and, unless told not to, waits for its verdict.
 const TRIGGER: &str = include_str!("trigger.js");
@@ -118,7 +118,7 @@ pub fn action(
             } else {
                 ("FLOWGRID_QASEPHIRE", "plan")
             };
-            for (name, from) in [("MG_URL", "URL"), ("MG_KEY", "KEY")] {
+            for (name, from) in [("FG_URL", "URL"), ("FG_KEY", "KEY")] {
                 let from = format!("{prefix}_{from}");
                 let value = host(&from)
                     .filter(|v| !v.is_empty())
@@ -126,11 +126,11 @@ pub fn action(
                 env.push(format!("{name}={value}"));
             }
             env.extend([
-                format!("MG_TOOL={uses}"),
-                format!("MG_TARGET={}", get(target, "")),
-                format!("MG_KIND={}", get("kind", "web")),
-                format!("MG_FAIL_ON={}", get("fail_on", "high")),
-                format!("MG_WAIT={}", get("wait", "true")),
+                format!("FG_TOOL={uses}"),
+                format!("FG_TARGET={}", get(target, "")),
+                format!("FG_KIND={}", get("kind", "web")),
+                format!("FG_FAIL_ON={}", get("fail_on", "high")),
+                format!("FG_WAIT={}", get("wait", "true")),
             ]);
             (NODE, words(&["node", "-e", TRIGGER]))
         }
@@ -202,10 +202,10 @@ mod tests {
         let with = map(&[("plan", "p1"), ("wait", "false")]);
         let built = action("qa-sephire", &with, &map(&[]), host).unwrap();
         for var in [
-            "MG_URL=value of FLOWGRID_QASEPHIRE_URL",
-            "MG_KEY=value of FLOWGRID_QASEPHIRE_KEY",
-            "MG_TARGET=p1",
-            "MG_WAIT=false",
+            "FG_URL=value of FLOWGRID_QASEPHIRE_URL",
+            "FG_KEY=value of FLOWGRID_QASEPHIRE_KEY",
+            "FG_TARGET=p1",
+            "FG_WAIT=false",
         ] {
             assert!(built.env.iter().any(|e| e == var), "{var}");
         }

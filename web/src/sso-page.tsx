@@ -14,17 +14,17 @@ import "./sso.css";
 
 interface Form {
   kind: Kind; name: string; issuer: string; client_id: string; client_secret: string; scopes: string;
-  domains: string; create_users: boolean; link_by_email: boolean; enabled: boolean;
+  domains: string; allowed_groups: string; admin_groups: string; create_users: boolean; link_by_email: boolean; enabled: boolean;
 }
 
 const blank = (kind: Kind): Form => {
   const p = presetFor(kind);
-  return { kind, name: p.name, issuer: p.issuer, client_id: "", client_secret: "", scopes: p.scopes, domains: "", create_users: false, link_by_email: false, enabled: true };
+  return { kind, name: p.name, issuer: p.issuer, client_id: "", client_secret: "", scopes: p.scopes, domains: "", allowed_groups: "", admin_groups: "", create_users: false, link_by_email: false, enabled: true };
 };
 
 const fromProvider = (p: Provider): Form => ({
   kind: p.kind, name: p.name, issuer: p.issuer, client_id: p.client_id, client_secret: "", scopes: p.scopes,
-  domains: p.domains, create_users: p.create_users, link_by_email: p.link_by_email, enabled: p.enabled,
+  domains: p.domains, allowed_groups: p.allowed_groups, admin_groups: p.admin_groups, create_users: p.create_users, link_by_email: p.link_by_email, enabled: p.enabled,
 });
 
 function Copy({ text, what }: { text: string; what: string }) {
@@ -77,6 +77,7 @@ function ProviderForm({ existing, listing }: { existing?: Provider; listing: Lis
   const action = useAction();
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setF((old) => ({ ...old, [key]: value }));
   const preset = presetFor(f.kind);
+  const groups = f.kind !== "google"; // Google sends no groups.
   // Choosing another kind alone is not unsaved work: a new form is compared with the blank one of its kind.
   const dirty = JSON.stringify(f) !== JSON.stringify(existing ? fromProvider(existing) : blank(f.kind));
   useEffect(() => guardLeaving(dirty), [dirty]);
@@ -132,13 +133,21 @@ function ProviderForm({ existing, listing }: { existing?: Provider; listing: Lis
           </div>
         </Step>
         <Step title="Choose who can sign in" text="What happens to a person the provider lets through.">
+          {groups && (
+            <div className="pair">
+              <label>Allowed groups<input value={f.allowed_groups} onChange={(e) => set("allowed_groups", e.target.value)} maxLength={2600} autoComplete="off" placeholder="developers, ops" />
+                <small>Comma separated. Empty allows any group.</small></label>
+              <label>Admin groups<input value={f.admin_groups} onChange={(e) => set("admin_groups", e.target.value)} maxLength={2600} autoComplete="off" placeholder="platform-admins" />
+                <small>Comma separated. Members are admins.</small></label>
+            </div>
+          )}
           <div className="option">
             <label className="check"><input type="checkbox" checked={f.create_users} onChange={(e) => set("create_users", e.target.checked)} />Create users on first sign-in</label>
-            <p>Off: only people who already have an account here, linked below, can sign in. On: anyone who passes the checks above gets an account with no password, no admin rights and no projects. An admin gives access afterwards.</p>
+            <p>Off: only people who already have an account here can sign in. On: anyone who passes the checks above gets an account with no password, {groups ? "no projects, and admin rights only through an admin group" : "no admin rights and no projects"}. An admin gives access to projects afterwards.</p>
           </div>
           <div className="option risky">
             <label className="check"><input type="checkbox" checked={f.link_by_email} onChange={(e) => set("link_by_email", e.target.checked)} />Link to an existing user with the same verified email</label>
-            <p className="caution">This trusts the provider. Anyone who can make the provider say they own an address signs in as the user with that address. Turn it on only for a provider that proves who owns each address. The address is the user's email, as listed under Users, and the provider must call it verified. Admins are never linked this way, and neither is a user who already signs in through a provider.</p>
+            <p className="caution">This trusts the provider. Anyone who can make the provider say they own an address signs in as the user with that address. Turn it on only for a provider that proves who owns each address. The address is the user's email, as listed under Users, and the provider must call it verified. {groups ? "An admin is linked only if the provider puts them in an admin group" : "Admins are never linked this way"}, and a user who already signs in through a provider is never linked.</p>
           </div>
           <div className="option">
             <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => set("enabled", e.target.checked)} />Enabled</label>
@@ -205,7 +214,7 @@ export function SsoSettings() {
   return (
     <>
       <Title aside={<Link to={`${LIST}/new`} className="btn primary">Add a provider</Link>}>Single sign-on</Title>
-      <p className="lead">People can sign in with an identity provider that speaks OpenID Connect, such as Google or AuthBridge. The admin password login stays, as the way in when a provider is down.</p>
+      <p className="lead">People can sign in with an identity provider that speaks OpenID Connect, such as Google or AuthBridge. Password sign-in can be turned off under <Link to="/mgmt/settings">Settings</Link>.</p>
       {data.unavailable && <p className="notice" role="status">{data.unavailable}</p>}
       <Alert>{error}</Alert>
       <DataTable tableKey="sso-providers" rows={data.providers} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} columns={columns} noun={["provider", "providers"]}

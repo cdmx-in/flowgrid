@@ -25,7 +25,7 @@ function keyframes(source) {
 const frames = keyframes(css);
 
 test("there are animations, and they are all named amb-", () => {
-  assert.deepEqual(Object.keys(frames).sort(), ["amb-drift", "amb-fade", "amb-rise"]);
+  assert.deepEqual(Object.keys(frames).sort(), ["amb-drift", "amb-fade", "amb-halo", "amb-rise"]);
 });
 
 test("only transform and opacity are animated", () => {
@@ -61,7 +61,12 @@ test("it stops under reduced motion, when the tab is hidden, and when it is off"
   assert.match(reduced, /\.amb-mote\s*\{[^}]*display: none/);
   assert.match(css, /\.ambient-paused \.ambient \*[^{]*\{[^}]*animation-play-state: paused/);
   assert.match(css, /\[data-still\] \.ambient \*/);
-  assert.match(css, /\[data-ambient="off"\] \.ambient\s*\{[^}]*display: none/);
+  assert.match(css, /\[data-ambient="off"\] \.ambient\b[^{]*\{[^}]*display: none/);
+  // The empty state's halo is scenery too: it rests, stands still and goes away with the layer.
+  assert.match(css, /\.ambient-paused \.empty::before[^{]*\{[^}]*animation-play-state: paused/);
+  assert.match(css, /\[data-still\] \.empty::before/);
+  assert.match(css, /\[data-ambient="off"\] \.empty::before\s*\{[^}]*display: none/);
+  assert.match(reduced, /\.empty::before\s*\{[^}]*animation: none/);
 });
 
 test("no glow is brighter than 0.09 in the dark scheme or 0.06 in the light one", () => {
@@ -75,7 +80,7 @@ test("index.html: static markup, no inline style, the script first", () => {
   assert.ok(!/\sstyle\s*=/i.test(html), "the CSP refuses inline styles");
   assert.ok(!/data:/.test(html));
   assert.match(html, /<div class="ambient" aria-hidden="true">/);
-  assert.equal((html.match(/class="amb-glow /g) ?? []).length, 2);
+  assert.equal((html.match(/class="amb-glow /g) ?? []).length, 3);
   const motes = (html.match(/class="amb-mote"/g) ?? []).length;
   assert.ok(motes >= 10 && motes <= 18, `${motes} specks`);
   assert.equal((css.match(/\.amb-mote:nth-child\(\d+\)/g) ?? []).length, motes, "each speck has its own rule");
@@ -96,8 +101,10 @@ test("ambient.js sets data-ambient and pauses when hidden", () => {
 // whole second: a duration that is a whole number of seconds, one step a second, and a delay in whole seconds.
 test("every animation steps on the same one-second beat", () => {
   const props = (rule) => Object.fromEntries([...rule.matchAll(/--([\w-]+):\s*(-?[\d.]+)(s?)/g)].map((m) => [m[1], Number(m[2])]));
-  const rules = [...css.matchAll(/\.amb-(?:[ab]|mote:nth-child\(\d+\)) \{([^}]*)\}/g)].map((m) => props(m[1]));
-  assert.equal(rules.length, 2 + 10);
+  const rules = [...css.matchAll(/\.amb-(?:[abc]|mote:nth-child\(\d+\)) \{([^}]*)\}/g)].map((m) => props(m[1]));
+  assert.equal(rules.length, 3 + (html.match(/class="amb-mote"/g) ?? []).length);
+  const halo = css.match(/\.empty::before \{[^}]*?--n: (\d+);[^}]*animation: amb-halo (\d+)s steps\(var\(--n\)\)/);
+  assert.equal(halo?.[1], halo?.[2], "halo: one step a second");
   for (const r of rules) {
     if ("tn" in r) {
       assert.equal(r.t, r.tn, "drift: one step a second");

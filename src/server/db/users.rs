@@ -387,6 +387,26 @@ pub async fn set_profile(
     Ok(())
 }
 
+/// Makes an account that has no password an admin, or not one, as its provider's groups say. An
+/// account with a password is never touched, and the last enabled admin stays one: all in one
+/// statement. Whether it changed. During a single sign-on callback: no access.
+pub async fn follow_admin_group(c: &impl Conn, id: i64, admin: bool) -> Result<bool> {
+    let done = Sql::new("UPDATE users SET is_admin = ")
+        .bind(admin)
+        .text(" WHERE id = ")
+        .bind(id)
+        .text(" AND is_admin != ")
+        .bind(admin)
+        .text(" AND substr(password_hash, 1, 7) != '$argon2' AND (")
+        .bind(admin)
+        .text(" = 1 OR EXISTS (SELECT 1 FROM users WHERE id != ")
+        .bind(id)
+        .text(" AND is_admin = 1 AND disabled = 0))")
+        .exec(c)
+        .await?;
+    Ok(done > 0)
+}
+
 /// The user a provider's verified address may be linked to.
 #[derive(Clone, FromQueryResult)]
 pub struct Candidate {

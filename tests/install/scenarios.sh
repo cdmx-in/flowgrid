@@ -1,23 +1,23 @@
 #!/bin/sh
 # Runs inside a throwaway container, as root, against a real Flowgrid server on the host's
 # loopback (docker run --network host). Started by run.sh, which sets the environment:
-#   MG_SERVER   the server's address, as the install script has it baked in
-#   MG_TOKENS   fresh registration tokens, separated by spaces, used once each
+#   FG_SERVER   the server's address, as the install script has it baked in
+#   FG_TOKENS   fresh registration tokens, separated by spaces, used once each
 # Arguments: PHASE FAMILY, where FAMILY is deb, rpm or tar (the host's package manager).
 # Prints "ok" and "FAIL" lines and exits non-zero if anything failed.
 set -u
 PHASE=${1:?phase}
 FAMILY=${2:?family}
-SERVER=${MG_SERVER:?}
+SERVER=${FG_SERVER:?}
 # Where the install script is fetched from. It is the server's address, except when a test
 # gives the script of a server whose configured address is another.
-FETCH=${MG_FETCH:-$SERVER}
+FETCH=${FG_FETCH:-$SERVER}
 # The older and the newer version that the server offers, to try an upgrade.
-V1=${MG_V1:?}
-V2=${MG_V2:?}
+V1=${FG_V1:?}
+V2=${FG_V2:?}
 # What `flowgrid --version` says of each: the package versions may have a build suffix.
-V1_BIN=${MG_V1_BIN:?}
-V2_BIN=${MG_V2_BIN:?}
+V1_BIN=${FG_V1_BIN:?}
+V2_BIN=${FG_V2_BIN:?}
 # The archive's version is its program's, so that is what --version names for it.
 case $2 in tar) PIN1=$V1_BIN ;; *) PIN1=$V1 ;; esac
 PASSED=0
@@ -42,7 +42,7 @@ says() {
 }
 lacks() { DESC=$1; if has "$2" "$3"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
 token() { n=$1; # shellcheck disable=SC2086
-  set -- $MG_TOKENS; eval "printf '%s' \"\${$n}\""; }
+  set -- $FG_TOKENS; eval "printf '%s' \"\${$n}\""; }
 exists() { [ -e "$1" ]; }
 absent() { [ ! -e "$1" ]; }
 mode() { [ "$(stat -c '%a %U:%G' "$1" 2>/dev/null)" = "$2" ]; }

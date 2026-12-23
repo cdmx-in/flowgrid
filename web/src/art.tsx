@@ -16,11 +16,11 @@ export function Logo() {
   );
 }
 
-/** The welcome picture: the mill at night, its gate open and its wheel turning. */
+/** The welcome picture: the mill, by night or by day, its gate open and its wheel turning. */
 export function Scene() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => mill(ref.current!), []);
-  return <canvas ref={ref} className="scene" role="img" aria-label="A watermill at night, water falling onto its turning wheel" />;
+  return <canvas ref={ref} className="scene" role="img" aria-label="A watermill, water falling onto its turning wheel" />;
 }
 
 export const glyphs: Record<State, string> = {

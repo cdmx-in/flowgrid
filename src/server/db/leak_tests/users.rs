@@ -82,6 +82,10 @@ pub fn entries() -> Vec<Entry> {
             "a single sign-on callback, before anyone is signed in",
         ),
         Entry::open(
+            "users::follow_admin_group",
+            "a single sign-on callback, before anyone is signed in",
+        ),
+        Entry::open(
             "users::set_member",
             "an admin's edit of anyone's access, whatever the project: require_admin (a test below)",
         ),

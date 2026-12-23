@@ -25,7 +25,8 @@
 //! Changing the encoding means a new `schema_version` and a verifier that knows both.
 
 pub const SCHEMA_VERSION: i64 = 1;
-const LABEL: &str = "flowgrid.audit.v1";
+// Part of every stored hash, so it keeps the product's first name: a new value reads as tampering.
+const LABEL: &str = "millgate.audit.v1";
 
 pub use crate::server::db::audit::{Stored, StoredChange};
 

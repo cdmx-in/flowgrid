@@ -199,12 +199,13 @@ export const forgetRemembered = (store: Store | undefined) => { try { store?.rem
 /** The role for the writer, as the body of a Dev Tools request. */
 export function roleBody(prefix: string) {
   return {
-    cluster_permissions: ["cluster_monitor"],
+    // OpenSearch 3 asks for bulk at the cluster level too; 2.19 did without it.
+    cluster_permissions: ["cluster_monitor", "indices:data/write/bulk"],
     index_permissions: [{
       // A year first: the name of every index Flowgrid makes, and no other.
       index_patterns: [`${prefix}-2*`],
-      // `index` already holds indices:data/write/bulk*. It cannot be limited to creating documents:
-      // it also lets the account overwrite one of the same `_id`. Nothing here reads or deletes.
+      // `index` holds indices:data/write/bulk* for the index itself. It cannot be limited to creating
+      // documents: it also lets the account overwrite one of the same `_id`. Nothing reads or deletes.
       allowed_actions: ["create_index", "index"],
     }],
   };

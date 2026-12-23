@@ -19,7 +19,7 @@ export interface Me {
   /** The single sign-on provider this session was made through, if any. */
   sso_provider: string | null;
 }
-export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null; /** Providers to offer on the sign-in page. */ sso?: Button[]; /** The version of the server. */ version?: string }
+export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null; /** Providers to offer on the sign-in page. */ sso?: Button[]; /** Whether the sign-in page takes a password; absent is yes. */ password?: boolean; /** The version of the server. */ version?: string }
 export interface ProjectRow { id: number; name: string; repo_url: string; last_state: State | null; role: Role; labels: string }
 /** A session of the user's own, as `/account/sessions` lists it. `id` is its public id. */
 export interface SessionInfo {
@@ -127,8 +127,8 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       message = typeof error === "string" ? error : (error?.message ?? message);
       code = error?.code ?? "";
     } catch { /* a plain-text refusal */ }
-    // A wrong password is a 401 too, and is not a lost session.
-    if (response.status === 401 && path !== "/login") onSignedOut();
+    // A wrong password is a 401 too, and is not a lost session. Signing out asks `/session`, so its own 401 must not.
+    if (response.status === 401 && path !== "/login" && path !== "/session") onSignedOut();
     if (response.status === 403) onRefused();
     throw new ApiError(response.status, message, code);
   }

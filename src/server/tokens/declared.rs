@@ -118,6 +118,8 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/sso/providers/{id}/delete", No),
     ("GET", "/api/v1/sso/identities", No),
     ("POST", "/api/v1/sso/identities/{id}/unlink", No),
+    ("GET", "/api/v1/settings/signin", No),
+    ("POST", "/api/v1/settings/signin", No),
     // Bitbucket, and the webhook of a repository (public, and proven by the forge's signature).
     ("GET", "/api/v1/bitbucket", No),
     ("POST", "/api/v1/bitbucket/connect", No),

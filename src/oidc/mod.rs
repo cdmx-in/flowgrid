@@ -444,6 +444,8 @@ pub struct Identity {
     pub hd: Option<String>,
     pub name: Option<String>,
     pub picture: Option<String>,
+    /// As [`token::groups`] reads it. `None`: the ID token has no such claim.
+    pub groups: Option<Vec<String>>,
 }
 
 /// The left half of the access token's SHA-256, as the `at_hash` claim has it.
@@ -503,6 +505,7 @@ pub fn check_claims(c: &token::Claims, e: &Expect) -> R<Identity> {
         hd: c.hd.clone(),
         name: c.name.clone(),
         picture: c.picture.clone(),
+        groups: c.groups.clone(),
     })
 }
 
@@ -660,6 +663,8 @@ pub async fn exchange(
 pub struct Profile {
     pub name: Option<String>,
     pub picture: Option<String>,
+    /// As [`token::groups`] reads it: for a provider whose ID token has none.
+    pub groups: Option<Vec<String>>,
 }
 
 /// Asks the userinfo endpoint. The answer counts only if it is about the subject of the ID token
@@ -679,6 +684,7 @@ pub async fn userinfo(http: &Http, url: &Url, access_token: &str, sub: &str) -> 
     Ok(Profile {
         name: text("name"),
         picture: text("picture"),
+        groups: token::groups(doc.get("groups")),
     })
 }
 

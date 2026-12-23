@@ -493,7 +493,7 @@ async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String
         .bind(name)
         .fetch_one(&app.db)
         .await?;
-    let token = crate::server::auth::random_token("mgs")?;
+    let token = crate::server::auth::random_token("fgs")?;
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(crate::server::auth::hash_token(&token))
         .bind(id)

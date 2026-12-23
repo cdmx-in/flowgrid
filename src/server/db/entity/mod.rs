@@ -51,7 +51,9 @@ pub mod runner_projects;
 pub mod runners;
 pub mod runs;
 pub mod sessions;
+pub mod signin_settings;
 pub mod sso_provider_domains;
+pub mod sso_provider_groups;
 pub mod sso_provider_scopes;
 pub mod sso_providers;
 pub mod steps;
@@ -111,7 +113,9 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<runners::Entity>(),
         describe::<runs::Entity>(),
         describe::<sessions::Entity>(),
+        describe::<signin_settings::Entity>(),
         describe::<sso_provider_domains::Entity>(),
+        describe::<sso_provider_groups::Entity>(),
         describe::<sso_provider_scopes::Entity>(),
         describe::<sso_providers::Entity>(),
         describe::<steps::Entity>(),

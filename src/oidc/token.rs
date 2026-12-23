@@ -9,6 +9,10 @@ use serde_json::{Map, Value};
 /// Larger than any ID token a provider sends.
 pub const MAX_LEN: usize = 16 * 1024;
 const MAX_TEXT: usize = 2048;
+/// The most names a `groups` claim may list, and the longest name we keep, in bytes. An admin
+/// can type no longer one, so a longer one matches nothing anyway.
+const MAX_GROUPS: usize = 1000;
+const MAX_GROUP: usize = 512;
 
 pub struct Header {
     pub alg: String,
@@ -35,6 +39,8 @@ pub struct Claims {
     pub name: Option<String>,
     /// The address of the person's picture.
     pub picture: Option<String>,
+    /// The `groups` claim, as [`groups`] reads it. Only a provider with group rules looks.
+    pub groups: Option<Vec<String>>,
 }
 
 pub struct Jwt {
@@ -68,6 +74,22 @@ fn display(map: &Map<String, Value>, key: &str) -> Option<String> {
         Some(Value::String(s)) if s.len() <= MAX_TEXT => Some(s.clone()),
         _ => None,
     }
+}
+
+/// A `groups` claim: one name, or a list of names. `None`: there is no such claim. Anything
+/// else, or a longer list than we take, is no group at all, so that what cannot be read grants
+/// nothing.
+pub fn groups(claim: Option<&Value>) -> Option<Vec<String>> {
+    let read: Option<Vec<String>> = match claim? {
+        Value::String(one) => Some(vec![one.clone()]),
+        Value::Array(list) if list.len() <= MAX_GROUPS => {
+            list.iter().map(|v| v.as_str().map(str::to_owned)).collect()
+        }
+        _ => None,
+    };
+    let mut names = read.unwrap_or_default();
+    names.retain(|n| n.len() <= MAX_GROUP);
+    Some(names)
 }
 
 /// A NumericDate: whole or fractional seconds.
@@ -135,6 +157,7 @@ pub fn parse(token: &str) -> Result<Jwt, Fail> {
             hd: display(&claims, "hd"),
             name: display(&claims, "name"),
             picture: display(&claims, "picture"),
+            groups: groups(claims.get("groups")),
         },
         signed: format!("{head}.{body}"),
         signature,
@@ -172,6 +195,39 @@ mod tests {
         // A display claim of the wrong type is absent, not an error.
         assert_eq!(j.claims.hd, None);
         assert_eq!(j.signed, t.rsplit_once('.').unwrap().0);
+    }
+
+    #[test]
+    fn a_groups_claim_is_a_name_or_a_list_of_names_and_anything_else_is_no_group() {
+        let of = |claim: &str| {
+            let t = jwt(r#"{"alg":"RS256"}"#, &format!(r#"{{"groups":{claim}}}"#));
+            parse(&t).unwrap().claims.groups
+        };
+        let names = |list: &[&str]| Some(list.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(of(r#""CI admins""#), names(&["CI admins"]));
+        assert_eq!(of(r#"["a","b b"]"#), names(&["a", "b b"]));
+        for unreadable in [
+            "null",
+            "7",
+            "true",
+            r#"{"a":1}"#,
+            r#"["a",1]"#,
+            r#"[["a"]]"#,
+        ] {
+            assert_eq!(of(unreadable), names(&[]), "{unreadable}");
+        }
+        let long = "x".repeat(MAX_GROUP + 1);
+        assert_eq!(of(&format!(r#"["{long}","a"]"#)), names(&["a"]));
+        let many = vec![r#""a""#; MAX_GROUPS + 1].join(",");
+        assert_eq!(of(&format!("[{many}]")), names(&[]));
+        // No claim at all is not the same: userinfo may have it.
+        assert_eq!(
+            parse(&jwt(r#"{"alg":"RS256"}"#, "{}"))
+                .unwrap()
+                .claims
+                .groups,
+            None
+        );
     }
 
     #[test]

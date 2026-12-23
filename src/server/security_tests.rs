@@ -244,7 +244,7 @@ async fn a_session_is_no_substitute_for_a_signature() -> anyhow::Result<()> {
     let id = fixtures::github_project(&app.db, "o/r", 1, 9).await?;
     sqlx::query(
         "INSERT INTO project_hooks (project_id, hook_key, hook_secret, forge_hook_id)
-         VALUES (?, 'mghook_k', X'00', '1')",
+         VALUES (?, 'fghook_k', X'00', '1')",
     )
     .bind(id)
     .execute(&app.db)
@@ -264,7 +264,7 @@ async fn a_session_is_no_substitute_for_a_signature() -> anyhow::Result<()> {
     ] {
         let mut request = Request::builder()
             .method("POST")
-            .uri("/api/v1/hooks/mghook_k");
+            .uri("/api/v1/hooks/fghook_k");
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -273,7 +273,7 @@ async fn a_session_is_no_substitute_for_a_signature() -> anyhow::Result<()> {
         assert_eq!(code, StatusCode::UNAUTHORIZED);
     }
     let get = Request::builder()
-        .uri("/api/v1/hooks/mghook_k")
+        .uri("/api/v1/hooks/fghook_k")
         .body(Body::empty())?;
     assert_eq!(send(&app, get).await?.0, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(

@@ -371,7 +371,7 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
     assert!(manifest.contains(r#""repository_hooks":"write""#));
     assert!(manifest.contains(r#""default_events":[]"#));
     let state = action.strip_prefix(base).context("action")?.to_owned();
-    assert!(state.starts_with("mgstate_"));
+    assert!(state.starts_with("fgstate_"));
 
     let back = |state: &str| {
         page(
@@ -379,7 +379,7 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
             &cookie,
         )
     };
-    let (status, ..) = body_of(&app, back("mgstate_forged")?).await?;
+    let (status, ..) = body_of(&app, back("fgstate_forged")?).await?;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, ..) = body_of(&app, back(&state)?).await?;
     assert_eq!(status, StatusCode::SEE_OTHER);

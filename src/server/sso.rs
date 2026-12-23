@@ -248,9 +248,21 @@ pub struct Provider {
     pub secret: Option<Secret>,
     pub scopes: String,
     pub domains: Vec<String>,
+    /// Empty: no rule. See [`group_rules`].
+    pub allowed_groups: Vec<String>,
+    pub admin_groups: Vec<String>,
     pub create_users: bool,
     pub link_by_email: bool,
     pub enabled: bool,
+}
+
+/// The names of a list the repository joined with ", ". No name has a comma in it.
+fn names(joined: &str) -> Vec<String> {
+    joined
+        .split(", ")
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 pub fn secret_purpose(id: i64) -> String {
@@ -276,6 +288,8 @@ pub async fn load(app: &App, id: i64) -> anyhow::Result<Option<Provider>> {
         secret,
         scopes: row.scopes,
         domains: row.domains.split_whitespace().map(str::to_owned).collect(),
+        allowed_groups: names(&row.allowed_groups),
+        admin_groups: names(&row.admin_groups),
         create_users: row.create_users,
         link_by_email: row.link_by_email,
         enabled: row.enabled,
@@ -333,6 +347,15 @@ pub async fn buttons(app: &App) -> Result<Vec<Button>, db::Error> {
             kind: r.kind,
         })
         .collect())
+}
+
+/// Whether password sign-in is offered: the one place that decides. The server's option forces it
+/// on (the way back in), an admin's choice leaves it on, and it comes back by itself while no
+/// provider can be used, so that nobody is left with no way to sign in.
+pub async fn password_login(app: &App) -> Result<bool, db::Error> {
+    Ok(app.force_password_login
+        || db::sso::password_login(&app.store).await?
+        || buttons(app).await?.is_empty())
 }
 
 pub async fn discovery(app: &App, p: &Provider, fresh: bool) -> Result<Arc<Discovery>, Why> {
@@ -553,7 +576,7 @@ fn bindings(headers: &HeaderMap) -> Vec<&str> {
     auth::cookie_value(headers, COOKIE)
         .unwrap_or_default()
         .split('.')
-        .filter(|t| t.len() == 47 && t.starts_with("mgb_"))
+        .filter(|t| t.len() == 47 && t.starts_with("fgb_"))
         .take(MAX_BINDINGS)
         .collect()
 }
@@ -618,7 +641,7 @@ async fn begin(app: &App, id: i64, next: &str, address: &str) -> Result<(String,
         oidc::random(32).map_err(internal)?,
         oidc::random(32).map_err(internal)?,
     );
-    let binding = format!("mgb_{}", oidc::random(32).map_err(internal)?);
+    let binding = format!("fgb_{}", oidc::random(32).map_err(internal)?);
     let pkce = oidc::pkce().map_err(internal)?;
     let location = oidc::authorize_url(
         &discovery,
@@ -835,7 +858,17 @@ async fn finish(
         ..refuse(why)
     };
     allowed(&p, &who).map_err(named)?;
-    let user = resolve(app, &p, &who).await.map_err(named)?;
+    let groups = groups(app, &p, &d, &who, tokens.access_token.as_deref())
+        .await
+        .map_err(named)?;
+    let admin = match group_rules(&p, &groups) {
+        Ok(admin) => admin,
+        Err(why) => {
+            demote(app, &p, &who).await.map_err(named)?;
+            return Err(named(why));
+        }
+    };
+    let user = resolve(app, &p, &who, admin).await.map_err(named)?;
     let cookie = auth::new_session_with(
         app,
         user.id,
@@ -893,19 +926,84 @@ fn allowed(p: &Provider, who: &Identity) -> Result<(), Why> {
     Ok(())
 }
 
+/// The person's groups, if the provider has a rule that asks for them: the ID token's, or, when it
+/// has no such claim, the userinfo endpoint's. A provider that offers no userinfo gives no group.
+/// One that cannot be asked ends the sign-in: that is not the same as being in no group, which
+/// would take the admin role from somebody for an outage.
+async fn groups(
+    app: &App,
+    p: &Provider,
+    d: &Discovery,
+    who: &Identity,
+    access_token: Option<&str>,
+) -> Result<Vec<String>, Why> {
+    if p.allowed_groups.is_empty() && p.admin_groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(groups) = &who.groups {
+        return Ok(groups.clone());
+    }
+    let (Some(url), Some(token)) = (&d.userinfo_endpoint, access_token) else {
+        return Ok(Vec::new());
+    };
+    let info = oidc::userinfo(&app.sso.http, url, token, &who.sub).await?;
+    Ok(info.groups.unwrap_or_default())
+}
+
+/// What the provider's group rules say of a person in `groups`: refused, or whether they are an
+/// admin (`None`: no group makes one). Names are compared exactly. An admin group also lets in.
+fn group_rules(p: &Provider, groups: &[String]) -> Result<Option<bool>, Why> {
+    let member = |of: &[String]| groups.iter().any(|g| of.contains(g));
+    let admin = (!p.admin_groups.is_empty()).then(|| member(&p.admin_groups));
+    if !p.allowed_groups.is_empty() && admin != Some(true) && !member(&p.allowed_groups) {
+        return Err(Why::of(Kind::Access, "not in a group that may sign in"));
+    }
+    Ok(admin)
+}
+
 struct Found {
     id: i64,
     email: String,
     password_hash: String,
 }
 
-/// Who the subject is here. The subject, never the email, is the key. A new user has no
-/// password, is no admin and belongs to no project.
-async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> {
-    fn db_error(e: impl std::fmt::Display) -> Why {
-        tracing::error!(error = %e, "sign-in: database");
-        Why::new("an internal error")
+/// Somebody the group rules refuse is in no admin group either: the role goes at this sign-in,
+/// although the sign-in itself is refused.
+async fn demote(app: &App, p: &Provider, who: &Identity) -> Result<(), Why> {
+    if p.admin_groups.is_empty() {
+        return Ok(());
     }
+    let tx = app.store.begin().await.map_err(db_error)?;
+    let known = db::sso::identity(&tx, p.id, &p.issuer, &who.sub)
+        .await
+        .map_err(db_error)?;
+    if let Some(known) = known {
+        let user = Found {
+            id: known.user_id,
+            email: known.user_email,
+            password_hash: known.password_hash,
+        };
+        follow_admin_group(&tx, p, &user, Some(false))
+            .await
+            .map_err(db_error)?;
+    }
+    tx.commit().await.map_err(db_error)
+}
+
+fn db_error(e: impl std::fmt::Display) -> Why {
+    tracing::error!(error = %e, "sign-in: database");
+    Why::new("an internal error")
+}
+
+/// Who the subject is here. The subject, never the email, is the key. A new user has no
+/// password and belongs to no project, and is an admin only if `admin` (see [`group_rules`]) says
+/// so.
+async fn resolve(
+    app: &App,
+    p: &Provider,
+    who: &Identity,
+    admin: Option<bool>,
+) -> Result<Found, Why> {
     let time = now();
     let email = who.email.clone().unwrap_or_default();
     let tx = app.store.begin().await.map_err(db_error)?;
@@ -919,28 +1017,33 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
         db::sso::touch_identity(&tx, known.id, &email, time)
             .await
             .map_err(db_error)?;
-        tx.commit().await.map_err(db_error)?;
-        return Ok(Found {
+        let found = Found {
             id: known.user_id,
             email: known.user_email,
             password_hash: known.password_hash,
-        });
+        };
+        follow_admin_group(&tx, p, &found, admin)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        return Ok(found);
     }
 
-    // Linking by email trusts what the provider says, so it is held to the least it can be:
-    // never an admin, and never a user who has a sign-in anywhere already, because an address
-    // can change hands and one that a provider made up for somebody proves nothing. The address
-    // it matches is the account's: the one an admin gave it, or the verified one of the
-    // provider whose first sign-in made it (which writes it here, and nowhere else does SSO).
+    // Linking by email trusts what the provider says, so it is held to the least it can be: an
+    // admin only for a person the provider has in an admin group, and never a user who has a
+    // sign-in anywhere already, because an address can change hands and one that a provider made
+    // up for somebody proves nothing. The address it matches is the account's: the one an admin
+    // gave it, or the verified one of the provider whose first sign-in made it (which writes it
+    // here, and nowhere else does SSO).
     let address = api::email_address(&email);
     let candidate = match &address {
         Some(a) => db::users::link_candidate(&tx, a).await.map_err(db_error)?,
         None => None,
     };
-    if p.link_by_email && candidate.as_ref().is_some_and(|c| c.admin) {
+    if p.link_by_email && admin != Some(true) && candidate.as_ref().is_some_and(|c| c.admin) {
         return Err(Why::of(
             Kind::Access,
-            "the address belongs to an admin, and admins are never linked by email",
+            "the address belongs to an admin, who is linked by email only from an admin group",
         ));
     }
     let taken = candidate.is_some();
@@ -1005,8 +1108,40 @@ async fn resolve(app: &App, p: &Provider, who: &Identity) -> Result<Found, Why> 
     audit::record(&tx, None, action, audit::user(found.id), &detail)
         .await
         .map_err(db_error)?;
+    follow_admin_group(&tx, p, &found, admin)
+        .await
+        .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     Ok(found)
+}
+
+/// Gives or takes the admin role as the provider's admin groups say, for an account with no
+/// password (the repository's rule), and logs it. Nothing to do without admin groups.
+async fn follow_admin_group(
+    tx: &db::Tx,
+    p: &Provider,
+    user: &Found,
+    admin: Option<bool>,
+) -> Result<(), db::Error> {
+    let Some(admin) = admin else {
+        return Ok(());
+    };
+    if !db::users::follow_admin_group(tx, user.id, admin).await? {
+        return Ok(());
+    }
+    let mut changes = audit::Changes::default();
+    changes.bool("admin", Some(!admin), Some(admin));
+    let action = if admin {
+        "user.admin_granted"
+    } else {
+        "user.admin_revoked"
+    };
+    let entry = audit::Entry::new(action, audit::Actor::system())
+        .target(audit::Subject::user(user.id, &user.email))
+        .note(&format!("by the admin groups of {}", p.name))
+        .changes(changes);
+    audit::change(tx, entry).await?;
+    Ok(())
 }
 
 // --- Name and picture ----------------------------------------------------------------------

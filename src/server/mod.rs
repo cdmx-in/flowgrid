@@ -145,6 +145,10 @@ pub struct Options {
     /// For tests: another Bitbucket API. Only `http` on loopback is accepted
     #[arg(long, env = "FLOWGRID_BITBUCKET_API_URL", default_value = bitbucket::API, hide = true)]
     bitbucket_api_url: String,
+    /// Offer password sign-in even if an admin turned it off: the way back in when single
+    /// sign-on does not work. Take it away again once you are in
+    #[arg(long, env = "FLOWGRID_FORCE_PASSWORD_LOGIN")]
+    force_password_login: bool,
 }
 
 pub struct Inner {
@@ -188,6 +192,8 @@ pub struct Inner {
     metrics: metrics::Metrics,
     notify: notify::Notifier,
     sso: sso::State,
+    /// `--force-password-login`. See `sso::password_login`.
+    force_password_login: bool,
     shipping: shipper::Shipping,
     /// One check or prune of the audit log at a time: a prune moves where the chain starts.
     log_lock: tokio::sync::Mutex<()>,
@@ -383,6 +389,12 @@ fn routes() -> Vec<Route> {
             "/api/v1/sso/identities/{id}/unlink",
             Admin,
             post(sso_admin::unlink),
+        ),
+        g("/api/v1/settings/signin", Admin, get(sso_admin::signin)),
+        p(
+            "/api/v1/settings/signin",
+            Admin,
+            post(sso_admin::set_signin),
         ),
         p("/api/v1/password", User, post(users::password)),
         g("/api/v1/home", User, get(home::get)),
@@ -848,7 +860,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     let setup_token = if auth::has_users(&store).await? {
         None
     } else {
-        let token = auth::random_token("mgsetup")?;
+        let token = auth::random_token("fgsetup")?;
         tracing::info!(setup_token = %token, "no admin yet: open /setup and enter this one-time token");
         Some(auth::hash_token(&token))
     };
@@ -880,6 +892,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         metrics,
         notify: notify::Notifier::new()?,
         sso: sso::State::new()?,
+        force_password_login: options.force_password_login,
         jenkins_scans: Mutex::default(),
         shipping: Default::default(),
         log_lock: tokio::sync::Mutex::new(()),
@@ -1114,6 +1127,7 @@ mod tests {
             metrics: metrics::Metrics::new(None)?,
             notify: notify::Notifier::new()?,
             sso: sso::State::new()?,
+            force_password_login: false,
             jenkins_scans: Mutex::default(),
             shipping: Default::default(),
             log_lock: tokio::sync::Mutex::new(()),

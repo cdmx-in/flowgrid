@@ -129,6 +129,11 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/settings/signin",
+        Elsewhere("settings.signin_changed"),
+    ),
+    (
+        "POST",
         "/api/v1/account/sessions/revoke_others",
         Elsewhere("session.others_revoked"),
     ),

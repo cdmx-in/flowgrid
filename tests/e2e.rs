@@ -1043,7 +1043,7 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     // git in a step image that runs as an ordinary user.
     std::fs::write(
         context.join("Dockerfile"),
-        "FROM alpine/git@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26\nUSER 1000:1000\n",
+        "FROM alpine/git@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5\nUSER 1000:1000\n",
     )?;
     docker(&["build", "-q", "-t", &image, &context.display().to_string()])?;
     h.images.push(image.clone());

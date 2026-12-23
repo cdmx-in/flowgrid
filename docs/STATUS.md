@@ -111,7 +111,7 @@ has no address pool left (the known weakness below). The other end-to-end tests 
 | A flood of 40 different valid deliveries makes at most the 20 polls the Bitbucket bucket holds. An exact replay is dropped | Pass |
 | A project disconnected between loading and registering gets no hook, and one disconnected while the forge makes the hook has it taken down again. A leftover key on a project that follows nothing is refused | Pass |
 | A hook of ours that the forge made while we saw a timeout is deleted before the new one is made, and other people's hooks are left | Pass, both forges |
-| A key that is not `mghook_` and 64 hex characters never reaches the database. 200 KiB is taken by the route and 1.5 MiB refused by the route's own limit | Pass |
+| A key that is not `fghook_` and 64 hex characters never reaches the database. 200 KiB is taken by the route and 1.5 MiB refused by the route's own limit | Pass |
 | A pull request head that the forge resolves to a commit not starting with the head's own characters is not built | Pass |
 | A rate-limit wait lasts as long as the forge said, in milliseconds. Whole seconds cut one short by up to a second | Fixed, with a test that starts in the last 50 ms of a second |
 | Every route in the route table and the role matrix, the new public route included; every name in the database schema is snake_case | Pass |
@@ -430,6 +430,25 @@ the end-to-end test with Docker (`tests/e2e.rs`), which this host's exhausted ad
 would break, so it was not run; the `id_token` fuzz target (it compiles on stable, running it
 needs nightly `cargo-fuzz`); Firefox and Safari; a security review of this change.
 
+## Password sign-in switch and group rules: what was verified
+
+On 2026-12-24, same host, against the fake provider only. **Not tried with a real Google or
+AuthBridge.** `cargo test --bins --test health --test
+jenkins_cli`: 688 passed, 6 ignored (e2e left out). fmt and clippy `-D warnings` pass. The built server
+was also run on loopback: the stored switch off refuses a password (`403`), and
+`FLOWGRID_FORCE_PASSWORD_LOGIN=true` brings it back; `docker compose config` passes the variable only
+when it is set.
+
+| Check | Result |
+|---|---|
+| Password sign-in: on by default; off only from a session made by single sign-on (`409` otherwise); then refused without looking at the password; back with `--force-password-login`, and when the last provider is disabled or deleted; audited once with before and after | Pass |
+| Group lists trimmed, deduped, bounded at 20 names of 128 characters, refused for Google, required in every change | Pass |
+| Allowed groups asked at every sign-in; a claim that is missing or not names lets nobody in; userinfo read only when the token has no claim | Pass |
+| Admin groups give and take the admin role of accounts with no password, never of the last admin or of an account with a password; an admin linked by email only from an admin group; with no rules the claim is ignored | Pass |
+
+**Not verified:** how any real provider shapes `groups`; the path of
+`FLOWGRID_FORCE_PASSWORD_LOGIN` into a running container; `tests/e2e.rs`, which cannot run on this host.
+
 ## Jenkins importer: what was verified
 
 "Fake" means [tests/fake_jenkins](../tests/fake_jenkins/mod.rs) and the sample files in
@@ -675,10 +694,15 @@ What the real cluster taught, and the code now does: the first `GET` of a policy
 answers `404 index_not_found_exception` for `.opendistro-ism-config`, not a plain "no such
 policy"; the security plugin names the missing permission in its `403` and the page shows it;
 ISM attaches a policy to a new index a few seconds after it is created, from a background job;
-`index` already includes `indices:data/write/bulk*`; a test event with `refresh=wait_for` on a new
-index waits for its first refresh (up to the refresh interval).
+`index` includes `indices:data/write/bulk*` for the index; a test event with `refresh=wait_for` on a
+new index waits for its first refresh (up to the refresh interval).
 
-**Not verified:** OpenSearch before 2.19 or after 2.19.9. A cluster without the ISM or the
+**2026-12-24, OpenSearch 3.10.1 and 2.19.9** (same test, throwaway single-node containers): 3.10.1
+refused the writer's bulk request until its role also had the cluster permission
+`indices:data/write/bulk`, which the wizard and INTEGRATIONS.md now give; both versions pass with it.
+The test itself had stopped running: its `audit_at` helper left the audit chain's head behind.
+
+**Not verified:** OpenSearch before 2.19, or between 2.19.9 and 3.10.1. A cluster without the ISM or the
 security plugin (the fake answers as such, the real one was not run that way). An `ApiKey`
 header against OpenSearch 3.7 or later. A cluster behind a proxy, `HTTPS_PROXY` against a real
 proxy (tested with a small proxy of our own, on this host's own address). Elasticsearch: the

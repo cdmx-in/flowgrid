@@ -44,6 +44,8 @@ pub struct Session {
     user: Option<SignedIn>,
     /// The ways to sign in besides a password. Only for someone who is not signed in.
     sso: Vec<super::sso::Button>,
+    /// Whether a password gets anyone in: what the sign-in page asks for.
+    password: bool,
     /// The version of this server, for the foot of the sidebar.
     version: &'static str,
 }
@@ -153,6 +155,7 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
         needs_setup: !auth::has_users(&app.store).await?,
         user,
         sso,
+        password: super::sso::password_login(&app).await?,
         version: env!("CARGO_PKG_VERSION"),
     }))
 }
@@ -209,6 +212,13 @@ pub async fn login(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Json(form): Json<Login>,
 ) -> Result<Response, Fail> {
+    // Before anything else: no password is looked at while they are turned off.
+    if !super::sso::password_login(&app).await? {
+        return Err(Fail::Status(
+            StatusCode::FORBIDDEN,
+            "Password sign-in is turned off.",
+        ));
+    }
     let address = address(peer);
     // As stored, before anything counts it: another case or a space must not be a fresh budget.
     let email = form.email.trim().to_ascii_lowercase();

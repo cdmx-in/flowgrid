@@ -66,7 +66,7 @@ flowgrid/
 │   │   ├── sessions_list.rs ★  ✓ a user's own sessions: list, end one, end the others, last-seen time; their linked sign-ins (reads and writes are `db/sessions.rs`)
 │   │   ├── userpages_tests.rs  ✓ home scoping, tiles, sessions, and the database's names
 │   │   ├── sso.rs           ★  ✓ SSO start and callback, flow state, who the subject is here, provider logout
-│   │   ├── sso_admin.rs     ★  ✓ providers, their check, linked sign-ins
+│   │   ├── sso_admin.rs     ★  ✓ providers, their check, linked sign-ins, the password sign-in switch
 │   │   ├── sso_tests.rs        ✓ the SSO scenarios, against `tests/fake_oidc`
 │   │   ├── access_tests.rs     ✓ role matrix, non-members, revocation
 │   │   ├── security_tests.rs   ✓ forgery, replay, races, limits

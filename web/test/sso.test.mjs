@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { domainList, failureReference, logoutTarget, nextOf, presetFor, presets, problem, safePath, signInFailure, startUrl } from "../src/sso.ts";
+import { domainList, logoutTarget, nextOf, presetFor, presets, problem, safePath, signInFailure, startUrl, switchLocked } from "../src/sso.ts";
 
 test("a path is ours or nothing", () => {
   assert.equal(safePath("/runs/5?x=1"), "/runs/5?x=1");
@@ -19,26 +19,27 @@ test("the button goes to the start route", () => {
   assert.equal(startUrl(3, "//evil.example"), "/api/auth/oidc/3/start");
 });
 
-test("only a reference of the right shape is shown", () => {
-  assert.equal(failureReference("?sso_error=hQvEh-z_"), "hQvEh-z_");
-  for (const bad of ["?sso_error=<script>", "?sso_error=short", "?sso_error=waytoolongreference", "?sso_error=", "?x=1"]) {
-    assert.equal(failureReference(bad), "", bad);
+test("a failed sign-in is one line, with no reference", () => {
+  const at = (why) => signInFailure(`?sso_error=hQvEh-z_${why}`);
+  assert.equal(at("&why=access"), "Account not found or inactive. Contact your administrator.");
+  assert.equal(at("&why=email"), "No verified email address from your sign-in provider.");
+  assert.equal(at("&why=retry"), "Sign-in did not finish. Try again.");
+  for (const why of ["", "&why=", "&why=other", "&why=constructor", "&why=__proto__", "&why=Access"]) {
+    assert.equal(at(why), "Could not sign you in. Contact your administrator.", why);
   }
+  for (const none of ["", "?why=access", "?next=%2F"]) assert.equal(signInFailure(none), "", none);
 });
 
-test("a failed sign-in says what to do, and gives a reference only for a set-up fault", () => {
-  const at = (why) => signInFailure(`?sso_error=hQvEh-z_${why}`);
-  assert.deepEqual(at("&why=access"), { title: "You don't have access", text: "This account has no access to Flowgrid. Ask your administrator to add you.", reference: "" });
-  assert.equal(at("&why=email").title, "No verified email address");
-  assert.equal(at("&why=email").reference, "");
-  assert.equal(at("&why=retry").title, "Please try again");
-  assert.equal(at("&why=retry").reference, "");
-  for (const why of ["", "&why=", "&why=other", "&why=constructor", "&why=__proto__", "&why=Access"]) {
-    assert.equal(at(why).title, "Single sign-on is not working", why);
-    assert.equal(at(why).reference, "hQvEh-z_", why);
-  }
-  // No reference of the right shape: the sign-in page was not sent here by a failure.
-  for (const none of ["", "?why=access", "?sso_error=short&why=access"]) assert.equal(signInFailure(none), null, none);
+test("the password switch says why it cannot move", () => {
+  const s = { password_login: true, forced_on: false, sso_available: true, can_turn_off: true };
+  assert.equal(switchLocked(s), "");
+  assert.match(switchLocked({ ...s, can_turn_off: false }), /^Sign in through single sign-on first/);
+  assert.match(switchLocked({ ...s, sso_available: false, can_turn_off: false }), /^No single sign-on provider/);
+  assert.match(switchLocked({ ...s, forced_on: true, can_turn_off: false }), /FLOWGRID_FORCE_PASSWORD_LOGIN/);
+  // Off: turning it on again is never locked.
+  assert.equal(switchLocked({ ...s, password_login: false, can_turn_off: false }), "");
+  // Stored off with no provider left: passwords work, and the panel says so.
+  assert.match(switchLocked({ ...s, password_login: false, sso_available: false, can_turn_off: false }), /^On for now/);
 });
 
 test("the provider's logout is https, or http on this machine", () => {
@@ -61,6 +62,11 @@ test("domains and the form", () => {
   assert.equal(problem({ ...ok, client_id: "" }) === "", false);
   assert.equal(problem({ ...ok, scopes: "email" }) === "", false);
   assert.equal(problem({ ...ok, domains: "not a domain!" }) === "", false);
+  const bridge = { ...ok, kind: "authbridge", allowed_groups: "", admin_groups: "admins" };
+  assert.match(problem(bridge), /Add groups to the scopes/);
+  assert.equal(problem({ ...bridge, scopes: "openid email groups" }), "");
+  assert.equal(problem({ ...bridge, admin_groups: " " }), "");
+  assert.equal(problem({ ...bridge, kind: "generic" }), "");
 });
 
 test("presets", () => {

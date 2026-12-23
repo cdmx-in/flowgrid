@@ -64,7 +64,7 @@ start_server() {
   SERVER_PID=$!
   for _ in $(seq 100); do curl -fs "http://127.0.0.1:$1/api/v1/session" >/dev/null 2>&1 && break; sleep 0.1; done
   local setup
-  setup=$(grep -o 'mgsetup_[0-9a-f]*' "$WORK/server.log" | head -1)
+  setup=$(grep -o 'fgsetup_[0-9a-f]*' "$WORK/server.log" | head -1)
   ORIGIN=${2:-http://127.0.0.1:$1}
   BASE=http://127.0.0.1:$1
   curl -fsS -H "Origin: $ORIGIN" -H 'content-type: application/json' \
@@ -90,8 +90,8 @@ in_container() {
   echo "=== $phase on $family ($img)"
   if docker run --rm --network host --name "$name" \
     -v "$HERE/scenarios.sh:/t/scenarios.sh:ro" -v "$LIVE:/live" -v "$WORK/sets:/sets:ro" \
-    -e MG_SERVER="$server" -e MG_FETCH="$fetch" -e MG_TOKENS="$(tokens 8)" \
-    -e MG_V1="$V1" -e MG_V2="$V2" -e MG_V1_BIN="${V1%%~*}" -e MG_V2_BIN="${V2%%~*}" \
+    -e FG_SERVER="$server" -e FG_FETCH="$fetch" -e FG_TOKENS="$(tokens 8)" \
+    -e FG_V1="$V1" -e FG_V2="$V2" -e FG_V1_BIN="${V1%%~*}" -e FG_V2_BIN="${V2%%~*}" \
     "$img" sh /t/scenarios.sh "$phase" "$(manager "$family")"; then :; else failed=1; fi
 }
 

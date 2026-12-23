@@ -420,7 +420,7 @@ fn a_token_file_is_read_with_care() {
     use std::os::unix::fs::PermissionsExt;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-data")
-        .join(format!("mg-token-{}", std::process::id()));
+        .join(format!("fg-token-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let write = |name: &str, bytes: &[u8], mode: u32| {
         let file = dir.join(name);
@@ -912,7 +912,7 @@ async fn the_page_holds_no_names_urls_or_tokens() -> anyhow::Result<()> {
         "v9-secret",
         "secret-detail",
         TOKEN,
-        "mgs_",
+        "fgs_",
         "master.key",
         &dir_name,
         "github.com",

@@ -320,11 +320,6 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-numbers { display: none; }
 }
 
-/* The sidebar becomes a row on a narrow screen, and with these entries it must wrap. */
-@media (max-width: 48rem) {
-  .side nav { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); }
-}
-
 @media (max-width: 45rem) {
     .al-dlg-body { grid-template-columns: minmax(0, 1fr); }
   .al-facts { grid-template-columns: 1fr; gap: var(--space-0); }

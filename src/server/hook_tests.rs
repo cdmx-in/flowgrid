@@ -412,7 +412,7 @@ async fn connecting_bitbucket_and_disconnecting_keeps_every_secret() -> anyhow::
         events,
         ["repo:push", "pullrequest:created", "pullrequest:updated"]
     );
-    assert!(hook.secret.len() > 40 && hook.key.starts_with("mghook_"));
+    assert!(hook.secret.len() > 40 && hook.key.starts_with("fghook_"));
     let stored: (String, Vec<u8>) =
         sqlx::query_as("SELECT forge_hook_id, hook_secret FROM project_hooks WHERE project_id = 1")
             .fetch_one(&app.db)
@@ -562,7 +562,7 @@ async fn a_signed_bitbucket_hook_makes_a_run_and_forgeries_make_none() -> anyhow
     // Forged: no signature, a wrong one, another repository's secret, a changed body, the
     // other forge's header, an old one, malformed ones, and a key nobody has.
     let sha1 = format!("sha1={}", "0".repeat(40));
-    let unknown = format!("mghook_{}", "0".repeat(64));
+    let unknown = format!("fghook_{}", "0".repeat(64));
     let changed: &[u8] = br#"{"push":{"changes":[]}}"#;
     let (key, other) = (one.key.as_str(), two.secret.as_str());
     /// A key, a header and its value, a body.
@@ -900,7 +900,7 @@ async fn hooks_need_an_https_address_and_a_refusal_changes_nothing_else() -> any
 async fn set_hook(app: &App, forge_hook_id: &str, last_delivery_at: i64) -> anyhow::Result<()> {
     sqlx::query(
         "INSERT INTO project_hooks (project_id, hook_key, hook_secret, forge_hook_id, last_delivery_at)
-         VALUES (1, 'mghook_test', x'00', ?1, ?2)
+         VALUES (1, 'fghook_test', x'00', ?1, ?2)
          ON CONFLICT (project_id) DO UPDATE SET forge_hook_id = ?1, last_delivery_at = ?2",
     )
     .bind(forge_hook_id)
@@ -1404,8 +1404,8 @@ async fn a_hook_left_on_a_project_that_follows_nothing_is_refused() -> anyhow::R
     // What a registration that raced a disconnect used to leave behind: a key and a secret on a
     // project without a repository.
     fixtures::project_with_id(&app.db, 1, "p", "https://h/r", "", "").await?;
-    let key = format!("mghook_{}", "ab".repeat(32));
-    let sealed = app.key.seal(&hooks::purpose(1), b"mgsec_secret")?;
+    let key = format!("fghook_{}", "ab".repeat(32));
+    let sealed = app.key.seal(&hooks::purpose(1), b"fgsec_secret")?;
     sqlx::query(
         "INSERT INTO project_hooks (project_id, hook_key, hook_secret, forge_hook_id)
          VALUES (1, ?, ?, '1')",
@@ -1415,7 +1415,7 @@ async fn a_hook_left_on_a_project_that_follows_nothing_is_refused() -> anyhow::R
     .execute(&app.db)
     .await?;
     let body = b"{}";
-    let signed = signature("mgsec_secret", body);
+    let signed = signature("fgsec_secret", body);
     for header in ["x-hub-signature", "x-hub-signature-256"] {
         let answer = deliver(&app, &key, Some((header, &signed)), body).await?;
         assert_eq!((answer.0, answer.1.as_str()), REFUSED, "{header}");
@@ -1431,7 +1431,7 @@ async fn a_hook_the_forge_made_without_our_knowing_is_replaced_not_doubled() -> 
     let (app, dir, fake) = connected(1).await?;
     edit(&fake, |d| {
         d.live
-            .push(("o/r1".into(), "50".into(), format!("{ours}mghook_old")));
+            .push(("o/r1".into(), "50".into(), format!("{ours}fghook_old")));
         d.live.push((
             "o/r1".into(),
             "51".into(),
@@ -1446,7 +1446,7 @@ async fn a_hook_the_forge_made_without_our_knowing_is_replaced_not_doubled() -> 
     assert_eq!(live.len(), 2, "{live:?}");
     assert!(live.contains(&"https://other.example/hook"));
     assert_eq!(live.iter().filter(|u| u.starts_with(ours)).count(), 1);
-    assert!(!live.iter().any(|u| u.ends_with("mghook_old")));
+    assert!(!live.iter().any(|u| u.ends_with("fghook_old")));
     std::fs::remove_dir_all(dir)?;
 
     // Bitbucket: the same, from a project whose database says it has no hook.
@@ -1486,10 +1486,10 @@ async fn keys_that_cannot_be_ours_cost_no_query_and_big_bodies_meet_the_routes_o
     let signed = signature("x", body);
     let junk = [
         "short".to_owned(),
-        format!("mghook_{}", "g".repeat(64)),
-        format!("mghook_{}", "a".repeat(63)),
-        format!("mghook_{}", "a".repeat(65)),
-        format!("mghoox_{}", "a".repeat(64)),
+        format!("fghook_{}", "g".repeat(64)),
+        format!("fghook_{}", "a".repeat(63)),
+        format!("fghook_{}", "a".repeat(65)),
+        format!("fghoox_{}", "a".repeat(64)),
         "a".repeat(71),
     ];
     // The database cannot be asked any more. A key of the right shape then fails, which shows
@@ -1499,7 +1499,7 @@ async fn keys_that_cannot_be_ours_cost_no_query_and_big_bodies_meet_the_routes_o
         let answer = deliver(&app, key, Some(("x-hub-signature", &signed)), body).await?;
         assert_eq!((answer.0, answer.1.as_str()), REFUSED, "{key}");
     }
-    let shaped = format!("mghook_{}", "a".repeat(64));
+    let shaped = format!("fghook_{}", "a".repeat(64));
     let (status, _) = deliver(&app, &shaped, Some(("x-hub-signature", &signed)), body).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     std::fs::remove_dir_all(dir)?;

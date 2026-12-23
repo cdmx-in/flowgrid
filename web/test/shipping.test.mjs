@@ -90,7 +90,7 @@ test("steps are clamped", () => {
 
 test("the role is the least that was seen to work, and the snippets hold no real secret", () => {
   const role = roleBody("acme-ci");
-  assert.deepEqual(role.cluster_permissions, ["cluster_monitor"]);
+  assert.deepEqual(role.cluster_permissions, ["cluster_monitor", "indices:data/write/bulk"]);
   assert.deepEqual(role.index_permissions[0].index_patterns, ["acme-ci-2*"]);
   for (const text of [devTools("acme-ci"), curlCommands("acme-ci", "https://os.example:9200")]) {
     assert.ok(text.includes("acme-ci-2*") && text.includes("<choose a long password>"));
@@ -181,7 +181,7 @@ test("the stored writer can only create indices and add documents, in the patter
   const role = roleBody("acme-ci");
   assert.deepEqual(role.index_permissions[0].index_patterns, ["acme-ci-2*"]);
   assert.deepEqual(role.index_permissions[0].allowed_actions, ["create_index", "index"]);
-  assert.deepEqual(role.cluster_permissions, ["cluster_monitor"]);
+  assert.deepEqual(role.cluster_permissions, ["cluster_monitor", "indices:data/write/bulk"]);
   for (const text of [devTools("acme-ci"), curlCommands("acme-ci", "https://x")]) {
     assert.ok(!/"delete"|"search"|acme-ci-\*/.test(text), "no read or delete right, no wide pattern");
   }
@@ -207,9 +207,9 @@ test("credentials for one step travel only when they are to be used, and the cou
 test("the server's own name is never replaced by a guess", async () => {
   const { toForm, emptyRemembered } = await import("../src/shipping.ts");
   const s = { enabled: false, paused: false, url: "", auth_kind: "none", username: "", secret_set: false, secret_hint: "", ca_pem: "",
-    index_prefix: "flowgrid", rotation: "daily", instance: "mg-3fa91c0e", ship_step_logs: false, ship_audit_events: false, ship_run_events: false,
+    index_prefix: "flowgrid", rotation: "daily", instance: "fg-3fa91c0e", ship_step_logs: false, ship_audit_events: false, ship_run_events: false,
     ship_existing: false, batch_documents: 500, batch_bytes: 5242880, flush_seconds: 2, gzip: false, index_shards: 1, index_replicas: 1,
     refresh_seconds: 5, retention_days: 30, keep_max_days: 31, dashboards_url: "" };
-  assert.equal(toForm(s, { ...emptyRemembered(), instance: "flowgrid" }).instance, "mg-3fa91c0e");
+  assert.equal(toForm(s, { ...emptyRemembered(), instance: "flowgrid" }).instance, "fg-3fa91c0e");
   assert.equal(emptyRemembered().instance, "");
 });

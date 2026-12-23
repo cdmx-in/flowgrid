@@ -441,7 +441,7 @@ async fn a_new_server_makes_up_its_own_name_and_keeps_it() {
         shipping::load(&a.store, &access).await.unwrap().instance,
         shipping::load(&b.store, &access).await.unwrap().instance,
     );
-    assert!(first.starts_with("mg-") && first.len() == 11, "{first}");
+    assert!(first.starts_with("fg-") && first.len() == 11, "{first}");
     assert!(check_instance(&first).is_ok());
     assert_ne!(first, "flowgrid");
     assert_ne!(first, second, "two servers got one name");

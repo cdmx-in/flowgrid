@@ -24,7 +24,7 @@ to defend it, it is the wrong choice.
 | Static assets | `build.rs` lists `web/dist` into `include_bytes!` calls | Standard library, about thirty lines | An asset-embedding crate, committing built files |
 | Pipeline format | YAML, strict subset: no anchors, aliases, tags or duplicate keys, size-capped, unknown keys rejected | What CI users already know | TOML (better crate story, unfamiliar for CI). Open question 6 |
 | YAML parser | `serde-saphyr`, with its event parser `granit-parser` to refuse anchors, aliases and tags | Maintained, pure Rust, errors carry a line | `serde_yaml` (deprecated upstream), `serde_yml` |
-| XML reader (Jenkins `config.xml`) | `roxmltree` 0.21.2 | Pure Rust, no `unsafe`, refuses a DOCTYPE unless asked (so no entities, no external references), a node limit, an arena tree that needs no recursion. One dependency, `memchr`, already in the tree | `quick-xml` (an event reader: we would build the limits and the entity handling ourselves), `xml-rs`, a hand-written XML parser, libxml2 (C code from an attacker's file) |
+| XML reader (Jenkins `config.xml`) | `roxmltree` 0.21.3 | Pure Rust, no `unsafe`, refuses a DOCTYPE unless asked (so no entities, no external references), a node limit, an arena tree that needs no recursion. One dependency, `memchr`, already in the tree | `quick-xml` (an event reader: we would build the limits and the entity handling ourselves), `xml-rs`, a hand-written XML parser, libxml2 (C code from an attacker's file) |
 | Wiping a secret from memory | `zeroize` 1.9.2 | Already in the tree through other crates. The Jenkins token is held in a `Zeroizing` string in the client and in the handlers, so a copy is overwritten when it is dropped. The request body buffer that held it is not wiped | A hand-written overwrite (the compiler may remove it) |
 | GitHub App JWT | `aws-lc-rs` RS256 and `base64` | Both already in the tree, three fixed claims | `jsonwebtoken` |
 | Change detection | Polling each forge over HTTPS, with conditional requests where the forge supports them. Plus an optional signed webhook per repository (HMAC-SHA256 with `aws-lc-rs`, `hmac::verify`) that only makes a poll immediate | Polling needs outbound access only. The webhook saves Bitbucket's 1,000 requests an hour | Webhooks as the only path (needs the forge to reach the server), a payload that creates runs |
@@ -51,10 +51,10 @@ to defend it, it is the wrong choice.
 | Release | GitHub Actions pinned by SHA. Binary and image signed with cosign (keyless), checksums, SBOM, provenance attestation | Users can verify what they run, on the runner hosts too | Unsigned `latest` tags |
 ## The ambient background
 
-Every page, in both portals and on the sign-in and setup pages, has a quiet animated background: two very
-large soft glows (a warm one in the top corner, like a lit mill window, and a cool one rising from the bottom
-corner, like light off the river) that drift over a minute and a half to two minutes, and ten specks of flour
-dust that rise and fade. The admin portal (`data-portal="admin"` on `<html>` or `<body>`, set by the shell) uses a
+Every page, in both portals and on the sign-in and setup pages, has a quiet animated background: three very
+large soft glows (a warm one in the top corner, like a lit mill window, a cool one rising from the bottom
+corner, like light off the river, and a faint one wandering the middle) that drift over one and a quarter to
+two minutes, and sixteen specks of flour dust that rise and fade. The admin portal (`data-portal="admin"` on `<html>` or `<body>`, set by the shell) uses a
 cooler tint, so people know which side they are on.
 
 - **Where it is.** Static markup in `web/index.html` (`<div class="ambient" aria-hidden="true">`, drawn before
@@ -69,9 +69,11 @@ cooler tint, so people know which side they are on.
 - **How to turn it off.** The switch "Background animation" (`AmbientToggle`, `web/src/ambient-toggle.tsx`, for
   Account > Preferences), or `localStorage["flowgrid.ambient"] = "off"`. `web/src/ambient.ts` has `get`, `set`
   and `subscribe`. With no choice made, it is on, and off if the system asks for reduced motion. If a person
-  who asked for reduced motion turns it on, they get the two glows, still. It also rests when the tab is
+  who asked for reduced motion turns it on, they get the glows, still. It also rests when the tab is
   hidden, and after twenty seconds without input (`data-still`, as for the mill on the sign-in page). Print and
   forced colours hide it.
+- **The figures below** (contrast table and cost) were measured on the earlier layer of two glows and ten
+  specks. The text contrast was computed again for the present layer and holds; the CPU cost was not measured.
 - **Contrast.** The colours are deep and saturated, so the tint is clear while the light they add (dark) or
   take away (light) is small. A glow is at most 0.09 opaque in the dark scheme and 0.06 in the light one, a
   speck at most 0.06 and 0.07, and the two glows sit in opposite corners. Measured on the ambient layer alone

@@ -86,6 +86,27 @@ CREATE TABLE sso_provider_domains (
   UNIQUE (sso_provider_id, domain)
 ) STRICT, WITHOUT ROWID;
 
+-- The names in a provider's `groups` claim that may sign in ('allowed') and that make an admin
+-- ('admin'). No rows of a role: no rule of that kind.
+-- ON DELETE CASCADE: a pure child.
+CREATE TABLE sso_provider_groups (
+  sso_provider_id INTEGER NOT NULL REFERENCES sso_providers (id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('allowed', 'admin')),
+  position INTEGER NOT NULL CHECK (position >= 0),
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 128),
+  PRIMARY KEY (sso_provider_id, role, position),
+  UNIQUE (sso_provider_id, role, name)
+) STRICT, WITHOUT ROWID;
+
+-- What an admin chose about signing in. One row. `password_login` is only the admin's choice:
+-- the server offers a password all the same while no provider can be used, or when it is
+-- started with --force-password-login.
+CREATE TABLE signin_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  password_login INTEGER NOT NULL DEFAULT 1 CHECK (password_login IN (0, 1))
+) STRICT;
+INSERT INTO signin_settings (id) VALUES (1);
+
 -- Who a provider's subject is here. The key is never the email.
 -- ON DELETE CASCADE from both: an identity is meaningless without its user or its provider.
 CREATE TABLE user_identities (
@@ -755,7 +776,7 @@ CREATE TABLE log_shipping_destinations (
   last_success_at INTEGER,
   updated_at INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-INSERT INTO log_shipping_destinations (id, instance_name) VALUES (1, 'mg-' || lower(hex(randomblob(4))));
+INSERT INTO log_shipping_destinations (id, instance_name) VALUES (1, 'fg-' || lower(hex(randomblob(4))));
 
 -- How far each step's log file has been shipped, in bytes from its start. A step with no row has
 -- not been looked at. `is_done` is set once its run has ended and the file is read to the end.
