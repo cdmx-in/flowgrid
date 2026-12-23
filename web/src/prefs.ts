@@ -12,7 +12,7 @@ export const DEFAULTS: Prefs = { rows: 25 };
 
 /** The key of the theme is the one the top bar's toggle has always used. */
 export const THEME_KEY = "theme";
-export const PREFS_KEY = "millgate.prefs";
+export const PREFS_KEY = "flowgrid.prefs";
 
 type Reader = { getItem(key: string): string | null };
 type Store = Reader & { setItem(key: string, value: string): void; removeItem(key: string): void };

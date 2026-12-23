@@ -384,7 +384,7 @@ pub struct Project {
     /// `validate`. `null` without a text.
     check: Option<crate::checks::Checked>,
     labels: String,
-    /// Follows a repository on a forge: its steps come from `.millgate.yml`.
+    /// Follows a repository on a forge: its steps come from `.flowgrid.yml`.
     github: bool,
     /// `github`, `bitbucket`, or empty for a project added by URL.
     forge: String,
@@ -909,7 +909,7 @@ pub async fn registration_token(
     form: Option<Json<NewToken>>,
 ) -> Result<Json<Token>, Fail> {
     let restricted = form.unwrap_or_default().restricted;
-    let token = auth::random_token("mgreg")?;
+    let token = auth::random_token("fgreg")?;
     let hash = auth::hash_token(&token);
     let time = now();
     let expires = time + REGISTRATION_SECS;

@@ -38,7 +38,7 @@ async fn session(app: &App, name: &str, admin: bool) -> anyhow::Result<String> {
         .bind(now() + 3600)
         .execute(&app.db)
         .await?;
-    Ok(format!("millgate_session={token}"))
+    Ok(format!("flowgrid_session={token}"))
 }
 
 impl T {
@@ -550,7 +550,7 @@ async fn the_token_is_in_no_response_no_audit_row_no_log_line_and_not_in_the_dat
     sqlx::query("PRAGMA wal_checkpoint(FULL)")
         .execute(&t.app.db)
         .await?;
-    for name in ["millgate.db", "millgate.db-wal", "millgate.db-shm"] {
+    for name in ["flowgrid.db", "flowgrid.db-wal", "flowgrid.db-shm"] {
         if let Ok(bytes) = std::fs::read(t.dir.join(name)) {
             assert!(
                 !bytes.windows(TOKEN.len()).any(|w| w == TOKEN.as_bytes()),

@@ -109,7 +109,7 @@ fn writes(scopes: &str) -> bool {
         .any(|s| s.ends_with(":write") || s.ends_with(":admin") || s == "admin" || s == "webhook")
 }
 
-/// Scopes beyond what MillGate itself needs. It reads, sets build statuses and manages hooks,
+/// Scopes beyond what Flowgrid itself needs. It reads, sets build statuses and manages hooks,
 /// so write and webhook scopes are expected of the admin token, and only these are not.
 fn administers(scopes: &str) -> bool {
     scopes
@@ -172,7 +172,7 @@ pub async fn connect(
     tx.commit().await?;
     let warning = match scopes {
         Some(scopes) if administers(&scopes) => format!(
-            "This token can administer things in Bitbucket (scopes: {scopes}). MillGate needs \
+            "This token can administer things in Bitbucket (scopes: {scopes}). Flowgrid needs \
              to read, set build statuses and manage webhooks. It keeps the token on the server. \
              Use one with fewer scopes."
         ),

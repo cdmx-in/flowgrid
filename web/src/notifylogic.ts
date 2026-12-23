@@ -26,7 +26,7 @@ export const DEFAULT_LANGUAGE = "en_US";
 
 /** The body to register as a WhatsApp template. The server fills in these four parameters, in this order
  *  (src/server/notify/whatsapp.rs holds the same text, and a test keeps the two equal). */
-export const TEMPLATE_TEXT = "MillGate: run {{2}} of {{1}} {{3}}.\n\nOpen the run: {{4}}\n\nSent by MillGate, your CI server.";
+export const TEMPLATE_TEXT = "Flowgrid: run {{2}} of {{1}} {{3}}.\n\nOpen the run: {{4}}\n\nSent by Flowgrid, your CI server.";
 export const TEMPLATE_PARAMETERS: readonly (readonly [string, string])[] = [
   ["{{1}}", "The project name"],
   ["{{2}}", "The run number"],

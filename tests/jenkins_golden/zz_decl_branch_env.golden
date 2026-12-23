@@ -8,7 +8,7 @@ placeholder image: false
 credentials: false
 disabled: false
 findings:
-  blocker jenkins_variable: BRANCH_NAME (closest: MILLGATE_BRANCH), WORKSPACE
+  blocker jenkins_variable: BRANCH_NAME (closest: FLOWGRID_BRANCH), WORKSPACE
   blocker options_unmapped:lock: 
   blocker scm_multiple: a checkout into the directory lib
   warn scm_branch: the branch release
@@ -19,7 +19,7 @@ facts:
   Repository: https://git.example.invalid/team/app.git
   Steps: 1
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "zz_decl_branch_env".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "zz_decl_branch_env".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 0 }
 steps:

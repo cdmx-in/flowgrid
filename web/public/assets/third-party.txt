@@ -1,5 +1,5 @@
-Third-party material in the MillGate web interface. All of it is bundled into the binary.
-The illustrations, icons and animations are MillGate's own (Apache-2.0).
+Third-party material in the Flowgrid web interface. All of it is bundled into the binary.
+The illustrations, icons and animations are Flowgrid's own (Apache-2.0).
 
 React, React DOM and Scheduler (MIT)
 ------------------------------------

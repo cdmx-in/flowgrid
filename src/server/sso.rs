@@ -22,7 +22,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-const COOKIE: &str = "millgate_sso";
+const COOKIE: &str = "flowgrid_sso";
 const FLOW_SECS: i64 = 600;
 const MAX_FLOWS: usize = 2000;
 /// Flows one address may have going at once. Past that its own oldest goes first.
@@ -287,8 +287,8 @@ pub async fn load(app: &App, id: i64) -> anyhow::Result<Option<Provider>> {
 pub fn unavailable(app: &super::Inner) -> Option<&'static str> {
     let Some(external) = &app.external_url else {
         return Some(
-            "Start the server with --external-url (MILLGATE_EXTERNAL_URL), the address people \
-             open. Without it MillGate cannot tell the provider where to send them back.",
+            "Start the server with --external-url (FLOWGRID_EXTERNAL_URL), the address people \
+             open. Without it Flowgrid cannot tell the provider where to send them back.",
         );
     };
     if external.starts_with("https://") {

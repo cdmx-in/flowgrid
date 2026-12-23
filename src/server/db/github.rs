@@ -1,4 +1,4 @@
-//! The GitHub App MillGate registered: one row, its key sealed. Settings of the server, not of a
+//! The GitHub App Flowgrid registered: one row, its key sealed. Settings of the server, not of a
 //! project: only an admin asks, except `credentials`, which the server's own forge code reads.
 
 use super::{Access, Conn, Result, Sql};

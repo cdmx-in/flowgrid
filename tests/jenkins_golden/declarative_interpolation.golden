@@ -10,12 +10,12 @@ disabled: false
 findings:
   blocker scm_missing: 
   warn groovy_interpolation line 4: 
-  warn jenkins_variable: BRANCH_NAME (closest: MILLGATE_BRANCH)
+  warn jenkins_variable: BRANCH_NAME (closest: FLOWGRID_BRANCH)
 facts:
   Type: Declarative pipeline
   Steps: 1
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "declarative_interpolation".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "declarative_interpolation".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 1 }
 steps:

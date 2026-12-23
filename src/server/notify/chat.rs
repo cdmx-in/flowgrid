@@ -87,7 +87,7 @@ fn colour(outcome: Outcome) -> &'static str {
 
 fn note(event: &Event) -> &'static str {
     if event.sample {
-        return "This is a test message from MillGate.";
+        return "This is a test message from Flowgrid.";
     }
     match event.outcome {
         Outcome::Success if event.recovered => "The first success after a failure.",
@@ -117,7 +117,7 @@ pub fn payload(event: &Event, link: Option<&str>) -> Value {
     let outcome = event.outcome;
     let project = safe(&event.project, 60);
     let fallback = format!(
-        "{}MillGate: run {} of {} {}.",
+        "{}Flowgrid: run {} of {} {}.",
         if event.sample { "Test. " } else { "" },
         event.number,
         project,
@@ -175,15 +175,15 @@ pub fn payload(event: &Event, link: Option<&str>) -> Value {
         // colour, which is white on this one.
         sections.push(json!({ "widgets": [{ "buttonList": { "buttons": [{
             "text": "Open run",
-            "altText": format!("Opens run {} in MillGate", event.number),
+            "altText": format!("Opens run {} in Flowgrid", event.number),
             "color": { "red": 0.5412, "green": 0.3529, "blue": 0.0 },
             "onClick": { "openLink": { "url": link } },
         }]}}]}));
     }
     let id = if event.sample {
-        "millgate-test".to_owned()
+        "flowgrid-test".to_owned()
     } else {
-        format!("millgate-run-{}", event.run_id)
+        format!("flowgrid-run-{}", event.run_id)
     };
     json!({
         "fallbackText": fallback,
@@ -257,7 +257,7 @@ fn answer(status: StatusCode) -> Result<(), Failure> {
         ))),
         // What Google answered to a made-up key, when this was tried (2026-12-22).
         400 => Err(Failure::refused(
-            "Google Chat refused the request (400): check the webhook address, and if it is right, MillGate's message was not accepted",
+            "Google Chat refused the request (400): check the webhook address, and if it is right, Flowgrid's message was not accepted",
         )),
         401 | 403 | 404 => Err(Failure::refused(format!(
             "Google Chat refused the webhook ({code}): it may have been deleted, or its key or token changed"

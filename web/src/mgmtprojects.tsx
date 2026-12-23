@@ -47,7 +47,7 @@ export function ProjectsAdmin() {
   return (
     <>
       <Title aside={<Link to="/mgmt/projects/new" className="btn primary">New project</Link>}>Projects</Title>
-      <DataTable tableKey="projects" rows={projects.data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} columns={columns} noun={["project", "projects"]} csvName="millgate-projects"
+      <DataTable tableKey="projects" rows={projects.data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} columns={columns} noun={["project", "projects"]} csvName="flowgrid-projects"
         error={projects.error && !projects.data ? projects.error : undefined} onRetry={projects.reload} rowActions={actions} rowHref={(p) => `/projects/${p.id}`} defaultSort={[{ id: "name", dir: "asc" }]}
         emptyText={<>Add a project from a repository URL, or <a href="/mgmt/integrations/github">connect GitHub</a>.</>}
         emptyAction={<Link to="/mgmt/projects/new" className="btn">Add the first project</Link>} />

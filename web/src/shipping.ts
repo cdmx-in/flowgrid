@@ -103,21 +103,21 @@ export interface Failure {
 /** What to try, by the kind of failure: the troubleshooting list of the last step. */
 export const troubleshooting: Record<FailureKind, { title: string; steps: string[] }> = {
   refused: { title: "Connection refused", steps: ["Check the address and the port (9200 is the default).", "Check that OpenSearch is running, and that this server can reach it: a firewall or a container network can be in the way."] },
-  dns: { title: "The name does not resolve", steps: ["Check the spelling of the host name.", "Try the IP address. If that works, the DNS of the host MillGate runs on does not know the name."] },
-  timeout: { title: "No answer in time", steps: ["Check for a firewall that drops packets, or a proxy that needs HTTPS_PROXY set for MillGate.", "Check the load on the cluster."] },
-  tls: { title: "The certificate is not trusted", steps: ["Paste the CA certificate that signed the cluster's certificate into the CA field.", "Check that the name in the address is one the certificate is valid for.", "MillGate has no switch to skip this check."] },
+  dns: { title: "The name does not resolve", steps: ["Check the spelling of the host name.", "Try the IP address. If that works, the DNS of the host Flowgrid runs on does not know the name."] },
+  timeout: { title: "No answer in time", steps: ["Check for a firewall that drops packets, or a proxy that needs HTTPS_PROXY set for Flowgrid.", "Check the load on the cluster."] },
+  tls: { title: "The certificate is not trusted", steps: ["Paste the CA certificate that signed the cluster's certificate into the CA field.", "Check that the name in the address is one the certificate is valid for.", "Flowgrid has no switch to skip this check."] },
   unauthorized: { title: "The credentials were not accepted", steps: ["Check the user name and password, or the API key.", "A password with a leading or trailing space does not match."] },
   forbidden: { title: "Signed in, but not allowed", steps: ["The message names the permission that is missing. Add it to the user's role: step 4 has a role to copy.", "Or use different credentials for the setup steps."] },
   not_found: { title: "No such path", steps: ["The address may need a base path (for a cluster behind a proxy at /opensearch, say).", "Check that this is OpenSearch and not another service."] },
-  not_opensearch: { title: "Not OpenSearch", steps: ["The answer was a web page, or came from Elasticsearch. MillGate ships to OpenSearch 2.x.", "A login page or proxy in front of the cluster can cause this: use the address of the cluster itself."] },
-  rate_limited: { title: "The cluster is busy", steps: ["MillGate backs off and retries by itself.", "If it stays, the cluster is short of memory or write capacity."] },
-  server_error: { title: "The cluster reported an error", steps: ["MillGate retries by itself. Look at the cluster's health and its logs."] },
-  version_too_old: { title: "OpenSearch is older than 2.0", steps: ["MillGate targets OpenSearch 2.x and later."] },
-  redirect: { title: "The address redirects", steps: ["MillGate does not follow redirects. Use the address it redirects to."] },
+  not_opensearch: { title: "Not OpenSearch", steps: ["The answer was a web page, or came from Elasticsearch. Flowgrid ships to OpenSearch 2.x.", "A login page or proxy in front of the cluster can cause this: use the address of the cluster itself."] },
+  rate_limited: { title: "The cluster is busy", steps: ["Flowgrid backs off and retries by itself.", "If it stays, the cluster is short of memory or write capacity."] },
+  server_error: { title: "The cluster reported an error", steps: ["Flowgrid retries by itself. Look at the cluster's health and its logs."] },
+  version_too_old: { title: "OpenSearch is older than 2.0", steps: ["Flowgrid targets OpenSearch 2.x and later."] },
+  redirect: { title: "The address redirects", steps: ["Flowgrid does not follow redirects. Use the address it redirects to."] },
   too_large: { title: "The answer is too large", steps: ["This is not an OpenSearch API answer. Check the address."] },
   bad_request: { title: "The request was refused", steps: ["If gzip is on, turn it off: the cluster may not accept it.", "If it says too large, lower the batch size."] },
   plugin_missing: { title: "A plugin is missing", steps: ["Index state management (retention) and the security plugin are optional. The step that needs one cannot run on this cluster."] },
-  other: { title: "The request failed", steps: ["Check the address and the network path from the MillGate server."] },
+  other: { title: "The request failed", steps: ["Check the address and the network path from the Flowgrid server."] },
 };
 
 export const failureTitle = (kind: FailureKind) => troubleshooting[kind]?.title ?? "The request failed";
@@ -156,11 +156,11 @@ export interface Remembered {
 }
 
 export const emptyRemembered = (): Remembered => ({
-  step: 0, reached: 0, url: "", auth_kind: "basic", username: "", index_prefix: "millgate", rotation: "daily",
+  step: 0, reached: 0, url: "", auth_kind: "basic", username: "", index_prefix: "flowgrid", rotation: "daily",
   instance: "", setup_user: "",
 });
 
-const KEY = "millgate.shipping.wizard";
+const KEY = "flowgrid.shipping.wizard";
 
 interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
 
@@ -201,7 +201,7 @@ export function roleBody(prefix: string) {
   return {
     cluster_permissions: ["cluster_monitor"],
     index_permissions: [{
-      // A year first: the name of every index MillGate makes, and no other.
+      // A year first: the name of every index Flowgrid makes, and no other.
       index_patterns: [`${prefix}-2*`],
       // `index` already holds indices:data/write/bulk*. It cannot be limited to creating documents:
       // it also lets the account overwrite one of the same `_id`. Nothing here reads or deletes.
@@ -210,8 +210,8 @@ export function roleBody(prefix: string) {
   };
 }
 
-export const ROLE = "millgate_log_writer";
-export const WRITER = "millgate_logs";
+export const ROLE = "flowgrid_log_writer";
+export const WRITER = "flowgrid_logs";
 
 /** For OpenSearch Dashboards, Dev Tools. The password is a placeholder, always. */
 export function devTools(prefix: string): string {

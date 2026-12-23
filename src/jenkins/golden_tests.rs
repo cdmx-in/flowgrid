@@ -355,7 +355,7 @@ fn a_job_that_would_run_differently_is_never_ready() {
             );
         }
     }
-    // A shell with -e is what MillGate runs; a plain `#!/bin/sh` is not.
+    // A shell with -e is what Flowgrid runs; a plain `#!/bin/sh` is not.
     let a = analyze(
         "shebang",
         &std::fs::read(dir().join("freestyle_shebang.xml")).unwrap(),

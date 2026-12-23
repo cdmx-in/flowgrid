@@ -438,8 +438,8 @@ pub async fn snapshot(app: &App) -> anyhow::Result<Snapshot> {
         capacity,
         heartbeat_min: newest,
         heartbeat_max: oldest,
-        db_bytes: size(app.data_dir.join("millgate.db")).await,
-        wal_bytes: size(app.data_dir.join("millgate.db-wal")).await,
+        db_bytes: size(app.data_dir.join("flowgrid.db")).await,
+        wal_bytes: size(app.data_dir.join("flowgrid.db-wal")).await,
         disk: disk(app.data_dir.clone()).await,
         memory: resident().await,
     };
@@ -484,27 +484,27 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     let m = &app.metrics;
     let mut p = Page(String::with_capacity(8 * 1024));
     p.family(
-        "millgate_build_info",
+        "flowgrid_build_info",
         "gauge",
         "The version of this server, as a label. Always 1.",
     );
     let version = [("version", env!("CARGO_PKG_VERSION"))];
-    p.sample("millgate_build_info", &version, 1);
+    p.sample("flowgrid_build_info", &version, 1);
     p.one(
-        "millgate_process_start_time_seconds",
+        "flowgrid_process_start_time_seconds",
         "gauge",
         "When the server started, in seconds since the Unix epoch.",
         m.started_at,
     );
     p.one(
-        "millgate_process_uptime_seconds",
+        "flowgrid_process_uptime_seconds",
         "gauge",
         "Seconds since the server started.",
         m.uptime(),
     );
     if let Some(bytes) = s.memory {
         p.one(
-            "millgate_process_resident_memory_bytes",
+            "flowgrid_process_resident_memory_bytes",
             "gauge",
             "Resident memory of the server, from /proc. Absent where there is no /proc.",
             bytes,
@@ -512,37 +512,37 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     }
 
     p.one(
-        "millgate_ready",
+        "flowgrid_ready",
         "gauge",
         "1 while the server is ready, as /readyz says: database, data directory and migrations. 0 when not.",
         u8::from(ready),
     );
     p.family(
-        "millgate_runs",
+        "flowgrid_runs",
         "gauge",
         "Runs not finished, by state. The queue depth is the queued state.",
     );
     for (state, n) in ACTIVE.iter().zip([s.queued, s.awaiting, s.running]) {
-        p.sample("millgate_runs", &[("state", state)], n);
+        p.sample("flowgrid_runs", &[("state", state)], n);
     }
     let waited = s.oldest_queued.map_or(0, |at| (s.at - at).max(0));
     p.one(
-        "millgate_queue_oldest_age_seconds",
+        "flowgrid_queue_oldest_age_seconds",
         "gauge",
         "Seconds the oldest queued run has waited. 0 when nothing is queued.",
         waited,
     );
     p.family(
-        "millgate_runs_finished_total",
+        "flowgrid_runs_finished_total",
         "counter",
         "Runs that reached a final state since the server started, by state.",
     );
     for (state, n) in FINAL.iter().zip(&m.runs) {
         let labels = [("state", *state)];
-        p.sample("millgate_runs_finished_total", &labels, n.load(Relaxed));
+        p.sample("flowgrid_runs_finished_total", &labels, n.load(Relaxed));
     }
     p.family(
-        "millgate_run_duration_seconds",
+        "flowgrid_run_duration_seconds",
         "histogram",
         "How long runs that succeeded, failed or timed out took, from claim to end, since the server started.",
     );
@@ -551,55 +551,55 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
         so_far += n.load(Relaxed);
         let le = le.to_string();
         p.sample(
-            "millgate_run_duration_seconds_bucket",
+            "flowgrid_run_duration_seconds_bucket",
             &[("le", &le)],
             so_far,
         );
     }
     so_far += m.duration.buckets[BUCKETS.len()].load(Relaxed);
     p.sample(
-        "millgate_run_duration_seconds_bucket",
+        "flowgrid_run_duration_seconds_bucket",
         &[("le", "+Inf")],
         so_far,
     );
     p.sample(
-        "millgate_run_duration_seconds_sum",
+        "flowgrid_run_duration_seconds_sum",
         &[],
         m.duration.sum.load(Relaxed),
     );
-    p.sample("millgate_run_duration_seconds_count", &[], so_far);
+    p.sample("flowgrid_run_duration_seconds_count", &[], so_far);
     p.family(
-        "millgate_steps_finished_total",
+        "flowgrid_steps_finished_total",
         "counter",
         "Steps that reached a final state since the server started, by state.",
     );
     for (state, n) in FINAL.iter().zip(&m.steps) {
         let labels = [("state", *state)];
-        p.sample("millgate_steps_finished_total", &labels, n.load(Relaxed));
+        p.sample("flowgrid_steps_finished_total", &labels, n.load(Relaxed));
     }
 
     p.family(
-        "millgate_runners",
+        "flowgrid_runners",
         "gauge",
         "Runners by state: revoked, outdated protocol, offline (no heartbeat within the lease), paused, online.",
     );
     for (state, n) in RUNNERS.iter().zip(s.runners) {
-        p.sample("millgate_runners", &[("state", state)], n);
+        p.sample("flowgrid_runners", &[("state", state)], n);
     }
     p.one(
-        "millgate_runner_capacity_slots",
+        "flowgrid_runner_capacity_slots",
         "gauge",
         "Runs at once that the online runners that are not paused can take.",
         s.capacity,
     );
     p.one(
-        "millgate_runner_slots_in_use",
+        "flowgrid_runner_slots_in_use",
         "gauge",
         "Runs being run now.",
         s.running,
     );
     if let (Some(min), Some(max)) = (s.heartbeat_min, s.heartbeat_max) {
-        let name = "millgate_runner_heartbeat_age_seconds";
+        let name = "flowgrid_runner_heartbeat_age_seconds";
         p.family(
             name,
             "gauge",
@@ -612,18 +612,18 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     let poll = m.polling();
     let forge = [("forge", "github")];
     p.family(
-        "millgate_poll_cycles_total",
+        "flowgrid_poll_cycles_total",
         "counter",
         "Rounds of polling a forge since the server started.",
     );
-    p.sample("millgate_poll_cycles_total", &forge, poll.cycles);
+    p.sample("flowgrid_poll_cycles_total", &forge, poll.cycles);
     p.family(
-        "millgate_poll_errors_total",
+        "flowgrid_poll_errors_total",
         "counter",
         "Rounds that had an error, or were cut short by a rate limit, since the server started.",
     );
-    p.sample("millgate_poll_errors_total", &forge, poll.errors);
-    let name = "millgate_poll_last_success_timestamp_seconds";
+    p.sample("flowgrid_poll_errors_total", &forge, poll.errors);
+    let name = "flowgrid_poll_last_success_timestamp_seconds";
     p.family(
         name,
         "gauge",
@@ -631,17 +631,17 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     );
     p.sample(name, &forge, poll.clean);
     p.family(
-        "millgate_poll_duration_seconds",
+        "flowgrid_poll_duration_seconds",
         "gauge",
         "How long the last round of polling took.",
     );
     let took = poll.millis as f64 / 1000.0;
-    p.sample("millgate_poll_duration_seconds", &forge, took);
+    p.sample("flowgrid_poll_duration_seconds", &forge, took);
     let paused = app
         .github
         .blocked_until()
         .map_or(0, |until| (until - s.at).max(0));
-    let name = "millgate_forge_rate_limit_pause_seconds";
+    let name = "flowgrid_forge_rate_limit_pause_seconds";
     p.family(
         name,
         "gauge",
@@ -649,7 +649,7 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     );
     p.sample(name, &forge, paused);
     if let Some(left) = app.github.remaining() {
-        let name = "millgate_forge_rate_limit_remaining";
+        let name = "flowgrid_forge_rate_limit_remaining";
         p.family(
             name,
             "gauge",
@@ -659,13 +659,13 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     }
 
     p.one(
-        "millgate_database_size_bytes",
+        "flowgrid_database_size_bytes",
         "gauge",
         "Size of the database file.",
         s.db_bytes,
     );
     p.one(
-        "millgate_database_wal_size_bytes",
+        "flowgrid_database_wal_size_bytes",
         "gauge",
         "Size of the database's write-ahead log.",
         s.wal_bytes,
@@ -673,7 +673,7 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     let (data, logs) = m.data_bytes();
     if let Some(bytes) = data {
         p.one(
-            "millgate_data_dir_used_bytes",
+            "flowgrid_data_dir_used_bytes",
             "gauge",
             "Bytes of files in the data directory, measured every few minutes.",
             bytes,
@@ -681,7 +681,7 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     }
     if let Some(bytes) = logs {
         p.one(
-            "millgate_log_stored_bytes",
+            "flowgrid_log_stored_bytes",
             "gauge",
             "Bytes of step logs on disk, measured every few minutes.",
             bytes,
@@ -689,13 +689,13 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
     }
     if let Some(disk) = &s.disk {
         p.one(
-            "millgate_data_dir_filesystem_size_bytes",
+            "flowgrid_data_dir_filesystem_size_bytes",
             "gauge",
             "Size of the file system that holds the data directory.",
             disk.total,
         );
         p.one(
-            "millgate_data_dir_filesystem_free_bytes",
+            "flowgrid_data_dir_filesystem_free_bytes",
             "gauge",
             "Bytes free for the server on the file system that holds the data directory.",
             disk.free,
@@ -704,44 +704,44 @@ fn render(app: &App, s: &Snapshot, ready: bool) -> String {
 
     let (failed, locked) = m.security();
     p.one(
-        "millgate_login_failures_total",
+        "flowgrid_login_failures_total",
         "counter",
         "Logins with a wrong email or password since the server started.",
         failed,
     );
     p.one(
-        "millgate_login_lockouts_total",
+        "flowgrid_login_lockouts_total",
         "counter",
         "Logins refused because of too many attempts since the server started.",
         locked,
     );
     p.one(
-        "millgate_password_hashing_permits_in_use",
+        "flowgrid_password_hashing_permits_in_use",
         "gauge",
         "Password hashes being computed now.",
         super::HASHING_PERMITS - app.hashing.available_permits(),
     );
     p.one(
-        "millgate_password_hashing_permits_limit",
+        "flowgrid_password_hashing_permits_limit",
         "gauge",
         "Most password hashes computed at once.",
         super::HASHING_PERMITS,
     );
 
     p.family(
-        "millgate_http_requests_total",
+        "flowgrid_http_requests_total",
         "counter",
         "Requests answered since the server started, by route group and status class.",
     );
     for (group, row) in GROUPS.iter().zip(&m.http) {
         for (class, n) in CLASSES.iter().zip(row) {
             let labels = [("group", *group), ("class", *class)];
-            p.sample("millgate_http_requests_total", &labels, n.load(Relaxed));
+            p.sample("flowgrid_http_requests_total", &labels, n.load(Relaxed));
         }
     }
     let took = m.collect_millis.load(Relaxed) as f64 / 1000.0;
     p.one(
-        "millgate_scrape_collect_seconds",
+        "flowgrid_scrape_collect_seconds",
         "gauge",
         "How long reading the database and disk for the last page took.",
         took,

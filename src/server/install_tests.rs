@@ -9,10 +9,10 @@ use serde_json::Value;
 use std::path::Path;
 use tower::ServiceExt;
 
-const DEB: &str = "millgate-runner_0.0.0_amd64.deb";
-const DEB_ARM: &str = "millgate-runner_0.0.0_arm64.deb";
-const RPM: &str = "millgate-runner-0.0.0-1.x86_64.rpm";
-const TAR: &str = "millgate-linux-amd64.tar.gz";
+const DEB: &str = "flowgrid-runner_0.0.0_amd64.deb";
+const DEB_ARM: &str = "flowgrid-runner_0.0.0_arm64.deb";
+const RPM: &str = "flowgrid-runner-0.0.0-1.x86_64.rpm";
+const TAR: &str = "flowgrid-linux-amd64.tar.gz";
 
 fn sha256(bytes: &[u8]) -> String {
     crate::hash::sha256_hex(bytes)
@@ -75,19 +75,19 @@ async fn the_manifest_matches_the_files_and_their_checksums() -> anyhow::Result<
         // the checksum file itself and a hidden file.
         ("SHA256SUMS", b"old"),
         ("notes.txt", b"x"),
-        ("millgate-runner_0.0.0_i386.deb", b"x"),
-        ("millgate-runner_latest_amd64.deb", b"x"),
-        ("millgate-runner_0.0.0_amd64.deb.sig", b"x"),
-        (".millgate-runner_0.0.0_amd64.deb", b"x"),
+        ("flowgrid-runner_0.0.0_i386.deb", b"x"),
+        ("flowgrid-runner_latest_amd64.deb", b"x"),
+        ("flowgrid-runner_0.0.0_amd64.deb.sig", b"x"),
+        (".flowgrid-runner_0.0.0_amd64.deb", b"x"),
     ])
     .await?;
     let packages = dir.join("packages");
     // A directory and a link, both named like packages.
-    std::fs::create_dir(packages.join("millgate-runner_9.9.9_amd64.deb"))?;
+    std::fs::create_dir(packages.join("flowgrid-runner_9.9.9_amd64.deb"))?;
     std::fs::write(dir.join("elsewhere"), b"outside")?;
     std::os::unix::fs::symlink(
         dir.join("elsewhere"),
-        packages.join("millgate-runner_8.8.8_amd64.deb"),
+        packages.join("flowgrid-runner_8.8.8_amd64.deb"),
     )?;
 
     let response = get(&app, "/install/manifest.json", &[]).await?;
@@ -209,11 +209,11 @@ async fn names_outside_the_listing_are_not_found_and_leave_the_directory_alone()
     // Files a path trick would reach: a package-shaped file beside the directory, a
     // directory and a link inside it.
     std::fs::write(dir.join(DEB_ARM), b"the secret outside")?;
-    std::fs::create_dir(packages.join("millgate-runner_9.9.9_amd64.deb"))?;
+    std::fs::create_dir(packages.join("flowgrid-runner_9.9.9_amd64.deb"))?;
     std::os::unix::fs::symlink(dir.join(DEB_ARM), packages.join(RPM))?;
     let inside = packages.join(DEB).display().to_string().replace('/', "%2F");
     let long = "a".repeat(5000);
-    let long_valid = format!("millgate-runner_{}_amd64.deb", "1".repeat(5000));
+    let long_valid = format!("flowgrid-runner_{}_amd64.deb", "1".repeat(5000));
     let hostile = [
         format!("..%2F{DEB_ARM}"),
         format!("%2e%2e%2f{DEB_ARM}"),
@@ -237,7 +237,7 @@ async fn names_outside_the_listing_are_not_found_and_leave_the_directory_alone()
         "SHA256SUMS".into(),
         "notes.txt".into(),
         // A directory, and a link, each named as a package.
-        "millgate-runner_9.9.9_amd64.deb".into(),
+        "flowgrid-runner_9.9.9_amd64.deb".into(),
         RPM.into(),
         long,
         long_valid,
@@ -387,14 +387,14 @@ async fn without_an_external_url_the_script_says_so_and_fails() -> anyhow::Resul
     let response = get(&app, "/install/runner.sh", &[("host", "evil.example")]).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let script = text(response).await?;
-    assert!(script.contains("MILLGATE_EXTERNAL_URL"));
+    assert!(script.contains("FLOWGRID_EXTERNAL_URL"));
     assert!(!script.contains("evil.example"));
     // `curl | sh` shows the message and the pipeline fails, instead of doing nothing.
     let file = dir.join("not-configured.sh");
     std::fs::write(&file, &script)?;
     let run = std::process::Command::new("sh").arg(&file).output()?;
     assert_eq!(run.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&run.stderr).contains("MILLGATE_EXTERNAL_URL"));
+    assert!(String::from_utf8_lossy(&run.stderr).contains("FLOWGRID_EXTERNAL_URL"));
     // The manifest says so too, for the page.
     std::fs::create_dir_all(dir.join("packages"))?;
     std::fs::write(dir.join("packages").join(DEB), b"x")?;
@@ -492,7 +492,7 @@ fn hostile_external_urls_are_refused_and_never_reach_the_script() {
         );
         // Even if one slipped past the startup check, the script would not take it.
         let script = install::render(Some(&hostile));
-        assert!(script.contains("MILLGATE_EXTERNAL_URL"), "{hostile:?}");
+        assert!(script.contains("FLOWGRID_EXTERNAL_URL"), "{hostile:?}");
         assert!(!script.contains("main \"$@\""), "{hostile:?}");
         for dangerous in ["'; ", "$(", "`id`", "rm -rf"] {
             assert!(!script.contains(dangerous), "{hostile:?}");
@@ -504,12 +504,12 @@ fn hostile_external_urls_are_refused_and_never_reach_the_script() {
 fn ordinary_external_urls_are_accepted_as_they_are() {
     for (given, kept) in [
         (
-            "https://millgate.example.internal",
-            "https://millgate.example.internal",
+            "https://flowgrid.example.internal",
+            "https://flowgrid.example.internal",
         ),
         (
-            "https://millgate.example.internal/",
-            "https://millgate.example.internal",
+            "https://flowgrid.example.internal/",
+            "https://flowgrid.example.internal",
         ),
         ("http://localhost:5184", "http://localhost:5184"),
         ("http://192.168.1.20:8080", "http://192.168.1.20:8080"),
@@ -669,15 +669,15 @@ fn versions_are_ordered_as_dpkg_orders_them() {
 #[tokio::test]
 async fn only_the_newest_version_of_each_format_is_offered() -> anyhow::Result<()> {
     let names = [
-        "millgate-runner_0.9.0_amd64.deb",
-        "millgate-runner_0.10.0_amd64.deb",
-        "millgate-runner_0.10.1_amd64.deb",
-        "millgate-runner_0.10.1~git1.abc_amd64.deb",
-        "millgate-runner_0.9.0_arm64.deb",
-        "millgate-runner-0.9.0-1.x86_64.rpm",
-        "millgate-runner-0.10.1-1.x86_64.rpm",
-        "millgate-runner-0.10.0-1.x86_64.rpm",
-        "millgate-linux-amd64.tar.gz",
+        "flowgrid-runner_0.9.0_amd64.deb",
+        "flowgrid-runner_0.10.0_amd64.deb",
+        "flowgrid-runner_0.10.1_amd64.deb",
+        "flowgrid-runner_0.10.1~git1.abc_amd64.deb",
+        "flowgrid-runner_0.9.0_arm64.deb",
+        "flowgrid-runner-0.9.0-1.x86_64.rpm",
+        "flowgrid-runner-0.10.1-1.x86_64.rpm",
+        "flowgrid-runner-0.10.0-1.x86_64.rpm",
+        "flowgrid-linux-amd64.tar.gz",
     ];
     let (app, dir) = app_tuned(&names, Duration::ZERO, Duration::from_secs(60)).await?;
     let manifest = get(&app, "/install/manifest.json", &[]).await?;
@@ -693,18 +693,18 @@ async fn only_the_newest_version_of_each_format_is_offered() -> anyhow::Result<(
     assert_eq!(
         listed,
         [
-            "millgate-linux-amd64.tar.gz",
-            "millgate-runner-0.10.1-1.x86_64.rpm",
-            "millgate-runner_0.10.1_amd64.deb",
-            "millgate-runner_0.9.0_arm64.deb",
+            "flowgrid-linux-amd64.tar.gz",
+            "flowgrid-runner-0.10.1-1.x86_64.rpm",
+            "flowgrid-runner_0.10.1_amd64.deb",
+            "flowgrid-runner_0.9.0_arm64.deb",
         ]
     );
     let sums = text(get(&app, "/install/SHA256SUMS", &[]).await?).await?;
     assert_eq!(sums.lines().count(), 4);
     // The others are not served by name either.
     for older in [
-        "millgate-runner_0.9.0_amd64.deb",
-        "millgate-runner-0.10.0-1.x86_64.rpm",
+        "flowgrid-runner_0.9.0_amd64.deb",
+        "flowgrid-runner-0.10.0-1.x86_64.rpm",
     ] {
         let code = get(&app, &format!("/install/packages/{older}"), &[])
             .await?
@@ -718,12 +718,12 @@ async fn only_the_newest_version_of_each_format_is_offered() -> anyhow::Result<(
 #[tokio::test]
 async fn one_address_gets_two_downloads_at_once() -> anyhow::Result<()> {
     let (app, dir) = app_tuned(
-        &["millgate-linux-amd64.tar.gz"],
+        &["flowgrid-linux-amd64.tar.gz"],
         Duration::ZERO,
         Duration::from_secs(60),
     )
     .await?;
-    let uri = "/install/packages/millgate-linux-amd64.tar.gz";
+    let uri = "/install/packages/flowgrid-linux-amd64.tar.gz";
     let first = get_from(&app, uri, "192.0.2.1").await?;
     let second = get_from(&app, uri, "192.0.2.1").await?;
     assert_eq!(first.status(), StatusCode::OK);
@@ -748,12 +748,12 @@ async fn one_address_gets_two_downloads_at_once() -> anyhow::Result<()> {
 #[tokio::test]
 async fn a_download_that_takes_too_long_ends_and_gives_its_place_back() -> anyhow::Result<()> {
     let (app, dir) = app_tuned(
-        &["millgate-linux-amd64.tar.gz"],
+        &["flowgrid-linux-amd64.tar.gz"],
         Duration::ZERO,
         Duration::from_millis(150),
     )
     .await?;
-    let uri = "/install/packages/millgate-linux-amd64.tar.gz";
+    let uri = "/install/packages/flowgrid-linux-amd64.tar.gz";
     let slow_a = get_from(&app, uri, "192.0.2.1").await?;
     let slow_b = get_from(&app, uri, "192.0.2.1").await?;
     assert_eq!(
@@ -779,7 +779,7 @@ async fn a_download_that_takes_too_long_ends_and_gives_its_place_back() -> anyho
 async fn the_listing_is_kept_for_a_while_and_junk_does_not_look_at_the_directory()
 -> anyhow::Result<()> {
     let (app, dir) = app_tuned(
-        &["millgate-linux-amd64.tar.gz"],
+        &["flowgrid-linux-amd64.tar.gz"],
         Duration::from_millis(700),
         Duration::from_secs(60),
     )
@@ -791,7 +791,7 @@ async fn the_listing_is_kept_for_a_while_and_junk_does_not_look_at_the_directory
     // A package that appears now is not in the listing yet, and asking for it, or for names that are
     // no package at all, does not make a new one.
     std::fs::write(
-        dir.join("packages").join("millgate-linux-arm64.tar.gz"),
+        dir.join("packages").join("flowgrid-linux-arm64.tar.gz"),
         b"x",
     )?;
     let sums = text(get(&app, "/install/SHA256SUMS", &[]).await?).await?;
@@ -799,7 +799,7 @@ async fn the_listing_is_kept_for_a_while_and_junk_does_not_look_at_the_directory
     for junk in [
         "..%2Fx",
         "a%00b",
-        "millgate-linux-arm64.tar.gz",
+        "flowgrid-linux-arm64.tar.gz",
         "x".repeat(300).as_str(),
     ] {
         let code = get(&app, &format!("/install/packages/{junk}"), &[])
@@ -823,7 +823,7 @@ async fn a_directory_full_of_junk_is_not_walked_to_its_end() -> anyhow::Result<(
     }
     // The package is in the directory too, among two thousand others. Whether it is among the first
     // 512 entries read is up to the file system, so the test asks only that this ends, quickly.
-    std::fs::write(packages.join("millgate-linux-amd64.tar.gz"), b"x")?;
+    std::fs::write(packages.join("flowgrid-linux-amd64.tar.gz"), b"x")?;
     let started = std::time::Instant::now();
     let _ = get(&app, "/install/manifest.json", &[]).await?;
     assert!(started.elapsed() < Duration::from_secs(5));

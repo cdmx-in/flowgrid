@@ -58,7 +58,7 @@ export function failureReference(search: string): string {
 
 /** What a failed sign-in is called, by the `why` the server gives. Anything else is a fault of the set-up. */
 const FAILURES: Record<string, { title: string; text: string }> = {
-  access: { title: "You don't have access", text: "This account has no access to MillGate. Ask your administrator to add you." },
+  access: { title: "You don't have access", text: "This account has no access to Flowgrid. Ask your administrator to add you." },
   email: { title: "No verified email address", text: "Your sign-in provider did not send a verified email address. Verify your email there, then try again." },
   retry: { title: "Please try again", text: "That sign-in could not be completed. Wait a moment, then try again." },
 };

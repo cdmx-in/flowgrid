@@ -1,6 +1,6 @@
 //! Personal API tokens: a user's own credential for scripts and other systems.
 //!
-//! A token is `mgt_<public_id>_<secret>`. It reaches the same handlers as a session, through
+//! A token is `fgt_<public_id>_<secret>`. It reaches the same handlers as a session, through
 //! the same gate, and can never do more than its user can: the gate takes the smaller of the
 //! user's role now, the token's scope, and the token's project list. Which routes a token may
 //! use at all is declared in `declared.rs`, and the default is none.
@@ -27,9 +27,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use std::time::Instant;
 
-/// What a secret scanner looks for. `mgt_`, 12 hex characters of public id, `_`, 64 of secret.
-pub const PREFIX: &str = "mgt_";
-pub const REGEX: &str = r"mgt_[0-9a-f]{12}_[0-9a-f]{64}";
+/// What a secret scanner looks for. `fgt_`, 12 hex characters of public id, `_`, 64 of secret.
+pub const PREFIX: &str = "fgt_";
+pub const REGEX: &str = r"fgt_[0-9a-f]{12}_[0-9a-f]{64}";
 const ID_LEN: usize = 12;
 const SECRET_LEN: usize = 64;
 
@@ -240,7 +240,7 @@ fn invalid() -> Fail {
     )
 }
 
-/// The token a request presents, if it presents one: `Authorization: Bearer mgt_…`. Only this
+/// The token a request presents, if it presents one: `Authorization: Bearer fgt_…`. Only this
 /// header, never a query string, a body or a cookie. A bearer credential of another kind (a
 /// proxy's own, or a runner's) is not ours and is left alone, so that a proxy which adds its
 /// own `Authorization` header does not break the UI. If the request does present ours, the

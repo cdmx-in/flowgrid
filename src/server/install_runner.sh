@@ -1,8 +1,8 @@
 #!/bin/sh
-# MillGate runner installer. The server fills in its own address (MILLGATE_EXTERNAL_URL) and
+# Flowgrid runner installer. The server fills in its own address (FLOWGRID_EXTERNAL_URL) and
 # serves this file at /install/runner.sh. Read it before you run it:
 #
-#   curl -fsSL SERVER/install/runner.sh | MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN sh
+#   curl -fsSL SERVER/install/runner.sh | FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN sh
 #   curl -fsSL SERVER/install/runner.sh | sudo sh -s -- --uninstall
 #
 # It downloads the runner package from the same server, checks its SHA-256 against the
@@ -10,19 +10,19 @@
 # service. The token is read from the environment, never put on a command line. Nothing runs
 # until the whole file has been downloaded: all work is in main, called on the last line.
 #
-# Why --preserve-env=MILLGATE_TOKEN and not -E: -E hands the whole environment of the person
+# Why --preserve-env=FLOWGRID_TOKEN and not -E: -E hands the whole environment of the person
 # to a root process, TMPDIR and CURL_HOME among it. Before sudo 1.8.21 use
-# `sudo env MILLGATE_TOKEN=<token> sh`, which shows the token to `ps` while it runs.
+# `sudo env FLOWGRID_TOKEN=<token> sh`, which shows the token to `ps` while it runs.
 set -eu
 # Byte-wise character ranges and English messages, whatever the host's locale.
 LC_ALL=C
 export LC_ALL
 
-SERVER='@MILLGATE_SERVER@'
-DATA_DIR=/var/lib/millgate-runner
-ETC_DIR=/etc/millgate
-CA_DEST=/etc/millgate/ca.pem
-UNIT=millgate-runner
+SERVER='@FLOWGRID_SERVER@'
+DATA_DIR=/var/lib/flowgrid-runner
+ETC_DIR=/etc/flowgrid
+CA_DEST=/etc/flowgrid/ca.pem
+UNIT=flowgrid-runner
 
 STEP="starting"
 TMP=""
@@ -39,15 +39,15 @@ cleanup() {
   status=$?
   if [ -n "$TMP" ]; then as_root rm -rf "$TMP"; fi
   if [ "$status" -ne 0 ]; then
-    printf 'The MillGate runner install stopped while: %s (exit status %s).\n' "$STEP" "$status" >&2
+    printf 'The Flowgrid runner install stopped while: %s (exit status %s).\n' "$STEP" "$status" >&2
   fi
 }
 
 usage() {
-  say "MillGate runner installer for $SERVER"
+  say "Flowgrid runner installer for $SERVER"
   say ""
   say "Usage: sh runner.sh [options]"
-  say "  The one-time registration token is read from the environment, as MILLGATE_TOKEN. A"
+  say "  The one-time registration token is read from the environment, as FLOWGRID_TOKEN. A"
   say "  --token option is refused: a token on the command line is shown to every user of this"
   say "  host by ps, and kept in your shell history."
   say "  --server URL       must be this server's address, $SERVER. It exists so that a"
@@ -71,9 +71,9 @@ usage() {
 need_value() { [ $# -ge 2 ] || die "$1 needs a value (see --help)"; }
 
 parse_args() {
-  TOKEN=${MILLGATE_TOKEN:-}
+  TOKEN=${FLOWGRID_TOKEN:-}
   # Children (apt, dnf, their scripts) must not inherit it.
-  unset MILLGATE_TOKEN
+  unset FLOWGRID_TOKEN
   ASKED_SERVER=""
   NAME=""
   LABELS=""
@@ -88,7 +88,7 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case $1 in
       # Never echo what follows it: that is the token.
-      --token | --token=*) die "--token is not accepted: a token on the command line is shown to every user of this host by ps and kept in your shell history. Set MILLGATE_TOKEN in the environment instead, for example: MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN sh runner.sh" ;;
+      --token | --token=*) die "--token is not accepted: a token on the command line is shown to every user of this host by ps and kept in your shell history. Set FLOWGRID_TOKEN in the environment instead, for example: FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN sh runner.sh" ;;
       --server) need_value "$@"; ASKED_SERVER=$2; shift 2 ;;
       --server=*) ASKED_SERVER=${1#--server=}; shift ;;
       --name) need_value "$@"; NAME=$2; shift 2 ;;
@@ -168,10 +168,10 @@ check_server_url() {
       if is_loopback "$SERVER"; then
         PROTO='=http,https'
       else
-        die "this server is addressed as $SERVER, which is plain http. A runner sends its credential to the server and refuses plain http except on loopback. Ask the administrator to set MILLGATE_EXTERNAL_URL to an https address (a TLS proxy in front, or --tls-cert and --tls-key on the server). For a private CA, keep https and pass --ca-file."
+        die "this server is addressed as $SERVER, which is plain http. A runner sends its credential to the server and refuses plain http except on loopback. Ask the administrator to set FLOWGRID_EXTERNAL_URL to an https address (a TLS proxy in front, or --tls-cert and --tls-key on the server). For a private CA, keep https and pass --ca-file."
       fi
       ;;
-    *) die "this installer has no usable server address: download it from your MillGate server's /install/runner.sh" ;;
+    *) die "this installer has no usable server address: download it from your Flowgrid server's /install/runner.sh" ;;
   esac
 }
 
@@ -230,7 +230,7 @@ fetch_or_die() {
 }
 
 detect_platform() {
-  [ "$(uname -s)" = Linux ] || die "MillGate runners run on Linux only (this is $(uname -s))"
+  [ "$(uname -s)" = Linux ] || die "Flowgrid runners run on Linux only (this is $(uname -s))"
   case $(uname -m) in
     x86_64 | amd64) ARCH=amd64; RPMARCH=x86_64 ;;
     aarch64 | arm64) ARCH=arm64; RPMARCH=aarch64 ;;
@@ -284,11 +284,11 @@ select_file() {
     found=0
     version=""
     case $FORMAT:$name in
-      deb:millgate-runner_*_"$ARCH".deb)
-        found=1; version=${name#millgate-runner_}; version=${version%_"$ARCH".deb} ;;
-      rpm:millgate-runner-*."$RPMARCH".rpm)
-        found=1; version=${name#millgate-runner-}; version=${version%."$RPMARCH".rpm}; version=${version%-*} ;;
-      tar:millgate-linux-"$ARCH".tar.gz) found=1 ;;
+      deb:flowgrid-runner_*_"$ARCH".deb)
+        found=1; version=${name#flowgrid-runner_}; version=${version%_"$ARCH".deb} ;;
+      rpm:flowgrid-runner-*."$RPMARCH".rpm)
+        found=1; version=${name#flowgrid-runner-}; version=${version%."$RPMARCH".rpm}; version=${version%-*} ;;
+      tar:flowgrid-linux-"$ARCH".tar.gz) found=1 ;;
     esac
     [ "$found" -eq 1 ] || continue
     SEEN=1
@@ -341,17 +341,17 @@ download_and_verify() {
 differs_from_installed() {
   case $FORMAT in
     deb)
-      dpkg-query -W -f='${Status}' millgate-runner 2>/dev/null | grep -q 'install ok installed' || return 1
-      [ "$(dpkg-query -W -f='${Version}' millgate-runner 2>/dev/null)" = "$FILE_VERSION-1" ] || return 1
+      dpkg-query -W -f='${Status}' flowgrid-runner 2>/dev/null | grep -q 'install ok installed' || return 1
+      [ "$(dpkg-query -W -f='${Version}' flowgrid-runner 2>/dev/null)" = "$FILE_VERSION-1" ] || return 1
       as_root dpkg-deb -e "$TMP/$FILE" "$TMP/control" || return 1
-      packed=$(awk '$2 == "usr/bin/millgate" { print $1 }' "$TMP/control/md5sums")
-      here=$(as_root md5sum /usr/bin/millgate 2>/dev/null | cut -d' ' -f1)
+      packed=$(awk '$2 == "usr/bin/flowgrid" { print $1 }' "$TMP/control/md5sums")
+      here=$(as_root md5sum /usr/bin/flowgrid 2>/dev/null | cut -d' ' -f1)
       ;;
     rpm)
-      rpm -q millgate-runner >/dev/null 2>&1 || return 1
-      [ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' millgate-runner 2>/dev/null)" = "$FILE_VERSION-1" ] || return 1
-      packed=$(rpm -qp --dump "$TMP/$FILE" 2>/dev/null | awk '$1 == "/usr/bin/millgate" { print $4 }')
-      here=$(as_root sha256sum /usr/bin/millgate 2>/dev/null | cut -d' ' -f1)
+      rpm -q flowgrid-runner >/dev/null 2>&1 || return 1
+      [ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' flowgrid-runner 2>/dev/null)" = "$FILE_VERSION-1" ] || return 1
+      packed=$(rpm -qp --dump "$TMP/$FILE" 2>/dev/null | awk '$1 == "/usr/bin/flowgrid" { print $4 }')
+      here=$(as_root sha256sum /usr/bin/flowgrid 2>/dev/null | cut -d' ' -f1)
       ;;
     *) return 1 ;;
   esac
@@ -366,8 +366,8 @@ older_than_installed() {
 # replaced by an older one unless --version asked for it.
 check_installed_version() {
   case $FORMAT in
-    deb) have_version=$(dpkg-query -W -f='${Version}' millgate-runner 2>/dev/null || true) ;;
-    rpm) have_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' millgate-runner 2>/dev/null || true) ;;
+    deb) have_version=$(dpkg-query -W -f='${Version}' flowgrid-runner 2>/dev/null || true) ;;
+    rpm) have_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' flowgrid-runner 2>/dev/null || true) ;;
     *) return 0 ;;
   esac
   if [ "$have_version" != "$FILE_VERSION-1" ]; then older_than_installed "$have_version"; fi
@@ -387,12 +387,12 @@ install_package() {
       as_root env DEBIAN_FRONTEND=noninteractive apt-get "$@" "$TMP/$FILE" ||
         die "apt could not install $FILE. If this host has a newer version, apt will not go back without being told: run this again with --version $FILE_VERSION"
       check_installed_version
-      BIN=/usr/bin/millgate
+      BIN=/usr/bin/flowgrid
       ;;
     rpm)
       # dnf installs an older file over a newer package without a word, so the order is asked of rpm.
-      if [ -z "$WANT_VERSION" ] && rpm -q millgate-runner >/dev/null 2>&1; then
-        have_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' millgate-runner 2>/dev/null)
+      if [ -z "$WANT_VERSION" ] && rpm -q flowgrid-runner >/dev/null 2>&1; then
+        have_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' flowgrid-runner 2>/dev/null)
         if [ "$(rpm --eval "%{lua: print(rpm.vercmp(\"$have_version\", \"$FILE_VERSION-1\"))}" 2>/dev/null)" = 1 ]; then
           older_than_installed "$have_version"
         fi
@@ -407,41 +407,41 @@ install_package() {
       else
         as_root yum "$verb" -y "$TMP/$FILE"
       fi
-      if [ -n "$WANT_VERSION" ] && [ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' millgate-runner 2>/dev/null)" != "$FILE_VERSION-1" ]; then
+      if [ -n "$WANT_VERSION" ] && [ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' flowgrid-runner 2>/dev/null)" != "$FILE_VERSION-1" ]; then
         as_root "$PM" downgrade -y "$TMP/$FILE"
       fi
       check_installed_version
-      BIN=/usr/bin/millgate
+      BIN=/usr/bin/flowgrid
       ;;
     tar)
       as_root mkdir "$TMP/unpacked"
       as_root tar -xzf "$TMP/$FILE" -C "$TMP/unpacked"
-      src=$TMP/unpacked/millgate-linux-$ARCH
-      if [ ! -f "$src/millgate" ] || [ ! -f "$src/millgate-runner.service" ]; then
+      src=$TMP/unpacked/flowgrid-linux-$ARCH
+      if [ ! -f "$src/flowgrid" ] || [ ! -f "$src/flowgrid-runner.service" ]; then
         die "the archive $FILE is not laid out as this installer expects"
       fi
       if [ -n "$WANT_VERSION" ]; then
-        has=$("$src/millgate" --version | cut -d' ' -f2)
+        has=$("$src/flowgrid" --version | cut -d' ' -f2)
         [ "$has" = "$WANT_VERSION" ] || die "the archive holds version $has, not $WANT_VERSION. Nothing was installed."
       fi
       # The archive has no version in its name, so the one on this host is asked: an older archive
       # does not replace a newer program unless --version asked for it. (sort -V where there is one.)
-      if [ -x /usr/local/bin/millgate ] && [ -z "$WANT_VERSION" ]; then
-        old=$(/usr/local/bin/millgate --version 2>/dev/null | cut -d' ' -f2)
-        new=$("$src/millgate" --version | cut -d' ' -f2)
+      if [ -x /usr/local/bin/flowgrid ] && [ -z "$WANT_VERSION" ]; then
+        old=$(/usr/local/bin/flowgrid --version 2>/dev/null | cut -d' ' -f2)
+        new=$("$src/flowgrid" --version | cut -d' ' -f2)
         if [ -n "$old" ] && [ "$old" != "$new" ] && [ "$(printf '%s\n%s\n' "$old" "$new" | sort -V 2>/dev/null | tail -n 1)" = "$old" ]; then
           die "this host has version $old and the server offers $new, which is older. Nothing was changed. To go back to the older one on purpose, run this again with --version $new"
         fi
       fi
       as_root install -d -m 0755 /usr/local/bin
-      as_root install -m 0755 "$src/millgate" /usr/local/bin/millgate
+      as_root install -m 0755 "$src/flowgrid" /usr/local/bin/flowgrid
       as_root install -d -m 0700 "$DATA_DIR"
       if have_systemd; then
         as_root install -d -m 0755 /etc/systemd/system
-        as_root install -m 0644 "$src/millgate-runner.service" "/etc/systemd/system/$UNIT.service"
+        as_root install -m 0644 "$src/flowgrid-runner.service" "/etc/systemd/system/$UNIT.service"
         as_root systemctl daemon-reload
       fi
-      BIN=/usr/local/bin/millgate
+      BIN=/usr/local/bin/flowgrid
       ;;
   esac
   VERSION_LINE=$("$BIN" --version 2>&1 || true)
@@ -486,10 +486,10 @@ register_runner() {
   if [ -n "$LABELS" ]; then set -- "$@" "--labels=$LABELS"; fi
   if [ -n "$CA_FILE" ]; then set -- "$@" "--ca-file=$CA_DEST"; fi
   if (
-    MILLGATE_TOKEN=$TOKEN
-    export MILLGATE_TOKEN
+    FLOWGRID_TOKEN=$TOKEN
+    export FLOWGRID_TOKEN
     if [ "$SUDO" -eq 1 ]; then
-      exec sudo --preserve-env=MILLGATE_TOKEN "$BIN" "$@"
+      exec sudo --preserve-env=FLOWGRID_TOKEN "$BIN" "$@"
     else
       exec "$BIN" "$@"
     fi
@@ -516,11 +516,11 @@ start_service() {
 }
 
 installed_how() {
-  if have dpkg-query && [ "$(dpkg-query -W -f='${Status}' millgate-runner 2>/dev/null || true)" = "install ok installed" ]; then
+  if have dpkg-query && [ "$(dpkg-query -W -f='${Status}' flowgrid-runner 2>/dev/null || true)" = "install ok installed" ]; then
     echo deb
-  elif have rpm && rpm -q millgate-runner >/dev/null 2>&1; then
+  elif have rpm && rpm -q flowgrid-runner >/dev/null 2>&1; then
     echo rpm
-  elif [ -x /usr/local/bin/millgate ]; then
+  elif [ -x /usr/local/bin/flowgrid ]; then
     echo tar
   fi
 }
@@ -535,16 +535,16 @@ uninstall() {
   case $how in
     deb)
       if [ "$PURGE" -eq 1 ]; then verb=purge; else verb=remove; fi
-      as_root env DEBIAN_FRONTEND=noninteractive apt-get "$verb" -y millgate-runner
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get "$verb" -y flowgrid-runner
       ;;
     rpm)
-      if have dnf; then as_root dnf remove -y millgate-runner; else as_root yum remove -y millgate-runner; fi
+      if have dnf; then as_root dnf remove -y flowgrid-runner; else as_root yum remove -y flowgrid-runner; fi
       ;;
     tar)
-      as_root rm -f /usr/local/bin/millgate "/etc/systemd/system/$UNIT.service"
+      as_root rm -f /usr/local/bin/flowgrid "/etc/systemd/system/$UNIT.service"
       if have_systemd; then as_root systemctl daemon-reload; fi
       ;;
-    *) say "No MillGate runner installation was found." ;;
+    *) say "No Flowgrid runner installation was found." ;;
   esac
   if [ "$PURGE" -eq 1 ]; then
     as_root rm -rf "$DATA_DIR" "$ETC_DIR/runner.env" "$CA_DEST"
@@ -558,7 +558,7 @@ uninstall() {
 
 summary() {
   say ""
-  say "MillGate runner: done."
+  say "Flowgrid runner: done."
   say "  program : ${VERSION_LINE:-unknown} ($BIN)"
   say "  package : $FILE, SHA-256 verified"
   say "  server  : $SERVER"
@@ -569,9 +569,9 @@ summary() {
   if [ "$REGISTERED_NOW" -eq 1 ]; then say "  The runner now appears on the server's Runners page."; fi
   say "  Check it:   systemctl status $UNIT"
   say "  Its log:    journalctl -u $UNIT -f"
-  say "  Settings:   $ETC_DIR/runner.env (HTTPS_PROXY, MILLGATE_RUNTIME), then: sudo systemctl restart $UNIT"
+  say "  Settings:   $ETC_DIR/runner.env (HTTPS_PROXY, FLOWGRID_RUNTIME), then: sudo systemctl restart $UNIT"
   if [ "$NO_REGISTER" -eq 1 ] && ! registered; then
-    say "  Register:   MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN $BIN runner register --server $SERVER"
+    say "  Register:   FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN $BIN runner register --server $SERVER"
   fi
 }
 
@@ -596,11 +596,11 @@ main() {
   need_tools
   detect_platform
   if [ "$NO_REGISTER" -eq 0 ] && [ -z "$TOKEN" ] && ! registered; then
-    die "no registration token. Create one on the server's Runners page, then pass it as MILLGATE_TOKEN in the environment, or use --no-register to install only."
+    die "no registration token. Create one on the server's Runners page, then pass it as FLOWGRID_TOKEN in the environment, or use --no-register to install only."
   fi
   # Made by root, in /tmp, whatever TMPDIR says: everything below is read and installed as root
   # from a directory that nobody else can write to.
-  TMP=$(as_root mktemp -d /tmp/millgate-install.XXXXXX)
+  TMP=$(as_root mktemp -d /tmp/flowgrid-install.XXXXXX)
   # apt and dnf read the package as another user.
   as_root chmod 755 "$TMP"
   choose_package

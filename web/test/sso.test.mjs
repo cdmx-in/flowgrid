@@ -28,7 +28,7 @@ test("only a reference of the right shape is shown", () => {
 
 test("a failed sign-in says what to do, and gives a reference only for a set-up fault", () => {
   const at = (why) => signInFailure(`?sso_error=hQvEh-z_${why}`);
-  assert.deepEqual(at("&why=access"), { title: "You don't have access", text: "This account has no access to MillGate. Ask your administrator to add you.", reference: "" });
+  assert.deepEqual(at("&why=access"), { title: "You don't have access", text: "This account has no access to Flowgrid. Ask your administrator to add you.", reference: "" });
   assert.equal(at("&why=email").title, "No verified email address");
   assert.equal(at("&why=email").reference, "");
   assert.equal(at("&why=retry").title, "Please try again");

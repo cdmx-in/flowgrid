@@ -24,7 +24,7 @@ characters of each file**. Every file here is under 3,800 characters, the most i
 
 | File | For |
 |---|---|
-| `.github/copilot-instructions.md` | the whole repository: what MillGate is, security first, data, UI, tests, what not to nitpick |
+| `.github/copilot-instructions.md` | the whole repository: what Flowgrid is, security first, data, UI, tests, what not to nitpick |
 | `.github/instructions/rust-server.instructions.md` | `src/server/**/*.rs` |
 | `.github/instructions/runner.instructions.md` | `src/runner/**/*.rs` |
 | `.github/instructions/database.instructions.md` | `migrations/**/*.sql` and the query modules |

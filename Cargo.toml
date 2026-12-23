@@ -1,10 +1,10 @@
 [package]
-name = "millgate"
+name = "flowgrid"
 version = "0.0.0"
 edition = "2024"
 description = "Small self-hosted CI/CD server and job runner"
 license = "Apache-2.0"
-repository = "https://github.com/cdmx-in/millgate"
+repository = "https://github.com/cdmx-in/flowgrid"
 publish = false
 
 [dependencies]

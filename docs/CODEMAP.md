@@ -6,7 +6,7 @@ creates the file. If a file moves, this map moves with it.
 One Cargo package, one binary. Modules stay single files until one passes roughly 500 lines.
 
 ```
-millgate/
+flowgrid/
 ├── README.md                   ✓
 ├── SECURITY.md                 ✓ disclosure policy, points to docs/SECURITY.md
 ├── LICENSE                     ✓
@@ -21,12 +21,12 @@ millgate/
 │   ├── nfpm.yaml  build.sh     ✓ the runner .deb and .rpm from one description (nfpm), and the archive and SHA256SUMS
 │   ├── scripts/                ✓ dpkg maintainer scripts and RPM scriptlets
 │   ├── runner.env  runner-README.txt  ✓ the settings file and the readme the packages install
-│   ├── millgate-server.service ✓ systemd unit for the server
-│   └── millgate-runner.service ✓ systemd unit for a native runner (/usr/bin/millgate)
+│   ├── flowgrid-server.service ✓ systemd unit for the server
+│   └── flowgrid-runner.service ✓ systemd unit for a native runner (/usr/bin/flowgrid)
 ├── migrations/                 ✓ `0001_init.sql`: the whole schema, one file, commented by section, edited in place until the first release and forward-only after it. See [DATABASE.md](DATABASE.md)
 ├── src/
 │   ├── main.rs                 ✓ subcommands: server, runner (register, run), healthcheck, lint, migrate jenkins; backup (not implemented)
-│   ├── healthcheck.rs          ✓ `millgate healthcheck`: asks this host's /readyz, for a container HEALTHCHECK
+│   ├── healthcheck.rs          ✓ `flowgrid healthcheck`: asks this host's /readyz, for a container HEALTHCHECK
 │   ├── hash.rs                 ✓ hex and SHA-256 text: the one spelling used by tokens, the audit chain, the installer and the importer
 │   ├── net.rs                  ✓ what "loopback" and "a public address" mean, once
 │   ├── protocol.rs             ✓ messages between server and runner, protocol version, size caps
@@ -51,12 +51,12 @@ millgate/
 │   │   ├── groovy.rs            ★  ✓ reads declarative Jenkinsfiles as data: lexer and call tree, no evaluation
 │   │   ├── declarative.rs       ★  ✓ a declarative pipeline into steps and findings
 │   │   ├── analyze.rs           ★  ✓ one job's `config.xml` into kind, class, findings and a draft
-│   │   ├── findings.rs             ✓ finding codes, severities, the words and the MillGate alternative for each
-│   │   ├── draft.rs             ★  ✓ writes `.millgate.yml` safely and reads it back with the strict parser
+│   │   ├── findings.rs             ✓ finding codes, severities, the words and the Flowgrid alternative for each
+│   │   ├── draft.rs             ★  ✓ writes `.flowgrid.yml` safely and reads it back with the strict parser
 │   │   ├── scan.rs              ★  ✓ the secret scanner: kind, line, masked preview of four characters
 │   │   ├── migrate.rs              ✓ list, fetch, analyse: shared by the wizard and the command
 │   │   ├── report.rs               ✓ summary, text, JSON, Markdown and CSV
-│   │   ├── cli.rs                  ✓ `millgate migrate jenkins`
+│   │   ├── cli.rs                  ✓ `flowgrid migrate jenkins`
 │   │   └── golden_tests.rs, client_tests.rs   ✓ samples against `.golden` files, the client against the fake
 │   ├── server/
 │   │   ├── mod.rs              ✓ options, router, limits, headers, origin check, route-table test; opens the database through `db::Db`
@@ -129,7 +129,7 @@ millgate/
 │   │   │   ├── mod.rs          ✓ `Db` (the one pooled connection, SeaORM on the sqlx pool), `Tx`, `Conn`, `Error`; opens and migrates
 │   │   │   ├── access.rs    ★  ✓ `Access` (Admin, Member, Token, Runner, System) and the visibility rule: `condition` for the query builder, `Sql::within` / `within_role` for raw statements
 │   │   │   ├── sql.rs       ★  ✓ `Sql`: fixed `&'static str` fragments and bound values, the one raw-statement type
-│   │   │   ├── entity/         ✓ 54 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` writes them)
+│   │   │   ├── entity/         ✓ 54 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
 │   │   │   ├── projects.rs, forge.rs, github.rs, bitbucket.rs  ✓ projects, sources, polls, hooks, refs, members; the forge settings; the role of a caller in a project or run
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
@@ -243,11 +243,11 @@ a fuzz target. It also triggers the
 | A third forge | `forge/<name>.rs` for its API, a variant of `Repo` in `server/repo.rs`. Do not widen `Repo` for one forge |
 | A third executor | `runner/<name>.rs`. Ask first whether it is needed |
 | A notification channel | One file under `server/notify/`, like `chat.rs`, `mail.rs` and `whatsapp.rs`, with its kind in `Config`, `routes::build`, the `kind` CHECK of `notify_channels`, the dropdown of `web/src/notify.tsx` (Slack and a generic webhook are not built) |
-| A database change | Before the first release, `migrations/0001_init.sql` in place; after it, a new numbered file that only adds. Either way: `docs/DATABASE.md`, `schema_seed.sql` for a new table, `UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests`, `cargo test schema_tests`, and the repository functions that read the new columns (with their leak-matrix entries) |
+| A database change | Before the first release, `migrations/0001_init.sql` in place; after it, a new numbered file that only adds. Either way: `docs/DATABASE.md`, `schema_seed.sql` for a new table, `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`, `cargo test schema_tests`, and the repository functions that read the new columns (with their leak-matrix entries) |
 | A new query | A repository function in `src/server/db/<area>.rs` that takes an `&Access`, and its `Entry` in `db/leak_tests/<area>.rs`. See "How to add a query" in [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 | A new subcommand | `main.rs`, and ask first whether it is needed |
 | A new counter or gauge | `server/metrics.rs`. Labels are fixed lists, never a name or a path |
-| A file the server hands out to hosts without MillGate | `server/install.rs`, with its route in `routes()` as `Public`, and a test that names it |
+| A file the server hands out to hosts without Flowgrid | `server/install.rs`, with its route in `routes()` as `Public`, and a test that names it |
 | A new Jenkins finding | Its words in `jenkins/findings.rs`, where the analysis raises it, a sample in `tests/jenkins_golden/` (the catalog test fails without one), a row in MIGRATING_FROM_JENKINS.md |
 ## Not in the tree on purpose
 

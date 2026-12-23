@@ -1,6 +1,6 @@
 # Getting started
 
-The longer version of the README's quick start: run MillGate from source or as an image, add a
+The longer version of the README's quick start: run Flowgrid from source or as an image, add a
 runner, connect a forge, set up sign-in and notifications, and write a pipeline file. For the
 design see [ARCHITECTURE.md](ARCHITECTURE.md), for what was verified and what was not see
 [STATUS.md](STATUS.md).
@@ -32,27 +32,27 @@ and, on the runner host, Docker.
 cargo build --release
 
 # Server. It prints a one-time setup token in its log.
-./target/release/millgate server --data-dir ./data
+./target/release/flowgrid server --data-dir ./data
 # Open http://localhost:8080/setup, create the admin (email and password), log in,
 # then Runners > New registration token.
 
 # Runner, in another shell
-MILLGATE_TOKEN=<token> ./target/release/millgate runner register \
+FLOWGRID_TOKEN=<token> ./target/release/flowgrid runner register \
   --server http://127.0.0.1:8080 --data-dir ./runner-data
-./target/release/millgate runner run --data-dir ./runner-data
+./target/release/flowgrid runner run --data-dir ./runner-data
 ```
 
 Then choose Projects > New project (an `https` URL, runner labels, and a pipeline in the
-`.millgate.yml` format with as many steps as you need), then Create and run. Or connect
+`.flowgrid.yml` format with as many steps as you need), then Create and run. Or connect
 [GitHub](#connect-github) or [Bitbucket Cloud](#connect-bitbucket-cloud).
 
 **As an image** (the server only; jobs run on a runner elsewhere):
 
 ```sh
-docker build -t millgate .
-docker run -d --name millgate -p 127.0.0.1:8080:8080 \
-  -e MILLGATE_INSECURE_HTTP=true -v millgate-data:/data millgate
-docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
+docker build -t flowgrid .
+docker run -d --name flowgrid -p 127.0.0.1:8080:8080 \
+  -e FLOWGRID_INSECURE_HTTP=true -v flowgrid-data:/data flowgrid
+docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
 ```
 
 `docker ps` shows `healthy` after the first check (every 30 s, 20 s grace).
@@ -70,7 +70,7 @@ docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
   must be exactly `https://host` or `https://host:port`, and the server will not start with
   anything else. With an `https://` URL, or with `--tls-cert`, every answer carries
   `Strict-Transport-Security: max-age=31536000`.
-- Behind a proxy also set **`--trusted-proxy <network>`** (`MILLGATE_TRUSTED_PROXY`; repeat the flag,
+- Behind a proxy also set **`--trusted-proxy <network>`** (`FLOWGRID_TRUSTED_PROXY`; repeat the flag,
   or separate with commas), for example `--trusted-proxy 10.0.0.0/8` or the proxy's own address.
   A request that comes from that network is attributed to the right-most `X-Forwarded-For`
   address that is not a proxy, and the header is read from nobody else. Without it every client
@@ -81,16 +81,16 @@ docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
   for the head and for the body of a request, and keeps 256 live log streams at most. None of
   these is a flag.
 - To run steps under a sandbox runtime, register it with the container daemon and start the
-  runner with `--runtime runsc` (or `MILLGATE_RUNTIME`). Untried with gVisor and Kata.
+  runner with `--runtime runsc` (or `FLOWGRID_RUNTIME`). Untried with gVisor and Kata.
 - A step's image is pulled before every step. To use images that exist only on the runner
   host, start the runner with `--allow-local-images`: any pipeline can then use any of them.
 - **As services:** copy the binary to `/usr/local/bin`, the unit from [packaging/](../packaging)
   to `/etc/systemd/system`, register the runner with `sudo` (default directory
-  `/var/lib/millgate-runner`), then `systemctl enable --now`. The units have not been run
+  `/var/lib/flowgrid-runner`), then `systemctl enable --now`. The units have not been run
   under systemd yet.
 - **Single sign-on:** *Admin > Authentication > Single sign-on*, see [below](#single-sign-on). Needs `--external-url`.
 - **Runners on other hosts:** *Runners > New registration token* shows the install commands, with
-  the token filled in. The host needs no MillGate: the server serves the packages itself. See
+  the token filled in. The host needs no Flowgrid: the server serves the packages itself. See
   [Install a runner](#install-a-runner).
 - **Users:** *Admin > Users*. A user is added with an email address and a password, and signs in
   with them (the case of the address does not matter). An admin can change either later. A user
@@ -111,13 +111,13 @@ docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
 - **Log shipping:** *Admin > Audit and logs > Log shipping > Set up* connects to OpenSearch, makes the
   index template, an optional retention policy and the first index, shows the exact JSON first,
   proves a document gets through, and only then turns it on. Indices rotate daily, monthly or
-  yearly. Build logs can contain secrets and leave MillGate when this is on. Tested against
+  yearly. Build logs can contain secrets and leave Flowgrid when this is on. Tested against
   OpenSearch 2.19.9. See [INTEGRATIONS.md](INTEGRATIONS.md#log-shipping-to-opensearch).
 - **Dedicated runners:** tick *Dedicated* before making a registration token, then pick the
   runner's projects on the Runners page. Other runners take any project.
 - **Health and metrics:** `/healthz` and `/readyz` need no login. The image checks itself with
-  `millgate healthcheck` (a `HEALTHCHECK`, because it has no curl). `/metrics` is **off** until
-  `MILLGATE_METRICS_TOKEN` (32 characters or more) or `MILLGATE_METRICS_TOKEN_FILE` is set, then
+  `flowgrid healthcheck` (a `HEALTHCHECK`, because it has no curl). `/metrics` is **off** until
+  `FLOWGRID_METRICS_TOKEN` (32 characters or more) or `FLOWGRID_METRICS_TOKEN_FILE` is set, then
   asks for `Authorization: Bearer <token>`. Admins also get a *Health* page. Details, a
   Prometheus scrape config and example alert rules:
   [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics).
@@ -126,14 +126,14 @@ docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
 - **Upgrade the server first, then the runners.** The server accepts the current and previous
   runner protocol and refuses others.
 
-Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin millgate` runs the
+Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin flowgrid` runs the
 unit and server tests alone, against fakes of the GitHub and Bitbucket APIs, with no network. Nothing needs a
 database to build. After changing the schema, regenerate the entities:
-`UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` (see [DATABASE.md](DATABASE.md)).
+`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` (see [DATABASE.md](DATABASE.md)).
 
 ## Install a runner
 
-A runner is the same `millgate` binary. The host it runs on does not have it yet, so the server
+A runner is the same `flowgrid` binary. The host it runs on does not have it yet, so the server
 carries the runner itself and serves it, which also keeps the runner at the version that the server's
 protocol wants (the server accepts the current and the previous runner version only).
 
@@ -141,31 +141,31 @@ protocol wants (the server accepts the current and the previous runner version o
 Docker or a compatible runtime that is running (the runner starts every step in a container, and
 the install script only warns when it is missing), and outbound HTTPS to the server. No inbound port.
 
-**On the server:** set `MILLGATE_EXTERNAL_URL` to the **https** address that runners use (a TLS
+**On the server:** set `FLOWGRID_EXTERNAL_URL` to the **https** address that runners use (a TLS
 proxy in front, or `--tls-cert` and `--tls-key`). A runner refuses plain `http` except on the
 loopback address, so a server without an https address cannot be used from another host, and the page
-says so. The image brings the packages for its own architecture in `/usr/share/millgate/packages`.
+says so. The image brings the packages for its own architecture in `/usr/share/flowgrid/packages`.
 A build from source has none: put files there, or in another directory named by
-`MILLGATE_PACKAGE_DIR`. See [packaging/README.md](../packaging/README.md) for other architectures.
+`FLOWGRID_PACKAGE_DIR`. See [packaging/README.md](../packaging/README.md) for other architectures.
 
 **Then**, on the Runners page (and in the dialog that shows a new registration token) the panel
 *Add a runner* gives three steps with the commands filled in: **install**, **register**, **run as a
-service**. The server address in them is the server's `MILLGATE_EXTERNAL_URL` when it has one, and
+service**. The server address in them is the server's `FLOWGRID_EXTERNAL_URL` when it has one, and
 the address of your browser otherwise, with a warning, because the install script is not served
 without it. Pick your system. For Debian and Ubuntu, or for RHEL,
 Rocky, Alma and Fedora, or any other Linux, and either the one line
 
 ```sh
-curl -q -fsSL --proto '=https' --tlsv1.2 https://millgate.example.internal/install/runner.sh \
-  | MILLGATE_TOKEN=mgreg_… sudo --preserve-env=MILLGATE_TOKEN sh
+curl -q -fsSL --proto '=https' --tlsv1.2 https://flowgrid.example.internal/install/runner.sh \
+  | FLOWGRID_TOKEN=fgreg_… sudo --preserve-env=FLOWGRID_TOKEN sh
 ```
 
 or the manual steps, each a block of its own: download, `sha256sum -c`, `apt install ./….deb` or
-`dnf install ./….rpm` (or unpack the archive), register, `systemctl enable --now millgate-runner`.
+`dnf install ./….rpm` (or unpack the archive), register, `systemctl enable --now flowgrid-runner`.
 The page watches the runner list and says *Runner … connected* when it appears.
 
-`--preserve-env=MILLGATE_TOKEN` hands sudo the token and nothing else of your environment: `-E` would
-give a root process your `TMPDIR` and `CURL_HOME` too, and `sudo env MILLGATE_TOKEN=… sh`, which an
+`--preserve-env=FLOWGRID_TOKEN` hands sudo the token and nothing else of your environment: `-E` would
+give a root process your `TMPDIR` and `CURL_HOME` too, and `sudo env FLOWGRID_TOKEN=… sh`, which an
 older sudo (before 1.8.21) needs, puts the token in sudo's arguments, where `ps` shows it while the
 install runs. The installer itself starts `curl -q`, so that no `.curlrc` changes what it does, and
 works in a directory that root makes in `/tmp`, whatever `TMPDIR` says. It needs `curl`: BusyBox `wget`
@@ -181,15 +181,15 @@ checks that Docker answers (a warning, nothing more), registers with the token f
 and starts the service. The server offers **one version** of each format and CPU, the newest it holds
 (versions are compared as dpkg does, so 0.10.0 is newer than 0.9.0). Running the installer again
 upgrades to it, puts a rebuild of the same version number in again (it compares the program, not
-only the number), and keeps the credential in `/var/lib/millgate-runner/runner.json`. It never goes
+only the number), and keeps the credential in `/var/lib/flowgrid-runner/runner.json`. It never goes
 back to an older version by itself: if the server was rolled back, run it with `--version <that one>`.
 Builds that are not releases carry `~git<commit time>.<commit>` in the package version (set by
-`MILLGATE_BUILD`), so apt and dnf see each as newer than the one before and older than the release. Settings such as `HTTPS_PROXY` and `MILLGATE_RUNTIME` go in
-`/etc/millgate/runner.env`.
+`FLOWGRID_BUILD`), so apt and dnf see each as newer than the one before and older than the release. Settings such as `HTTPS_PROXY` and `FLOWGRID_RUNTIME` go in
+`/etc/flowgrid/runner.env`.
 
 Each run gets its own Docker network. On a host that already has many, Docker can run out of
 address pools, and every run then fails with `all predefined address pools have been fully
-subnetted`. Set `MILLGATE_RUN_SUBNETS` in `/etc/millgate/runner.env` to a free IPv4 range from /16 to
+subnetted`. Set `FLOWGRID_RUN_SUBNETS` in `/etc/flowgrid/runner.env` to a free IPv4 range from /16 to
 /28, such as `10.250.200.0/24`, and restart the runner: it takes a /28 of it for each run. The range
 must not overlap anything the host reaches.
 
@@ -209,10 +209,10 @@ the server, and it polls. With an `https` address that GitHub can reach, each re
 connect also gets a webhook (see [Webhooks](#webhooks)), and is polled far less often.
 
 1. **GitHub** in the menu, then *Connect GitHub* (give an organization name, or leave it
-   empty), then *Continue to GitHub*. Create the app. You are sent back to MillGate.
-2. Follow *Install it on repositories*, choose a test repository, reload the MillGate page and
+   empty), then *Continue to GitHub*. Create the app. You are sent back to Flowgrid.
+2. Follow *Install it on repositories*, choose a test repository, reload the Flowgrid page and
    click *Connect*.
-3. Add `.millgate.yml` (below) to the repository. What exists at the first poll is not built.
+3. Add `.flowgrid.yml` (below) to the repository. What exists at the first poll is not built.
 
 **This has not been tried with a real App.** To check it, and tick the open boxes in
 [PLAN.md](PLAN.md#5-phases):
@@ -223,14 +223,14 @@ connect also gets a webhook (see [Webhooks](#webhooks)), and is polled far less 
 | With an `https` `--external-url` GitHub can reach: connect a repository, then open its Settings, Webhooks | A hook to `/api/v1/hooks/...` with a green `ping` delivery. The project page says "webhook: working" |
 | Push to that repository | A run within a few seconds, not a poll interval. Redeliver the same delivery from GitHub: no second run |
 | An app made before this change (no Webhooks permission) | The project page says what to approve in the app's settings. Polling carries on |
-| Push a commit, push a new tag, open a pull request from a branch, push to it | A run for each within about 30 s. The commit shows `millgate/branch`, `millgate/tag` or `millgate/pr`, pending then success or failure |
+| Push a commit, push a new tag, open a pull request from a branch, push to it | A run for each within about 30 s. The commit shows `flowgrid/branch`, `flowgrid/tag` or `flowgrid/pr`, pending then success or failure |
 | Open a pull request from a fork | A `skipped` run, nothing executed, no status |
 | Use a private repository | The checkout step succeeds |
 | Leave it idle for more than an hour and watch the server log | No `GitHub rate limit` lines, and pushes are still picked up |
 
 Delete the test app on GitHub afterwards (Settings, Developer settings, GitHub Apps). A
 project's *Disconnect* button (admin) removes its hook and stops following the repository; the
-app itself cannot be removed from MillGate yet.
+app itself cannot be removed from Flowgrid yet.
 
 ## Notifications
 
@@ -269,7 +269,7 @@ Mail needs the server's certificate to be trusted by this host's own certificate
 ## Connect Bitbucket Cloud
 
 Bitbucket Cloud allows 1,000 API requests an hour. Polling ten repositories at the GitHub rate
-would use that in minutes, so without a webhook MillGate polls Bitbucket repositories no
+would use that in minutes, so without a webhook Flowgrid polls Bitbucket repositories no
 faster than the budget allows (10 repositories: every 155 s at best, 50: every 13 minutes).
 **Run it with an `https` `--external-url` that Bitbucket can reach**, and each connected
 repository gets a webhook: a push is seen at once, and the repository is polled once an hour
@@ -278,23 +278,23 @@ as a safety net. That makes the server reachable from the forge, a deliberate ex
 
 1. In Bitbucket, make **two access tokens** (Workspace settings, Access tokens; workspace and
    project tokens need a Premium workspace, a repository token covers one repository). The
-   *access token* MillGate works with: read for repositories and pull requests, build status,
+   *access token* Flowgrid works with: read for repositories and pull requests, build status,
    and Webhooks. It stays on the server. The *clone token* runners clone with: Repository read
-   and nothing else. MillGate refuses one that Bitbucket says can write or manage webhooks.
+   and nothing else. Flowgrid refuses one that Bitbucket says can write or manage webhooks.
 2. **Bitbucket** under Settings: give the workspace name and paste the access token (checked
    by listing the workspace, then stored encrypted and shown nowhere; pasting again replaces
    it), then paste the clone token. Until there is one, runs of Bitbucket projects wait, and
    you may accept that runners get the access token instead, which can change repositories and
    webhooks. That is audited and warned about on every project until you set a clone token.
-3. Pick repositories. Add `.millgate.yml` to one. What exists at the first poll is not built.
+3. Pick repositories. Add `.flowgrid.yml` to one. What exists at the first poll is not built.
 
 **This has not been tried with Bitbucket Cloud.** To check it, and tick the open boxes in
 [PLAN.md](PLAN.md#5-phases):
 
 | Do | Expect |
 |---|---|
-| Steps 1 to 3 | Connected, repositories listed. Repository settings, Webhooks: a MillGate hook for push and pull request created and updated. If the token lacks the Webhooks scope, the project page says so and polling carries on |
-| Push a commit, a tag, open a pull request from a branch, push to it | A run for each within seconds. The commit shows build status `millgate/branch`, `millgate/tag` or `millgate/pr`, in progress and then successful or failed |
+| Steps 1 to 3 | Connected, repositories listed. Repository settings, Webhooks: a Flowgrid hook for push and pull request created and updated. If the token lacks the Webhooks scope, the project page says so and polling carries on |
+| Push a commit, a tag, open a pull request from a branch, push to it | A run for each within seconds. The commit shows build status `flowgrid/branch`, `flowgrid/tag` or `flowgrid/pr`, in progress and then successful or failed |
 | Open a pull request from a fork | A `skipped` run, nothing executed, no status |
 | Use a private repository | The checkout step succeeds (`x-token-auth` with the clone token) |
 | Paste a clone token that can write, then one that only reads | The first is refused if Bitbucket reports its scopes. The second is kept. If Bitbucket reports no scopes, the page says it could not verify them |
@@ -322,7 +322,7 @@ cannot be read.
 ## Single sign-on
 
 People can sign in with Google, AuthBridge or any provider that speaks OpenID Connect (a
-discovery document at `<issuer>/.well-known/openid-configuration`). MillGate is the client. It
+discovery document at `<issuer>/.well-known/openid-configuration`). Flowgrid is the client. It
 uses the authorization code flow with PKCE, and the admin password login stays as the way in
 when a provider is down. Needs `--external-url`, with `https` (plain `http` works on
 `localhost`, to try it). Add a provider under *Admin > Authentication > Single sign-on*: pick Google,
@@ -355,7 +355,7 @@ read on 2026-12-22. Treat the steps below as a plan, and tick the open boxes in
 1. In the Google Cloud console: *APIs & Services, Credentials, Create credentials, OAuth client
    ID*, type **Web application**. (If asked, configure the consent screen first. *Internal*
    limits it to your Workspace.)
-2. In MillGate: *Add a provider*, **Google**. Copy the redirect address it shows into the
+2. In Flowgrid: *Add a provider*, **Google**. Copy the redirect address it shows into the
    client's *Authorized redirect URIs*. Google has no sign-out address to register.
 3. Copy Google's client ID and secret into the form. The issuer is `https://accounts.google.com`
    and the scopes `openid email profile`.
@@ -367,12 +367,12 @@ read on 2026-12-22. Treat the steps below as a plan, and tick the open boxes in
 ### Set up SSO with AuthBridge
 
 1. In AuthBridge's console, create an application (a confidential client, grant
-   `authorization_code`, scopes `openid email profile`). MillGate always sends PKCE with S256,
+   `authorization_code`, scopes `openid email profile`). Flowgrid always sends PKCE with S256,
    which AuthBridge requires.
-2. Register the redirect address MillGate shows in the application's `redirect_uris`, **and** the
+2. Register the redirect address Flowgrid shows in the application's `redirect_uris`, **and** the
    sign-out address in its `post_logout_redirect_uris`. They are separate lists. Without the
-   second, *Log out* ends the MillGate session, and AuthBridge refuses the redirect back.
-3. In MillGate: *Add a provider*, **AuthBridge**. The issuer is AuthBridge's issuer exactly as its
+   second, *Log out* ends the Flowgrid session, and AuthBridge refuses the redirect back.
+3. In Flowgrid: *Add a provider*, **AuthBridge**. The issuer is AuthBridge's issuer exactly as its
    discovery document says (`issuer`), such as `https://idp.example.com`, without a trailing slash
    unless the document has one. Give the client ID and secret.
 4. AuthBridge identifies people by email and says `email_verified` only after the address was
@@ -388,21 +388,21 @@ To check either one, and tick the boxes in the plan:
 | Sign in again | The same user, not another |
 | Sign in with an address outside *Allowed email domains* | The login page says "You don't have access". *Audit* has `sso_login_failed` with the reason and the reference from the page's address |
 | Disable the user, then try | Refused, and the first session ended |
-| *Log out* from an SSO session (AuthBridge) | You end on the MillGate login page and AuthBridge no longer has the session |
+| *Log out* from an SSO session (AuthBridge) | You end on the Flowgrid login page and AuthBridge no longer has the session |
 | Stop the provider, then sign in as the admin with the password | Works |
 
 ## Migrate from Jenkins
 
-MillGate does not run Jenkinsfiles. It can read a Jenkins, say honestly what each job needs,
-and write a draft `.millgate.yml` where a faithful one exists. Read-only, `GET` only, and never
+Flowgrid does not run Jenkinsfiles. It can read a Jenkins, say honestly what each job needs,
+and write a draft `.flowgrid.yml` where a faithful one exists. Read-only, `GET` only, and never
 runs Groovy.
 
 ```sh
 read -rs JENKINS_API_TOKEN; export JENKINS_API_TOKEN   # type it: not echoed, not in the history. Never an argument
-millgate migrate jenkins --url https://jenkins.example.internal --user ci-reader --out ./jenkins-migration
+flowgrid migrate jenkins --url https://jenkins.example.internal --user ci-reader --out ./jenkins-migration
 ```
 
-That writes a report and one `millgate.yml` per job under `--out` and creates nothing else. Admins
+That writes a report and one `flowgrid.yml` per job under `--out` and creates nothing else. Admins
 also have *Admin > Integrations > Jenkins import*: connect, scan, look at every job with its reasons, edit a
 draft, preview, then create projects. Guide: [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md).
 A job with a secret typed into its script is imported only when you agree, and the project's
@@ -415,7 +415,7 @@ wizard has not been used against a real Jenkins.**
 ## Pipeline file
 
 ```yaml
-# .millgate.yml
+# .flowgrid.yml
 clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
 cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
 steps:                     # in order, each in its own container, stopping at the first failure
@@ -426,7 +426,7 @@ steps:                     # in order, each in its own container, stopping at th
 ```
 
 Unknown keys, anchors, aliases, tags and files over 64 KiB are refused with file and line.
-`millgate lint` says the same before you push.
+`flowgrid lint` says the same before you push.
 
 ### Stages, failures and built-in steps
 
@@ -473,23 +473,23 @@ They also honour the repository's own ignore files (`.gitleaksignore`, `.trivyig
 `.semgrepignore`), so whoever can push can silence a finding.
 
 `zscan` and `qa-sephire` need the service's address and an API key **on the runner host**, in
-`/etc/millgate/runner.env` (`MILLGATE_ZSCAN_URL`, `MILLGATE_ZSCAN_KEY`,
-`MILLGATE_QASEPHIRE_URL`, `MILLGATE_QASEPHIRE_KEY`), then restart the runner. The address must
+`/etc/flowgrid/runner.env` (`FLOWGRID_ZSCAN_URL`, `FLOWGRID_ZSCAN_KEY`,
+`FLOWGRID_QASEPHIRE_URL`, `FLOWGRID_QASEPHIRE_KEY`), then restart the runner. The address must
 be reachable from a step container, so not `127.0.0.1`.
 
-**A `webhook` header is stored as plain text** in the pipeline: MillGate has no secrets for
+**A `webhook` header is stored as plain text** in the pipeline: Flowgrid has no secrets for
 steps yet. Do not put a token there.
 
 A runner from before built-in steps speaks an older protocol and is refused: upgrade the
 server, then each runner.
 
-The pipeline editor and `millgate lint` also warn, without refusing anything, about a variable
+The pipeline editor and `flowgrid lint` also warn, without refusing anything, about a variable
 that nothing sets, Jenkins variables and syntax, the importer's placeholders, paths of a Jenkins
 host, `sudo`, a script with no command and two steps of one name.
 
-Every step sees `CI=true`, `MILLGATE_COMMIT`, `MILLGATE_RUN_NUMBER`, `MILLGATE_RUN_URL`, and
-by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
-`MILLGATE_PR_NUMBER`. They are values: branch names are never pasted into a script.
+Every step sees `CI=true`, `FLOWGRID_COMMIT`, `FLOWGRID_RUN_NUMBER`, `FLOWGRID_RUN_URL`, and
+by trigger `FLOWGRID_BRANCH` (branch and pull request), `FLOWGRID_TAG` or
+`FLOWGRID_PR_NUMBER`. They are values: branch names are never pasted into a script.
 
 ## What it will not be
 
@@ -505,7 +505,7 @@ by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
 
 ```sh
 docker compose up -d --build          # builds the image from this checkout
-docker compose logs millgate | grep setup_token   # the one-time token for /setup
+docker compose logs flowgrid | grep setup_token   # the one-time token for /setup
 ```
 
 Open `http://127.0.0.1:8080/setup` (loopback only: plain HTTP is safe there), enter the token, and
@@ -514,12 +514,12 @@ create the first admin. Change anything with the shell or a `.env` file next to 
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `MILLGATE_PORT`, `MILLGATE_BIND` | `8080`, `127.0.0.1` | the published port and address. Bind to another address only behind a TLS proxy |
-| `MILLGATE_CPUS` | `1.0` | CPU limit |
-| `MILLGATE_MEMORY` | `256m` | memory limit, with swap equal to it (none). Login hashing (Argon2) takes about 20 MiB per attempt, four at once, and is the largest user |
-| `MILLGATE_EXTERNAL_URL` | unset | the https address people open. Set it behind a proxy: the origin check, the runner install script and the Runners page use it |
-| `MILLGATE_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
-| `MILLGATE_IMAGE` | `millgate:local` | the image to run |
+| `FLOWGRID_PORT`, `FLOWGRID_BIND` | `8080`, `127.0.0.1` | the published port and address. Bind to another address only behind a TLS proxy |
+| `FLOWGRID_CPUS` | `1.0` | CPU limit |
+| `FLOWGRID_MEMORY` | `256m` | memory limit, with swap equal to it (none). Login hashing (Argon2) takes about 20 MiB per attempt, four at once, and is the largest user |
+| `FLOWGRID_EXTERNAL_URL` | unset | the https address people open. Set it behind a proxy: the origin check, the runner install script and the Runners page use it |
+| `FLOWGRID_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
+| `FLOWGRID_IMAGE` | `flowgrid:local` | the image to run |
 
 What the file does and why:
 
@@ -527,7 +527,7 @@ What the file does and why:
   Raise them if the server has many projects, runners or a long audit log.
 - **Hardening:** read-only root file system, a 16 MiB `noexec` tmpfs for `/tmp`, every capability
   dropped, `no-new-privileges`, and a distroless image that runs as an unprivileged user and writes only to
-  `/data`. The image has a health check (`millgate healthcheck`).
+  `/data`. The image has a health check (`flowgrid healthcheck`).
 - **Data:** one named volume, `/data`: the database, the logs and `master.key`. Back up the whole
   volume; without `master.key` the stored secrets cannot be read. Changing the migration in a build
   from source needs a fresh volume (the database remembers a checksum of it).
@@ -537,8 +537,8 @@ What the file does and why:
 - **No network of its own** (`network_mode: bridge`), because one container needs none and a host
   whose address pools are used up cannot create one. Remove the line on a host with room.
 
-For production put a TLS proxy in front (or use `MILLGATE_TLS_CERT` and `MILLGATE_TLS_KEY`), set
-`MILLGATE_EXTERNAL_URL`, and read the layouts and their risks in
+For production put a TLS proxy in front (or use `FLOWGRID_TLS_CERT` and `FLOWGRID_TLS_KEY`), set
+`FLOWGRID_EXTERNAL_URL`, and read the layouts and their risks in
 [ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
 
 ## Planned for the pipeline file (syntax not final)
@@ -559,9 +559,9 @@ deploy:                           # Phase 4
 ## Top risks
 
 1. **Job isolation.** A CI server runs other people's code. Step containers drop all
-   capabilities but share the host kernel. `millgate runner run --runtime <name>` puts them under
+   capabilities but share the host kernel. `flowgrid runner run --runtime <name>` puts them under
    gVisor or Kata once the daemon has it, and the runner does not start if it is missing.
-   **It is off by default, and neither sandbox has been tried with MillGate.** The shell
+   **It is off by default, and neither sandbox has been tried with Flowgrid.** The shell
    executor planned for deploys is no boundary at all: a deploy job is a shell on that host.
    See [SECURITY.md](SECURITY.md#4-job-isolation).
 2. **Scope.** v0.1 is about twice the size of the first plan. It ships as four milestones, and
@@ -577,4 +577,4 @@ deploy:                           # Phase 4
 4. **Building container images inside jobs** is limited. Without added privileges, a step can
    only package files into a `FROM scratch` image (or change a base image's metadata):
    [recipe](SECURITY.md#building-images-in-a-step). A Dockerfile with `RUN` needs a Linux
-   capability that MillGate does not grant.
+   capability that Flowgrid does not grant.

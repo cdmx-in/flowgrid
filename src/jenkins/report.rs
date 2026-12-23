@@ -22,7 +22,7 @@ pub struct JobLine {
     pub uses_credentials: bool,
     pub has_draft: bool,
     pub placeholder_image: bool,
-    /// The MillGate project it became, once imported.
+    /// The Flowgrid project it became, once imported.
     pub project: Option<String>,
 }
 
@@ -348,7 +348,7 @@ impl Overview {
                 }
             }
         }
-        out.push_str("\nJenkins never gives out the values of its credentials: create the secrets in MillGate by hand and rotate them.\n");
+        out.push_str("\nJenkins never gives out the values of its credentials: create the secrets in Flowgrid by hand and rotate them.\n");
         out
     }
 

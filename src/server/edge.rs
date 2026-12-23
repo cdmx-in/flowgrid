@@ -105,7 +105,7 @@ pub struct Limits {
 
 /// A 30 s body is a log chunk of 256 KiB at 70 kbit/s, or a webhook of 1 MiB at 280 kbit/s.
 const BODY_SECS: u64 = 30;
-/// A MillGate for a team answers a few requests a second; this is what a mistake or an attack
+/// A Flowgrid for a team answers a few requests a second; this is what a mistake or an attack
 /// takes before the server says "busy" instead of running out of memory or file descriptors.
 const IN_FLIGHT: usize = 512;
 const STREAMS: usize = 256;

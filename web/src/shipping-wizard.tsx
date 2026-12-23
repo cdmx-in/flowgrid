@@ -121,23 +121,23 @@ function Wizard({ me, first }: { me: Me; first: View }) {
 function What({ c, resume }: { c: Ctx; resume: number }) {
   return (
     <>
-      <p>MillGate can send its logs to OpenSearch, so that you can search them with everything else. You choose what goes, and none of it goes until the last step.</p>
+      <p>Flowgrid can send its logs to OpenSearch, so that you can search them with everything else. You choose what goes, and none of it goes until the last step.</p>
       <ul className="kinds-help">
         <li><strong>Step logs.</strong> Every line of every step of every run, as the runners send it.</li>
-        <li><strong>Audit events.</strong> Who changed what in MillGate: users, access, projects, runners.</li>
+        <li><strong>Audit events.</strong> Who changed what in Flowgrid: users, access, projects, runners.</li>
         <li><strong>Run events.</strong> A document when a run is created, starts and ends, with project, branch, commit, duration, runner and result.</li>
       </ul>
       <div className="notice warn">
         <strong>Build logs can contain secrets.</strong> A build that prints a token, a password or a customer record puts it in the log, and shipping
-        sends it out of MillGate to OpenSearch. Ship only to a cluster that the people who read your logs may read, and check who can read the index.
+        sends it out of Flowgrid to OpenSearch. Ship only to a cluster that the people who read your logs may read, and check who can read the index.
         <strong> OpenSearch has no per-project permissions here: anyone who can read <code>{c.form.index_prefix}-*</code> can read the logs of every project, private repositories included.</strong>
       </div>
       <p className="muted">
-        MillGate's own process logs (what the server prints) are not shipped by this: Fluent Bit or Docker's logging driver is the right tool for them.
-        MillGate does not delete or change its own log files, and clearing old documents in OpenSearch is OpenSearch's job (the optional retention policy in step 3 does it).
+        Flowgrid's own process logs (what the server prints) are not shipped by this: Fluent Bit or Docker's logging driver is the right tool for them.
+        Flowgrid does not delete or change its own log files, and clearing old documents in OpenSearch is OpenSearch's job (the optional retention policy in step 3 does it).
       </p>
       <Why>
-        Logs in OpenSearch can be searched across projects and kept for a set time, and they survive the log files of the MillGate server.
+        Logs in OpenSearch can be searched across projects and kept for a set time, and they survive the log files of the Flowgrid server.
         The wizard connects to the cluster, prepares it (an index template, an optional retention policy), lets you choose what to send, proves that a document gets through,
         and only then turns shipping on.
       </Why>
@@ -171,7 +171,7 @@ function Connect({ c, busy }: { c: Ctx; busy: boolean }) {
     : "";
   return (
     <>
-      <p>Tell MillGate where the cluster is and how to sign in. Nothing is sent to it yet except the test.</p>
+      <p>Tell Flowgrid where the cluster is and how to sign in. Nothing is sent to it yet except the test.</p>
       <label>Address of the cluster
         <input type="url" value={f.url} onChange={(e) => set({ url: e.target.value })} placeholder="https://opensearch.example:9200"
           autoComplete="off" spellCheck={false} aria-invalid={!!urlProblem} aria-describedby="url-help" maxLength={256} />
@@ -199,9 +199,9 @@ function Connect({ c, busy }: { c: Ctx; busy: boolean }) {
       <label>CA certificate, only for a private CA
         <textarea rows={4} value={f.ca_pem} onChange={(e) => set({ ca_pem: e.target.value })} spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----"
           aria-describedby="ca-help" />
-        <small id="ca-help">Paste the certificate that signed the cluster's certificate, in PEM. MillGate trusts the usual public CAs as well. There is no switch to skip the check.</small>
+        <small id="ca-help">Paste the certificate that signed the cluster's certificate, in PEM. Flowgrid trusts the usual public CAs as well. There is no switch to skip the check.</small>
       </label>
-      <label>Name of this MillGate server
+      <label>Name of this Flowgrid server
         <input value={f.instance} onChange={(e) => set({ instance: e.target.value })} maxLength={64} aria-invalid={!!nameProblem} aria-describedby="instance-help" />
         <small id="instance-help" className={nameProblem ? "bad-text" : undefined}>
           {nameProblem ?? "Made up for this server, so that no two share one by default. Keep it, or use a name you will recognise, such as the host name. It is in every document and its id: changing it later gives new documents new ids, and the old ones stay as they are."}
@@ -224,7 +224,7 @@ function Connect({ c, busy }: { c: Ctx; busy: boolean }) {
         {report && <ReportView report={report} />}
       </div>
       <Why>
-        MillGate needs to reach the cluster, trust its certificate and sign in before anything else can work. The test reads the cluster's name, version
+        Flowgrid needs to reach the cluster, trust its certificate and sign in before anything else can work. The test reads the cluster's name, version
         and health, and checks what it can without writing anything. What needs a write cannot be checked without writing: that is what the test event in step 6 is for.
       </Why>
     </>
@@ -259,7 +259,7 @@ function Permissions({ c }: { c: Ctx }) {
   return (
     <>
       <p>
-        The account MillGate writes with needs very little: to see that the cluster is up, to make the indices named <code>{prefix}-</code> and a year, and to
+        The account Flowgrid writes with needs very little: to see that the cluster is up, to make the indices named <code>{prefix}-</code> and a year, and to
         add documents to them. It cannot read, search or delete. Create it once, with an admin account of OpenSearch.
       </p>
       <p className="notice">The passwords below are placeholders. Choose a long one, and put it in step 2.</p>
@@ -268,8 +268,8 @@ function Permissions({ c }: { c: Ctx }) {
       <Why>
         Writing logs does not need the rights of an admin. A leaked password of this account can add documents to <code>{prefix}-2*</code>, and overwrite one that has the same <code>_id</code>
         (the <code>index</code> action group cannot be limited to creating documents); it cannot read, search or delete anything. The pattern starts with a year so that it reaches
-        the indices MillGate makes and no other whose name begins with the prefix. Creating the index template, the retention policy and the first index, and looking for the
-        test event, need more: that is why steps 3 and 6 can use other credentials, once, without MillGate keeping them. <code>index</code> already includes <code>indices:data/write/bulk*</code>, which a bulk request needs.
+        the indices Flowgrid makes and no other whose name begins with the prefix. Creating the index template, the retention policy and the first index, and looking for the
+        test event, need more: that is why steps 3 and 6 can use other credentials, once, without Flowgrid keeping them. <code>index</code> already includes <code>indices:data/write/bulk*</code>, which a bulk request needs.
       </Why>
     </>
   );
@@ -280,7 +280,7 @@ function Permissions({ c }: { c: Ctx }) {
 
 const kinds = [
   { key: "ship_step_logs", sample: "step_log", name: "Step logs", one: "step log", text: "Every line of a step's output, one document per line. Large: this is most of what is shipped." },
-  { key: "ship_audit_events", sample: "audit", name: "Audit events", one: "audit event", text: "Who did what in MillGate. Small." },
+  { key: "ship_audit_events", sample: "audit", name: "Audit events", one: "audit event", text: "Who did what in Flowgrid. Small." },
   { key: "ship_run_events", sample: "run_event", name: "Run events", one: "run event", text: "Created, started and finished, with the result and the time it took. Small." },
 ] as const;
 
@@ -366,9 +366,9 @@ function Verify({ c }: { c: Ctx }) {
   const turnOn = () => act.run(async () => { await api("/shipping/switch", { enabled: true }); await c.refresh(); c.go(6); });
   return (
     <>
-      <p>MillGate writes one clearly labelled document the way it will write the real ones, as the account of step 2, then looks for it.</p>
+      <p>Flowgrid writes one clearly labelled document the way it will write the real ones, as the account of step 2, then looks for it.</p>
       <OnceCredentials c={c}>
-        The account MillGate writes with can create indices and add documents, and nothing else: it cannot search, so it cannot look for the test event, and it cannot delete it.
+        The account Flowgrid writes with can create indices and add documents, and nothing else: it cannot search, so it cannot look for the test event, and it cannot delete it.
         To look for it and to remove it, give an account that may. It is used for those two buttons only, then forgotten: not saved, not in the audit log, not kept in this browser.
         Without one, the test event is written and reported as not verified.
       </OnceCredentials>
@@ -388,7 +388,7 @@ function Verify({ c }: { c: Ctx }) {
         {sent?.outcome === "failed" && sent.failure && <FailureBox failure={sent.failure} />}
         {removed?.outcome === "removed" && <p><Mark tone="ok">Removed</Mark> The test event is deleted.</p>}
         {removed?.outcome === "already_gone" && <p><Mark tone="off">Already gone</Mark></p>}
-        {removed?.outcome === "unknown" && <p><Mark tone="warn">Not removed</Mark> MillGate no longer knows this test event (the server restarted). Delete the document with this id in Dashboards: <code>{sent?.id}</code></p>}
+        {removed?.outcome === "unknown" && <p><Mark tone="warn">Not removed</Mark> Flowgrid no longer knows this test event (the server restarted). Delete the document with this id in Dashboards: <code>{sent?.id}</code></p>}
         {removed?.failure && <FailureBox failure={removed.failure} />}
       </div>
       <h4>Turn on shipping</h4>
@@ -410,7 +410,7 @@ function Verify({ c }: { c: Ctx }) {
       )}
       <Why>
         A test connection cannot tell whether the account may write, and a template cannot tell whether a document fits it. The test event does both for real,
-        and it is the same code path as the shipping. Turning on is a separate step so that nothing leaves MillGate before you have seen this work.
+        and it is the same code path as the shipping. Turning on is a separate step so that nothing leaves Flowgrid before you have seen this work.
       </Why>
     </>
   );

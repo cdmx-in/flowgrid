@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_millgate");
+const BIN: &str = env!("CARGO_BIN_EXE_flowgrid");
 const TOKEN: &str = "z7Qw-this-is-a-metrics-token-of-40-chars";
 
 struct Server {
@@ -35,11 +35,11 @@ fn client() -> anyhow::Result<reqwest::Client> {
 }
 
 impl Server {
-    /// Starts `millgate server`. With `tls`, a certificate that is for another name.
+    /// Starts `flowgrid server`. With `tls`, a certificate that is for another name.
     fn start(tls: bool, env: &[(&str, &str)]) -> anyhow::Result<Self> {
         let port = free_port()?;
         let dir =
-            std::env::temp_dir().join(format!("millgate-health-{}-{port}", std::process::id()));
+            std::env::temp_dir().join(format!("flowgrid-health-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let mut args = vec![
             "server".to_owned(),
@@ -50,7 +50,7 @@ impl Server {
         ];
         if tls {
             let made =
-                rcgen::generate_simple_self_signed(vec!["millgate.example.internal".to_owned()])?;
+                rcgen::generate_simple_self_signed(vec!["flowgrid.example.internal".to_owned()])?;
             std::fs::write(dir.join("cert.pem"), made.cert.pem())?;
             std::fs::write(dir.join("key.pem"), made.signing_key.serialize_pem())?;
             for (flag, file) in [("--tls-cert", "cert.pem"), ("--tls-key", "key.pem")] {
@@ -63,10 +63,10 @@ impl Server {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for name in [
-            "MILLGATE_LISTEN",
-            "MILLGATE_TLS_CERT",
-            "MILLGATE_METRICS_TOKEN",
-            "MILLGATE_METRICS_TOKEN_FILE",
+            "FLOWGRID_LISTEN",
+            "FLOWGRID_TLS_CERT",
+            "FLOWGRID_METRICS_TOKEN",
+            "FLOWGRID_METRICS_TOKEN_FILE",
         ] {
             command.env_remove(name);
         }
@@ -155,13 +155,13 @@ struct Check {
     took: Duration,
 }
 
-/// `millgate healthcheck`, as a container's HEALTHCHECK would run it.
+/// `flowgrid healthcheck`, as a container's HEALTHCHECK would run it.
 fn healthcheck(args: &[&str], env: &[(&str, &str)]) -> anyhow::Result<Check> {
     let mut command = Command::new(BIN);
     command.arg("healthcheck").args(args);
     for name in [
-        "MILLGATE_LISTEN",
-        "MILLGATE_TLS_CERT",
+        "FLOWGRID_LISTEN",
+        "FLOWGRID_TLS_CERT",
         "HTTPS_PROXY",
         "HTTP_PROXY",
     ] {
@@ -188,11 +188,11 @@ async fn the_healthcheck_says_ready_for_a_server_that_is() -> anyhow::Result<()>
         ("ready\n", "")
     );
     // The address the way the image sets it: from the environment, and for every address.
-    let env = healthcheck(&[], &[("MILLGATE_LISTEN", &server.listen())])?;
+    let env = healthcheck(&[], &[("FLOWGRID_LISTEN", &server.listen())])?;
     assert!(env.ok, "{}", env.stderr);
     let all = healthcheck(
         &[],
-        &[("MILLGATE_LISTEN", &format!("0.0.0.0:{}", server.port))],
+        &[("FLOWGRID_LISTEN", &format!("0.0.0.0:{}", server.port))],
     )?;
     assert!(all.ok, "{}", all.stderr);
     // Not through a proxy, whatever the environment says.
@@ -267,8 +267,8 @@ async fn the_healthcheck_asks_only_this_host() -> anyhow::Result<()> {
     let check = healthcheck(
         &[],
         &[
-            ("MILLGATE_LISTEN", "198.51.100.9:8080"),
-            ("MILLGATE_TLS_CERT", "x"),
+            ("FLOWGRID_LISTEN", "198.51.100.9:8080"),
+            ("FLOWGRID_TLS_CERT", "x"),
         ],
     )?;
     assert!(!check.ok && check.stderr.contains("not an address of this host"));
@@ -293,7 +293,7 @@ async fn the_healthcheck_reads_at_most_a_kilobyte() -> anyhow::Result<()> {
     });
     let check = healthcheck(&["--listen", &address], &[])?;
     assert!(!check.ok);
-    assert_eq!(check.stderr, "millgate: not ready: unknown\n");
+    assert_eq!(check.stderr, "flowgrid: not ready: unknown\n");
     assert!(check.took < Duration::from_millis(2000), "{:?}", check.took);
     held.join()
         .map_err(|_| anyhow::anyhow!("listener thread"))??;
@@ -320,7 +320,7 @@ async fn the_healthcheck_says_which_check_fails_and_nothing_else() -> anyhow::Re
     assert_eq!(server.status("/healthz", None).await?.0, 200);
     let check = healthcheck(&["--listen", &server.listen()], &[])?;
     assert!(!check.ok);
-    assert_eq!(check.stderr, "millgate: not ready: data_dir\n");
+    assert_eq!(check.stderr, "flowgrid: not ready: data_dir\n");
     assert!(!check.stderr.contains(&server.dir.display().to_string()));
     Ok(())
 }
@@ -339,10 +339,10 @@ async fn health_works_over_tls_and_so_does_the_healthcheck() -> anyhow::Result<(
     let flag = healthcheck(&["--listen", &listen, "--tls"], &[])?;
     assert!(flag.ok, "{}", flag.stderr);
     assert_eq!(flag.stdout, "ready\n");
-    // The image's server has MILLGATE_TLS_CERT in its environment, and so has its check.
+    // The image's server has FLOWGRID_TLS_CERT in its environment, and so has its check.
     let env = healthcheck(
         &["--listen", &listen],
-        &[("MILLGATE_TLS_CERT", "/tls/cert.pem")],
+        &[("FLOWGRID_TLS_CERT", "/tls/cert.pem")],
     )?;
     assert!(env.ok, "{}", env.stderr);
     // Plain HTTP to a TLS port is no answer, and it ends at once, not at the limit.
@@ -359,7 +359,7 @@ fn a_short_metrics_token_stops_the_server_and_is_not_repeated() -> anyhow::Resul
     // One character short of 32, and one that is long but has a space in it.
     let spaced = "kR3 long but with spaces in it, secret";
     for token in [short, "k2345678901234567890123456789ab", spaced] {
-        let mut server = Server::start(false, &[("MILLGATE_METRICS_TOKEN", token)])?;
+        let mut server = Server::start(false, &[("FLOWGRID_METRICS_TOKEN", token)])?;
         let deadline = Instant::now() + Duration::from_secs(10);
         let code = loop {
             if let Some(status) = server.child.try_wait()? {
@@ -387,7 +387,7 @@ async fn metrics_ask_for_the_token_and_the_token_stays_out_of_the_logs() -> anyh
     drop(off);
 
     // From the environment.
-    let mut on = Server::start(false, &[("MILLGATE_METRICS_TOKEN", TOKEN)])?;
+    let mut on = Server::start(false, &[("FLOWGRID_METRICS_TOKEN", TOKEN)])?;
     on.wait().await?;
     assert_eq!(on.status("/metrics", None).await?.0, 401);
     assert_eq!(
@@ -398,19 +398,19 @@ async fn metrics_ask_for_the_token_and_the_token_stays_out_of_the_logs() -> anyh
     );
     let (code, text) = on.status("/metrics", Some(TOKEN)).await?;
     assert_eq!(code, 200);
-    assert!(text.contains("# TYPE millgate_runs gauge"));
+    assert!(text.contains("# TYPE flowgrid_runs gauge"));
     assert!(!text.contains(TOKEN));
     assert!(!on.output().contains(TOKEN), "{}", on.output());
     // `--help` names the variable, and never shows what is in it.
     let help = Command::new(BIN)
         .args(["server", "--help"])
-        .env("MILLGATE_METRICS_TOKEN", TOKEN)
+        .env("FLOWGRID_METRICS_TOKEN", TOKEN)
         .output()?;
     assert!(!String::from_utf8_lossy(&help.stdout).contains(TOKEN));
     drop(on);
 
     // From a file, with the newline that an editor adds.
-    let file = std::env::temp_dir().join(format!("millgate-token-{}", std::process::id()));
+    let file = std::env::temp_dir().join(format!("flowgrid-token-{}", std::process::id()));
     std::fs::write(&file, format!("{TOKEN}\n"))?;
     let path = file.display().to_string();
     // Readable by others, as an editor leaves it: it works, and the log says to close it.
@@ -418,7 +418,7 @@ async fn metrics_ask_for_the_token_and_the_token_stays_out_of_the_logs() -> anyh
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
     }
-    let mut from_file = Server::start(false, &[("MILLGATE_METRICS_TOKEN_FILE", &path)])?;
+    let mut from_file = Server::start(false, &[("FLOWGRID_METRICS_TOKEN_FILE", &path)])?;
     from_file.wait().await?;
     assert_eq!(from_file.status("/metrics", Some(TOKEN)).await?.0, 200);
     assert!(
@@ -433,7 +433,7 @@ async fn metrics_ask_for_the_token_and_the_token_stays_out_of_the_logs() -> anyh
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
     }
-    let mut closed = Server::start(false, &[("MILLGATE_METRICS_TOKEN_FILE", &path)])?;
+    let mut closed = Server::start(false, &[("FLOWGRID_METRICS_TOKEN_FILE", &path)])?;
     closed.wait().await?;
     assert_eq!(closed.status("/metrics", Some(TOKEN)).await?.0, 200);
     assert!(

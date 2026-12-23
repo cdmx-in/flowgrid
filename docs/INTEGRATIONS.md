@@ -56,7 +56,7 @@ the server. Otherwise it is a container step and we maintain nothing.
 | | Short-lived OIDC tokens for jobs: AWS, GCP, Azure, Vault | v0.3 | The job fetches cloud or vault secrets itself, so no per-vendor code on the server |
 | **Storage** | Local disk for logs and artifacts | v0.1 | |
 | | S3-compatible | Later | |
-| **Observability** | Liveness and readiness endpoints, `millgate healthcheck`, the Health page | v0.1, built | See [Health and metrics](#health-and-metrics) |
+| **Observability** | Liveness and readiness endpoints, `flowgrid healthcheck`, the Health page | v0.1, built | See [Health and metrics](#health-and-metrics) |
 | | JSON logs, audit events on stdout | v0.1 | Ready for any log shipper or SIEM |
 | | Prometheus `/metrics` | v0.1, built | Off until a token is set. Never scraped by a real Prometheus yet |
 | **Observability** | Health endpoint, JSON logs, audit events on stdout | v0.1 | Ready for any log shipper or SIEM |
@@ -66,7 +66,7 @@ the server. Otherwise it is a container step and we maintain nothing.
 | **Interfaces** | REST API with personal tokens: list projects, read runs and logs, start and cancel runs, with the user's own permissions and never more. `lint` command | v0.1, built | [API.md](API.md). Admin operations are not part of it |
 | | CLI for run, logs and local `exec` | v0.2 | |
 | **Jenkins** | Side-by-side operation, converter for declarative Jenkinsfiles, Jenkins-named variable aliases | v0.3 | Best effort. See [PLAN.md](PLAN.md#6-migrating-from-jenkins) and the feature comparison in [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md) |
-| **Jenkins** | Importer: reads a Jenkins, reports per job, drafts `.millgate.yml`, creates projects on request | Built. A fake in tests, one real Jenkins read once | Read-only, admins only. See [below](#jenkins-importer-read-only) and [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
+| **Jenkins** | Importer: reads a Jenkins, reports per job, drafts `.flowgrid.yml`, creates projects on request | Built. A fake in tests, one real Jenkins read once | Read-only, admins only. See [below](#jenkins-importer-read-only) and [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
 | | Side-by-side operation, Jenkins-named variable aliases | v0.3 | See [PLAN.md](PLAN.md#6-migrating-from-jenkins) and the feature comparison in [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md) |
 ## Health and metrics
 
@@ -87,11 +87,11 @@ version, path, host or error text. They use no session and are not counted by th
 The readiness check runs at most once a second, one at a time, so a crowd of callers costs one
 query. Liveness stays 200 while readiness fails.
 
-**`millgate healthcheck`** is for the container's `HEALTHCHECK`, because the image has no shell,
-curl or wget. It asks `/readyz` at `--listen` (`MILLGATE_LISTEN`, default `127.0.0.1:8080`; an
+**`flowgrid healthcheck`** is for the container's `HEALTHCHECK`, because the image has no shell,
+curl or wget. It asks `/readyz` at `--listen` (`FLOWGRID_LISTEN`, default `127.0.0.1:8080`; an
 address that means "all" becomes the loopback), prints one line and exits 0 or 1, and gives up
 after 3 seconds. It **refuses any address that is not this host's** (loopback, or one the host
-has) before connecting, and reads at most a kilobyte of an answer. Without a certificate it speaks HTTP. With `--tls`, or `MILLGATE_TLS_CERT` set
+has) before connecting, and reads at most a kilobyte of an answer. Without a certificate it speaks HTTP. With `--tls`, or `FLOWGRID_TLS_CERT` set
 (as for the server), it speaks HTTPS and **does not verify the certificate**: it asks an address
 of this host and sends only `GET /readyz`, so there is nothing for an impostor to take, and a
 check that needed the name in the certificate would fail for the wrong reasons. The proxy
@@ -100,20 +100,20 @@ settings are ignored.
 ```yaml
 # compose.yaml, under the server's service
 healthcheck:
-  test: ["CMD", "/usr/local/bin/millgate", "healthcheck"]
+  test: ["CMD", "/usr/local/bin/flowgrid", "healthcheck"]
   interval: 30s
   timeout: 5s
   start_period: 20s
   retries: 3
 ```
 
-**Metrics.** Set `MILLGATE_METRICS_TOKEN` (at least 32 printable characters, no spaces) or
-`MILLGATE_METRICS_TOKEN_FILE`. A shorter one stops the server at start. Prefer these to the flag,
+**Metrics.** Set `FLOWGRID_METRICS_TOKEN` (at least 32 printable characters, no spaces) or
+`FLOWGRID_METRICS_TOKEN_FILE`. A shorter one stops the server at start. Prefer these to the flag,
 which shows in the process list. Send `Authorization: Bearer <token>`. The token is kept as a
 digest, compared in constant time, and appears in no log, error, audit entry or page. A token
 file is read up to 1 KiB, and the server logs a warning if group or others can read it (`chmod 600`).
 
-| Family (all `millgate_`) | Type | Labels | From |
+| Family (all `flowgrid_`) | Type | Labels | From |
 |---|---|---|---|
 | `build_info`, `process_start_time_seconds`, `process_uptime_seconds`, `process_resident_memory_bytes` | gauge | `version` on the first | The process. Memory from `/proc`, absent elsewhere |
 | `ready` | gauge | | The readiness check |
@@ -147,52 +147,52 @@ answer within 5 seconds the scrape ends with 503 and gives the connection back.
 ```yaml
 # prometheus.yml
 scrape_configs:
-  - job_name: millgate
+  - job_name: flowgrid
     scheme: https
     metrics_path: /metrics
     scrape_interval: 30s
     authorization:
       type: Bearer
-      credentials_file: /etc/prometheus/millgate-metrics-token
+      credentials_file: /etc/prometheus/flowgrid-metrics-token
     static_configs:
-      - targets: ["millgate.example.internal"]
+      - targets: ["flowgrid.example.internal"]
 ```
 
 ```yaml
 # rules.yml. Windows below are for the default poll interval of 30 s. A window must hold
 # several polling rounds: with --poll-secs above 200, widen the 15m ones to four intervals.
 groups:
-  - name: millgate
+  - name: flowgrid
     rules:
-      - alert: MillGateDown            # also fires on 401, 404 and 503 from the scrape
-        expr: up{job="millgate"} == 0
+      - alert: FlowgridDown            # also fires on 401, 404 and 503 from the scrape
+        expr: up{job="flowgrid"} == 0
         for: 2m
-      - alert: MillGateNotReady
-        expr: millgate_ready == 0
+      - alert: FlowgridNotReady
+        expr: flowgrid_ready == 0
         for: 2m
-      - alert: MillGateQueueStuck      # a run has waited, and there was room for it, or no room at all
+      - alert: FlowgridQueueStuck      # a run has waited, and there was room for it, or no room at all
         expr: |
-          millgate_queue_oldest_age_seconds > 900
-          and on() (millgate_runner_slots_in_use < millgate_runner_capacity_slots
-                    or millgate_runner_capacity_slots == 0)
+          flowgrid_queue_oldest_age_seconds > 900
+          and on() (flowgrid_runner_slots_in_use < flowgrid_runner_capacity_slots
+                    or flowgrid_runner_capacity_slots == 0)
         for: 5m
-      - alert: MillGateNoRunnerOnline  # some runner is silent or outdated, and none is online
+      - alert: FlowgridNoRunnerOnline  # some runner is silent or outdated, and none is online
         expr: |
-          millgate_runners{state="online"} == 0
-          and on() sum(millgate_runners{state=~"offline|outdated"}) > 0
+          flowgrid_runners{state="online"} == 0
+          and on() sum(flowgrid_runners{state=~"offline|outdated"}) > 0
         for: 10m
-      - alert: MillGatePollFailing     # nearly every round of the last 15 minutes had an error
+      - alert: FlowgridPollFailing     # nearly every round of the last 15 minutes had an error
         expr: |
-          increase(millgate_poll_errors_total{forge="github"}[15m])
-            / increase(millgate_poll_cycles_total{forge="github"}[15m]) > 0.9
+          increase(flowgrid_poll_errors_total{forge="github"}[15m])
+            / increase(flowgrid_poll_cycles_total{forge="github"}[15m]) > 0.9
         for: 10m
-      - alert: MillGatePollStalled     # no round ended in 15 minutes: the poller itself is stuck
-        expr: increase(millgate_poll_cycles_total{forge="github"}[15m]) == 0
+      - alert: FlowgridPollStalled     # no round ended in 15 minutes: the poller itself is stuck
+        expr: increase(flowgrid_poll_cycles_total{forge="github"}[15m]) == 0
         for: 5m
-      - alert: MillGateDiskNearlyFull
+      - alert: FlowgridDiskNearlyFull
         expr: |
-          millgate_data_dir_filesystem_free_bytes / millgate_data_dir_filesystem_size_bytes < 0.10
-          or millgate_data_dir_filesystem_free_bytes < 1073741824
+          flowgrid_data_dir_filesystem_free_bytes / flowgrid_data_dir_filesystem_size_bytes < 0.10
+          or flowgrid_data_dir_filesystem_free_bytes < 1073741824
         for: 10m
 ```
 
@@ -219,7 +219,7 @@ a run that was refused at once is dated by its creation and has no duration.
 
 ## Jenkins importer (read-only)
 
-The one integration that talks to a Jenkins. The server (for the wizard) or the `millgate
+The one integration that talks to a Jenkins. The server (for the wizard) or the `flowgrid
 migrate jenkins` command (for the CLI) calls it. It holds an API token, so it is built in, and
 only an admin can use it.
 
@@ -296,12 +296,12 @@ remove a choice an admin made for a channel that is not open to that project.
 
 ### WhatsApp: what you need from Meta
 
-**Never tried against real WhatsApp.** MillGate's side was built from Meta's documentation and run
+**Never tried against real WhatsApp.** Flowgrid's side was built from Meta's documentation and run
 against a fake server in the tests; nobody has held a token. Expect to adjust. The screens named
 here are those of Meta's documentation as it was known, and may have moved.
 
 A business may start a conversation only with an approved **template**; a free-form message is
-allowed only within 24 hours after the person last wrote to the business. MillGate always starts
+allowed only within 24 hours after the person last wrote to the business. Flowgrid always starts
 the conversation, so it always sends a template, and the page asks for its name.
 
 | You need | Where it comes from |
@@ -311,17 +311,17 @@ the conversation, so it always sends a template, and the page asks for its name.
 | An **access token** with the `whatsapp_business_messaging` permission | A system user of the business, with the account assigned, generates a token that does not expire. The temporary token on the API setup page lasts 24 hours and is for trying only |
 | A **template**, approved, category *Utility*, with this body and four text parameters in this order | WhatsApp Manager, message templates. Give an example for each parameter when Meta asks |
 | The template's **language code** | The one it was registered in: `en_US`, `en`, `pt_BR`... |
-| **Recipients** who have agreed to be messaged | Their numbers in international form: a plus sign, the country code and the number, 8 to 15 digits (`+919876543210`). Meta's policy needs opt-in; MillGate does not check it |
+| **Recipients** who have agreed to be messaged | Their numbers in international form: a plus sign, the country code and the number, 8 to 15 digits (`+919876543210`). Meta's policy needs opt-in; Flowgrid does not check it |
 
 The body to register, exactly (the parameters are not at the start or the end, which Meta does
 not allow):
 
 ```
-MillGate: run {{2}} of {{1}} {{3}}.
+Flowgrid: run {{2}} of {{1}} {{3}}.
 
 Open the run: {{4}}
 
-Sent by MillGate, your CI server.
+Sent by Flowgrid, your CI server.
 ```
 
 | Parameter | Is | Example |
@@ -332,13 +332,13 @@ Sent by MillGate, your CI server.
 | `{{4}}` | The link to the run, from `--external-url`. Without it, a sentence that says there is none (Meta refuses an empty parameter) | `https://ci.example/runs/42` |
 
 The *Send a test* button sends the same template with `Sample project (test)` and run `42` to every
-recipient. It tells you what Meta said, as one of MillGate's own sentences: the template missing
+recipient. It tells you what Meta said, as one of Flowgrid's own sentences: the template missing
 (`132001`), the wrong number of parameters (`132000`), a bad or expired token (`190`), a number that
 is not allowed (`131030`) and so on. **Meta's own words are never shown or kept**, because they can
 quote the number, and only the code in them is read. "Meta accepted it" does not mean the phone
 showed it.
 
-- **Cost** is Meta's: it charges for template messages by its own price list. MillGate sends one
+- **Cost** is Meta's: it charges for template messages by its own price list. Flowgrid sends one
   message to each recipient for each run that matches the project's rule, so *failures only* costs
   least.
 - **Failures:** a timeout, a rate limit (`4`, `80007`, `130429`, `131056`, HTTP `429`) or a server error is
@@ -363,7 +363,7 @@ cluster, each kind chosen by an admin:
 | Audit events | `audit` | `audit_entries` | Row |
 | Run events | `run_event` | The `run.*` rows of the event log (`events`) | Run created, started, finished |
 
-Not shipped: MillGate's own process log (what the server prints). Use Fluent Bit or Docker's
+Not shipped: Flowgrid's own process log (what the server prints). Use Fluent Bit or Docker's
 logging driver for that. Not built: Elasticsearch, Loki, Splunk and Datadog (a different
 destination later), AWS SigV4 signing for the managed AWS service, and OpenSearch data streams
 (see "Why daily, monthly or yearly indices" below).
@@ -428,7 +428,7 @@ second document: the second `create` is answered `409`, which counts as delivere
 - **First turn-on.** Only what happens after is shipped, unless *Also send what is already
   recorded* is ticked (a run still going is shipped from its first line either way). Turning it
   off and on again resumes where it stopped. *Reset checkpoints* ships everything again.
-- **Retention of MillGate's files is unchanged.** Nothing is deleted or changed. Cleaning up in
+- **Retention of Flowgrid's files is unchanged.** Nothing is deleted or changed. Cleaning up in
   OpenSearch is OpenSearch's job (the optional retention policy below).
 
 ### Why daily, monthly or yearly indices
@@ -441,7 +441,7 @@ a month or a year ends, has to go to the same index as the first try.
 
 A step log line has no time of its own, so it goes to the index of the time its **run was
 created**, and that is its `@timestamp` too: the same line is always the same document, whenever
-it is read. When MillGate read it is in `read_at`, and the order of the lines of a step is
+it is read. When Flowgrid read it is in `read_at`, and the order of the lines of a step is
 `line_offset`. In Discover a run's lines therefore sit at the time of the run's creation.
 
 | Choice | For | Against |
@@ -469,7 +469,7 @@ retention policy. The time-suffixed indices give a simpler and stronger guarante
 | Create or Update index template | `PUT _index_template/<prefix>` | Reads first. Identical: nothing is sent. Made by someone else and different: reported, and only replaced by *Update*. `_meta.version` is 1, then goes up by one for each change. Never touches an index |
 | Create retention policy | `PUT _plugins/_ism/policies/<prefix>-retention` | Optional, asks for a confirmation, says it deletes data. Update uses `if_seq_no` and `if_primary_term` |
 | Create first index | `PUT <prefix>-<suffix>` | For the current period. Nothing happens if it exists |
-| Send test event | `_bulk` with `refresh=wait_for` as the stored account, then `_search` by `_id` with the credentials for the step if given | One labelled document with a random `_id` (`millgate-test-…`). Without credentials that may search: *written, not verified* |
+| Send test event | `_bulk` with `refresh=wait_for` as the stored account, then `_search` by `_id` with the credentials for the step if given | One labelled document with a random `_id` (`flowgrid-test-…`). Without credentials that may search: *written, not verified* |
 | Remove test event | `DELETE <index>/_doc/<id>` with the credentials for the step | Only the document the last test event made |
 
 Each step can take **different credentials, used once and never stored**: setting up a template
@@ -512,31 +512,31 @@ again makes a second `started`.
 The template maps `@timestamp` and `read_at` as `date`, ids and counts as `long`, names and `event_type` as
 `keyword` (`ignore_above` 1024), `line` and `detail` as `text` with a `keyword` sub-field
 (`ignore_above` 512). It sets `dynamic: false`: a field it does not know is kept in the document
-and not indexed, so that a newer MillGate is never refused by an older template, and no field
+and not indexed, so that a newer Flowgrid is never refused by an older template, and no field
 can be created from outside. Defaults: 1 shard, 1 replica, refresh every 5 s, priority 200.
 
-### The account MillGate writes with
+### The account Flowgrid writes with
 
-The account that is **stored** in MillGate can create indices and add documents, and nothing else.
+The account that is **stored** in Flowgrid can create indices and add documents, and nothing else.
 Verified on OpenSearch 2.19.9 (see [STATUS.md](STATUS.md#log-shipping-what-was-verified)):
 
 ```
-PUT _plugins/_security/api/roles/millgate_log_writer
+PUT _plugins/_security/api/roles/flowgrid_log_writer
 {
   "cluster_permissions": ["cluster_monitor"],
   "index_permissions": [{
-    "index_patterns": ["millgate-2*"],
+    "index_patterns": ["flowgrid-2*"],
     "allowed_actions": ["create_index", "index"]
   }]
 }
 
-PUT _plugins/_security/api/internalusers/millgate_logs
-{ "password": "<choose a long password>", "opendistro_security_roles": ["millgate_log_writer"] }
+PUT _plugins/_security/api/internalusers/flowgrid_logs
+{ "password": "<choose a long password>", "opendistro_security_roles": ["flowgrid_log_writer"] }
 ```
 
 `index` already contains `indices:data/write/bulk*`, and `bulk` is not an action group: the
 cluster permission `indices:data/write/bulk` and the `write` group were tried and are not needed.
-`cluster_monitor` is for the test connection. Replace `millgate-` with your prefix. The role has no
+`cluster_monitor` is for the test connection. Replace `flowgrid-` with your prefix. The role has no
 template, policy, read or delete rights on purpose. **`index` cannot be limited to creating
 documents**: it also lets the account overwrite one that has the same `_id`, so a leaked
 password can add documents, and can replace those of these indices, but cannot read, search or

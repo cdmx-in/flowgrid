@@ -82,7 +82,7 @@ pub fn hint(kind: Kind, status: Option<u16>, reason: &str) -> String {
         Kind::Refused => "Nothing is listening at that address and port. Check the address, the port (9200 is the default) and that OpenSearch is running and reachable from this server.".into(),
         Kind::Dns => "The host name does not resolve from this server. Check the spelling, or use an IP address.".into(),
         Kind::Timeout => "The cluster did not answer in time. Check the address, a firewall or proxy in between, and the cluster's load.".into(),
-        Kind::Tls => "The server's certificate is not trusted. If your cluster uses a private CA, paste that CA certificate in the CA field. MillGate does not offer to skip the check.".into(),
+        Kind::Tls => "The server's certificate is not trusted. If your cluster uses a private CA, paste that CA certificate in the CA field. Flowgrid does not offer to skip the check.".into(),
         Kind::Unauthorized => "The cluster did not accept the credentials. Check the user name and password, or the API key.".into(),
         Kind::Forbidden => {
             let permission = reason
@@ -96,11 +96,11 @@ pub fn hint(kind: Kind, status: Option<u16>, reason: &str) -> String {
         }
         Kind::NotFound => "The cluster has no such path. The address may need a base path, or it is not OpenSearch.".into(),
         Kind::NotOpensearch => "The answer is not from OpenSearch (for example an HTML page or Elasticsearch). Check the address, and that it points at the cluster and not at a login page or proxy.".into(),
-        Kind::RateLimited => "The cluster is busy or a circuit breaker tripped. MillGate backs off and retries by itself.".into(),
-        Kind::ServerError => "The cluster reported an internal error or is unavailable. MillGate retries by itself.".into(),
-        Kind::VersionTooOld => "This OpenSearch is older than 2.0. MillGate targets 2.x and later.".into(),
-        Kind::Redirect => "The address answers with a redirect, which MillGate does not follow. Use the final address.".into(),
-        Kind::TooLarge => "The answer was larger than MillGate reads. This is not an OpenSearch API answer.".into(),
+        Kind::RateLimited => "The cluster is busy or a circuit breaker tripped. Flowgrid backs off and retries by itself.".into(),
+        Kind::ServerError => "The cluster reported an internal error or is unavailable. Flowgrid retries by itself.".into(),
+        Kind::VersionTooOld => "This OpenSearch is older than 2.0. Flowgrid targets 2.x and later.".into(),
+        Kind::Redirect => "The address answers with a redirect, which Flowgrid does not follow. Use the final address.".into(),
+        Kind::TooLarge => "The answer was larger than Flowgrid reads. This is not an OpenSearch API answer.".into(),
         Kind::PluginMissing => "This cluster does not have the plugin that serves this request (index state management, or the security plugin). The step is optional, or the cluster is set up without it.".into(),
         Kind::BadRequest => match status {
             Some(413) => "The cluster refused the request as too large. Lower the batch size.".into(),
@@ -211,7 +211,7 @@ impl Conn {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(tuning.request_timeout)
             .connect_timeout(tuning.connect_timeout)
-            .user_agent("millgate-log-shipper");
+            .user_agent("flowgrid-log-shipper");
         if crate::net::is_loopback(&base) {
             // A proxy could not reach it, and would be handed the credentials.
             builder = builder.no_proxy();

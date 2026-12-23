@@ -85,7 +85,7 @@ export function Prepare({ c }: { c: Ctx }) {
 
   return (
     <>
-      <p>Choose how the indices are named, then let MillGate make what the cluster needs. Each button first reads the cluster, so pressing it again changes nothing.</p>
+      <p>Choose how the indices are named, then let Flowgrid make what the cluster needs. Each button first reads the cluster, so pressing it again changes nothing.</p>
 
       <h4>Index names</h4>
       <label>Prefix
@@ -141,10 +141,10 @@ export function Prepare({ c }: { c: Ctx }) {
 
       {look && look.strangers.length > 0 && (
         <div className="notice warn" role="status">
-          <strong>Indices that MillGate did not name already match the pattern <code>{f.index_prefix}-2*</code>:</strong>{" "}
+          <strong>Indices that Flowgrid did not name already match the pattern <code>{f.index_prefix}-2*</code>:</strong>{" "}
           {look.strangers.map((n, i) => <span key={n}>{i > 0 && ", "}<code>{n}</code></span>)}.
           The template would be given to any index made later with a name like these, and the retention policy would delete it when it ages.
-          If they are not MillGate's, choose another prefix.
+          If they are not Flowgrid's, choose another prefix.
         </div>
       )}
       {look && look.reachable && !look.strangers_known && (
@@ -154,7 +154,7 @@ export function Prepare({ c }: { c: Ctx }) {
         <li className="piece">
           <div className="piece-head"><h5>Index template</h5>{t && <PieceMark state={t.state} />}</div>
           <p>Gives every index named <code>{f.index_prefix}-</code> and a year, such as <code>{f.index_prefix}-2026.12</code>, its field types and settings. It never changes an index that already exists.</p>
-          {t?.state === "foreign" && <p className="notice warn">A template with this name exists and MillGate did not make it. Updating replaces it.</p>}
+          {t?.state === "foreign" && <p className="notice warn">A template with this name exists and Flowgrid did not make it. Updating replaces it.</p>}
           {t?.failure && <FailureBox failure={t.failure} soft title="Could not be read with these credentials" />}
           <div className="ship-actions">
             <button type="button" onClick={() => setPreview(!preview)} aria-expanded={preview}>{preview ? "Hide the template" : "Preview index template"}</button>
@@ -197,7 +197,7 @@ export function Prepare({ c }: { c: Ctx }) {
           <div className="piece-head"><h5>First index</h5>
             {look && <Mark tone={look.index.exists ? "ok" : look.index.exists === false ? "todo" : "off"}>{look.index.exists ? "Exists" : look.index.exists === false ? "Not created" : "Could not be read"}</Mark>}
           </div>
-          <p>Makes <code>{look?.index.name ?? indexName(f.index_prefix, f.rotation, now)}</code> now, so that it has the template's settings and the retention policy before the first document arrives. MillGate makes the later ones itself.</p>
+          <p>Makes <code>{look?.index.name ?? indexName(f.index_prefix, f.rotation, now)}</code> now, so that it has the template's settings and the retention policy before the first document arrives. Flowgrid makes the later ones itself.</p>
           <div className="ship-actions">
             <button type="button" disabled={busy || !!prefixProblem || !look || look.index.exists === true}
               onClick={() => apply("index", "/shipping/index", {}, (x) => x.outcome === "exists" ? "It exists already." : `Created ${x.index}.`)}>
@@ -210,7 +210,7 @@ export function Prepare({ c }: { c: Ctx }) {
       <Why>
         Without a template, OpenSearch would guess the type of every field from the first document, and guess wrong for some (an id as text, a line as a keyword).
         Without the retention policy nothing ever deletes the logs: that is fine if you manage that elsewhere. The template says <code>dynamic: false</code>: a field it does not know is kept in the document
-        and not indexed, so that a newer MillGate that adds a field is never refused by an older template.
+        and not indexed, so that a newer Flowgrid that adds a field is never refused by an older template.
       </Why>
     </>
   );

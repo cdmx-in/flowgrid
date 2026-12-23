@@ -1,10 +1,10 @@
 <div align="center">
 
-# MillGate
+# Flowgrid
 
 **Self-hosted CI/CD in one Rust binary: a server, outbound-only runners, and a calm web UI with an audit trail you can verify.**
 
-[![CI status of the main branch](https://github.com/cdmx-in/millgate/actions/workflows/ci.yml/badge.svg)](https://github.com/cdmx-in/millgate/actions/workflows/ci.yml)
+[![CI status of the main branch](https://github.com/cdmx-in/flowgrid/actions/workflows/ci.yml/badge.svg)](https://github.com/cdmx-in/flowgrid/actions/workflows/ci.yml)
 ![Project status: pre-release](https://img.shields.io/badge/status-pre--release-orange)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Built with Rust 1.100.1](https://img.shields.io/badge/Rust-1.100.1-b7410e?logo=rust&logoColor=white)
@@ -16,7 +16,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/jobs-dark.webp">
-  <img src="docs/assets/screens/jobs-light.webp" alt="The MillGate Jobs page: running and queued runs on top, finished runs below, with filters" width="900">
+  <img src="docs/assets/screens/jobs-light.webp" alt="The Flowgrid Jobs page: running and queued runs on top, finished runs below, with filters" width="900">
 </picture>
 
 <sub>Screens show demo data: synthetic users, projects and runs.</sub>
@@ -27,27 +27,27 @@
 > **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against a real OpenSearch 2.19.9 container, and the Jenkins importer once, read-only, against a real Jenkins.
 > **Not yet tried:** a real GitHub App, Bitbucket Cloud, Google or AuthBridge sign-in, a real Chat space or mail server, the runner under systemd, gVisor or Kata. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
 
-## Why MillGate
+## Why Flowgrid
 
-- **One static binary.** `millgate server` and `millgate runner` are subcommands of the same Rust binary. The server image is distroless, non-root and carries its own web UI.
+- **One static binary.** `flowgrid server` and `flowgrid runner` are subcommands of the same Rust binary. The server image is distroless, non-root and carries its own web UI.
 - **Runners that dial out**, like GitHub Actions or GitLab Runner. Nothing ever connects in to a build host. The server hands out the runner as a `.deb`, an `.rpm` or an archive, with checksums and a one-line install script that the Runners page fills in for you.
 - **One SQLite file, access you can reason about.** Users get a role per project (viewer, operator, maintainer). Every change lands in a hash-chained audit log with the before and after of each field, and the log can check itself.
 - **Forges without plugins, and webhooks that are never trusted.** GitHub App, Bitbucket Cloud or any public `https` repository. A signed webhook only makes the server fetch the refs itself, so a forged or replayed delivery cannot start a run. Pull requests from forks are recorded as skipped and not run.
 - **Sign-in and alerts built in.** OpenID Connect single sign-on (Google and AuthBridge presets, any other provider with PKCE), Google Chat cards and email, personal API tokens, a token-guarded Prometheus `/metrics`, and OpenSearch log shipping with daily, monthly or yearly indices.
 - **A UI you want to look at.** Dark and light themes, a mobile layout and a soft ambient background, under a strict content security policy: no inline script, no `eval`.
 
-Coming from Jenkins? The **migration assistant** reads a Jenkins with `GET` requests only, never runs Groovy, says honestly what each job needs (ready, ready with notes, partial, manual) and drafts a `.millgate.yml` where a faithful one exists. See [docs/MIGRATING_FROM_JENKINS.md](docs/MIGRATING_FROM_JENKINS.md).
+Coming from Jenkins? The **migration assistant** reads a Jenkins with `GET` requests only, never runs Groovy, says honestly what each job needs (ready, ready with notes, partial, manual) and drafts a `.flowgrid.yml` where a faithful one exists. See [docs/MIGRATING_FROM_JENKINS.md](docs/MIGRATING_FROM_JENKINS.md).
 
 ## How a change becomes a green build
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/flow-dark.svg">
-  <img src="docs/assets/diagrams/flow-light.svg" alt="Animated diagram: a push or signed webhook makes the MillGate server fetch refs from the forge and queue a run. A runner on your build host asks the server for work over outbound https, runs each step in its own container and streams the logs back. People get live logs, notifications, an audit log and optional log shipping." width="900">
+  <img src="docs/assets/diagrams/flow-light.svg" alt="Animated diagram: a push or signed webhook makes the Flowgrid server fetch refs from the forge and queue a run. A runner on your build host asks the server for work over outbound https, runs each step in its own container and streams the logs back. People get live logs, notifications, an audit log and optional log shipping." width="900">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/runner-dark.svg">
-  <img src="docs/assets/diagrams/runner-light.svg" alt="Diagram: the runner inside your network opens an https connection to the MillGate server to register, poll for work and send logs. Nothing connects in to the runner." width="640">
+  <img src="docs/assets/diagrams/runner-light.svg" alt="Diagram: the runner inside your network opens an https connection to the Flowgrid server to register, poll for work and send logs. Nothing connects in to the runner." width="640">
 </picture>
 
 ## Tour
@@ -96,9 +96,9 @@ Coming from Jenkins? The **migration assistant** reads a Jenkins with `GET` requ
 ## Quick start
 
 ```sh
-git clone https://github.com/cdmx-in/millgate && cd millgate
+git clone https://github.com/cdmx-in/flowgrid && cd flowgrid
 docker compose up -d --build                      # 1 CPU, 256 MiB, read-only, no capabilities
-docker compose logs millgate | grep setup_token   # the one-time setup token
+docker compose logs flowgrid | grep setup_token   # the one-time setup token
 ```
 
 The limits and every setting are in [`compose.yaml`](compose.yaml) and explained in [Run the server in a container](docs/GETTING_STARTED.md#run-the-server-in-a-container-with-limits).
@@ -106,12 +106,12 @@ The limits and every setting are in [`compose.yaml`](compose.yaml) and explained
 Open <http://127.0.0.1:8080/setup>, paste the token and create the admin (an email address and a password, which is what you sign in with). Then **Runners → New registration token**: the page prints the commands for your build host, with the token filled in:
 
 ```sh
-curl -q -fsSL --proto '=https' --tlsv1.2 https://millgate.example.com/install/runner.sh | sudo sh -s -- --no-register
-MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN millgate runner register --server https://millgate.example.com
-sudo systemctl enable --now millgate-runner
+curl -q -fsSL --proto '=https' --tlsv1.2 https://flowgrid.example.com/install/runner.sh | sudo sh -s -- --no-register
+FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN flowgrid runner register --server https://flowgrid.example.com
+sudo systemctl enable --now flowgrid-runner
 ```
 
-A runner on another machine needs the server at an `https` address (`MILLGATE_EXTERNAL_URL`, plus TLS in front or `MILLGATE_TLS_CERT` and `MILLGATE_TLS_KEY`) and Docker on the build host. Then **Projects → New project**: an `https` repository URL and a short `.millgate.yml`, as many steps as you like, each in its own container:
+A runner on another machine needs the server at an `https` address (`FLOWGRID_EXTERNAL_URL`, plus TLS in front or `FLOWGRID_TLS_CERT` and `FLOWGRID_TLS_KEY`) and Docker on the build host. Then **Projects → New project**: an `https` repository URL and a short `.flowgrid.yml`, as many steps as you like, each in its own container:
 
 ```yaml
 steps:

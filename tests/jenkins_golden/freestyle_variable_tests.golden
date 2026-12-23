@@ -9,13 +9,13 @@ credentials: false
 disabled: false
 findings:
   warn image_required: 
-  warn jenkins_variable: BUILD_NUMBER (closest: MILLGATE_RUN_NUMBER), JOB_NAME, WORKSPACE
+  warn jenkins_variable: BUILD_NUMBER (closest: FLOWGRID_RUN_NUMBER), JOB_NAME, WORKSPACE
 facts:
   Type: Freestyle
   Repository: https://git.example.invalid/team/app.git
   Steps: 1
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "freestyle_variable_tests".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "freestyle_variable_tests".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 0 }
 steps:

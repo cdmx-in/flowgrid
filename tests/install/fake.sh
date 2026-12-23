@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The install script against a fake server (fake-server.py): no MillGate and no database, and a
-# fake `millgate` in the archive that writes down how it was called. Runs in an Alpine
+# The install script against a fake server (fake-server.py): no Flowgrid and no database, and a
+# fake `flowgrid` in the archive that writes down how it was called. Runs in an Alpine
 # container with --network host. Checks that a checksum mismatch aborts, that plain http on
 # another host is refused, that a redirect is not followed, that --server is accepted and --token
 # refused, and that the token is neither echoed nor on any command line the script starts.
@@ -16,37 +16,37 @@ failed=0
 trap '[ -z "$PID" ] || kill "$PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 case $(uname -m) in aarch64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
-dir=$WORK/millgate-linux-$ARCH
+dir=$WORK/flowgrid-linux-$ARCH
 mkdir -p "$dir"
-cat >"$dir/millgate" <<'FAKE'
+cat >"$dir/flowgrid" <<'FAKE'
 #!/bin/sh
 # Writes down what it was called with, and whether the token was in its environment.
 case $1 in
-  --version) echo "millgate 9.9.9" ;;
+  --version) echo "flowgrid 9.9.9" ;;
   runner)
-    echo "$*" >>/tmp/fake-millgate.argv
-    [ -n "${MILLGATE_TOKEN:-}" ] && echo token-in-environment >>/tmp/fake-millgate.env
-    mkdir -p /var/lib/millgate-runner
-    echo '{}' >/var/lib/millgate-runner/runner.json
-    chmod 600 /var/lib/millgate-runner/runner.json
-    echo "registered as runner 1: /var/lib/millgate-runner/runner.json"
+    echo "$*" >>/tmp/fake-flowgrid.argv
+    [ -n "${FLOWGRID_TOKEN:-}" ] && echo token-in-environment >>/tmp/fake-flowgrid.env
+    mkdir -p /var/lib/flowgrid-runner
+    echo '{}' >/var/lib/flowgrid-runner/runner.json
+    chmod 600 /var/lib/flowgrid-runner/runner.json
+    echo "registered as runner 1: /var/lib/flowgrid-runner/runner.json"
     ;;
 esac
 FAKE
-chmod 755 "$dir/millgate"
-printf '[Service]\nExecStart=/usr/local/bin/millgate runner run\n' >"$dir/millgate-runner.service"
+chmod 755 "$dir/flowgrid"
+printf '[Service]\nExecStart=/usr/local/bin/flowgrid runner run\n' >"$dir/flowgrid-runner.service"
 echo licence >"$dir/LICENSE"
-tar -C "$WORK" -czf "$WORK/millgate-linux-$ARCH.tar.gz" "millgate-linux-$ARCH"
+tar -C "$WORK" -czf "$WORK/flowgrid-linux-$ARCH.tar.gz" "flowgrid-linux-$ARCH"
 
 # phase, address the server claims, mode
 run_phase() {
   local phase=$1 claimed=$2 mode=$3
   : >"$WORK/requests"
-  python3 "$HERE/fake-server.py" "$PORT" "$claimed" "$mode" "$WORK/millgate-linux-$ARCH.tar.gz" "$ROOT/src/server/install_runner.sh" "$WORK/requests" &
+  python3 "$HERE/fake-server.py" "$PORT" "$claimed" "$mode" "$WORK/flowgrid-linux-$ARCH.tar.gz" "$ROOT/src/server/install_runner.sh" "$WORK/requests" &
   PID=$!
   for _ in $(seq 50); do curl -fs "http://127.0.0.1:$PORT/install/runner.sh" >/dev/null 2>&1 && break; sleep 0.1; done
   echo "=== $phase (the server claims $claimed)"
-  if docker run --rm --network host --name "millgate-installtest-fake-$phase" -v "$HERE/fake-scenarios.sh:/t/fake-scenarios.sh:ro" \
+  if docker run --rm --network host --name "flowgrid-installtest-fake-$phase" -v "$HERE/fake-scenarios.sh:/t/fake-scenarios.sh:ro" \
     -e MG_URL="http://127.0.0.1:$PORT" "$ALPINE" sh /t/fake-scenarios.sh "$phase"; then :; else failed=1; fi
   kill "$PID" 2>/dev/null || true
   wait "$PID" 2>/dev/null || true

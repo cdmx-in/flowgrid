@@ -95,7 +95,7 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
     };
     let (_, made, _) = call(&app, post("/api/v1/runners/token", &cookie, &json!({}))).await?;
     let token = made["token"].as_str().unwrap_or_default().to_owned();
-    assert!(token.starts_with("mgreg_"));
+    assert!(token.starts_with("fgreg_"));
     // Credentials pasted into a pipeline, in the forms people paste them. The log keeps the hash
     // of each version and a diff with these hidden, and nothing else of the text.
     let pasted = [
@@ -248,8 +248,8 @@ async fn no_secret_is_in_the_file_the_answers_the_exports_the_search_or_the_log(
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(&app.db)
         .await?;
-    let mut bytes = std::fs::read(dir.join("millgate.db"))?;
-    if let Ok(wal) = std::fs::read(dir.join("millgate.db-wal")) {
+    let mut bytes = std::fs::read(dir.join("flowgrid.db"))?;
+    if let Ok(wal) = std::fs::read(dir.join("flowgrid.db-wal")) {
         bytes.extend(wal);
     }
     for s in &hidden {

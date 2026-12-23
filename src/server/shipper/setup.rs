@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// The template's priority. A fixed number, high enough to win over catch-all templates.
 const TEMPLATE_PRIORITY: u32 = 200;
 const POLICY_PRIORITY: u32 = 100;
-const POLICY_MARK: &str = "Managed by MillGate";
+const POLICY_MARK: &str = "Managed by Flowgrid";
 
 // ---------------------------------------------------------------------------------------
 // The objects
@@ -73,14 +73,14 @@ fn properties() -> Value {
 }
 
 /// The composable index template. `dynamic: false`: a field this template does not know is
-/// kept in the document and not indexed, so that a newer MillGate that adds a field is never
+/// kept in the document and not indexed, so that a newer Flowgrid that adds a field is never
 /// refused by an older template. Update the template, and new indices have it searchable.
 pub fn template_body(s: &Settings, version: u64) -> Value {
     json!({
         "index_patterns": [s.pattern()],
         "priority": TEMPLATE_PRIORITY,
         "version": version,
-        "_meta": {"managed_by": "millgate", "version": version},
+        "_meta": {"managed_by": "flowgrid", "version": version},
         "template": {
             "settings": {"index": {
                 "number_of_shards": s.shards.to_string(),
@@ -239,7 +239,7 @@ fn diff(path: &str, old: Option<&Value>, new: Option<&Value>, out: &mut Vec<Chan
 pub struct Plan {
     /// `create`, `update` or `up_to_date`.
     pub action: &'static str,
-    /// It exists and MillGate did not make it.
+    /// It exists and Flowgrid did not make it.
     pub foreign: bool,
     pub existing_version: Option<u64>,
     pub version: u64,
@@ -270,7 +270,7 @@ pub fn plan_template(s: &Settings, existing: Option<&Value>) -> Plan {
             changes: Vec::new(),
         };
     };
-    let managed = e.pointer("/_meta/managed_by").and_then(Value::as_str) == Some("millgate");
+    let managed = e.pointer("/_meta/managed_by").and_then(Value::as_str) == Some("flowgrid");
     let have = if managed {
         version_of(e.get("_meta"))
     } else {
@@ -682,14 +682,14 @@ pub struct Inspection {
     pub retention: PolicyPiece,
     pub index: IndexPiece,
     /// Indices that exist now, match the pattern of the template and the policy, and are not
-    /// named the way MillGate names them. Up to 20. The template would apply to indices made
+    /// named the way Flowgrid names them. Up to 20. The template would apply to indices made
     /// later with such names, and the retention policy would delete them.
     pub strangers: Vec<String>,
     /// `false` when the cluster could not be asked, so that an empty list means nothing.
     pub strangers_known: bool,
 }
 
-/// `<prefix>-YYYY`, `<prefix>-YYYY.MM` or `<prefix>-YYYY.MM.DD`: the three names MillGate makes.
+/// `<prefix>-YYYY`, `<prefix>-YYYY.MM` or `<prefix>-YYYY.MM.DD`: the three names Flowgrid makes.
 pub fn is_ours(prefix: &str, name: &str) -> bool {
     let Some(rest) = name.strip_prefix(prefix).and_then(|r| r.strip_prefix('-')) else {
         return false;
@@ -1100,7 +1100,7 @@ fn random_id() -> String {
     let mut bytes = [0u8; 16];
     let _ = aws_lc_rs::rand::fill(&mut bytes);
     format!(
-        "millgate-test-{}",
+        "flowgrid-test-{}",
         bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
     )
 }
@@ -1116,7 +1116,7 @@ pub async fn send_test_event(app: &App, s: &Settings, once: Option<Auth>) -> Sen
         found_after: None,
         failure: Some(f),
     };
-    // The write is made as the account MillGate ships with: that is what is being tested. Looking
+    // The write is made as the account Flowgrid ships with: that is what is being tested. Looking
     // for the document and deleting it need rights that account should not have, so they use the
     // credentials for this step if there are any.
     let conn = match connect(app, s, None) {
@@ -1137,7 +1137,7 @@ pub async fn send_test_event(app: &App, s: &Settings, once: Option<Auth>) -> Sen
         "@timestamp": rfc3339(now() * 1000),
         "event_type": "test_event",
         "instance": s.instance,
-        "line": "MillGate log shipping test event. It can be deleted.",
+        "line": "Flowgrid log shipping test event. It can be deleted.",
     });
     let item = super::docs::Item::new(index.clone(), id.clone(), &doc);
     let started = Instant::now();

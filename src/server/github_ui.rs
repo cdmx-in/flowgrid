@@ -110,7 +110,7 @@ pub async fn connect(
     // No `hook_attributes` and no events: the app has no webhook of its own. It may manage
     // one per connected repository, with a secret made for that repository.
     let manifest = json!({
-        "name": format!("MillGate-{}", &state[state.len() - 8..]),
+        "name": format!("Flowgrid-{}", &state[state.len() - 8..]),
         "url": url,
         "redirect_url": format!("{url}/github/created"),
         "public": false,

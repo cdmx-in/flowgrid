@@ -1,7 +1,7 @@
 //! The server and runner binaries against the real container runtime.
 //!
 //! Needs Docker and outbound access (it clones a small public repository). Every container,
-//! network and volume it causes is named `millgate-…`, and it removes only its own.
+//! network and volume it causes is named `flowgrid-…`, and it removes only its own.
 
 mod fake_github;
 
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-const BIN: &str = env!("CARGO_BIN_EXE_millgate");
+const BIN: &str = env!("CARGO_BIN_EXE_flowgrid");
 const REPO: &str = "https://github.com/octocat/Hello-World";
 const ALPINE: &str =
     "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f";
@@ -97,7 +97,7 @@ fn docker(args: &[&str]) -> anyhow::Result<String> {
 
 /// Containers, networks and volumes carrying this runner's label.
 fn resources(owner: &str) -> anyhow::Result<Vec<(&'static str, String)>> {
-    let filter = format!("label=millgate.runner={owner}");
+    let filter = format!("label=flowgrid.runner={owner}");
     let mut found = Vec::new();
     for (kind, args) in [
         ("container", ["ps", "-aq"]),
@@ -154,7 +154,7 @@ impl Drop for Harness {
                 "ls",
                 "-q",
                 "--filter",
-                &format!("label=millgate.cache={owner}"),
+                &format!("label=flowgrid.cache={owner}"),
             ]);
             let found = resources(owner).unwrap_or_default();
             let caches = caches
@@ -217,7 +217,7 @@ impl Harness {
     ) -> anyhow::Result<Self> {
         let slot = SLOTS.acquire().await?;
         let port = free_port()?;
-        let dir = std::env::temp_dir().join(format!("millgate-e2e-{}-{port}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("flowgrid-e2e-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         let mut args: Vec<String> = [
             "server",
@@ -489,7 +489,7 @@ fn steps(run: &Value) -> Vec<String> {
 async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
     // A step image that runs as an ordinary user.
-    let image = format!("millgate-e2e-nonroot:{}", std::process::id());
+    let image = format!("flowgrid-e2e-nonroot:{}", std::process::id());
     let context = h.dir.join("image");
     std::fs::create_dir_all(&context)?;
     std::fs::write(
@@ -510,7 +510,7 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
         .await?;
     let failing = h.project(ALPINE, "exit 3", "echo must-not-run", "").await?;
     let missing = h
-        .project("millgate-e2e-no-such-image:none", "true", "true", "")
+        .project("flowgrid-e2e-no-such-image:none", "true", "true", "")
         .await?;
 
     let run = h.run(&passing).await?;
@@ -540,7 +540,7 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
         "ps",
         "-q",
         "--filter",
-        &format!("label=millgate.runner={owner}"),
+        &format!("label=flowgrid.runner={owner}"),
     ])?;
     ensure!(!container.is_empty(), "no step container");
     let inspect: serde_json::Value = serde_json::from_str(&docker(&["inspect", &container])?)?;
@@ -566,7 +566,7 @@ async fn pipeline_passes_fails_streams_and_is_hardened() -> anyhow::Result<()> {
     ensure!(
         host["NetworkMode"]
             .as_str()
-            .is_some_and(|n| n.starts_with("millgate-"))
+            .is_some_and(|n| n.starts_with("flowgrid-"))
     );
     for mount in inspect[0]["Mounts"].as_array().context("mounts")? {
         ensure!(mount["Type"] == "volume", "not a volume: {mount}");
@@ -717,7 +717,7 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
 async fn an_edited_pipeline_of_three_steps_runs_as_edited() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
     // A second image: the same one under another name, marked so that a step can tell.
-    let second = format!("millgate-e2e-second:{}", std::process::id());
+    let second = format!("flowgrid-e2e-second:{}", std::process::id());
     let context = h.dir.join("image");
     std::fs::create_dir_all(&context)?;
     std::fs::write(
@@ -872,7 +872,7 @@ async fn runner_works_with_a_private_ca_and_through_a_proxy() -> anyhow::Result<
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     params
         .distinguished_name
-        .push(rcgen::DnType::CommonName, "millgate test CA");
+        .push(rcgen::DnType::CommonName, "flowgrid test CA");
     let ca = params.self_signed(&ca_key)?;
     let issuer = rcgen::Issuer::new(params, ca_key);
     let key = rcgen::KeyPair::generate()?;
@@ -968,7 +968,7 @@ async fn unsupported_protocol_is_refused_and_shown() -> anyhow::Result<()> {
         .http
         .post(format!("{}/api/v1/runner/claim", h.url))
         .bearer_auth(config["credential"].as_str().context("credential")?)
-        .header("millgate-protocol", "99")
+        .header("flowgrid-protocol", "99")
         .send()
         .await?;
     ensure!(response.status() == StatusCode::UPGRADE_REQUIRED);
@@ -986,8 +986,8 @@ async fn unsupported_protocol_is_refused_and_shown() -> anyhow::Result<()> {
     ensure!(register("one")?.status.success());
     ensure!(!register("two")?.status.success(), "the token worked twice");
     ensure!(!h.dir.join("two/runner.json").exists());
-    let mut stored = std::fs::read(h.dir.join("server/millgate.db"))?;
-    stored.extend(std::fs::read(h.dir.join("server/millgate.db-wal")).unwrap_or_default());
+    let mut stored = std::fs::read(h.dir.join("server/flowgrid.db"))?;
+    stored.extend(std::fs::read(h.dir.join("server/flowgrid.db-wal")).unwrap_or_default());
     let stored = String::from_utf8_lossy(&stored);
     for secret in [
         token.as_str(),
@@ -1037,7 +1037,7 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         "1",
     ];
     let mut h = Harness::start_with("127.0.0.1", &extra, None).await?;
-    let image = format!("millgate-e2e-git:{}", std::process::id());
+    let image = format!("flowgrid-e2e-git:{}", std::process::id());
     let context = h.dir.join("image");
     std::fs::create_dir_all(&context)?;
     // git in a step image that runs as an ordinary user.
@@ -1069,10 +1069,10 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     let project = format!("/api/v1/projects/{}", answer["id"]);
 
     let pipeline = format!(
-        "cache: [.deps]\nsteps:\n  - name: vars\n    image: {image}\n    run: |\n      env | grep -E '^(CI|MILLGATE_)' | sort\n      echo head=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD)\n  - name: deps\n    image: {image}\n    run: |\n      if [ -f .deps/done ]; then echo cache-hit; else echo cache-miss; sleep 5; touch .deps/done; fi\n"
+        "cache: [.deps]\nsteps:\n  - name: vars\n    image: {image}\n    run: |\n      env | grep -E '^(CI|FLOWGRID_)' | sort\n      echo head=$(git rev-parse HEAD) commits=$(git rev-list --count HEAD)\n  - name: deps\n    image: {image}\n    run: |\n      if [ -f .deps/done ]; then echo cache-hit; else echo cache-miss; sleep 5; touch .deps/done; fi\n"
     );
     let full = format!(
-        "clone: {{ depth: 0 }}\nsteps:\n  - name: full\n    image: {image}\n    run: |\n      env | grep ^MILLGATE_ | sort\n      echo commits=$(git rev-list --count HEAD)\n  - name: slow\n    image: {image}\n    timeout: 2s\n    run: sleep 60\n"
+        "clone: {{ depth: 0 }}\nsteps:\n  - name: full\n    image: {image}\n    run: |\n      env | grep ^FLOWGRID_ | sort\n      echo commits=$(git rev-list --count HEAD)\n  - name: slow\n    image: {image}\n    timeout: 2s\n    run: sleep 60\n"
     );
     set(&|d| {
         for sha in [MASTER, TEST_BRANCH] {
@@ -1104,10 +1104,10 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     let link = run.replace("/api/v1", "");
     let log = logs(&page);
     for expected in [
-        "CI=true\nMILLGATE_BRANCH=feature\n".to_owned(),
-        format!("MILLGATE_COMMIT={TEST_BRANCH}\n"),
-        "MILLGATE_RUN_NUMBER=1\n".to_owned(),
-        format!("MILLGATE_RUN_URL={}{link}\n", h.url),
+        "CI=true\nFLOWGRID_BRANCH=feature\n".to_owned(),
+        format!("FLOWGRID_COMMIT={TEST_BRANCH}\n"),
+        "FLOWGRID_RUN_NUMBER=1\n".to_owned(),
+        format!("FLOWGRID_RUN_URL={}{link}\n", h.url),
         // Shallow by default.
         format!("head={TEST_BRANCH} commits=1\n"),
         "cache-miss".to_owned(),
@@ -1115,7 +1115,7 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         ensure!(log.contains(&expected), "no {expected:?} in\n{page}");
     }
     ensure!(page["trigger"] == "push to branch feature" && page["author"] == "Ada");
-    ensure!(!log.contains("MILLGATE_PR_NUMBER") && !log.contains("MILLGATE_TAG"));
+    ensure!(!log.contains("FLOWGRID_PR_NUMBER") && !log.contains("FLOWGRID_TAG"));
 
     // A tag, a pull request, and the cache of the runs before.
     set(&|d| {
@@ -1129,7 +1129,7 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         started.elapsed()
     );
     ensure!(
-        logs(&page).contains("MILLGATE_TAG=v1\n") && logs(&page).contains("cache-hit"),
+        logs(&page).contains("FLOWGRID_TAG=v1\n") && logs(&page).contains("cache-hit"),
         "{page}"
     );
 
@@ -1144,8 +1144,8 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     let log = logs(&page);
     ensure!(log.contains("commits=4"), "full history:\n{page}");
     for expected in [
-        "MILLGATE_BRANCH=octocat-patch-1\n",
-        "MILLGATE_PR_NUMBER=4\n",
+        "FLOWGRID_BRANCH=octocat-patch-1\n",
+        "FLOWGRID_PR_NUMBER=4\n",
     ] {
         ensure!(log.contains(expected), "no {expected:?} in\n{page}");
     }
@@ -1153,12 +1153,12 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     ensure!(steps(&page)[2].starts_with("slow: timed_out"), "{page}");
 
     let expected = [
-        (TEST_BRANCH, "pending", "millgate/branch"),
-        (TEST_BRANCH, "success", "millgate/branch"),
-        (MASTER, "pending", "millgate/tag"),
-        (MASTER, "success", "millgate/tag"),
-        (PATCH, "pending", "millgate/pr"),
-        (PATCH, "failure", "millgate/pr"),
+        (TEST_BRANCH, "pending", "flowgrid/branch"),
+        (TEST_BRANCH, "success", "flowgrid/branch"),
+        (MASTER, "pending", "flowgrid/tag"),
+        (MASTER, "success", "flowgrid/tag"),
+        (PATCH, "pending", "flowgrid/pr"),
+        (PATCH, "failure", "flowgrid/pr"),
     ]
     .map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()));
     until("the commit statuses", 20, async || {
@@ -1175,7 +1175,7 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
 
 #[test]
 fn lint_reports_what_a_run_would() -> anyhow::Result<()> {
-    let file = std::env::temp_dir().join(format!("millgate-lint-{}.yml", std::process::id()));
+    let file = std::env::temp_dir().join(format!("flowgrid-lint-{}.yml", std::process::id()));
     std::fs::write(
         &file,
         "steps:\n  - name: a\n    image: alpine\n    run: x\nwhen: always\n",
@@ -1184,7 +1184,7 @@ fn lint_reports_what_a_run_would() -> anyhow::Result<()> {
     ensure!(!out.status.success());
     let error = String::from_utf8_lossy(&out.stderr);
     ensure!(
-        error.contains(".millgate.yml:5: ") && error.contains("when"),
+        error.contains(".flowgrid.yml:5: ") && error.contains("when"),
         "{error}"
     );
     std::fs::write(
@@ -1206,7 +1206,7 @@ fn lint_reports_what_a_run_would() -> anyhow::Result<()> {
 #[tokio::test]
 async fn an_image_only_this_host_has_is_refused_by_default() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
-    let image = format!("millgate-e2e-local:{}", std::process::id());
+    let image = format!("flowgrid-e2e-local:{}", std::process::id());
     let context = h.dir.join("image");
     std::fs::create_dir_all(&context)?;
     std::fs::write(
@@ -1232,7 +1232,7 @@ async fn a_runner_uses_the_runtime_asked_for_or_does_not_start() -> anyhow::Resu
     let project = h.project(ALPINE, "sleep 30", "true", "").await?;
     h.register("r", &[]).await?;
 
-    let mut refused = h.start_runner_with("r", &["--runtime", "millgate-no-such-runtime"])?;
+    let mut refused = h.start_runner_with("r", &["--runtime", "flowgrid-no-such-runtime"])?;
     until("the runner to give up", 30, async || {
         Ok(refused.child.try_wait()?)
     })
@@ -1246,7 +1246,7 @@ async fn a_runner_uses_the_runtime_asked_for_or_does_not_start() -> anyhow::Resu
     let runtime = "io.containerd.runc.v2";
     let _runner = h.start_runner_with("r", &["--runtime", runtime])?;
     let run = h.run(&project).await?;
-    let filter = format!("label=millgate.runner={}", h.owners[0]);
+    let filter = format!("label=flowgrid.runner={}", h.owners[0]);
     let used = until("the step container", 90, async || {
         // The clone container may be gone between the two commands.
         let id = docker(&["ps", "-q", "--filter", &filter])?;

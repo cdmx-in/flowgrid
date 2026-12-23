@@ -22,10 +22,10 @@ use tokio::time::Instant;
 
 const WORKSPACE: &str = "/workspace";
 const PIDS_LIMIT: i64 = 1024;
-const RUNNER_LABEL: &str = "millgate.runner";
-const RUN_LABEL: &str = "millgate.run";
+const RUNNER_LABEL: &str = "flowgrid.runner";
+const RUN_LABEL: &str = "flowgrid.run";
 /// Caches outlive runs, so they do not carry [`RUNNER_LABEL`].
-const CACHE_LABEL: &str = "millgate.cache";
+const CACHE_LABEL: &str = "flowgrid.cache";
 
 pub struct Executor {
     docker: Docker,
@@ -257,7 +257,7 @@ impl Executor {
         job: &Job,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<State> {
-        let name = format!("millgate-{}-{}", self.owner, job.run_id);
+        let name = format!("flowgrid-{}-{}", self.owner, job.run_id);
         let labels = HashMap::from([
             (RUNNER_LABEL.to_owned(), self.owner.clone()),
             (RUN_LABEL.to_owned(), job.run_id.to_string()),
@@ -277,7 +277,7 @@ impl Executor {
         let mut volumes = Vec::new();
         for path in &job.cache {
             let name = format!(
-                "millgate-cache-{}-{}-{}",
+                "flowgrid-cache-{}-{}-{}",
                 self.owner,
                 job.project_id,
                 short_hash(path.as_bytes())
@@ -392,7 +392,7 @@ impl Executor {
                 Ok(done) => *done,
                 Err(error) => {
                     // The reason, such as an image that does not exist, belongs in the log.
-                    log.push(format!("millgate: {error:#}\n").as_bytes());
+                    log.push(format!("flowgrid: {error:#}\n").as_bytes());
                     (State::Failure, None)
                 }
             };
@@ -432,7 +432,7 @@ impl Executor {
         if self.subnets.is_empty() {
             self.docker.create_network(request(None)).await.context(
                 "cannot create the run's network (if Docker's address pools are used up, \
-                 set MILLGATE_RUN_SUBNETS on the runner)",
+                 set FLOWGRID_RUN_SUBNETS on the runner)",
             )?;
             return Ok(());
         }
@@ -443,7 +443,7 @@ impl Executor {
                 Err(error) => return Err(error).context("cannot create the run's network"),
             }
         }
-        bail!("cannot create the run's network: every subnet of MILLGATE_RUN_SUBNETS is in use")
+        bail!("cannot create the run's network: every subnet of FLOWGRID_RUN_SUBNETS is in use")
     }
 
     async fn pull(&self, image: &str) -> anyhow::Result<()> {
@@ -616,11 +616,11 @@ fn run_subnets(range: &str) -> anyhow::Result<Vec<String>> {
         ))
     });
     let Some((start, bits @ 16..=28)) = parsed else {
-        bail!("MILLGATE_RUN_SUBNETS: an IPv4 range from /16 to /28, such as 10.250.200.0/24");
+        bail!("FLOWGRID_RUN_SUBNETS: an IPv4 range from /16 to /28, such as 10.250.200.0/24");
     };
     anyhow::ensure!(
         start & (u32::MAX >> bits) == 0,
-        "MILLGATE_RUN_SUBNETS: {range} does not start on a /{bits} boundary"
+        "FLOWGRID_RUN_SUBNETS: {range} does not start on a /{bits} boundary"
     );
     Ok((0..1_u32 << (28 - bits))
         .map(|n| format!("{}/28", Ipv4Addr::from(start + n * 16)))

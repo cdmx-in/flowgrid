@@ -211,7 +211,7 @@ impl Repo {
                     .clone()
                     .unwrap_or_else(|| format!("https://bitbucket.org/{name}"));
                 let body = json!({
-                    "key": s.context, "name": "MillGate", "state": state,
+                    "key": s.context, "name": "Flowgrid", "state": state,
                     "description": s.description, "url": url,
                 });
                 app.bitbucket

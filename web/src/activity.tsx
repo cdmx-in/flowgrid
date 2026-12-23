@@ -54,7 +54,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
       summary={<>
         <Meta icon="link"><span className="wrap">{p.repo_url}</span></Meta>
         <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
-        {p.github && <Meta icon="file_code">Steps from <code>.millgate.yml</code></Meta>}
+        {p.github && <Meta icon="file_code">Steps from <code>.flowgrid.yml</code></Meta>}
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}
         {p.labels && <Meta icon="tag">Labels <code>{labelList(p.labels)}</code></Meta>}
       </>}

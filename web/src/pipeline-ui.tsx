@@ -174,8 +174,8 @@ export function ProjectPipeline({ p }: { p: Project }) {
       <div className="pl-source">
         <span className="ent-ico ent-t-teal" aria-hidden="true"><Icon name="file_code" /></span>
         <div>
-          <strong>Steps come from <code>.millgate.yml</code> in the repository</strong>
-          <p>MillGate reads the file at each commit it builds. Change the steps there.</p>
+          <strong>Steps come from <code>.flowgrid.yml</code> in the repository</strong>
+          <p>Flowgrid reads the file at each commit it builds. Change the steps there.</p>
         </div>
       </div>
     );
@@ -213,7 +213,7 @@ export function ProjectPipeline({ p }: { p: Project }) {
             );
           })}
         </ol>
-      ) : <CodeBlock name=".millgate.yml" lang="yaml" text={p.pipeline} marks={fileMarks(issues)} />}
+      ) : <CodeBlock name=".flowgrid.yml" lang="yaml" text={p.pipeline} marks={fileMarks(issues)} />}
     </section>
   );
 }

@@ -1,7 +1,7 @@
 # One description for the .deb and the .rpm of the runner, built by nfpm (see build.sh).
-# Variables come from the environment: PACKAGE_VERSION, ARCH (amd64 or arm64), MILLGATE_BIN.
+# Variables come from the environment: PACKAGE_VERSION, ARCH (amd64 or arm64), FLOWGRID_BIN.
 # Only the runner is packaged. The server is a container image.
-name: millgate-runner
+name: flowgrid-runner
 arch: ${ARCH}
 platform: linux
 version: ${PACKAGE_VERSION}
@@ -12,11 +12,11 @@ priority: optional
 # A placeholder: Debian wants a name and an address. Nothing reads mail sent to it.
 maintainer: Codemax IT Solutions Pvt. Ltd. <noreply@github.com>
 vendor: Codemax IT Solutions Pvt. Ltd.
-homepage: https://github.com/cdmx-in/millgate
+homepage: https://github.com/cdmx-in/flowgrid
 license: Apache-2.0
 description: |-
-  MillGate runner, runs CI steps in containers
-  Takes runs from a MillGate server and runs each step in a container.
+  Flowgrid runner, runs CI steps in containers
+  Takes runs from a Flowgrid server and runs each step in a container.
   The runner connects to the server, over outbound HTTPS only, and listens
   on no port. It needs Docker Engine or a compatible container runtime on
   this host. The service is not enabled or started by the package: register
@@ -25,57 +25,57 @@ changelog: packaging/changelog.yaml
 umask: 0o022
 
 contents:
-  - src: ${MILLGATE_BIN}
-    dst: /usr/bin/millgate
+  - src: ${FLOWGRID_BIN}
+    dst: /usr/bin/flowgrid
     expand: true
     file_info: { mode: 0755, owner: root, group: root }
   # Each distribution family keeps its units in another place.
-  - src: packaging/millgate-runner.service
-    dst: /lib/systemd/system/millgate-runner.service
+  - src: packaging/flowgrid-runner.service
+    dst: /lib/systemd/system/flowgrid-runner.service
     packager: deb
     file_info: { mode: 0644, owner: root, group: root }
-  - src: packaging/millgate-runner.service
-    dst: /usr/lib/systemd/system/millgate-runner.service
+  - src: packaging/flowgrid-runner.service
+    dst: /usr/lib/systemd/system/flowgrid-runner.service
     packager: rpm
     file_info: { mode: 0644, owner: root, group: root }
   # Settings. A change you made is kept when the package is upgraded.
   - src: packaging/runner.env
-    dst: /etc/millgate/runner.env
+    dst: /etc/flowgrid/runner.env
     type: config|noreplace
     file_info: { mode: 0640, owner: root, group: root }
-  - dst: /etc/millgate
+  - dst: /etc/flowgrid
     type: dir
     file_info: { mode: 0755, owner: root, group: root }
   # The credential goes here when the runner is registered. Not part of the package.
-  - dst: /var/lib/millgate-runner
+  - dst: /var/lib/flowgrid-runner
     type: dir
     file_info: { mode: 0700, owner: root, group: root }
   # The one binary is static on purpose (musl), so that it runs on any distribution. Lintian calls
   # that an error on some architectures; it is the design, not a mistake.
-  - src: packaging/millgate-runner.lintian-overrides
-    dst: /usr/share/lintian/overrides/millgate-runner
+  - src: packaging/flowgrid-runner.lintian-overrides
+    dst: /usr/share/lintian/overrides/flowgrid-runner
     packager: deb
     file_info: { mode: 0644, owner: root, group: root }
   - src: packaging/runner-README.txt
-    dst: /usr/share/doc/millgate-runner/README
+    dst: /usr/share/doc/flowgrid-runner/README
     packager: deb
     file_info: { mode: 0644, owner: root, group: root }
   - src: packaging/runner-README.txt
-    dst: /usr/share/doc/millgate-runner/README
+    dst: /usr/share/doc/flowgrid-runner/README
     type: doc
     packager: rpm
     file_info: { mode: 0644, owner: root, group: root }
   # Debian wants the licence in the machine-readable form, which points at its own copy of the text.
   - src: packaging/copyright
-    dst: /usr/share/doc/millgate-runner/copyright
+    dst: /usr/share/doc/flowgrid-runner/copyright
     packager: deb
     file_info: { mode: 0644, owner: root, group: root }
   - src: LICENSE
-    dst: /usr/share/doc/millgate-runner/LICENSE
+    dst: /usr/share/doc/flowgrid-runner/LICENSE
     packager: deb
     file_info: { mode: 0644, owner: root, group: root }
   - src: LICENSE
-    dst: /usr/share/licenses/millgate-runner/LICENSE
+    dst: /usr/share/licenses/flowgrid-runner/LICENSE
     type: license
     packager: rpm
     file_info: { mode: 0644, owner: root, group: root }
@@ -103,6 +103,6 @@ rpm:
   # xz, which every rpm since 4.7 reads. The default would be gzip, which is a third larger.
   compression: xz
   # Else the name of the machine that built it, and two builds would differ.
-  buildhost: millgate
+  buildhost: flowgrid
   group: Development/Tools
-  summary: MillGate runner, runs CI steps in containers
+  summary: Flowgrid runner, runs CI steps in containers

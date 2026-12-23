@@ -1,4 +1,4 @@
-// A small set of stroke icons, drawn for MillGate. They take the colour of the text around them.
+// A small set of stroke icons, drawn for Flowgrid. They take the colour of the text around them.
 // Keyed by the names the server uses for its actions (see `Icon` in src/server/audit/types.rs),
 // and by the few the pages need for themselves. A name that is not here is drawn as a circle.
 import "./auditlog.css";

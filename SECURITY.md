@@ -1,6 +1,6 @@
 # Security policy
 
-**Status:** MillGate is pre-release. There is no released version and no supported version yet: only
+**Status:** Flowgrid is pre-release. There is no released version and no supported version yet: only
 the `main` branch is looked at, and anything on it can change. It is built and tested, but almost
 all of it against local fakes of GitHub, Bitbucket, an OpenID Connect provider and OpenSearch (see
 [docs/STATUS.md](docs/STATUS.md)). Do not put it in front of the internet or on a host that holds

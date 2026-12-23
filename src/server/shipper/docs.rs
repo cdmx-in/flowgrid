@@ -163,7 +163,7 @@ pub fn step_line(
     now_millis: i64,
 ) -> Item {
     // `@timestamp` is the run's, so that the same line always makes the same document, whenever it
-    // is read. `read_at` is when MillGate read it, and `line_offset` orders the lines of a step.
+    // is read. `read_at` is when Flowgrid read it, and `line_offset` orders the lines of a step.
     let mut doc = json!({
         "@timestamp": rfc3339(c.run_created_at * 1000),
         "read_at": rfc3339(now_millis),

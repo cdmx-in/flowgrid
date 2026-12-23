@@ -1,5 +1,5 @@
 //! Moving from Jenkins. A read-only client for the Jenkins API, a safe reader of what it
-//! sends, and an honest analysis of each job with a draft `.millgate.yml` where a faithful
+//! sends, and an honest analysis of each job with a draft `.flowgrid.yml` where a faithful
 //! one exists. Nothing from Jenkins is ever executed: no Groovy, no plugin, no script.
 
 pub mod analyze;

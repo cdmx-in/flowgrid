@@ -1064,7 +1064,7 @@ pub async fn export(
     };
     let stamp = iso(now()).replace([':', '-'], "");
     let disposition = format!(
-        "attachment; filename=\"millgate-audit-{}.{extension}\"",
+        "attachment; filename=\"flowgrid-audit-{}.{extension}\"",
         &stamp[..8]
     );
     let state = Export {

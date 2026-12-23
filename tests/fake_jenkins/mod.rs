@@ -1,4 +1,4 @@
-//! A local stand-in for the parts of the Jenkins API MillGate reads: the job listing, each
+//! A local stand-in for the parts of the Jenkins API Flowgrid reads: the job listing, each
 //! `config.xml`, plugins, nodes, who-am-I. Basic authentication, and faults on demand: errors,
 //! slow answers, huge answers, redirects, garbage. Shared by the unit tests, the server tests
 //! and the command line test. **Written from Jenkins' documented JSON API and from sample

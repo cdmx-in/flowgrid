@@ -1,0 +1,26 @@
+[Unit]
+Description=Flowgrid server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Settings are flags or FLOWGRID_* variables; see `flowgrid server --help`. Put them in a
+# drop-in (`systemctl edit flowgrid-server`), for example:
+#   Environment=FLOWGRID_LISTEN=0.0.0.0:8443
+#   Environment=FLOWGRID_TLS_CERT=/etc/flowgrid/cert.pem FLOWGRID_TLS_KEY=/etc/flowgrid/key.pem
+#   Environment=FLOWGRID_EXTERNAL_URL=https://flowgrid.example.internal:8443
+ExecStart=/usr/local/bin/flowgrid server
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+StateDirectory=flowgrid
+StateDirectoryMode=0700
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -2,7 +2,7 @@
 # text that looks like a secret on purpose. Nothing here silences a rule everywhere or a
 # directory. A new exception needs a reason on its entry, as with any scanner suppression
 # (docs/CODING_STANDARDS.md), and is re-read at every audit. See docs/CI.md.
-title = "MillGate"
+title = "Flowgrid"
 
 [extend]
 useDefault = true

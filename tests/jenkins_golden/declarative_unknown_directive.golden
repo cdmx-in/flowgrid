@@ -14,7 +14,7 @@ facts:
   Type: Declarative pipeline
   Steps: 1
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "declarative_unknown_directive".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "declarative_unknown_directive".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 1 }
 steps:

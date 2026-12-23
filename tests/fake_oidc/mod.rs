@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-pub const CLIENT_ID: &str = "millgate-client";
+pub const CLIENT_ID: &str = "flowgrid-client";
 pub const SECRET: &str = "s3cr3t-client-secret-CANARY";
 /// In an error answer, to show that nothing the provider says is passed on.
 pub const LEAK: &str = "PROVIDER-ERROR-TEXT-CANARY";

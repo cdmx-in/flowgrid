@@ -2,7 +2,7 @@
 // which style.css and ambient.css read. public/assets/ambient.js applies the same rule before the first paint.
 
 export type Ambient = "on" | "off";
-const KEY = "millgate.ambient";
+const KEY = "flowgrid.ambient";
 const listeners = new Set<(value: Ambient) => void>();
 
 const stored = (): Ambient | null => {

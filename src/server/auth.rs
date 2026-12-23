@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub const SESSION_SECS: i64 = 12 * 60 * 60;
-const COOKIE: &str = "millgate_session";
+const COOKIE: &str = "flowgrid_session";
 
 /// The `password_hash` of an account that signs in through SSO. It is not an Argon2 hash, so
 /// no password verifies against it.

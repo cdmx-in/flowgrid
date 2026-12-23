@@ -48,7 +48,7 @@ pub(super) fn check_labels(labels: String) -> Result<String, Fail> {
         .join(","))
 }
 
-/// The same parser, with the same limits, as a run and `millgate lint`.
+/// The same parser, with the same limits, as a run and `flowgrid lint`.
 pub(super) fn parse(app: &App, source: &str) -> Result<Pipeline, Problem> {
     pipeline::parse(source.as_bytes(), app.max_step_timeout).map_err(|e| Problem {
         line: e.line,
@@ -245,7 +245,7 @@ pub async fn save(
     if old.forge {
         return Err(Fail::Status(
             StatusCode::CONFLICT,
-            "steps come from .millgate.yml in the repository",
+            "steps come from .flowgrid.yml in the repository",
         ));
     }
     let was = super::auth::hash_token(&old.pipeline);

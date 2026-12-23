@@ -14,7 +14,7 @@ export interface Manifest {
 }
 
 /** The systemd unit and the package share this name. */
-export const SERVICE = "millgate-runner";
+export const SERVICE = "flowgrid-runner";
 /** How often the panel looks for the new runner, and when it gives up. */
 export const WATCH_MS = 10 * 60 * 1000;
 export const POLL_MS = 3000;
@@ -38,7 +38,7 @@ const isLoopbackHost = (host: string) =>
   host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
 
 /**
- * `unset` is the server not knowing its own address (MILLGATE_EXTERNAL_URL). A runner takes plain
+ * `unset` is the server not knowing its own address (FLOWGRID_EXTERNAL_URL). A runner takes plain
  * http only for a loopback address, which is the runner's own rule in `check_server`.
  */
 export function classifyUrl(url: string | null | undefined): Safety {
@@ -150,13 +150,13 @@ export function checkOptions(input: Options): { options: Options; problems: Prob
 
   const ca = input.caFile.trim();
   if (ca && !(ca.startsWith("/") && !/[\u0000-\u001f\u007f]/.test(ca))) {
-    problems.caFile = "An absolute path on the runner host, such as /etc/ssl/millgate-ca.pem";
+    problems.caFile = "An absolute path on the runner host, such as /etc/ssl/flowgrid-ca.pem";
   } else options.caFile = ca;
   return { options, problems };
 }
 
 /** Where the install script puts a private CA, so that the service can read it. */
-export const CA_DEST = "/etc/millgate/ca.pem";
+export const CA_DEST = "/etc/flowgrid/ca.pem";
 
 /** `--name`, `--labels` and `--capacity`, for the install script and for `register` alike. */
 const optionFlags = (o: Options): string[] => [
@@ -184,16 +184,16 @@ const fetchScript = (server: string, o: Options, safety: Safety) =>
   `${curl("-fsSL", safety, o)} ${shellQuote(server + "/install/runner.sh")}`;
 
 /** Passes the token on and nothing else of the person's environment (not TMPDIR, not CURL_HOME). */
-const SUDO = "sudo --preserve-env=MILLGATE_TOKEN";
+const SUDO = "sudo --preserve-env=FLOWGRID_TOKEN";
 
 /**
- * `curl … /install/runner.sh | MILLGATE_TOKEN=… sudo --preserve-env=MILLGATE_TOKEN sh`. With a token
+ * `curl … /install/runner.sh | FLOWGRID_TOKEN=… sudo --preserve-env=FLOWGRID_TOKEN sh`. With a token
  * it installs, registers and starts the service. The token is in the environment of sudo, and not
  * in its arguments, which every user of the host can read with `ps`. Without one it only installs.
  */
 export function quickInstall(server: string, token: string | undefined, o: Options, safety: Safety): string {
   const args = [...(token ? [] : ["--no-register"]), ...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
-  const env = token ? `MILLGATE_TOKEN=${shellQuote(token)} ${SUDO}` : "sudo";
+  const env = token ? `FLOWGRID_TOKEN=${shellQuote(token)} ${SUDO}` : "sudo";
   return `${fetchScript(server, o, safety)} | ${env} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
 }
 
@@ -204,7 +204,7 @@ export function quickInstall(server: string, token: string | undefined, o: Optio
  */
 export function quickInstallOldSudo(server: string, token: string, o: Options, safety: Safety): string {
   const args = [...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
-  return `${fetchScript(server, o, safety)} | sudo env MILLGATE_TOKEN=${shellQuote(token)} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
+  return `${fetchScript(server, o, safety)} | sudo env FLOWGRID_TOKEN=${shellQuote(token)} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
 }
 
 /** The same script again, without a token: to upgrade (the credential stays) or to remove. */
@@ -220,9 +220,9 @@ const downloads = (server: string, file: PackageFile, safety: Safety, o: Options
     `${get} ${shellQuote(`${server}/install/SHA256SUMS`)}`].join("\n");
 };
 
-/** `millgate runner register`, with the token in the environment of `sudo`, as above. */
+/** `flowgrid runner register`, with the token in the environment of `sudo`, as above. */
 export function registerCommand(server: string, token: string | undefined, o: Options, program: string): string {
-  return [`MILLGATE_TOKEN=${tokenWord(token)}`, SUDO, program, "runner", "register", "--server", shellQuote(server),
+  return [`FLOWGRID_TOKEN=${tokenWord(token)}`, SUDO, program, "runner", "register", "--server", shellQuote(server),
     ...optionFlags(o), ...(o.caFile ? ["--ca-file", CA_DEST] : [])].join(" ");
 }
 
@@ -253,19 +253,19 @@ export function installSteps(kind: Kind, file: PackageFile, server: string, safe
       code: `sudo dnf install --setopt=install_weak_deps=False ./${file.name}`,
     }];
   }
-  const dir = `millgate-linux-${file.arch}`;
+  const dir = `flowgrid-linux-${file.arch}`;
   return [get, verify(file), {
     title: "Unpack it and install the files",
     note: "The binary goes to /usr/local/bin and the unit to /etc/systemd/system.",
     code: [`tar -xzf ${shellQuote(file.name)}`,
-      `sudo install -m 0755 ${dir}/millgate /usr/local/bin/millgate`,
-      `sudo install -m 0644 ${dir}/millgate-runner.service /etc/systemd/system/${SERVICE}.service`,
+      `sudo install -m 0755 ${dir}/flowgrid /usr/local/bin/flowgrid`,
+      `sudo install -m 0644 ${dir}/flowgrid-runner.service /etc/systemd/system/${SERVICE}.service`,
       "sudo systemctl daemon-reload"].join("\n"),
   }];
 }
 
 /** The program as `sudo` finds it: it does not search /usr/local/bin everywhere. */
-export const programFor = (kind: Kind | "quick") => (kind === "tar" ? "/usr/local/bin/millgate" : "millgate");
+export const programFor = (kind: Kind | "quick") => (kind === "tar" ? "/usr/local/bin/flowgrid" : "flowgrid");
 
 /** Step 2: register. With a private CA, the certificate is first put where the service can read it. */
 export function registerSteps(server: string, token: string | undefined, o: Options, program: string): Step[] {
@@ -295,18 +295,18 @@ export function upgradeSteps(kind: Kind, file: PackageFile, server: string, safe
     : kind === "rpm"
       ? `sudo dnf install --setopt=install_weak_deps=False ./${file.name}`
       : [`tar -xzf ${shellQuote(file.name)}`,
-        `sudo install -m 0755 millgate-linux-${file.arch}/millgate /usr/local/bin/millgate`,
+        `sudo install -m 0755 flowgrid-linux-${file.arch}/flowgrid /usr/local/bin/flowgrid`,
         `sudo systemctl restart ${SERVICE}`].join("\n");
   return [get, { title: "Install it over the old one", note: "The credential stays. A running service restarts when its current runs have finished.", code: install }];
 }
 
 export function removeSteps(kind: Kind): Step {
   if (kind === "deb") return { title: "Remove the package", note: "The credential stays unless you purge.", code: `sudo apt remove ${SERVICE}\nsudo apt purge ${SERVICE}` };
-  if (kind === "rpm") return { title: "Remove the package", note: "The credential in /var/lib/millgate-runner stays: delete it yourself.", code: `sudo dnf remove ${SERVICE}` };
+  if (kind === "rpm") return { title: "Remove the package", note: "The credential in /var/lib/flowgrid-runner stays: delete it yourself.", code: `sudo dnf remove ${SERVICE}` };
   return {
     title: "Remove the files",
-    note: "The credential in /var/lib/millgate-runner stays: delete it yourself.",
-    code: `sudo systemctl disable --now ${SERVICE}\nsudo rm /usr/local/bin/millgate /etc/systemd/system/${SERVICE}.service\nsudo systemctl daemon-reload`,
+    note: "The credential in /var/lib/flowgrid-runner stays: delete it yourself.",
+    code: `sudo systemctl disable --now ${SERVICE}\nsudo rm /usr/local/bin/flowgrid /etc/systemd/system/${SERVICE}.service\nsudo systemctl daemon-reload`,
   };
 }
 

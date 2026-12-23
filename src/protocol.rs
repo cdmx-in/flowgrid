@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 /// Bump on any incompatible change. Upgrade the server first. Until the first release the
 /// server speaks only this version, afterwards this one and the previous one.
 pub const VERSION: u32 = 3;
-pub const VERSION_HEADER: &str = "millgate-protocol";
+pub const VERSION_HEADER: &str = "flowgrid-protocol";
 
 /// Largest log body in one request, and largest stored log of one step.
 pub const LOG_CHUNK: usize = 256 * 1024;

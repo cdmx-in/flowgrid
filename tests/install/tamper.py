@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A proxy in front of a MillGate server that can damage a package on its way, for the test of
+"""A proxy in front of a Flowgrid server that can damage a package on its way, for the test of
 the installer's checksum check. `/__tamper/on` and `/__tamper/off` switch it. The list of
 checksums is passed through untouched, so only a client that checks can notice.
 
@@ -22,7 +22,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         # Registration and the like: passed on as they are.
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         request = urllib.request.Request(f"http://127.0.0.1:{UPSTREAM}{self.path}", data=body, method="POST")
-        for name in ("Content-Type", "Origin", "Cookie", "millgate-protocol", "Authorization"):
+        for name in ("Content-Type", "Origin", "Cookie", "flowgrid-protocol", "Authorization"):
             if self.headers.get(name):
                 request.add_header(name, self.headers[name])
         try:

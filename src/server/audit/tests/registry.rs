@@ -244,12 +244,12 @@ fn canned(d: &Def) -> Facts {
             TargetKind::Project => (5, "api-server"),
             TargetKind::Runner => (2, "build-01"),
             TargetKind::Run => (42, "#42"),
-            TargetKind::GithubApp => (7, "millgate-ci"),
+            TargetKind::GithubApp => (7, "flowgrid-ci"),
             TargetKind::Webhook => (1, "GitHub webhook"),
             TargetKind::Integration => (1, "GitHub"),
             TargetKind::Setting => (1, "Log retention"),
             TargetKind::AuditLog => (1, "Audit log"),
-            TargetKind::System => (1, "MillGate"),
+            TargetKind::System => (1, "Flowgrid"),
             _ => (1, "something"),
         };
         Party::new(kind.as_str(), Some(id), name)

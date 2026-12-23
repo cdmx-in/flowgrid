@@ -17,17 +17,17 @@ in the UI is drawn from it.
 2. Send it as a bearer credential:
 
 ```sh
-export MILLGATE=https://millgate.example.internal
-export MILLGATE_TOKEN=mgt_…
-curl -sS -H "Authorization: Bearer $MILLGATE_TOKEN" "$MILLGATE/api/v1/me"
+export FLOWGRID=https://flowgrid.example.internal
+export FLOWGRID_TOKEN=fgt_…
+curl -sS -H "Authorization: Bearer $FLOWGRID_TOKEN" "$FLOWGRID/api/v1/me"
 ```
 
 ## The token
 
-`mgt_<public id>_<secret>`: `mgt_`, 12 lowercase hex characters, `_`, 64 lowercase hex
+`fgt_<public id>_<secret>`: `fgt_`, 12 lowercase hex characters, `_`, 64 lowercase hex
 characters. The secret is 256 random bits from the same source as runner credentials.
 
-**A secret scanner should look for `mgt_[0-9a-f]{12}_[0-9a-f]{64}`.** Revoke any token that
+**A secret scanner should look for `fgt_[0-9a-f]{12}_[0-9a-f]{64}`.** Revoke any token that
 matches.
 
 - Only the public id and a SHA-256 of the secret are stored. The secret is random and long, so
@@ -35,7 +35,7 @@ matches.
   request dear. The comparison is constant time.
 - The whole token is in the response that creates it and in no other place: not in a list, not in
   the audit log, not in the log output, not in the database. The UI shows the public id after
-  `mgt_` (`mgt_a1b2c3d4e5f6…`) so that a token can be told apart and found in the audit log.
+  `fgt_` (`fgt_a1b2c3d4e5f6…`) so that a token can be told apart and found in the audit log.
 - A name that contains a whole token is refused, because a token pasted into the wrong field
   would be kept and shown.
 
@@ -44,15 +44,15 @@ matches.
 Only `Authorization: Bearer <token>`. A token in a query string, a body or a cookie is **ignored**
 and the request is as anonymous as it was: 401.
 
-- A request that carries a MillGate token is judged by the token alone. Its session cookie is not
+- A request that carries a Flowgrid token is judged by the token alone. Its session cookie is not
   looked at, so a bad token is 401 even beside a good cookie.
 - The browser's `Origin` check, which protects cookie requests, does not apply to a request with
-  a token, since a browser never adds `Authorization: Bearer mgt_…` by itself and a page of
+  a token, since a browser never adds `Authorization: Bearer fgt_…` by itself and a page of
   another site cannot. A request with only a cookie still has to pass it.
-- A bearer credential that does not start with `mgt_` is not ours and is left alone. This is
-  deliberate: a proxy in front of MillGate may add its own `Authorization` header (a login proxy
+- A bearer credential that does not start with `fgt_` is not ours and is left alone. This is
+  deliberate: a proxy in front of Flowgrid may add its own `Authorization` header (a login proxy
   adds a JWT), and that must not break the UI. Likewise `Basic`.
-- Two `Authorization` headers that both carry a MillGate token are refused: 401.
+- Two `Authorization` headers that both carry a Flowgrid token are refused: 401.
 - A token on a public route that changes something (`/login`, `/setup`, the runner registration) is
   refused: 403 `token_not_allowed`. Those routes look at no token, and the origin check is lifted
   for a request with one, so the two kinds of request are never mixed.
@@ -130,7 +130,7 @@ normal user with a role), outgoing webhooks, a CLI, client libraries.
 
 | What | Limit | When it is hit |
 |---|---|---|
-| Requests | 60 a minute for each token, burst of 20. `--api-rate-limit` or `MILLGATE_API_RATE_LIMIT` changes the rate | 429, `Retry-After`, `rate_limited` |
+| Requests | 60 a minute for each token, burst of 20. `--api-rate-limit` or `FLOWGRID_API_RATE_LIMIT` changes the rate | 429, `Retry-After`, `rate_limited` |
 | Unknown ids | 300 in ten minutes from one address, counting only ids that do not exist or are not shaped like one. And 50 a second from everywhere, so that many addresses cannot evict the counters | 429, without a lookup, except for a token whose right secret the server can tell (below). Other addresses and logins are not affected |
 | Wrong secrets | 10 in a minute for one public id | That id is locked for a minute and answers as any bad token (401), without a lookup. The right secret still passes |
 | Tokens | 20 that work for each user | 409 `too_many_tokens` when making one |
@@ -235,7 +235,7 @@ Written to the audit log, with the name and the public id of the token and never
   the address and the reason, a few lines every ten seconds and then a count of those left out.
   Never the secret.
 - Every change made with a token. Today that is `run_started` and `run_cancelled`, whose detail ends
-  `with api token "name" (mgt_…)`.
+  `with api token "name" (fgt_…)`.
 
 ## Managing tokens over HTTP
 
@@ -258,10 +258,10 @@ Start a run and wait for the result:
 ```sh
 #!/bin/sh
 set -eu
-AUTH="Authorization: Bearer $MILLGATE_TOKEN"
-run=$(curl -fsS -X POST -H "$AUTH" "$MILLGATE/api/v1/projects/$PROJECT/runs" | jq -r .id)
+AUTH="Authorization: Bearer $FLOWGRID_TOKEN"
+run=$(curl -fsS -X POST -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs" | jq -r .id)
 while :; do
-  state=$(curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run" | jq -r .state)
+  state=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r .state)
   case "$state" in
     queued|running) sleep 5 ;;
     success) exit 0 ;;
@@ -273,24 +273,24 @@ done
 The log of the newest run (the newest part of each step; `skipped` says how much was left out):
 
 ```sh
-run=$(curl -fsS -H "$AUTH" "$MILLGATE/api/v1/projects/$PROJECT/runs?limit=1" | jq -r '.[0].id')
-curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run" | jq -r '.steps[] | "=== \(.name): \(.state)\n\(.log)"'
+run=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs?limit=1" | jq -r '.[0].id')
+curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r '.steps[] | "=== \(.name): \(.state)\n\(.log)"'
 # All of step 1:
-curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run/steps/1/log"
+curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run/steps/1/log"
 ```
 
 From GitHub Actions, with the token in a repository secret (never in the workflow file):
 
 ```yaml
-- name: Run the MillGate pipeline
+- name: Run the Flowgrid pipeline
   env:
-    MILLGATE: https://millgate.example.internal
-    MILLGATE_TOKEN: ${{ secrets.MILLGATE_TOKEN }}
+    FLOWGRID: https://flowgrid.example.internal
+    FLOWGRID_TOKEN: ${{ secrets.FLOWGRID_TOKEN }}
     PROJECT: "3"
   run: |
-    AUTH="Authorization: Bearer $MILLGATE_TOKEN"
-    run=$(curl -fsS -X POST -H "$AUTH" "$MILLGATE/api/v1/projects/$PROJECT/runs" | jq -r .id)
-    until state=$(curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run" | jq -r .state); \
+    AUTH="Authorization: Bearer $FLOWGRID_TOKEN"
+    run=$(curl -fsS -X POST -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs" | jq -r .id)
+    until state=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r .state); \
           [ "$state" != queued ] && [ "$state" != running ]; do sleep 5; done
     [ "$state" = success ]
 ```
@@ -299,9 +299,9 @@ A gitleaks rule for leaked tokens:
 
 ```toml
 [[rules]]
-id = "millgate-api-token"
-description = "MillGate API token"
-regex = '''mgt_[0-9a-f]{12}_[0-9a-f]{64}'''
+id = "flowgrid-api-token"
+description = "Flowgrid API token"
+regex = '''fgt_[0-9a-f]{12}_[0-9a-f]{64}'''
 ```
 
 ## Compatibility

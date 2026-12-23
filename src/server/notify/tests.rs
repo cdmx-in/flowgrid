@@ -500,7 +500,7 @@ async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String
         .bind(now() + 3600)
         .execute(&app.db)
         .await?;
-    Ok((id, format!("millgate_session={token}")))
+    Ok((id, format!("flowgrid_session={token}")))
 }
 
 async fn env() -> anyhow::Result<Env> {
@@ -1491,7 +1491,7 @@ async fn retries_are_bounded_and_a_refusal_is_not_retried() -> anyhow::Result<()
             Some(Reply::Status(400)),
             1,
             "failed",
-            "Google Chat refused the request (400): check the webhook address, and if it is right, MillGate's message was not accepted",
+            "Google Chat refused the request (400): check the webhook address, and if it is right, Flowgrid's message was not accepted",
         ),
         (
             vec![],
@@ -2124,7 +2124,7 @@ async fn the_test_button_sends_a_sample_and_reports_a_sanitised_error() -> anyho
     assert!(
         sent[0]
             .data
-            .contains("Subject: Test: [MillGate] Sample project: run 42 failed"),
+            .contains("Subject: Test: [Flowgrid] Sample project: run 42 failed"),
         "{}",
         sent[0].data
     );
@@ -2282,7 +2282,7 @@ async fn links_come_only_from_the_configured_external_url() -> anyhow::Result<()
             answer["note"]
                 .as_str()
                 .unwrap()
-                .contains("MILLGATE_EXTERNAL_URL"),
+                .contains("FLOWGRID_EXTERNAL_URL"),
             note,
             "{external:?} {answer}"
         );
@@ -3062,10 +3062,10 @@ async fn every_test_message_has_an_id_of_its_own_and_a_run_has_a_fixed_one() -> 
         "two tests with one Message-ID: a receiver drops the second"
     );
     assert!(
-        ids[0].starts_with("<millgate-test-") && ids[0].ends_with("@example.com>"),
+        ids[0].starts_with("<flowgrid-test-") && ids[0].ends_with("@example.com>"),
         "{ids:?}"
     );
-    assert_eq!(ids[2], format!("<millgate-{id}-{channel}@example.com>"));
+    assert_eq!(ids[2], format!("<flowgrid-{id}-{channel}@example.com>"));
     done(env.dir)
 }
 

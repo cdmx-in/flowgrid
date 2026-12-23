@@ -49,7 +49,7 @@ fn says_nothing_more(dir: &std::path::Path, headers: &axum::http::HeaderMap, bod
         env!("CARGO_PKG_VERSION"),
         "sqlite",
         "sqlx",
-        "millgate.db",
+        "flowgrid.db",
         "pool",
         "No such file",
     ] {
@@ -71,7 +71,7 @@ async fn liveness_and_readiness_answer_without_a_session() -> anyhow::Result<()>
         assert_eq!(headers["cache-control"], "no-store");
         says_nothing_more(&dir, &headers, &body);
         // A stale or wrong session changes nothing: there is no session check.
-        let (code, _) = call(&app, page(uri, "millgate_session=wrong")?)
+        let (code, _) = call(&app, page(uri, "flowgrid_session=wrong")?)
             .await
             .map(|(c, _, b)| (c, b))?;
         assert_eq!(code, StatusCode::OK);

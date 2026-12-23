@@ -24,7 +24,7 @@ function NavLink({ item, on, children }: { item: NavItem; on: "page" | undefined
 /** A group of pages: a button that opens and shuts them. It is open while one of them is the page, and keeps what the person chose. */
 function NavGroup({ item, path }: { item: NavItem; path: string }) {
   const active = isActive(item, path);
-  const key = `millgate.nav.${item.id}`;
+  const key = `flowgrid.nav.${item.id}`;
   const [open, setOpen] = useState(() => { try { return active || localStorage.getItem(key) === "open"; } catch { return active; } });
   useEffect(() => { if (active) setOpen(true); }, [active]);
   const toggle = (next: boolean) => {
@@ -183,7 +183,7 @@ function TopBar({ me, portal, open, menu, crumbs, onMenu, onLogout }: {
       <button ref={menu} type="button" className="ghost menu-btn" aria-label="Open menu" aria-expanded={open} aria-controls="sidebar" onClick={onMenu}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
       </button>
-      <Link to="/" className="brand-mini"><Logo /><span>MillGate</span></Link>
+      <Link to="/" className="brand-mini"><Logo /><span>Flowgrid</span></Link>
       {trail && <Breadcrumbs crumbs={crumbs} />}
       <div className="topbar-end">
         <ThemeButton />
@@ -220,7 +220,7 @@ export function Shell({ me, path, portal, version, onLogout, children }: {
   const names = useNames();
   const { title, crumbs } = describe(path, names);
   const [said, setSaid] = useState("");
-  useEffect(() => { document.title = title ? `${title} · MillGate` : "MillGate"; }, [title]);
+  useEffect(() => { document.title = title ? `${title} · Flowgrid` : "Flowgrid"; }, [title]);
   useEffect(() => {
     setSaid("");
     const t = setTimeout(() => {
@@ -242,7 +242,7 @@ export function Shell({ me, path, portal, version, onLogout, children }: {
       <div className="sr" role="status" aria-live="polite">{said}</div>
       <div ref={side} id="sidebar" className={"side" + (admin ? " admin" : "")} data-open={open || undefined}>
         <div className="side-head">
-          <Link to="/" className="brand"><Logo /><span>MillGate<small>CI / CD</small></span></Link>
+          <Link to="/" className="brand"><Logo /><span>Flowgrid<small>CI / CD</small></span></Link>
           {admin && <span className="portal-chip">Admin</span>}
           <button type="button" className="ghost menu-close" aria-label="Close menu" onClick={() => close(true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -254,7 +254,7 @@ export function Shell({ me, path, portal, version, onLogout, children }: {
           </nav>
         )}
         <nav aria-label={admin ? "Admin" : "Main"}><NavLinks items={navFor(admin ? adminNav : userNav, me)} path={path} /></nav>
-        <div className="side-foot"><Link to="/help">Help</Link><Link to="/help/api">API</Link>{version && <span className="side-version" title="The version of this server">MillGate {version}</span>}</div>
+        <div className="side-foot"><Link to="/help">Help</Link><Link to="/help/api">API</Link>{version && <span className="side-version" title="The version of this server">Flowgrid {version}</span>}</div>
       </div>
       {open && <div className="scrim" onClick={() => close(false)} />}
       <ConfirmDialog open={!!leave} onClose={() => setLeave(null)} title="Leave without saving?" tone="danger" confirm="Leave" onConfirm={() => { const go = leave; setLeave(null); go?.(); }}>

@@ -71,8 +71,8 @@ the `Need` and the token declaration of the route in `routes()`).
 | Caller | Proves it with | Reaches | Checked |
 |---|---|---|---|
 | A person in the browser | Session cookie, with an `Origin` check on changes | Every route their role allows | Role read on every request |
-| A script of a user | `Authorization: Bearer mgt_…`, no cookie, no `Origin` check | Only the routes declared for tokens ([API.md](API.md)) | The smallest of the user's role now, the token's scope and its project list |
-| A runner | `Authorization: Bearer mgr_…` | `/api/v1/runner/…` | Credential, protocol version, and the run it holds |
+| A script of a user | `Authorization: Bearer fgt_…`, no cookie, no `Origin` check | Only the routes declared for tokens ([API.md](API.md)) | The smallest of the user's role now, the token's scope and its project list |
+| A runner | `Authorization: Bearer fgr_…` | `/api/v1/runner/…` | Credential, protocol version, and the run it holds |
 
 How a request authenticated is one value, `Via`, on the `Caller` that handlers receive.
 Nothing else asks. The token store, the limits and the OpenAPI document are in
@@ -178,7 +178,7 @@ and all its SQL is in `server/db/runs_list.rs`.
 
 Jenkins resumes pipelines after a restart and its shell step outlives both controller and
 agent restarts ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#14-durability-and-resume)).
-MillGate v0.1 is simpler and says so:
+Flowgrid v0.1 is simpler and says so:
 
 | Event | v0.1 behaviour |
 |---|---|
@@ -187,7 +187,7 @@ MillGate v0.1 is simpler and says so:
 | Runner is killed or its host dies | The lease expires and the run is `lost`. Automatic re-queue is a v0.2 opt-in, because repeating a deploy is not always safe |
 | Runner starts | It removes any container, network, volume, workspace or job-user process left by a previous instance |
 | Run is cancelled | The step gets a stop signal, then is killed after a grace period |
-| Server restarts (metrics) | Counters (`millgate_runs_finished_total`, login failures, the run duration histogram) start from zero, which Prometheus reads as a reset. What the Health page draws comes from the database and survives |
+| Server restarts (metrics) | Counters (`flowgrid_runs_finished_total`, login failures, the run duration histogram) start from zero, which Prometheus reads as a reset. What the Health page draws comes from the database and survives |
 | Server and runner both lost | Finished runs, logs and artifacts are on disk. Running ones are `lost` |
 | Server restarts while log shipping is on | It resumes from its checkpoints. A batch that was in the air is sent again and the second copy of each document is refused by its `_id`, so nothing is lost or doubled |
 | OpenSearch is down or slow | Nothing on the run path notices. The shipper backs off and the lag grows, one batch in memory. The log files, the database and the runners are not affected |
@@ -248,7 +248,7 @@ after 5 seconds. History for the page (runs per hour and day, durations) is a `G
 `runs.finished_at`, which is why a run now records `started_at` and `finished_at`. There is no
 time-series storage: a Prometheus keeps the history that is wanted for longer than a week.
 
-`millgate healthcheck` is the same binary asking `/readyz` of the server on this host, for a
+`flowgrid healthcheck` is the same binary asking `/readyz` of the server on this host, for a
 container with no shell.
 
 ## Deployment layouts
@@ -263,19 +263,19 @@ Illustrative layout B, not final:
 
 ```sh
 # server host
-docker run -d --name millgate -p 443:8443 -v millgate-data:/data -v /etc/millgate:/tls:ro \
-  -e MILLGATE_LISTEN=0.0.0.0:8443 -e MILLGATE_TLS_CERT=/tls/cert.pem -e MILLGATE_TLS_KEY=/tls/key.pem \
-  ghcr.io/cdmx-in/millgate:<version> server
+docker run -d --name flowgrid -p 443:8443 -v flowgrid-data:/data -v /etc/flowgrid:/tls:ro \
+  -e FLOWGRID_LISTEN=0.0.0.0:8443 -e FLOWGRID_TLS_CERT=/tls/cert.pem -e FLOWGRID_TLS_KEY=/tls/key.pem \
+  ghcr.io/cdmx-in/flowgrid:<version> server
 
-# each runner host: no inbound port needed, and no MillGate installed beforehand
-curl -q -fsSL --proto '=https' --tlsv1.2 https://millgate.example.internal/install/runner.sh \
-  | MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN sh
+# each runner host: no inbound port needed, and no Flowgrid installed beforehand
+curl -q -fsSL --proto '=https' --tlsv1.2 https://flowgrid.example.internal/install/runner.sh \
+  | FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN sh
 ```
 
 Why each risk exists, and what reduces it, is in [SECURITY.md](SECURITY.md#4-job-isolation).
 ## Runner install files
 
-A host that is about to become a runner does not have MillGate, so the server carries the runner
+A host that is about to become a runner does not have Flowgrid, so the server carries the runner
 and serves it. That keeps the runner at the version whose protocol the server speaks (the server
 accepts the current and the previous one, and refuses the rest with a message).
 
@@ -291,12 +291,12 @@ the one-time registration token travels only from the runner to `/api/v1/runner/
 in the route table with `Public`, and the public-route and role-matrix tests name them, so a
 new public route fails a test until someone decides.
 
-- **Where the files come from.** One directory, `--package-dir` or `MILLGATE_PACKAGE_DIR`, default
-  `/usr/share/millgate/packages`. The directory is listed, at most 512 entries of it, and the listing
+- **Where the files come from.** One directory, `--package-dir` or `FLOWGRID_PACKAGE_DIR`, default
+  `/usr/share/flowgrid/packages`. The directory is listed, at most 512 entries of it, and the listing
   is kept for 3 seconds (one request makes a new one, the others wait or use it; a name that cannot be a
   package is answered with `404` before any of that). Only regular files
-  whose names are exactly `millgate-runner_<version>_<amd64|arm64>.deb`,
-  `millgate-runner-<version>-<release>.<x86_64|aarch64>.rpm` or `millgate-linux-<amd64|arm64>.tar.gz` count.
+  whose names are exactly `flowgrid-runner_<version>_<amd64|arm64>.deb`,
+  `flowgrid-runner-<version>-<release>.<x86_64|aarch64>.rpm` or `flowgrid-linux-<amd64|arm64>.tar.gz` count.
   A requested name is **compared with** that listing and never joined into a path, so there is no
   traversal to get wrong, and a link or a directory with a package's name is not served. Hashes are
   kept by size and time, so a file is read once. **Of each format and architecture exactly one version is
@@ -307,14 +307,14 @@ new public route fails a test until someone decides.
 - **Architectures.** The image build makes the packages of the architecture it runs on, so an image
   holds one architecture's files. Nothing is invented: the manifest lists what the directory holds.
   Mount the other architecture's files to serve both ([packaging/README.md](../packaging/README.md#architectures)).
-- **The address in the script** is `MILLGATE_EXTERNAL_URL` and nothing else, never the `Host`
+- **The address in the script** is `FLOWGRID_EXTERNAL_URL` and nothing else, never the `Host`
   header. It is checked at startup, and the server refuses to start with a value that is not
   `http(s)://host[:port]` made of letters, digits, dots, hyphens and an IPv6 address. It is
   checked again when the script is made. Without it the script is a stub that says to set it and exits 1.
   The Runners page shows the same address (the manifest carries it as `external_url`) in the
   commands it prints, and falls back to the browser's address, with a warning, when there is none.
 - **The script** is POSIX `sh`, fully downloaded before anything runs, and fails with a plain sentence at each step. It
-  takes the token from the environment only (`--token` is refused, with a sentence that says to set `MILLGATE_TOKEN`), and `--server`, which must be the server the script came from.
+  takes the token from the environment only (`--token` is refused, with a sentence that says to set `FLOWGRID_TOKEN`), and `--server`, which must be the server the script came from.
   Details: [README](../README.md#-install-a-runner).
 
 ## Data
@@ -323,7 +323,7 @@ One directory on the server holds everything:
 
 | Path | Content |
 |---|---|
-| `/data/millgate.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
+| `/data/flowgrid.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
 | `/data/logs/` | One append-only file per step. Log shipping reads them and never changes them |
 | `/data/artifacts/` | One opaque archive per upload, never unpacked on the server |
 | `/data/master.key` | Only if no key was supplied from outside |

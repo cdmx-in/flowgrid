@@ -62,7 +62,7 @@ pub(super) async fn admin(app: &App) -> String {
         .execute(&app.db)
         .await
         .unwrap();
-    format!("millgate_session={token}")
+    format!("flowgrid_session={token}")
 }
 
 pub(super) async fn harness() -> H {
@@ -71,7 +71,7 @@ pub(super) async fn harness() -> H {
     let fake = Fake::start().await;
     let cookie = admin(&app).await;
     // A new database makes up its own instance name. The tests want the same one every time.
-    sqlx::query("UPDATE log_shipping_destinations SET instance_name = 'millgate'")
+    sqlx::query("UPDATE log_shipping_destinations SET instance_name = 'flowgrid'")
         .execute(&app.db)
         .await
         .unwrap();
@@ -307,14 +307,14 @@ async fn all_three_kinds_arrive_with_their_fields() {
         })
         .collect();
     got.sort();
-    let index = "millgate-2025.12.31";
+    let index = "flowgrid-2025.12.31";
     assert_eq!(
         got,
         [
-            (index, "millgate-1-1-0", 1, 0, "first"),
-            (index, "millgate-1-1-6", 1, 6, "second"),
-            (index, "millgate-1-2-0", 2, 0, "third"),
-            (index, "millgate-1-2-7", 2, 7, "last, with no newline"),
+            (index, "flowgrid-1-1-0", 1, 0, "first"),
+            (index, "flowgrid-1-1-6", 1, 6, "second"),
+            (index, "flowgrid-1-2-0", 2, 0, "third"),
+            (index, "flowgrid-1-2-7", 2, 7, "last, with no newline"),
         ]
     );
     let doc = &steps[0].2;
@@ -328,7 +328,7 @@ async fn all_three_kinds_arrive_with_their_fields() {
     );
     assert_eq!(
         (doc["instance"].as_str(), doc["project_id"].as_i64()),
-        (Some("millgate"), Some(p))
+        (Some("flowgrid"), Some(p))
     );
     // The run's own time, so that the same line is the same document whenever it is read, and the
     // time it was read apart, in `read_at`.
@@ -337,7 +337,7 @@ async fn all_three_kinds_arrive_with_their_fields() {
 
     let audit = of_type(&h.fake, "audit");
     assert_eq!(audit.len(), 1);
-    assert_eq!(audit[0].1, format!("millgate-audit-{a}"));
+    assert_eq!(audit[0].1, format!("flowgrid-audit-{a}"));
     assert_eq!(audit[0].0, index);
     let d = &audit[0].2;
     assert_eq!(
@@ -366,10 +366,10 @@ async fn all_three_kinds_arrive_with_their_fields() {
     for ((id, action, at), event) in rows.iter().zip(["created", "started", "finished"]) {
         let (index, _, d) = events
             .iter()
-            .find(|(_, i, _)| *i == format!("millgate-run-{id}"))
+            .find(|(_, i, _)| *i == format!("flowgrid-run-{id}"))
             .unwrap();
         assert_eq!(d["event"], event, "{action}");
-        assert_eq!(*index, index_name("millgate", Rotation::Daily, *at));
+        assert_eq!(*index, index_name("flowgrid", Rotation::Daily, *at));
         assert_eq!(d["@timestamp"], rfc3339(at * 1000));
         assert_eq!(
             (
@@ -665,7 +665,7 @@ async fn only_the_items_that_failed_are_sent_again() {
             "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\n".len(),
         ] {
             s.fail_once.insert(
-                format!("millgate-{r}-1-{offset}"),
+                format!("flowgrid-{r}-1-{offset}"),
                 (429, "es_rejected_execution_exception"),
             );
         }
@@ -779,7 +779,7 @@ async fn invalid_utf8_nul_and_things_that_look_like_json_stay_in_their_line() {
     assert_eq!(got, want);
     // No index but the one that was meant.
     let indices: Vec<String> = h.fake.with(|s| s.indices.keys().cloned().collect());
-    assert_eq!(indices, [index_name("millgate", Rotation::Daily, created)]);
+    assert_eq!(indices, [index_name("flowgrid", Rotation::Daily, created)]);
 }
 
 #[tokio::test]
@@ -943,7 +943,7 @@ async fn the_log_upload_is_as_fast_with_a_hanging_cluster_and_works_with_a_dead_
     let p = project(&h.app).await;
     let r = run(&h.app, p, now(), "queued", 2).await;
     let runner =
-        crate::server::fixtures::runner(&h.app.db, "r", "", 1, &auth::hash_token("mgr_test"))
+        crate::server::fixtures::runner(&h.app.db, "r", "", 1, &auth::hash_token("fgr_test"))
             .await
             .unwrap();
     sqlx::query("UPDATE runs SET state = 'running', runner_id = ? WHERE id = ?")
@@ -959,8 +959,8 @@ async fn the_log_upload_is_as_fast_with_a_hanging_cluster_and_works_with_a_dead_
         let request = axum::http::Request::builder()
             .method("POST")
             .uri(format!("/api/v1/runner/runs/{r}/steps/1/log?offset={at}"))
-            .header("authorization", "Bearer mgr_test")
-            .header("millgate-protocol", crate::protocol::VERSION.to_string())
+            .header("authorization", "Bearer fgr_test")
+            .header("flowgrid-protocol", crate::protocol::VERSION.to_string())
             .body(Body::from(body))
             .unwrap();
         let started = Instant::now();
@@ -1061,12 +1061,12 @@ async fn an_event_goes_to_the_index_of_its_own_time_across_every_boundary_and_ev
             seen.sort();
             let mut want: Vec<String> = times
                 .iter()
-                .map(|t| index_name("millgate", rotation, *t))
+                .map(|t| index_name("flowgrid", rotation, *t))
                 .collect();
             want.sort();
             assert_eq!(seen, want, "{rotation:?}");
             // Today's index is not one of them: the send time is not what counts.
-            let today = index_name("millgate", rotation, now());
+            let today = index_name("flowgrid", rotation, now());
             assert!(!seen.contains(&today));
             // The same for the lines of the steps (the time their run was created) and for the
             // events of the runs (created and finished, both at that time here).
@@ -1117,10 +1117,10 @@ async fn switching_the_rotation_changes_later_names_and_re_ships_nothing() {
     assert_eq!(
         names,
         [
-            want("after", "millgate-2026.01"),
-            want("after", "millgate-2026.01"),
-            want("before", "millgate-2025.12.31"),
-            want("before", "millgate-2025.12.31"),
+            want("after", "flowgrid-2026.01"),
+            want("after", "flowgrid-2026.01"),
+            want("before", "flowgrid-2025.12.31"),
+            want("before", "flowgrid-2025.12.31"),
         ]
     );
     // Four documents, each sent once: the checkpoints did not move.
@@ -1137,7 +1137,7 @@ async fn switching_the_rotation_changes_later_names_and_re_ships_nothing() {
 fn index_names_do_not_depend_on_the_time_zone_of_the_server() {
     // The names are computed from epoch seconds with no local-time call at all. This runs the
     // same check in a child process whose TZ is far from UTC, as well as here.
-    if std::env::var("MILLGATE_TZ_CHILD").is_ok() {
+    if std::env::var("FLOWGRID_TZ_CHILD").is_ok() {
         assert_eq!(index_name("p", Rotation::Daily, MOMENT), "p-2025.12.31");
         assert_eq!(index_name("p", Rotation::Daily, MOMENT + 1), "p-2026.01.01");
         assert_eq!(index_name("p", Rotation::Monthly, MOMENT + 1), "p-2026.01");
@@ -1151,7 +1151,7 @@ fn index_names_do_not_depend_on_the_time_zone_of_the_server() {
                 "--exact",
                 "server::shipper::tests::index_names_do_not_depend_on_the_time_zone_of_the_server",
             ])
-            .env("MILLGATE_TZ_CHILD", "1")
+            .env("FLOWGRID_TZ_CHILD", "1")
             .env("TZ", zone)
             .output()
             .unwrap();
@@ -1204,7 +1204,7 @@ pub(super) fn settings_for(prefix: &str) -> Settings {
         ca_pem: String::new(),
         index_prefix: prefix.into(),
         rotation: Rotation::Daily,
-        instance: "millgate".into(),
+        instance: "flowgrid".into(),
         kinds: ALL,
         ship_existing: false,
         batch_documents: 500,

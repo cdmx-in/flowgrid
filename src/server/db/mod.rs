@@ -125,10 +125,10 @@ pub fn latest_migration() -> i64 {
 }
 
 impl Db {
-    /// Opens (and creates) `millgate.db` in `data_dir` and brings it to the newest migration.
+    /// Opens (and creates) `flowgrid.db` in `data_dir` and brings it to the newest migration.
     pub async fn open(data_dir: &std::path::Path) -> anyhow::Result<Db> {
         let options = SqliteConnectOptions::new()
-            .filename(data_dir.join("millgate.db"))
+            .filename(data_dir.join("flowgrid.db"))
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true);

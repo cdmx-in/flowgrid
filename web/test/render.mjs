@@ -22,7 +22,7 @@ const result = await build({
 });
 const out = (Array.isArray(result) ? result[0] : result).output.find((o) => o.type === "chunk");
 // Under node_modules, so that "react" is found where the app's own copy is.
-const dir = here + "../node_modules/.cache/millgate-test/";
+const dir = here + "../node_modules/.cache/flowgrid-test/";
 mkdirSync(dir, { recursive: true });
 // Renamed into place: the test files run in parallel, and none may read what another is half through writing.
 writeFileSync(`${dir}components.${process.pid}`, out.code);

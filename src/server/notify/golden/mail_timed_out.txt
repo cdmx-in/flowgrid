@@ -1,4 +1,4 @@
-Subject: [MillGate] billing-api: run 17 timed out
+Subject: [Flowgrid] billing-api: run 17 timed out
 
 ⏱ Timed out
 Run 17 timed out
@@ -16,4 +16,4 @@ Failed step: Run the tests
 Open run: https://ci.example/runs/42
 
 --
-Sent by MillGate. A maintainer or an admin chooses who gets these messages, in the project's notification settings.
+Sent by Flowgrid. A maintainer or an admin chooses who gets these messages, in the project's notification settings.

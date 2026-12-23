@@ -36,7 +36,7 @@ facts:
   Jenkins labels: linux, docker
   Steps: 2
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "freestyle_full".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "freestyle_full".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 0 }
 steps:
@@ -44,7 +44,7 @@ steps:
     # Choose the image: it needs the tools this script uses.
     image: "replace-with-your-build-image"
     run: |
-      # From the Jenkins environment. Move secrets to MillGate secrets.
+      # From the Jenkins environment. Move secrets to Flowgrid secrets.
       export TARGET='release'
       export DEPLOY='false'
       export REGION='eu'
@@ -53,7 +53,7 @@ steps:
     # Choose the image: it needs the tools this script uses.
     image: "replace-with-your-build-image"
     run: |
-      # From the Jenkins environment. Move secrets to MillGate secrets.
+      # From the Jenkins environment. Move secrets to Flowgrid secrets.
       export TARGET='release'
       export DEPLOY='false'
       export REGION='eu'

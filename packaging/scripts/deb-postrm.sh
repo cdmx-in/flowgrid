@@ -7,8 +7,8 @@ fi
 if [ "$1" = purge ]; then
     # What this host registered and configured goes only when it is asked for: not on remove,
     # not on upgrade. dpkg itself deletes the runner.env conffile on purge.
-    rm -rf /var/lib/millgate-runner
-    rm -f /etc/millgate/ca.pem
-    rmdir /etc/millgate 2>/dev/null || true
+    rm -rf /var/lib/flowgrid-runner
+    rm -f /etc/flowgrid/ca.pem
+    rmdir /etc/flowgrid 2>/dev/null || true
 fi
 exit 0

@@ -105,7 +105,7 @@ project of its own kind, and once:
 
 | Kind | Table | Holds |
 |---|---|---|
-| `url` | `project_url_sources` | `repo_url` (what runners clone; `''` for a job imported without one) and `pipeline` (the `.millgate.yml` text) |
+| `url` | `project_url_sources` | `repo_url` (what runners clone; `''` for a job imported without one) and `pipeline` (the `.flowgrid.yml` text) |
 | `github` | `project_github_sources` | `github_repo_id` (survives a rename), `github_installation_id`, `full_name` |
 | `bitbucket` | `project_bitbucket_sources` | `bitbucket_repo_uuid` (survives a rename), `full_name` |
 
@@ -246,7 +246,7 @@ The tables' own `CHECK` allows only what `protocol::labels` allows: `a-z 0-9 - _
    a new boolean goes in the list of flags in `schema_tests.rs`; `schema_seed.sql` gets a row for a
    new table (the test that every table has one fails until it does).
 4. Regenerate the entities and commit them with the change:
-   `UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests`. Without it the same tests fail when
+   `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`. Without it the same tests fail when
    an entity file differs from what the migration says, or when the compiled entity differs from
    the table in a column, a type, nullability or a key. Nothing needs a database at build time.
    Then change the repository functions that read or write the column (and their leak-matrix

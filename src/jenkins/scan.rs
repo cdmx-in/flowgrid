@@ -420,22 +420,22 @@ fn bearer(line: &str) -> Option<String> {
     literal(&token).then_some(token)
 }
 
-/// What Jenkins sets for every build, and the closest thing MillGate sets.
+/// What Jenkins sets for every build, and the closest thing Flowgrid sets.
 pub(crate) const JENKINS_VARIABLES: &[(&str, &str)] = &[
-    ("BUILD_NUMBER", "MILLGATE_RUN_NUMBER"),
-    ("BUILD_ID", "MILLGATE_RUN_NUMBER"),
-    ("BUILD_URL", "MILLGATE_RUN_URL"),
+    ("BUILD_NUMBER", "FLOWGRID_RUN_NUMBER"),
+    ("BUILD_ID", "FLOWGRID_RUN_NUMBER"),
+    ("BUILD_URL", "FLOWGRID_RUN_URL"),
     ("BUILD_TAG", ""),
     ("JOB_NAME", ""),
     ("JOB_BASE_NAME", ""),
     ("JOB_URL", ""),
-    ("GIT_COMMIT", "MILLGATE_COMMIT"),
-    ("GIT_BRANCH", "MILLGATE_BRANCH"),
+    ("GIT_COMMIT", "FLOWGRID_COMMIT"),
+    ("GIT_BRANCH", "FLOWGRID_BRANCH"),
     ("GIT_URL", ""),
     ("GIT_PREVIOUS_COMMIT", ""),
     ("GIT_PREVIOUS_SUCCESSFUL_COMMIT", ""),
-    ("BRANCH_NAME", "MILLGATE_BRANCH"),
-    ("TAG_NAME", "MILLGATE_TAG"),
+    ("BRANCH_NAME", "FLOWGRID_BRANCH"),
+    ("TAG_NAME", "FLOWGRID_TAG"),
     ("CHANGE_ID", ""),
     ("CHANGE_TARGET", ""),
     ("CHANGE_BRANCH", ""),
@@ -483,7 +483,7 @@ fn sets(text: &str, name: &str) -> bool {
 }
 
 /// The Jenkins variables a script reads (`$NAME`, `${NAME}`, `${NAME:-x}`), with the closest
-/// MillGate name, and whether a test or condition reads them. Variables the script sets
+/// Flowgrid name, and whether a test or condition reads them. Variables the script sets
 /// itself, as the environment lines at the top of a draft do, are not counted.
 pub fn jenkins_variables(text: &str) -> Vec<(&'static str, &'static str, bool)> {
     let mut found: Vec<(&'static str, &'static str, bool)> = Vec::new();
@@ -616,7 +616,7 @@ mod tests {
                 ("GIT_COMMIT", false)
             ]
         );
-        assert_eq!(found[0].1, "MILLGATE_RUN_NUMBER");
+        assert_eq!(found[0].1, "FLOWGRID_RUN_NUMBER");
         // Set by the script itself: not Jenkins' value.
         assert!(jenkins_variables("export BUILD_NUMBER='7'\necho $BUILD_NUMBER").is_empty());
         assert!(jenkins_variables("BUILD_ID=3; echo $BUILD_ID").is_empty());

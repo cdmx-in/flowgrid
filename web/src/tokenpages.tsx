@@ -311,7 +311,7 @@ export function ApiTokens({ me }: { me: Me }) {
     <>
       <Title aside={<button type="button" className="primary" disabled={full} onClick={() => setCreating(true)}>New token</button>}>API tokens</Title>
       <p className="tk-lead">
-        A token lets a script or another system call the MillGate API as you, with no more access than you have. {" "}
+        A token lets a script or another system call the Flowgrid API as you, with no more access than you have. {" "}
         <Link to="/help/api">How to use the API</Link>.
         Changing your password ends your tokens too, unless you untick the box there. Use <em>Revoke all</em> if you think one has leaked.
       </p>
@@ -326,7 +326,7 @@ export function ApiTokens({ me }: { me: Me }) {
         </span>
       </div>
       {data.tokens.length === 0 ? (
-        <Empty title="No API tokens yet">Make one to call MillGate from a script, or to start a run from another CI system.</Empty>
+        <Empty title="No API tokens yet">Make one to call Flowgrid from a script, or to start a run from another CI system.</Empty>
       ) : (
         <ul className="tk-list">
           {data.tokens.map((t) => <TokenCard key={t.id} t={t} now={now} admin={false} busy={action.busy} onRevoke={() => revoke(t)} />)}

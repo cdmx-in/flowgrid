@@ -73,7 +73,7 @@ function Findings({ findings, onLine }: { findings: Finding[]; onLine?: (line: n
               ? <button type="button" className="link" onClick={() => onLine(f.line!)}>Line {f.line}</button>
               : <span className="muted">Line {f.line}</span>)}
           </p>
-          {f.preview && <p className="muted">Starts with <code>{f.preview}</code>. The value is not shown. Move it to a MillGate secret.</p>}
+          {f.preview && <p className="muted">Starts with <code>{f.preview}</code>. The value is not shown. Move it to a Flowgrid secret.</p>}
           {f.explain && <p>{f.explain}</p>}
           {f.suggestion && <p className="suggest"><span>Instead</span> {f.suggestion}</p>}
         </li>
@@ -260,8 +260,8 @@ export function JenkinsPage({ me }: { me: Me }) {
       ) : (
         <>
           <p className="lead">
-            Connect to a Jenkins server, read every job, and see what converts to a <code>.millgate.yml</code> and what needs hands.
-            Nothing is changed in Jenkins: MillGate only reads.
+            Connect to a Jenkins server, read every job, and see what converts to a <code>.flowgrid.yml</code> and what needs hands.
+            Nothing is changed in Jenkins: Flowgrid only reads.
           </p>
           <Alert>{list.error || remove.error}</Alert>
           <ul className="conns">
@@ -427,7 +427,7 @@ function Connect({ conn, session, onSaved }: { conn?: JenkinsConnection; session
   return (
     <form className="panel" onSubmit={submit} autoComplete="off">
       <Alert>{save.error}</Alert>
-      <p className="muted">MillGate reads your Jenkins with GET requests only. It never starts a build or changes a setting. Use a user that can read jobs, and an API token (user menu, Configure, API token), not the password.</p>
+      <p className="muted">Flowgrid reads your Jenkins with GET requests only. It never starts a build or changes a setting. Use a user that can read jobs, and an API token (user menu, Configure, API token), not the password.</p>
       <div className="pair">
         <label>Name<input value={f.name} onChange={(e) => set("name")(e.target.value)} required maxLength={64} autoFocus placeholder="Our Jenkins" /></label>
         <label>Jenkins address
@@ -532,7 +532,7 @@ function Discover({ conn, session, setSession, data, onDone, reload, next, back 
     <div className="panel">
       <Alert>{action.error || cancel.error || error}</Alert>
       <h2>Discover</h2>
-      <p className="muted">MillGate lists every folder and job, then reads each job's configuration, plugins and nodes. It reads only, in sequence, with a request budget, and never runs anything it reads.</p>
+      <p className="muted">Flowgrid lists every folder and job, then reads each job's configuration, plugins and nodes. It reads only, in sequence, with a request budget, and never runs anything it reads.</p>
       {wait && (
         <form className="inline" onSubmit={(e) => { e.preventDefault(); setSession(ask); setAsk(""); }}>
           <label className="grow">API token for this session
@@ -701,7 +701,7 @@ function Select({ data, sel, setSel, saved, next, back }: {
   );
 }
 
-/** A job in a drawer: what MillGate understood, and its draft, editable and checked as you type. */
+/** A job in a drawer: what Flowgrid understood, and its draft, editable and checked as you type. */
 function JobDrawer({ id, close, saved }: { id: number; close: () => void; saved: () => void }) {
   const { data: job, error } = useData<JobDetail>(`/jenkins/jobs/${id}`);
   const [text, setText] = useState("");
@@ -754,13 +754,13 @@ function JobDrawer({ id, close, saved }: { id: number; close: () => void; saved:
             <dl className="facts">
               {job.facts.map((f, i) => <div key={i}><dt>{f.label}</dt><dd className="wrap">{f.value}</dd></div>)}
             </dl>
-            <h3>Draft <code>.millgate.yml</code></h3>
+            <h3>Draft <code>.flowgrid.yml</code></h3>
             {!job.has_draft ? (
               <p className="notice">No draft: a faithful conversion is not possible for this job. The findings say why and what to do instead.</p>
             ) : (
               <>
                 {job.placeholder_image && <p className="notice caution">The image is a placeholder. Choose the image the build needs before the first run.</p>}
-                <CodeEditor name=".millgate.yml" lang="yaml" label="Pipeline" value={text} onChange={(v) => { setText(v); setDone(false); }} box={box}
+                <CodeEditor name=".flowgrid.yml" lang="yaml" label="Pipeline" value={text} onChange={(v) => { setText(v); setDone(false); }} box={box}
                   marks={fileMarks(issuesOf(checked))} invalid={!!bad} />
                 <div aria-live="polite">
                   {bad ? <button type="button" className="alert problem" onClick={() => select(bad.line)}>Line {bad.line}: {bad.message}</button>
@@ -827,7 +827,7 @@ function Import({ conn, data, sel, ack, setAck, preview, setPreview, back, done 
           {waiting.length > 0 && (
             <div className="notice caution">
               <p><strong>{plural(waiting.length, "job")} {waiting.length === 1 ? "has" : "have"} what looks like a secret in {waiting.length === 1 ? "its" : "their"} script, so {waiting.length === 1 ? "it is" : "they are"} not created yet.</strong></p>
-              <p>MillGate already took that text out of the draft and put <code>__REDACTED_SECRET__</code> in its place, so nobody who can see the project reads it. If you agree, the project is created with the placeholder, and its build cannot work until the real value is given to it. Rotate the credential: it was written in a script. Then preview again.</p>
+              <p>Flowgrid already took that text out of the draft and put <code>__REDACTED_SECRET__</code> in its place, so nobody who can see the project reads it. If you agree, the project is created with the placeholder, and its build cannot work until the real value is given to it. Rotate the credential: it was written in a script. Then preview again.</p>
               <label className="check"><input type="checkbox" checked={waiting.every((i) => ack.has(i.job_id))} onChange={() => setAck(toggleAllAck(ack, waiting))} />
                 Tick all {waiting.length} shown below</label>
             </div>

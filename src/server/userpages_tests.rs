@@ -311,7 +311,7 @@ async fn home_and_sessions_refuse_what_is_not_a_signed_in_user() -> anyhow::Resu
         .bind(off)
         .execute(&app.db)
         .await?;
-    fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("mgr_test")).await?;
+    fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("fgr_test")).await?;
     for uri in ["/api/v1/home", "/api/v1/account/sessions"] {
         for cookie in [none.as_str(), gone.as_str()] {
             assert_eq!(
@@ -322,7 +322,7 @@ async fn home_and_sessions_refuse_what_is_not_a_signed_in_user() -> anyhow::Resu
         }
         let runner = Request::builder()
             .uri(uri)
-            .header("authorization", "Bearer mgr_test")
+            .header("authorization", "Bearer fgr_test")
             .body(Body::empty())?;
         assert_eq!(
             call(&app, runner).await?.code,
@@ -801,7 +801,7 @@ async fn the_database_holds_no_token() -> anyhow::Result<()> {
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(&app.db)
         .await?;
-    let bytes = std::fs::read(dir.join("millgate.db"))?;
+    let bytes = std::fs::read(dir.join("flowgrid.db"))?;
     let has = |needle: &str| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
     assert!(!has(token), "the token is in the database file");
     assert!(has(&hash) && has(&public));

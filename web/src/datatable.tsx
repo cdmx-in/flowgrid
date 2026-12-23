@@ -65,12 +65,12 @@ function usePrefs<T>(key: string, columns: DataColumn<T>[], sorts: View["sorts"]
   const defaults = DEFAULT_PREFS(columns as DataColumn<never>[], sorts);
   const [prefs, setPrefs] = useState<Prefs>(() => {
     let raw: string | null = null;
-    try { raw = localStorage.getItem(`millgate.table.${key}`); } catch { /* storage refused */ }
+    try { raw = localStorage.getItem(`flowgrid.table.${key}`); } catch { /* storage refused */ }
     return sanitizePrefs(raw, columns, defaults);
   });
   const save = (next: Prefs) => {
     setPrefs(next);
-    try { localStorage.setItem(`millgate.table.${key}`, JSON.stringify(next)); } catch { /* kept until the page is closed */ }
+    try { localStorage.setItem(`flowgrid.table.${key}`, JSON.stringify(next)); } catch { /* kept until the page is closed */ }
   };
   return [prefs, save] as const;
 }

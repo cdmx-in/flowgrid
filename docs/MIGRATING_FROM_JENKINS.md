@@ -12,10 +12,10 @@ that run are not the current ones. Nothing in this repository's tests talks to a
 and the web wizard has not been used against one. What was and was not verified is in
 [STATUS.md](STATUS.md#jenkins-importer-what-was-verified).
 
-MillGate does not run Jenkinsfiles, and there is no drop-in path
+Flowgrid does not run Jenkinsfiles, and there is no drop-in path
 ([PLAN.md](PLAN.md#6-migrating-from-jenkins)). What exists is a reader: it connects to a Jenkins
 with a read-only token, lists every job, says honestly what each one needs, writes a draft
-`.millgate.yml` where a faithful one is possible, and, from the web page, creates MillGate
+`.flowgrid.yml` where a faithful one is possible, and, from the web page, creates Flowgrid
 projects from the jobs you pick. It never runs Groovy, never starts a build, never changes
 anything in Jenkins.
 
@@ -30,7 +30,7 @@ each job, and drafts to edit.
 | | Where | Creates projects | Needs |
 |---|---|---|---|
 | Web wizard | Admin > Integrations > Jenkins import (`/mgmt/integrations/jenkins`), admins only | Yes, after a preview | A running server |
-| `millgate migrate jenkins` | Any host with the binary | No. It writes a report and drafts into a directory | Nothing but the binary and network access to Jenkins |
+| `flowgrid migrate jenkins` | Any host with the binary | No. It writes a report and drafts into a directory | Nothing but the binary and network access to Jenkins |
 
 Both use the same reader, so they give the same classes and the same drafts.
 
@@ -39,7 +39,7 @@ Both use the same reader, so they give the same classes and the same drafts.
 A user, and an API token of that user (the user's menu, Configure, API token). Use a user that
 can only read. The importer sends the token as HTTP Basic credentials and only ever with `GET`.
 
-| MillGate reads | Jenkins endpoint | Needed | If it is refused |
+| Flowgrid reads | Jenkins endpoint | Needed | If it is refused |
 |---|---|---|---|
 | Who the token is, the version | `whoAmI/api/json`, `me/api/json`, the `X-Jenkins` header | Any logged-in user | The scan stops |
 | The job list | `api/json?tree=jobs[name,_class]`, once per folder | Read access to the jobs | The scan stops. A folder that cannot be read is skipped, and the scan then counts as partial: nothing is deleted after it |
@@ -56,7 +56,7 @@ Jenkins refused the user name or token, and Jenkins did not answer as expected. 
 still tell reachable from unreachable, and nothing more.
 
 Jenkins never gives out the value of a credential. Credentials are listed by what the jobs
-say about them (`credentials_binding:*`), and you create each secret in MillGate by hand.
+say about them (`credentials_binding:*`), and you create each secret in Flowgrid by hand.
 
 ## The four classes
 
@@ -80,7 +80,7 @@ fires stops silently), a branch other than `main`, `master` or `HEAD`, a second 
 unknown job properties and options (`lock` is a blocker), unknown post-build publishers, a
 timeout (the job can now run longer in total), a shell script that reads a Jenkins variable
 such as `BUILD_NUMBER` (`jenkins_variable`), and an interpreter line (Jenkins ran `#!/bin/sh`
-without `-e`, MillGate runs `sh -e`).
+without `-e`, Flowgrid runs `sh -e`).
 
 A job shows at most 200 findings, worst first, and a last `more_findings` line says how many
 were left out. Facts are capped at 40.
@@ -119,14 +119,14 @@ Every case has a code:
 | Code | Severity | Title | What to do |
 |---|---|---|---|
 | `config_unreadable` | fatal | Its configuration cannot be read | Open the job in Jenkins and write its pipeline by hand. |
-| `disabled_job` | info | Disabled in Jenkins | Import it only if you want it back. MillGate has no disabled state yet: do not run it. |
+| `disabled_job` | info | Disabled in Jenkins | Import it only if you want it back. Flowgrid has no disabled state yet: do not run it. |
 | `matrix_job` | fatal | Matrix job | Make one project per combination, or one step per combination, by hand. Matrix builds are planned for later. |
-| `unsupported_job_type` | fatal | Job type with no equivalent | Describe what it does as steps in .millgate.yml by hand. |
-| `groovy_scripted` | fatal | Scripted pipeline (Groovy) | Rewrite it as steps in .millgate.yml. Shell commands move over unchanged. |
-| `groovy_unreadable` | fatal | Pipeline script not readable | Rewrite it as steps in .millgate.yml. |
+| `unsupported_job_type` | fatal | Job type with no equivalent | Describe what it does as steps in .flowgrid.yml by hand. |
+| `groovy_scripted` | fatal | Scripted pipeline (Groovy) | Rewrite it as steps in .flowgrid.yml. Shell commands move over unchanged. |
+| `groovy_unreadable` | fatal | Pipeline script not readable | Rewrite it as steps in .flowgrid.yml. |
 | `groovy_code` | fatal | Groovy code in the pipeline | Move the logic into a shell script in the repository and call it from a step. |
-| `shared_library` | fatal | Shared library | Replace the library calls with a script in the repository or a container step. MillGate has no shared libraries. |
-| `jenkinsfile_in_repository` | blocker | The pipeline is in the repository | Write the steps in .millgate.yml (declarative Jenkinsfiles that only call sh convert almost line by line), then replace the skeleton step. |
+| `shared_library` | fatal | Shared library | Replace the library calls with a script in the repository or a container step. Flowgrid has no shared libraries. |
+| `jenkinsfile_in_repository` | blocker | The pipeline is in the repository | Write the steps in .flowgrid.yml (declarative Jenkinsfiles that only call sh convert almost line by line), then replace the skeleton step. |
 | `multibranch_discovery` | info | Multibranch project | Connect the repository under Admin > Integrations > GitHub so that pushes and pull requests build by polling. A project added by URL builds by hand only. |
 | `unsupported_plugin` | warn | Plugin without an equivalent | Do the same in a step: a command in a container image that has the tool. |
 | `unsupported_builder` | fatal | Build step that is not a shell command | Write the equivalent command in a step, for example mvn or gradle in a Maven or Gradle image. |
@@ -135,9 +135,9 @@ Every case has a code:
 | `unsupported_directive` | blocker (fatal for `matrix`) | Pipeline directive without an equivalent | Do it in the steps, or leave it out if it only tunes Jenkins. |
 | `unsupported_agent` | fatal | Agent type without an equivalent | Run the steps in an image on a runner with a matching label. |
 | `unsupported_trigger` | warn | Trigger without an equivalent | Start it by hand or from the repository's pushes. |
-| `windows_batch` | fatal | Windows batch or PowerShell step | Rewrite it as a shell script, or keep this job on Jenkins until MillGate has Windows runners (not planned for v0.1). |
-| `credentials_binding` | blocker | Uses Jenkins credentials | Create the secrets in MillGate by hand and rotate them while you are at it. Until step secrets exist (Phase 3) the build needs another way to reach them. |
-| `scm_credentials` | blocker | Repository needs credentials | Connect the repository through the GitHub integration so that MillGate gets a read token. |
+| `windows_batch` | fatal | Windows batch or PowerShell step | Rewrite it as a shell script, or keep this job on Jenkins until Flowgrid has Windows runners (not planned for v0.1). |
+| `credentials_binding` | blocker | Uses Jenkins credentials | Create the secrets in Flowgrid by hand and rotate them while you are at it. Until step secrets exist (Phase 3) the build needs another way to reach them. |
+| `scm_credentials` | blocker | Repository needs credentials | Connect the repository through the GitHub integration so that Flowgrid gets a read token. |
 | `scm_not_https` | blocker | Repository address is not https | The project is created without a source: add an https address later, or connect the repository through the GitHub integration. |
 | `scm_unsupported` | blocker | Source control other than git | Move the code to a git repository, or keep this job on Jenkins. |
 | `scm_missing` | blocker | No repository | The project is created without a source. Add the repository address before the first run. |
@@ -146,7 +146,7 @@ Every case has a code:
 | `scm_extension` | warn | Git option not carried over | Do what the option does in a step, for example git submodule update. Submodules and LFS are planned for v0.2. |
 | `scm_poll_builtin` | warn | Polling needs the GitHub connection | Connect the repository through the GitHub integration to get builds on push. |
 | `github_webhook_trigger` | warn | Push trigger needs the GitHub connection | Connect the repository through the GitHub integration. Signed webhooks are planned for v0.2. |
-| `cron_trigger_not_supported_yet` | blocker | Scheduled build | Start it from a cron job on a host with the MillGate API, or wait for schedules (v0.2). |
+| `cron_trigger_not_supported_yet` | blocker | Scheduled build | Start it from a cron job on a host with the Flowgrid API, or wait for schedules (v0.2). |
 | `upstream_trigger` | blocker | Triggered by another job | Merge the work into one pipeline, or start this project from the other's last step through the API. |
 | `downstream_trigger` | blocker | Starts other jobs | Merge the work into one pipeline, or call the API from the last step. |
 | `parameters_not_supported_yet` | blocker | Build parameters | Wait for parameters (v0.2), or make one project per variant. |
@@ -158,21 +158,21 @@ Every case has a code:
 | `test_reports_not_supported` | warn | Test reports | Print the results in the log, or wait for test reports (later). |
 | `notification_step` | warn | Notifications | Notifications are planned for v0.2. Meanwhile a step can call a webhook with curl. |
 | `retry_not_supported_yet` | warn | Retry | Retry is planned for v0.2. |
-| `dropped_step` | info (warn for `milestone`, `step` and `sleep`) | Step with no effect on the build | Nothing to do. Every MillGate run starts from a fresh workspace. |
+| `dropped_step` | info (warn for `milestone`, `step` and `sleep`) | Step with no effect on the build | Nothing to do. Every Flowgrid run starts from a fresh workspace. |
 | `checkout_step` | info (warn for a `checkout` other than `checkout scm`: its options are not read) | Checkout step | Nothing to do for the first checkout, unless it uses options that are not read here. |
-| `options_unmapped` | warn (blocker for `lock`) | Job option not carried over | Check whether you need it. Build retention is a server-wide setting in MillGate. |
+| `options_unmapped` | warn (blocker for `lock`) | Job option not carried over | Check whether you need it. Build retention is a server-wide setting in Flowgrid. |
 | `tools_block` | warn | Tool installers | Pick an image that has them. |
-| `node_label` | info | Runs on nodes with a label | Register a MillGate runner with that label. The suggested runner label is in the finding. |
+| `node_label` | info | Runs on nodes with a label | Register a Flowgrid runner with that label. The suggested runner label is in the finding. |
 | `node_label_expression` | warn | Label expression | Pick the labels the project needs and put them in the project's runner labels. |
 | `timeout_mapped` | warn | Timeout carried over | Check the numbers. |
 | `timeout_exceeds_limit` | warn | Timeout longer than a step may run | Raise the server's --max-step-timeout and add timeout: to the step. |
-| `jenkins_variable` | warn (blocker when a test, `if`, `case` or loop condition reads it) | Uses Jenkins variables | Use the MillGate names (MILLGATE_RUN_NUMBER, MILLGATE_COMMIT, MILLGATE_BRANCH, MILLGATE_TAG, MILLGATE_RUN_URL) or set the variable in the step. |
+| `jenkins_variable` | warn (blocker when a test, `if`, `case` or loop condition reads it) | Uses Jenkins variables | Use the Flowgrid names (FLOWGRID_RUN_NUMBER, FLOWGRID_COMMIT, FLOWGRID_BRANCH, FLOWGRID_TAG, FLOWGRID_RUN_URL) or set the variable in the step. |
 | `more_findings` | info | And more | Nothing. The count is how many lower-severity findings are not listed. |
 | `shebang_ignored` | warn | Interpreter line | Use an image whose /bin/sh is enough and make the script safe under -e, or start the work with the interpreter, for example bash script.sh. |
 | `groovy_interpolation` | warn | Groovy placeholders in a script | Check each one: environment variables work the same way, Jenkins-only variables do not. |
 | `environment_interpolated` | blocker | Environment value not carried over | Set it in the step, with a shell expression. |
 | `env_name_invalid` | blocker | Environment name not carried over | Rename it in the step. |
-| `possible_secret` | blocker | Possible secret in the script | Create a MillGate secret and rotate the credential: it was written in a script, so treat it as exposed. |
+| `possible_secret` | blocker | Possible secret in the script | Create a Flowgrid secret and rotate the credential: it was written in a script, so treat it as exposed. |
 | `image_required` | warn | Choose an image | Pick an image with the tools the steps need, then run the first build. |
 | `image_not_valid` | warn | Image name not usable | Pick an image and write it in the draft. |
 | `docker_agent_args` | blocker | Docker options not carried over | Do without them, or ask for the specific feature. |
@@ -188,12 +188,12 @@ A code with an argument is written `code:argument`, for example `node_label:linu
 
 ## Concepts, side by side
 
-| Jenkins | MillGate | How it moves | What the importer does |
+| Jenkins | Flowgrid | How it moves | What the importer does |
 |---|---|---|---|
 | Freestyle job, shell step | A step | Copy the script | A step per shell step, script byte for byte |
-| Pipeline job, declarative | `.millgate.yml` | Rewrite, mostly `sh` into `run:` | The same, for the subset in the table above |
+| Pipeline job, declarative | `.flowgrid.yml` | Rewrite, mostly `sh` into `run:` | The same, for the subset in the table above |
 | Pipeline job, scripted (Groovy) | Nothing | Rewrite | Manual, with reasons. Labels of `node('...')` are listed |
-| Jenkinsfile in the repository, multibranch | One project for the repository | Rewrite the file as `.millgate.yml` | A project with the repository and a failing skeleton step |
+| Jenkinsfile in the repository, multibranch | One project for the repository | Rewrite the file as `.flowgrid.yml` | A project with the repository and a failing skeleton step |
 | Folders | Project name prefixes | None | Flattened into names |
 | Matrix job | Several projects or steps | By hand | Manual |
 | SCM polling | Built in, but only for repositories connected under Admin > Integrations > GitHub | Connect the repository there | `scm_poll_builtin`, a warning: a project made by URL, as the importer makes it, is never polled and builds by hand only |
@@ -209,7 +209,7 @@ A code with an argument is written `code:argument`, for example `node_label:linu
 | `input` | Approval on an environment | Configure on the server | `input_step` |
 | `archiveArtifacts`, `junit` | `artifacts:` (Phase 4), logs | Wait | `artifacts_not_supported_yet`, `test_reports_not_supported` |
 | `timeout` | `timeout:` on each step | Copy | Carried over, with a warning (`timeout_mapped`): Jenkins limited the whole job |
-| `BUILD_NUMBER`, `GIT_COMMIT`, `BRANCH_NAME` and the other built-in variables | `MILLGATE_RUN_NUMBER`, `MILLGATE_COMMIT`, `MILLGATE_BRANCH`, ... | Edit the scripts | Flagged with the closest MillGate name (`jenkins_variable`). Not rewritten |
+| `BUILD_NUMBER`, `GIT_COMMIT`, `BRANCH_NAME` and the other built-in variables | `FLOWGRID_RUN_NUMBER`, `FLOWGRID_COMMIT`, `FLOWGRID_BRANCH`, ... | Edit the scripts | Flagged with the closest Flowgrid name (`jenkins_variable`). Not rewritten |
 | Build history | None | Keep Jenkins read-only | Not read |
 
 The full feature comparison, from Jenkins' source, is
@@ -219,7 +219,7 @@ says what the importer does with each feature.
 ## What a draft looks like, and the rules for it
 
 ```yaml
-# Draft made by millgate migrate jenkins from the Jenkins job "freestyle_basic".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "freestyle_basic".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 0 }
 steps:
@@ -251,14 +251,14 @@ file beside it.)
   (`credentials_binding:environment`). `dir('x')` becomes `cd -- 'x'` before the script.
 - **Clone depth 0**, the full history, because that is what Jenkins does by default. A job with
   a shallow clone option keeps its depth. A job with no repository gets depth 1.
-- **Shell.** MillGate runs every step as `/bin/sh -e -c`. Jenkins' shell step does the same
+- **Shell.** Flowgrid runs every step as `/bin/sh -e -c`. Jenkins' shell step does the same
   unless the script starts with an interpreter line, which Jenkins honours without adding
   `-e`. So any interpreter line is flagged (`shebang_ignored`), `#!/bin/sh` and
   `#!/usr/bin/env sh` too. Only `#!/bin/sh -e`, `-xe` and `-ex` are silent.
 - **Jenkins variables.** A script that reads `BUILD_NUMBER`, `BUILD_ID`, `BUILD_URL`,
   `JOB_NAME`, `WORKSPACE`, `GIT_COMMIT`, `GIT_BRANCH`, `BRANCH_NAME`, `CHANGE_ID`, `NODE_NAME`,
   `JENKINS_URL`, `EXECUTOR_NUMBER` and the others on the list in `scan.rs` would see them empty
-  in MillGate. That is `jenkins_variable`, with the closest MillGate name where there is one.
+  in Flowgrid. That is `jenkins_variable`, with the closest Flowgrid name where there is one.
   A variable the script or the environment lines set themselves is not counted. It is a
   blocker when a test, `if`, `case` or loop condition reads it.
 - **Wrappers that only decorate the log** (`timestamps { }`, `ansiColor { }`) keep the steps
@@ -308,7 +308,7 @@ project is created with the placeholder. The reason: people who can view a proje
 pipeline through the API, and they are not all admins. A draft that an earlier version stored,
 with the text still in it, is cleaned again on its way out and waits for the agreement in the
 same way. The import's audit entry says how many projects had secret text taken out. Then create
-the secret in MillGate, rewrite the step to use it, and rotate the credential: it was written in
+the secret in Flowgrid, rewrite the step to use it, and rotate the credential: it was written in
 a script, so treat it as exposed. If taking the text out would leave a match behind, the job is
 `invalid_draft` instead.
 
@@ -339,7 +339,7 @@ Open Admin > Integrations > Jenkins import. The page has six steps.
    "Jenkins refused the user name or token".
 3. **Analyse.** Counts by type, class and status, jobs with credentials, jobs with possible
    secrets, the plugins and node labels the jobs use, and a table of jobs with search, filters,
-   sorting and paging. Each job shows its findings with their explanation and the MillGate
+   sorting and paging. Each job shows its findings with their explanation and the Flowgrid
    alternative.
 4. **Select and preview.** Tick the jobs to import. Opening a job shows its facts, its
    findings, and the draft in an editor that is checked live by the real parser. Saving an
@@ -386,7 +386,7 @@ Import rules:
 ```sh
 read -rs JENKINS_API_TOKEN; export JENKINS_API_TOKEN   # type it: not echoed, not in the shell history.
                                                          # The token is never accepted as an argument
-millgate migrate jenkins --url https://jenkins.example.internal --user ci-reader \
+flowgrid migrate jenkins --url https://jenkins.example.internal --user ci-reader \
   --out ./jenkins-migration --format markdown
 ```
 
@@ -403,7 +403,7 @@ millgate migrate jenkins --url https://jenkins.example.internal --user ci-reader
 
 It is a dry run, always. It writes under `--out`, and nowhere else:
 
-- `<job>/millgate.yml`, one directory per job that has a draft. The directory name is the job
+- `<job>/flowgrid.yml`, one directory per job that has a draft. The directory name is the job
   path with every character outside letters, digits, `-`, `_` and `.` replaced by `_` (a `/`
   by `__`), without leading dots, at most 80 characters, and made unique.
 - `report.txt`, `report.json` or `report.md` (as `--format`) and `report.csv`.
@@ -426,31 +426,31 @@ standard error too.
 An example with three jobs (made up to show the format, not measured). On the terminal:
 
 ```
-$ millgate migrate jenkins --url https://jenkins.example.internal --user ci-reader --out ./out
+$ flowgrid migrate jenkins --url https://jenkins.example.internal --user ci-reader --out ./out
 3 jobs and 0 folders (Jenkins 2.452.3): 1 ready, 1 ready with notes, 0 partial, 1 manual.
 
 Ready              Declarative pipeline     declarative_clean
 Ready with notes   Freestyle                freestyle_basic  [image_required, scm_poll_builtin]
 Manual             Freestyle                freestyle_windows_batch  [windows_batch:BatchFile]
 
-dry run: 2 drafts and the report are in ./out. Nothing was created in MillGate.
+dry run: 2 drafts and the report are in ./out. Nothing was created in Flowgrid.
 $ echo $?
 10
 ```
 
-`./out` then holds `declarative_clean/millgate.yml`, `freestyle_basic/millgate.yml`,
-`report.txt` and `report.csv`. Check a draft with `millgate lint out/freestyle_basic/millgate.yml`.
+`./out` then holds `declarative_clean/flowgrid.yml`, `freestyle_basic/flowgrid.yml`,
+`report.txt` and `report.csv`. Check a draft with `flowgrid lint out/freestyle_basic/flowgrid.yml`.
 
 ## After the import: next steps
 
 1. Register runners with the labels the report lists.
 2. Choose the image of every step that still has the placeholder, and give projects without a
    repository their source.
-3. Create the secrets in MillGate, entering each credential again, and rotate them. Jenkins
+3. Create the secrets in Flowgrid, entering each credential again, and rotate them. Jenkins
    never shows their values.
 4. Run the first build of each project.
 5. Compare the result with the last Jenkins build of the same job.
-6. Switch the SCM trigger: connect the repository under Admin > Integrations > GitHub so that MillGate polls
+6. Switch the SCM trigger: connect the repository under Admin > Integrations > GitHub so that Flowgrid polls
    it, and stop the Jenkins hook.
 7. Disable the Jenkins job. Keep Jenkins read-only for as long as its build history matters:
    history is not migrated.

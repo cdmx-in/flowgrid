@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs inside a throwaway container, as root, against a real MillGate server on the host's
+# Runs inside a throwaway container, as root, against a real Flowgrid server on the host's
 # loopback (docker run --network host). Started by run.sh, which sets the environment:
 #   MG_SERVER   the server's address, as the install script has it baked in
 #   MG_TOKENS   fresh registration tokens, separated by spaces, used once each
@@ -15,7 +15,7 @@ FETCH=${MG_FETCH:-$SERVER}
 # The older and the newer version that the server offers, to try an upgrade.
 V1=${MG_V1:?}
 V2=${MG_V2:?}
-# What `millgate --version` says of each: the package versions may have a build suffix.
+# What `flowgrid --version` says of each: the package versions may have a build suffix.
 V1_BIN=${MG_V1_BIN:?}
 V2_BIN=${MG_V2_BIN:?}
 # The archive's version is its program's, so that is what --version names for it.
@@ -50,14 +50,14 @@ same() { [ "$1" = "$2" ]; }
 
 pkg_installed() {
   case $FAMILY in
-    deb) dpkg-query -W -f='${Status}' millgate-runner 2>/dev/null | grep -q 'install ok installed' ;;
-    rpm) rpm -q millgate-runner >/dev/null 2>&1 ;;
-    *) [ -x /usr/local/bin/millgate ] ;;
+    deb) dpkg-query -W -f='${Status}' flowgrid-runner 2>/dev/null | grep -q 'install ok installed' ;;
+    rpm) rpm -q flowgrid-runner >/dev/null 2>&1 ;;
+    *) [ -x /usr/local/bin/flowgrid ] ;;
   esac
 }
-installed_version() { millgate --version 2>/dev/null | cut -d' ' -f2; }
+installed_version() { flowgrid --version 2>/dev/null | cut -d' ' -f2; }
 unit_file() {
-  case $FAMILY in deb) echo /lib/systemd/system/millgate-runner.service ;; rpm) echo /usr/lib/systemd/system/millgate-runner.service ;; *) echo /etc/systemd/system/millgate-runner.service ;; esac
+  case $FAMILY in deb) echo /lib/systemd/system/flowgrid-runner.service ;; rpm) echo /usr/lib/systemd/system/flowgrid-runner.service ;; *) echo /etc/systemd/system/flowgrid-runner.service ;; esac
 }
 # -q: the .curlrc that these scenarios plant is for the installer to ignore, and not for this.
 fetch() { if command -v curl >/dev/null 2>&1; then curl -q -fsSL -o "$2" "$1"; else wget -q -O "$2" "$1"; fi; }
@@ -66,8 +66,8 @@ fetch() { if command -v curl >/dev/null 2>&1; then curl -q -fsSL -o "$2" "$1"; e
 swap() { rm -f /live/*; cp "/sets/$1"/* /live/; sleep 4; }
 pkg_version() {
   case $FAMILY in
-    deb) dpkg-query -W -f='${Version}' millgate-runner 2>/dev/null ;;
-    rpm) rpm -q --qf '%{VERSION}-%{RELEASE}' millgate-runner 2>/dev/null ;;
+    deb) dpkg-query -W -f='${Version}' flowgrid-runner 2>/dev/null ;;
+    rpm) rpm -q --qf '%{VERSION}-%{RELEASE}' flowgrid-runner 2>/dev/null ;;
   esac
 }
 
@@ -108,9 +108,9 @@ fake_systemd() {
 # run [env-assignment-free] args...: the installer, with its output in OUT and status in RC.
 # TMPDIR points at a directory that anyone may write to: the installer must not use it.
 run() { OUT=$(TMPDIR=/tmp/evil sh /tmp/runner.sh "$@" 2>&1); RC=$?; }
-run_with() { t=$1; shift; OUT=$(TMPDIR=/tmp/evil MILLGATE_TOKEN=$t sh /tmp/runner.sh "$@" 2>&1); RC=$?; }
+run_with() { t=$1; shift; OUT=$(TMPDIR=/tmp/evil FLOWGRID_TOKEN=$t sh /tmp/runner.sh "$@" 2>&1); RC=$?; }
 
-purge() { MILLGATE_TOKEN='' sh /tmp/runner.sh --uninstall --purge >/dev/null 2>&1; }
+purge() { FLOWGRID_TOKEN='' sh /tmp/runner.sh --uninstall --purge >/dev/null 2>&1; }
 
 summary() {
   kill "$SAMPLER" 2>/dev/null
@@ -139,16 +139,16 @@ main_phase() {
   # Nothing is run before the whole script is there: a script cut off in the middle is a
   # syntax error, and does nothing.
   head -c 4000 /tmp/runner.sh >/tmp/cut.sh
-  MILLGATE_TOKEN=$T4 sh /tmp/cut.sh >/dev/null 2>&1; rc=$?
+  FLOWGRID_TOKEN=$T4 sh /tmp/cut.sh >/dev/null 2>&1; rc=$?
   expect "a script cut off in transit fails without doing anything" test "$rc" -ne 0
-  expect "  and installed nothing" sh -c '! [ -e /var/lib/millgate-runner ] && ! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  and installed nothing" sh -c '! [ -e /var/lib/flowgrid-runner ] && ! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
 
   # --- No curl: BusyBox wget is not a substitute, and the installer says so before it does anything.
   if [ "$FAMILY" = tar ]; then
     run_with "$T4" --no-start
     expect "no curl, only BusyBox wget: exit status is not 0" test "$RC" -ne 0
     says "  says it needs curl" "$OUT" "need curl"
-    expect "  installed nothing" sh -c '! [ -e /usr/local/bin/millgate ] && ! [ -e /var/lib/millgate-runner ]'
+    expect "  installed nothing" sh -c '! [ -e /usr/local/bin/flowgrid ] && ! [ -e /var/lib/flowgrid-runner ]'
     apk add --no-cache curl ca-certificates >/dev/null 2>&1
   fi
 
@@ -162,50 +162,50 @@ main_phase() {
   run_with "$T1" --no-start --name testbox --labels linux,test --capacity 2 --version "$PIN1"
   says "fresh install: exit status 0" "rc=$RC" "rc=0"
   says "  checks the SHA-256 before installing" "$OUT" "Verified "
-  says "  says what it did" "$OUT" "MillGate runner: done."
+  says "  says what it did" "$OUT" "Flowgrid runner: done."
   says "  Docker is found and answers" "$OUT" "docker  : reachable"
   says "  does not start the service when told not to" "$OUT" "not started (--no-start)"
   lacks "  never prints the token" "$OUT" "$T1"
   expect "  the package is installed" pkg_installed
-  case $FAMILY in tar) BIN=/usr/local/bin/millgate ;; *) BIN=/usr/bin/millgate ;; esac
+  case $FAMILY in tar) BIN=/usr/local/bin/flowgrid ;; *) BIN=/usr/bin/flowgrid ;; esac
   expect "  the program is root-owned and mode 0755" mode "$BIN" "755 root:root"
   says "  it is the version asked for" "$(installed_version)" "$V1_BIN"
   expect "  a .curlrc that names a dead proxy changed nothing (the installer runs curl with -q)" test "$RC" -eq 0
-  expect "  nothing was made in the TMPDIR, and nothing was left in /tmp" sh -c '[ -z "$(ls -A /tmp/evil)" ] && ! ls -d /tmp/millgate-install.* >/dev/null 2>&1'
+  expect "  nothing was made in the TMPDIR, and nothing was left in /tmp" sh -c '[ -z "$(ls -A /tmp/evil)" ] && ! ls -d /tmp/flowgrid-install.* >/dev/null 2>&1'
   if [ "$FAMILY" != tar ]; then says "  the package manager has the version of the package" "$(pkg_version)" "$V1-1"; fi
-  expect "  the credential file is mode 0600" mode /var/lib/millgate-runner/runner.json "600 root:root"
-  expect "  the data directory is mode 0700" mode /var/lib/millgate-runner "700 root:root"
-  says "  the credential holds the server and the capacity" "$(cat /var/lib/millgate-runner/runner.json)" '"capacity": 2'
-  lacks "  and the token is not in it" "$(cat /var/lib/millgate-runner/runner.json)" "$T1"
+  expect "  the credential file is mode 0600" mode /var/lib/flowgrid-runner/runner.json "600 root:root"
+  expect "  the data directory is mode 0700" mode /var/lib/flowgrid-runner "700 root:root"
+  says "  the credential holds the server and the capacity" "$(cat /var/lib/flowgrid-runner/runner.json)" '"capacity": 2'
+  lacks "  and the token is not in it" "$(cat /var/lib/flowgrid-runner/runner.json)" "$T1"
   if [ "$FAMILY" != tar ]; then
     expect "  the unit file is mode 0644" mode "$(unit_file)" "644 root:root"
-    says "  the unit runs the packaged program" "$(cat "$(unit_file)")" "ExecStart=/usr/bin/millgate runner run"
-    says "  the unit reads the optional settings file" "$(cat "$(unit_file)")" "EnvironmentFile=-/etc/millgate/runner.env"
-    expect "  the settings file is mode 0640" mode /etc/millgate/runner.env "640 root:root"
-    expect "  the settings file holds no secret" sh -c '! grep -Eq "mgreg_|mgr_|PRIVATE KEY|password" /etc/millgate/runner.env'
-    expect "  the readme and licence are installed" sh -c 'ls /usr/share/doc/millgate-runner/README >/dev/null && { ls /usr/share/doc/millgate-runner/copyright /usr/share/licenses/millgate-runner/LICENSE 2>/dev/null | grep -q .; }'
-    expect "  the licence is the Apache-2.0 text" sh -c 'grep -rq "Apache License" /usr/share/doc/millgate-runner /usr/share/licenses/millgate-runner 2>/dev/null'
-    expect "  nothing was enabled or started (no systemd here, and no registration was assumed)" absent /etc/systemd/system/multi-user.target.wants/millgate-runner.service
-    expect "  no file of the package holds a secret" sh -c 'files=$(case '"$FAMILY"' in deb) dpkg -L millgate-runner;; *) rpm -ql millgate-runner;; esac); for f in $files; do [ -f "$f" ] && [ "$f" != /usr/bin/millgate ] && grep -Eq "mgreg_[0-9a-f]|mgr_[0-9a-f]{20}|PRIVATE KEY" "$f" && exit 1; done; exit 0'
+    says "  the unit runs the packaged program" "$(cat "$(unit_file)")" "ExecStart=/usr/bin/flowgrid runner run"
+    says "  the unit reads the optional settings file" "$(cat "$(unit_file)")" "EnvironmentFile=-/etc/flowgrid/runner.env"
+    expect "  the settings file is mode 0640" mode /etc/flowgrid/runner.env "640 root:root"
+    expect "  the settings file holds no secret" sh -c '! grep -Eq "fgreg_|fgr_|PRIVATE KEY|password" /etc/flowgrid/runner.env'
+    expect "  the readme and licence are installed" sh -c 'ls /usr/share/doc/flowgrid-runner/README >/dev/null && { ls /usr/share/doc/flowgrid-runner/copyright /usr/share/licenses/flowgrid-runner/LICENSE 2>/dev/null | grep -q .; }'
+    expect "  the licence is the Apache-2.0 text" sh -c 'grep -rq "Apache License" /usr/share/doc/flowgrid-runner /usr/share/licenses/flowgrid-runner 2>/dev/null'
+    expect "  nothing was enabled or started (no systemd here, and no registration was assumed)" absent /etc/systemd/system/multi-user.target.wants/flowgrid-runner.service
+    expect "  no file of the package holds a secret" sh -c 'files=$(case '"$FAMILY"' in deb) dpkg -L flowgrid-runner;; *) rpm -ql flowgrid-runner;; esac); for f in $files; do [ -f "$f" ] && [ "$f" != /usr/bin/flowgrid ] && grep -Eq "fgreg_[0-9a-f]|fgr_[0-9a-f]{20}|PRIVATE KEY" "$f" && exit 1; done; exit 0'
     case $FAMILY in
-      deb) expect "  dpkg -V finds nothing changed" sh -c '[ -z "$(dpkg -V millgate-runner)" ]' ;;
-      rpm) expect "  rpm -V finds nothing changed" sh -c '[ -z "$(rpm -V --nomtime millgate-runner)" ]' ;;
+      deb) expect "  dpkg -V finds nothing changed" sh -c '[ -z "$(dpkg -V flowgrid-runner)" ]' ;;
+      rpm) expect "  rpm -V finds nothing changed" sh -c '[ -z "$(rpm -V --nomtime flowgrid-runner)" ]' ;;
     esac
   else
-    expect "  no systemd, so no unit was installed" absent /etc/systemd/system/millgate-runner.service
+    expect "  no systemd, so no unit was installed" absent /etc/systemd/system/flowgrid-runner.service
   fi
 
   # --- The same command again: nothing to register, nothing to change.
-  before=$(cksum </var/lib/millgate-runner/runner.json)
+  before=$(cksum </var/lib/flowgrid-runner/runner.json)
   run --no-start --version "$PIN1"
   says "re-run, same version: exit status 0" "rc=$RC" "rc=0"
   says "  keeps the credential" "$OUT" "keeping the credential"
-  expect "  and leaves it byte for byte as it was" same "$(cksum </var/lib/millgate-runner/runner.json)" "$before"
+  expect "  and leaves it byte for byte as it was" same "$(cksum </var/lib/flowgrid-runner/runner.json)" "$before"
   lacks "  and asks for no token" "$OUT" "no registration token"
 
   # --- A new build of the same version: the version number is the same, the program is not.
   fake_systemd
-  if [ "$FAMILY" != tar ]; then echo '# a change made by hand' >>/etc/millgate/runner.env; fi
+  if [ "$FAMILY" != tar ]; then echo '# a change made by hand' >>/etc/flowgrid/runner.env; fi
   was=$(sha256sum "$BIN" | cut -d' ' -f1)
   swap v1x
   run --no-start
@@ -215,7 +215,7 @@ main_phase() {
     says "  the package was put in again, though apt and dnf call it the same version" "$OUT" "installing it again"
     says "  the version is still the same" "$(pkg_version)" "$V1-1"
   fi
-  expect "  the credential is untouched" same "$(cksum </var/lib/millgate-runner/runner.json)" "$before"
+  expect "  the credential is untouched" same "$(cksum </var/lib/flowgrid-runner/runner.json)" "$before"
   run --no-start
   lacks "  run once more with nothing new, it does not put it in again" "$OUT" "installing it again"
 
@@ -226,11 +226,11 @@ main_phase() {
   says "upgrade by running it again: exit status 0" "rc=$RC" "rc=0"
   says "  now the newer version is installed" "$(installed_version)" "$V2_BIN"
   if [ "$FAMILY" != tar ]; then says "  the package manager has it too" "$(pkg_version)" "$V2-1"; fi
-  expect "  the credential is untouched" same "$(cksum </var/lib/millgate-runner/runner.json)" "$before"
+  expect "  the credential is untouched" same "$(cksum </var/lib/flowgrid-runner/runner.json)" "$before"
   if [ "$FAMILY" != tar ]; then
-    says "  a hand-edited settings file is kept" "$(cat /etc/millgate/runner.env)" "# a change made by hand"
+    says "  a hand-edited settings file is kept" "$(cat /etc/flowgrid/runner.env)" "# a change made by hand"
     says "  systemd is told to reload its units" "$(cat /tmp/systemctl.log)" "systemctl daemon-reload"
-    says "  a running service is restarted, without waiting for its runs" "$(cat /tmp/systemctl.log)" "systemctl try-restart --no-block millgate-runner.service"
+    says "  a running service is restarted, without waiting for its runs" "$(cat /tmp/systemctl.log)" "systemctl try-restart --no-block flowgrid-runner.service"
     lacks "  the package itself never enables the service" "$(cat /tmp/systemctl.log)" "systemctl enable"
   fi
 
@@ -253,53 +253,53 @@ main_phase() {
   : >/tmp/systemctl.log
   run
   says "run again without --no-start: exit status 0" "rc=$RC" "rc=0"
-  says "  the service is enabled and started" "$(cat /tmp/systemctl.log)" "systemctl enable --now millgate-runner"
+  says "  the service is enabled and started" "$(cat /tmp/systemctl.log)" "systemctl enable --now flowgrid-runner"
   says "  and the summary says so" "$OUT" "enabled and started"
 
   # --- Removal keeps what was registered.
   : >/tmp/systemctl.log
   run --uninstall
   says "uninstall: exit status 0" "rc=$RC" "rc=0"
-  expect "  the package is gone" sh -c '! { case '"$FAMILY"' in deb) dpkg-query -W -f="\${Status}" millgate-runner 2>/dev/null | grep -q "install ok installed";; rpm) rpm -q millgate-runner >/dev/null 2>&1;; *) [ -x /usr/local/bin/millgate ];; esac; }'
-  expect "  the program is gone" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  the package is gone" sh -c '! { case '"$FAMILY"' in deb) dpkg-query -W -f="\${Status}" flowgrid-runner 2>/dev/null | grep -q "install ok installed";; rpm) rpm -q flowgrid-runner >/dev/null 2>&1;; *) [ -x /usr/local/bin/flowgrid ];; esac; }'
+  expect "  the program is gone" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
   expect "  the unit file is gone" absent "$(unit_file)"
-  expect "  the credential is still there" exists /var/lib/millgate-runner/runner.json
-  says "  the service was stopped and disabled first" "$(cat /tmp/systemctl.log)" "systemctl disable --now millgate-runner"
+  expect "  the credential is still there" exists /var/lib/flowgrid-runner/runner.json
+  says "  the service was stopped and disabled first" "$(cat /tmp/systemctl.log)" "systemctl disable --now flowgrid-runner"
   says "  says to revoke it on the server" "$OUT" "revoke it on the Runners page"
   if [ "$FAMILY" = deb ]; then
-    expect "  the settings file stays on a plain remove" exists /etc/millgate/runner.env
+    expect "  the settings file stays on a plain remove" exists /etc/flowgrid/runner.env
   fi
 
   # --- Install again: the credential is still there, so no token is needed.
   run --no-start
   says "reinstall without a token, credential kept: exit status 0" "rc=$RC" "rc=0"
   says "  keeps the credential" "$OUT" "keeping the credential"
-  expect "  still byte for byte" same "$(cksum </var/lib/millgate-runner/runner.json)" "$before"
+  expect "  still byte for byte" same "$(cksum </var/lib/flowgrid-runner/runner.json)" "$before"
 
   # --- Purge deletes it.
   run --uninstall --purge
   says "uninstall --purge: exit status 0" "rc=$RC" "rc=0"
-  expect "  the credential and its directory are gone" absent /var/lib/millgate-runner
-  expect "  the settings file is gone" absent /etc/millgate/runner.env
+  expect "  the credential and its directory are gone" absent /var/lib/flowgrid-runner
+  expect "  the settings file is gone" absent /etc/flowgrid/runner.env
   expect "  nothing of the package is left" absent "$(unit_file)"
 
   # --- --token is refused, in both forms, before anything is installed, and what followed it is
   # not echoed. (Not a real token: a real one would be in a sampled command line, as the summary checks.)
-  NOT_A_TOKEN=mgreg_not_a_real_token_0123456789abcdef
+  NOT_A_TOKEN=fgreg_not_a_real_token_0123456789abcdef
   for form in separate joined; do
     if [ "$form" = separate ]; then run --no-start --token "$NOT_A_TOKEN"; else run --no-start "--token=$NOT_A_TOKEN"; fi
     expect "--token ($form): exit status is not 0" test "$RC" -ne 0
-    says "  says that it is not accepted, and to use MILLGATE_TOKEN" "$OUT" "--token is not accepted"
-    says "  and what to do" "$OUT" "Set MILLGATE_TOKEN in the environment"
+    says "  says that it is not accepted, and to use FLOWGRID_TOKEN" "$OUT" "--token is not accepted"
+    says "  and what to do" "$OUT" "Set FLOWGRID_TOKEN in the environment"
     lacks "  the value is not echoed" "$OUT" "$NOT_A_TOKEN"
-    expect "  nothing was installed or registered" absent /var/lib/millgate-runner/runner.json
+    expect "  nothing was installed or registered" absent /var/lib/flowgrid-runner/runner.json
   done
 
   # --- A second host: the token in the environment, and it stays out of the output.
   run_with "$T2" --no-start --name second
   says "fresh install with the token in the environment: exit status 0" "rc=$RC" "rc=0"
   lacks "  the token is not echoed" "$OUT" "$T2"
-  expect "  registered" exists /var/lib/millgate-runner/runner.json
+  expect "  registered" exists /var/lib/flowgrid-runner/runner.json
   purge
 
   # --- A token that was used already.
@@ -307,7 +307,7 @@ main_phase() {
   expect "a used token: exit status is not 0" test "$RC" -ne 0
   says "  says registration failed, in plain words" "$OUT" "registration failed"
   says "  and what to do" "$OUT" "make a new one on the Runners page"
-  expect "  no credential file is left behind" absent /var/lib/millgate-runner/runner.json
+  expect "  no credential file is left behind" absent /var/lib/flowgrid-runner/runner.json
   lacks "  the token is not echoed" "$OUT" "$T1"
   purge
 
@@ -315,7 +315,7 @@ main_phase() {
   run --no-start
   expect "no token and no credential: exit status is not 0" test "$RC" -ne 0
   says "  says so before installing anything" "$OUT" "no registration token"
-  expect "  and installed nothing" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  and installed nothing" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
 
   # --- A version the server does not have.
   run_with "$T3" --no-start --version 9.9.9
@@ -325,7 +325,7 @@ main_phase() {
   else
     says "  lists what the server does offer" "$OUT" "It offers:"
   fi
-  expect "  installed nothing" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  installed nothing" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
 
   # --- --purge belongs to --uninstall.
   run --purge
@@ -349,7 +349,7 @@ main_phase() {
   run --no-register
   says "--no-register: exit status 0" "rc=$RC" "rc=0"
   expect "  installed" pkg_installed
-  expect "  no credential" absent /var/lib/millgate-runner/runner.json
+  expect "  no credential" absent /var/lib/flowgrid-runner/runner.json
   says "  tells how to register" "$OUT" "runner register --server $SERVER"
   purge
 
@@ -374,10 +374,10 @@ main_phase() {
   # shellcheck disable=SC2016 # the script written must keep its own $1 and $@
   printf '#!/bin/sh\n[ "$1" = -m ] && { echo armv7l; exit 0; }\nexec %s "$@"\n' "$real_uname" >/tmp/shim/uname
   chmod 755 /tmp/shim/uname
-  OUT=$(PATH=/tmp/shim:$PATH MILLGATE_TOKEN=$T3 sh /tmp/runner.sh --no-start 2>&1); RC=$?
+  OUT=$(PATH=/tmp/shim:$PATH FLOWGRID_TOKEN=$T3 sh /tmp/runner.sh --no-start 2>&1); RC=$?
   expect "an unsupported CPU: exit status is not 0" test "$RC" -ne 0
   says "  names the CPU and what exists" "$OUT" "unsupported CPU architecture 'armv7l'"
-  expect "  installed nothing" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  installed nothing" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
 
   # --- Who may run it.
   if [ "$FAMILY" = deb ]; then
@@ -389,19 +389,19 @@ main_phase() {
     # The token goes in su's environment, and not in its arguments. The person's own .curlrc and
     # TMPDIR are as hostile as root's, and sudo is asked to pass on the token only.
     printf 'proxy = "http://127.0.0.1:9"\n' >/home/tester/.curlrc
-    OUT=$(TMPDIR=/tmp/evil MILLGATE_TOKEN=$T3 su -m tester -c "sh /tmp/runner.sh --no-start --name viasudo" 2>&1); RC=$?
+    OUT=$(TMPDIR=/tmp/evil FLOWGRID_TOKEN=$T3 su -m tester -c "sh /tmp/runner.sh --no-start --name viasudo" 2>&1); RC=$?
     says "an ordinary user with sudo: exit status 0" "rc=$RC" "rc=0"
     [ "$RC" -eq 0 ] || printf '%s\n' "$OUT" | tail -12 | sed 's/^/       | /'
-    expect "  nothing was made in the person's TMPDIR, and nothing was left in /tmp" sh -c '[ -z "$(ls -A /tmp/evil)" ] && ! ls -d /tmp/millgate-install.* >/dev/null 2>&1'
+    expect "  nothing was made in the person's TMPDIR, and nothing was left in /tmp" sh -c '[ -z "$(ls -A /tmp/evil)" ] && ! ls -d /tmp/flowgrid-install.* >/dev/null 2>&1'
     expect "  the install happened as root: the package is root's" mode "$BIN" "755 root:root"
-    expect "  the package is installed and the credential is root's" mode /var/lib/millgate-runner/runner.json "600 root:root"
+    expect "  the package is installed and the credential is root's" mode /var/lib/flowgrid-runner/runner.json "600 root:root"
     lacks "  the token is not in the output" "$OUT" "$T3"
     purge
   fi
   if [ "$FAMILY" = rpm ]; then
     useradd -m tester 2>/dev/null
     chmod 644 /tmp/runner.sh
-    OUT=$(MILLGATE_TOKEN=xxx su -m tester -c "sh /tmp/runner.sh --no-start" 2>&1); RC=$?
+    OUT=$(FLOWGRID_TOKEN=xxx su -m tester -c "sh /tmp/runner.sh --no-start" 2>&1); RC=$?
     expect "an ordinary user without sudo: exit status is not 0" test "$RC" -ne 0
     says "  says it needs root" "$OUT" "this needs root"
   fi
@@ -411,20 +411,20 @@ main_phase() {
     # apt and dpkg as extra packages (EPEL has both) do not make it a Debian host.
     mkdir -p /tmp/aptshim && printf '#!/bin/sh\nexit 1\n' >/tmp/aptshim/apt-get && cp /tmp/aptshim/apt-get /tmp/aptshim/dpkg
     chmod 755 /tmp/aptshim/*
-    OUT=$(PATH=/tmp/aptshim:$PATH MILLGATE_TOKEN=$(token 5) sh /tmp/runner.sh --no-start --name alsoapt 2>&1); RC=$?
+    OUT=$(PATH=/tmp/aptshim:$PATH FLOWGRID_TOKEN=$(token 5) sh /tmp/runner.sh --no-start --name alsoapt 2>&1); RC=$?
     says "an rpm host that also has apt: exit status 0" "rc=$RC" "rc=0"
-    expect "  the rpm package is the one installed" rpm -q millgate-runner
+    expect "  the rpm package is the one installed" rpm -q flowgrid-runner
     purge
     run_with "$T3" --no-start --format tar --version "$V2_BIN" --name astar
     says "--format tar on an rpm host: exit status 0" "rc=$RC" "rc=0"
-    expect "  the program is in /usr/local/bin" mode /usr/local/bin/millgate "755 root:root"
-    expect "  the unit is in /etc/systemd/system, with that path" sh -c 'grep -q "ExecStart=/usr/local/bin/millgate runner run" /etc/systemd/system/millgate-runner.service'
-    expect "  and mode 0644" mode /etc/systemd/system/millgate-runner.service "644 root:root"
-    expect "  the rpm database knows nothing of it" sh -c '! rpm -q millgate-runner >/dev/null 2>&1'
+    expect "  the program is in /usr/local/bin" mode /usr/local/bin/flowgrid "755 root:root"
+    expect "  the unit is in /etc/systemd/system, with that path" sh -c 'grep -q "ExecStart=/usr/local/bin/flowgrid runner run" /etc/systemd/system/flowgrid-runner.service'
+    expect "  and mode 0644" mode /etc/systemd/system/flowgrid-runner.service "644 root:root"
+    expect "  the rpm database knows nothing of it" sh -c '! rpm -q flowgrid-runner >/dev/null 2>&1'
     run_with x --format tar --version "$V1_BIN" --no-register
     expect "  a version the archive does not hold is refused" test "$RC" -ne 0
     run --uninstall --purge
-    expect "  removal takes the tar files away" sh -c '! [ -e /usr/local/bin/millgate ] && ! [ -e /etc/systemd/system/millgate-runner.service ]'
+    expect "  removal takes the tar files away" sh -c '! [ -e /usr/local/bin/flowgrid ] && ! [ -e /etc/systemd/system/flowgrid-runner.service ]'
   fi
   if [ "$FAMILY" = tar ]; then
     : # the whole main phase above already ran on the archive
@@ -439,27 +439,27 @@ inspect() {
   export DEBARCH RPMARCH
   case $FAMILY in
     deb)
-      fetch "$SERVER/install/packages/millgate-runner_${V2}_${DEBARCH}.deb" /tmp/p.deb
+      fetch "$SERVER/install/packages/flowgrid-runner_${V2}_${DEBARCH}.deb" /tmp/p.deb
       printf '\n--- dpkg-deb -I\n'; dpkg-deb -I /tmp/p.deb
       printf '\n--- dpkg-deb -c\n'; dpkg-deb -c /tmp/p.deb
       expect "deb: the control file recommends a container runtime, and depends on nothing" sh -c 'dpkg-deb -f /tmp/p.deb Recommends | grep -q docker.io && [ -z "$(dpkg-deb -f /tmp/p.deb Depends)" ]'
       expect "deb: every file is owned by root" sh -c '! dpkg-deb -c /tmp/p.deb | awk "{print \$2}" | grep -Ev "^(root/root|0/0)$" | grep -q .'
-      expect "deb: runner.env is the one conffile" sh -c '[ "$(dpkg-deb -I /tmp/p.deb conffiles)" = /etc/millgate/runner.env ]'
+      expect "deb: runner.env is the one conffile" sh -c '[ "$(dpkg-deb -I /tmp/p.deb conffiles)" = /etc/flowgrid/runner.env ]'
       expect "deb: postinst, prerm and postrm are there and are valid shell" sh -c 'd=$(mktemp -d) && dpkg-deb -e /tmp/p.deb "$d" && for s in postinst prerm postrm; do sh -n "$d/$s" || exit 1; done'
       ;;
     rpm)
-      fetch "$SERVER/install/packages/millgate-runner-${V2}-1.${RPMARCH}.rpm" /tmp/p.rpm
+      fetch "$SERVER/install/packages/flowgrid-runner-${V2}-1.${RPMARCH}.rpm" /tmp/p.rpm
       printf '\n--- rpm -qpl --scripts -K\n'; rpm -qpl --scripts /tmp/p.rpm; rpm -K /tmp/p.rpm
       expect "rpm: the digests check out" sh -c 'rpm -K /tmp/p.rpm | grep -q "digests OK"'
       expect "rpm: every file is owned by root" sh -c '! rpm -qp --qf "[%{FILEUSERNAME}:%{FILEGROUPNAME}\n]" /tmp/p.rpm | grep -qv "^root:root$"'
-      expect "rpm: runner.env is config and noreplace" sh -c 'rpm -qp --qf "[%{FILENAMES} %{FILEFLAGS:fflags}\n]" /tmp/p.rpm | grep -q "^/etc/millgate/runner.env cn$"'
+      expect "rpm: runner.env is config and noreplace" sh -c 'rpm -qp --qf "[%{FILENAMES} %{FILEFLAGS:fflags}\n]" /tmp/p.rpm | grep -q "^/etc/flowgrid/runner.env cn$"'
       expect "rpm: a container runtime is recommended, none required" sh -c 'rpm -qp --recommends /tmp/p.rpm | grep -q docker && ! rpm -qp --requires /tmp/p.rpm | grep -qi docker'
       expect "rpm: the licence is flagged" sh -c 'rpm -qpL /tmp/p.rpm | grep -q LICENSE'
       ;;
     tar)
-      fetch "$SERVER/install/packages/millgate-linux-${DEBARCH}.tar.gz" /tmp/p.tgz
+      fetch "$SERVER/install/packages/flowgrid-linux-${DEBARCH}.tar.gz" /tmp/p.tgz
       printf '\n--- tar -tvzf\n'; tar -tvzf /tmp/p.tgz
-      expect "tar: the binary, the unit and the licence, in one directory" sh -c 'tar -tzf /tmp/p.tgz | sort | tr "\n" " " | grep -q "millgate-linux-$DEBARCH/ millgate-linux-$DEBARCH/LICENSE millgate-linux-$DEBARCH/millgate millgate-linux-$DEBARCH/millgate-runner.service"'
+      expect "tar: the binary, the unit and the licence, in one directory" sh -c 'tar -tzf /tmp/p.tgz | sort | tr "\n" " " | grep -q "flowgrid-linux-$DEBARCH/ flowgrid-linux-$DEBARCH/LICENSE flowgrid-linux-$DEBARCH/flowgrid flowgrid-linux-$DEBARCH/flowgrid-runner.service"'
       ;;
   esac
 }
@@ -473,8 +473,8 @@ tamper_phase() {
   expect "a corrupted download: exit status is not 0" test "$RC" -ne 0
   says "  says the checksum does not match" "$OUT" "checksum mismatch"
   says "  and that nothing was installed" "$OUT" "Nothing was installed"
-  expect "  nothing was installed" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
-  expect "  and nothing was registered" absent /var/lib/millgate-runner/runner.json
+  expect "  nothing was installed" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
+  expect "  and nothing was registered" absent /var/lib/flowgrid-runner/runner.json
   lacks "  the token is not echoed" "$OUT" "$T1"
   fetch "$SERVER/__tamper/off" /dev/null
   run_with "$T1" --no-start
@@ -489,9 +489,9 @@ refuse_phase() {
   run_with "$T1" --no-start
   expect "a server with a plain-http address that is not loopback: exit status is not 0" test "$RC" -ne 0
   says "  says why, in plain words" "$OUT" "plain http"
-  says "  and what to do about it" "$OUT" "MILLGATE_EXTERNAL_URL"
+  says "  and what to do about it" "$OUT" "FLOWGRID_EXTERNAL_URL"
   says "  and names the private CA way out" "$OUT" "--ca-file"
-  expect "  installed nothing" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  installed nothing" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
   lacks "  the token is not echoed" "$OUT" "$T1"
 }
 
@@ -499,8 +499,8 @@ unset_phase() {
   T1=$(token 1)
   run_with "$T1" --no-start
   expect "a server that does not know its own address: exit status is not 0" test "$RC" -ne 0
-  says "  the script says to set MILLGATE_EXTERNAL_URL" "$OUT" "MILLGATE_EXTERNAL_URL"
-  expect "  installed nothing" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  says "  the script says to set FLOWGRID_EXTERNAL_URL" "$OUT" "FLOWGRID_EXTERNAL_URL"
+  expect "  installed nothing" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
 }
 
 empty_phase() {
@@ -508,7 +508,7 @@ empty_phase() {
   run_with "$T1" --no-start
   expect "a server with no packages: exit status is not 0" test "$RC" -ne 0
   says "  says it cannot read the package list, and why that may be" "$OUT" "may have no runner packages"
-  expect "  installed nothing" sh -c '! [ -e /usr/bin/millgate ] && ! [ -e /usr/local/bin/millgate ]'
+  expect "  installed nothing" sh -c '! [ -e /usr/bin/flowgrid ] && ! [ -e /usr/local/bin/flowgrid ]'
 }
 
 prepare

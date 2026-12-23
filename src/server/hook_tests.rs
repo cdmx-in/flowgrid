@@ -217,7 +217,7 @@ async fn bitbucket_changes_make_runs_statuses_and_clones() -> anyhow::Result<()>
         "{requests:?}"
     );
     let sent = fake.data.lock().unwrap().statuses.clone();
-    let key = |s: &str| format!("millgate/{s}");
+    let key = |s: &str| format!("flowgrid/{s}");
     assert_eq!(
         sent,
         [
@@ -524,8 +524,8 @@ fn nothing_leaks(
     secrets: &[&str],
     answers: &[String],
 ) -> anyhow::Result<()> {
-    let mut stored = std::fs::read(dir.join("millgate.db"))?;
-    stored.extend(std::fs::read(dir.join("millgate.db-wal")).unwrap_or_default());
+    let mut stored = std::fs::read(dir.join("flowgrid.db"))?;
+    stored.extend(std::fs::read(dir.join("flowgrid.db-wal")).unwrap_or_default());
     let logged = logs.0.lock().unwrap().clone();
     assert!(logged.len() > 100, "the log was not captured");
     for secret in secrets {

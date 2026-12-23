@@ -28,7 +28,7 @@ const BROWSER: &str = r#"cd -- "$1" && npm ci && npx playwright test"#;
 const WEBHOOK: &str = r#"url=$1 expect=$2; shift 2
 status=$(curl -sS -g --proto =http,https -o /tmp/reply -w '%{http_code}' "$@" -- "$url") || exit 1
 head -c 4096 /tmp/reply 2>/dev/null; echo
-echo "millgate: HTTP $status"
+echo "flowgrid: HTTP $status"
 case "$expect" in
   "") case "$status" in 2??) ;; *) exit 1 ;; esac ;;
   *) [ "$status" = "$expect" ] ;;
@@ -114,9 +114,9 @@ pub fn action(
         "webhook" => (CURL, webhook(with, headers)),
         "zscan" | "qa-sephire" => {
             let (prefix, target) = if uses == "zscan" {
-                ("MILLGATE_ZSCAN", "profile")
+                ("FLOWGRID_ZSCAN", "profile")
             } else {
-                ("MILLGATE_QASEPHIRE", "plan")
+                ("FLOWGRID_QASEPHIRE", "plan")
             };
             for (name, from) in [("MG_URL", "URL"), ("MG_KEY", "KEY")] {
                 let from = format!("{prefix}_{from}");
@@ -202,8 +202,8 @@ mod tests {
         let with = map(&[("plan", "p1"), ("wait", "false")]);
         let built = action("qa-sephire", &with, &map(&[]), host).unwrap();
         for var in [
-            "MG_URL=value of MILLGATE_QASEPHIRE_URL",
-            "MG_KEY=value of MILLGATE_QASEPHIRE_KEY",
+            "MG_URL=value of FLOWGRID_QASEPHIRE_URL",
+            "MG_KEY=value of FLOWGRID_QASEPHIRE_KEY",
             "MG_TARGET=p1",
             "MG_WAIT=false",
         ] {
@@ -211,7 +211,7 @@ mod tests {
         }
         let missing = action("zscan", &with, &map(&[]), |_| None).unwrap_err();
         assert!(
-            missing.to_string().contains("MILLGATE_ZSCAN_URL"),
+            missing.to_string().contains("FLOWGRID_ZSCAN_URL"),
             "{missing}"
         );
         let scan = action("secret-scan", &map(&[]), &map(&[]), host).unwrap();

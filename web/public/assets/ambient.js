@@ -3,7 +3,7 @@
 // so that it can be pasted into any other head script without sharing its names.
 (function () {
   var root = document.documentElement, stored = null;
-  try { stored = localStorage.getItem("millgate.ambient"); } catch (e) { /* storage refused: the default stands */ }
+  try { stored = localStorage.getItem("flowgrid.ambient"); } catch (e) { /* storage refused: the default stands */ }
   var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   root.dataset.ambient = stored === "on" || stored === "off" ? stored : reduce ? "off" : "on";
   // Nothing moves behind a hidden tab. The animations keep their place and carry on from it.

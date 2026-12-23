@@ -1,6 +1,6 @@
-# MillGate: review instructions
+# Flowgrid: review instructions
 
-MillGate is a CI server in one static Rust binary (server and runner), with the React UI embedded.
+Flowgrid is a CI server in one static Rust binary (server and runner), with the React UI embedded.
 State is one SQLite file behind one pooled connection. Runners call the server; nothing connects
 in to a runner. It runs code from repositories and holds deploy secrets, so review in this order:
 security, correctness, data, UI. Say what breaks and why.

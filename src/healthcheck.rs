@@ -1,4 +1,4 @@
-//! `millgate healthcheck`: for the container's HEALTHCHECK, because the image has no shell,
+//! `flowgrid healthcheck`: for the container's HEALTHCHECK, because the image has no shell,
 //! curl or wget. Asks this host's server for `/readyz`, prints one line, exits 0 or 1.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -10,9 +10,9 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(clap::Args)]
 pub struct Options {
     /// The address the server listens on, as for `server`
-    #[arg(long, env = "MILLGATE_LISTEN", default_value = "127.0.0.1:8080")]
+    #[arg(long, env = "FLOWGRID_LISTEN", default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
-    /// The server has a certificate. Also assumed when MILLGATE_TLS_CERT is set
+    /// The server has a certificate. Also assumed when FLOWGRID_TLS_CERT is set
     #[arg(long)]
     tls: bool,
 }
@@ -52,7 +52,7 @@ fn target(listen: SocketAddr) -> anyhow::Result<SocketAddr> {
 }
 
 pub async fn run(options: Options) -> anyhow::Result<()> {
-    let tls = options.tls || std::env::var_os("MILLGATE_TLS_CERT").is_some_and(|v| !v.is_empty());
+    let tls = options.tls || std::env::var_os("FLOWGRID_TLS_CERT").is_some_and(|v| !v.is_empty());
     let address = target(options.listen)?;
     let scheme = if tls { "https" } else { "http" };
     // The certificate is not checked, and that is all right here. It is made for a name, and
@@ -99,7 +99,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             anyhow::bail!("not ready: {}", check.unwrap_or("unknown"))
         }
         Ok(Err(_)) => anyhow::bail!(
-            "no answer on {address} (a server with a certificate needs --tls or MILLGATE_TLS_CERT)"
+            "no answer on {address} (a server with a certificate needs --tls or FLOWGRID_TLS_CERT)"
         ),
         Err(_) => anyhow::bail!("no answer from {address} within {} s", TIMEOUT.as_secs()),
     }

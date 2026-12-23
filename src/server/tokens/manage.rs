@@ -59,7 +59,7 @@ pub struct View {
     user_id: i64,
     owner: String,
     public_id: String,
-    /// What the UI shows, and what appears in audit rows: `mgt_` and the public id.
+    /// What the UI shows, and what appears in audit rows: `fgt_` and the public id.
     prefix: String,
     name: String,
     scope: &'static str,

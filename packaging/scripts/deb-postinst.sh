@@ -7,7 +7,7 @@ if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
     # that is running gets the new binary once its current runs have finished (the unit drains
     # on stop), without making this command wait for them.
     if [ -n "${2:-}" ]; then
-        systemctl try-restart --no-block millgate-runner.service || true
+        systemctl try-restart --no-block flowgrid-runner.service || true
     fi
 fi
 exit 0

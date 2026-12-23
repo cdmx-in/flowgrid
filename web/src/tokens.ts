@@ -1,9 +1,9 @@
 // What the API tokens pages work out, kept apart from the pages so that node can test it.
 // Times are Unix seconds, as the server sends them. `now` is a parameter, never read here.
 
-export const PREFIX = "mgt_";
+export const PREFIX = "fgt_";
 /** What a secret scanner looks for. The server sends the same text in `limits.token_regex`. */
-export const TOKEN_REGEX = "mgt_[0-9a-f]{12}_[0-9a-f]{64}";
+export const TOKEN_REGEX = "fgt_[0-9a-f]{12}_[0-9a-f]{64}";
 
 export type Scope = "read" | "write";
 export type Tone = "neutral" | "warning" | "danger";

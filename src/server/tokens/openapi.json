@@ -1,10 +1,10 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "MillGate API",
+    "title": "Flowgrid API",
     "version": "1",
     "summary": "Run and read CI jobs with a personal API token.",
-    "description": "The same API the web UI uses, for the routes below. Authenticate with `Authorization: Bearer mgt_<public_id>_<secret>`. A token never does more than its user can: the smaller of the user's role now, the token's scope and the token's project list applies. Timestamps are Unix seconds, UTC. Errors are `{\"error\": {\"code\", \"message\"}}`. Admin operations, token management and everything about users, settings, runners and integrations are not available to tokens.",
+    "description": "The same API the web UI uses, for the routes below. Authenticate with `Authorization: Bearer fgt_<public_id>_<secret>`. A token never does more than its user can: the smaller of the user's role now, the token's scope and the token's project list applies. Timestamps are Unix seconds, UTC. Errors are `{\"error\": {\"code\", \"message\"}}`. Admin operations, token management and everything about users, settings, runners and integrations are not available to tokens.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -706,7 +706,7 @@
       "bearerToken": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "mgt_<12 hex>_<64 hex>",
+        "bearerFormat": "fgt_<12 hex>_<64 hex>",
         "description": "A personal API token, made under Account, API tokens. The scopes named in a requirement are the token scope the operation needs: `read` (any token) or `write`."
       }
     },
@@ -1005,7 +1005,7 @@
                   },
                   "public_id": {
                     "type": "string",
-                    "description": "What the UI shows after `mgt_`"
+                    "description": "What the UI shows after `fgt_`"
                   },
                   "name": {
                     "type": "string"
@@ -1187,7 +1187,7 @@
           },
           "pipeline": {
             "type": "string",
-            "description": "The `.millgate.yml` text a run starts from. Empty for a GitHub project"
+            "description": "The `.flowgrid.yml` text a run starts from. Empty for a GitHub project"
           },
           "pipeline_sha256": {
             "type": "string"

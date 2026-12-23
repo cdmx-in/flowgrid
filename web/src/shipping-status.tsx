@@ -66,7 +66,7 @@ export function LogShipping({ me }: { me: Me }) {
               <ShipConfirm title="Ship everything again?" confirm="Ship everything again" danger busy={action.busy}
                 onConfirm={() => post("/shipping/reset", { confirm: true }).then(() => setReset(false))} onCancel={() => setReset(false)}>
                 <p>
-                  Resetting the checkpoints sends everything MillGate has recorded again, from the very beginning: every step log line, audit event and run event,
+                  Resetting the checkpoints sends everything Flowgrid has recorded again, from the very beginning: every step log line, audit event and run event,
                   including what happened before shipping was first turned on, whatever you chose for that then. Documents already in OpenSearch with the same id are
                   not duplicated, but if you changed the index prefix, the instance name or the rotation since they were sent, they are written again under the
                   new names and you will have them twice. Nothing is deleted from OpenSearch.
@@ -104,8 +104,8 @@ export function LogShipping({ me }: { me: Me }) {
             {kinds.map(([name, on]) => <li key={name}><Mark tone={on ? "ok" : "off"}>{on ? "Shipped" : "Not shipped"}</Mark> {name}</li>)}
           </ul>
           <p className="muted">
-            Step logs can contain secrets that a build printed. They leave MillGate when shipped, and OpenSearch has no per-project permissions here: anyone who can read <code>{s.index_prefix}-*</code> reads the logs of every project, private repositories included. MillGate's own logs are not part of this:
-            use Fluent Bit or Docker's logging driver for them. Cleaning up in OpenSearch is OpenSearch's job; MillGate's log files are not touched.
+            Step logs can contain secrets that a build printed. They leave Flowgrid when shipped, and OpenSearch has no per-project permissions here: anyone who can read <code>{s.index_prefix}-*</code> reads the logs of every project, private repositories included. Flowgrid's own logs are not part of this:
+            use Fluent Bit or Docker's logging driver for them. Cleaning up in OpenSearch is OpenSearch's job; Flowgrid's log files are not touched.
           </p>
           {s.dashboards_url && <p><a href={s.dashboards_url} target="_blank" rel="noopener noreferrer">Open in OpenSearch Dashboards</a></p>}
         </>

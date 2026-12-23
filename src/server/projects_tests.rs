@@ -50,7 +50,7 @@ async fn user(app: &App, name: &str, admin: bool, role: &str) -> anyhow::Result<
             .execute(&app.db)
             .await?;
     }
-    Ok(format!("millgate_session={token}"))
+    Ok(format!("flowgrid_session={token}"))
 }
 
 async fn text(app: &App, sql: &'static str) -> anyhow::Result<String> {

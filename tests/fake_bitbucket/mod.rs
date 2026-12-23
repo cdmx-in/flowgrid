@@ -1,4 +1,4 @@
-//! A local stand-in for the parts of the Bitbucket Cloud API millgate calls, written from
+//! A local stand-in for the parts of the Bitbucket Cloud API flowgrid calls, written from
 //! Atlassian's API description. It can share our misreadings of it: nothing here has met the
 //! real thing. Shared by the server's tests.
 
@@ -31,7 +31,7 @@ pub struct Data {
     /// Number to (commit, head branch, title, fork). The API gives the head's first 12
     /// characters only, as Bitbucket does.
     pub pulls: BTreeMap<u64, (String, String, String, bool)>,
-    /// Commit to `.millgate.yml`. A commit that is not here does not exist.
+    /// Commit to `.flowgrid.yml`. A commit that is not here does not exist.
     pub files: BTreeMap<String, String>,
     /// Commit, state and key of each build status.
     pub statuses: Vec<(String, String, String)>,
@@ -213,7 +213,7 @@ async fn answer(
             page(&data, &fake.url, &uri, items)
         }
         // Only a whole hash names a file.
-        ("GET", ["repositories", WORKSPACE, _, "src", sha, ".millgate.yml"]) => {
+        ("GET", ["repositories", WORKSPACE, _, "src", sha, ".flowgrid.yml"]) => {
             return match data.files.get(*sha) {
                 Some(file) => file.clone().into_response(),
                 None => StatusCode::NOT_FOUND.into_response(),

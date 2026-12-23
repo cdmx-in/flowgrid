@@ -37,9 +37,9 @@ impl Key {
         ensure!(
             file.is_some()
                 || data_dir.join("master.key").exists()
-                || !data_dir.join("millgate.db").exists(),
+                || !data_dir.join("flowgrid.db").exists(),
             "{} has a database but no master.key: the secrets sealed in it cannot be opened without \
-             the key. Restore master.key from the backup, or point MILLGATE_MASTER_KEY_FILE at it. \
+             the key. Restore master.key from the backup, or point FLOWGRID_MASTER_KEY_FILE at it. \
              To start with new secrets on purpose, make a key first: `openssl rand -hex 32 > master.key`, mode 0600",
             data_dir.display()
         );
@@ -105,7 +105,7 @@ mod tests {
         // A first start: nothing yet, and the key is made.
         check(None)?;
         // A database and no key: a restore that forgot it.
-        std::fs::write(dir.join("millgate.db"), b"")?;
+        std::fs::write(dir.join("flowgrid.db"), b"")?;
         let error = check(None).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(error.contains("no master.key"), "{error}");
         // The key named on purpose is read, or its absence is the error of `load`.

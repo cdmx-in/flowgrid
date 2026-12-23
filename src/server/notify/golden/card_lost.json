@@ -81,7 +81,7 @@
                 "buttonList": {
                   "buttons": [
                     {
-                      "altText": "Opens run 17 in MillGate",
+                      "altText": "Opens run 17 in Flowgrid",
                       "color": {
                         "blue": 0.0,
                         "green": 0.3529,
@@ -101,8 +101,8 @@
           }
         ]
       },
-      "cardId": "millgate-run-42"
+      "cardId": "flowgrid-run-42"
     }
   ],
-  "fallbackText": "MillGate: run 17 of billing-api was lost."
+  "fallbackText": "Flowgrid: run 17 of billing-api was lost."
 }

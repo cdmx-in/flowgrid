@@ -205,19 +205,19 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     if !runs::take(&app.store, &access, runner_id, run.id, lease, time).await? {
         return Ok(None);
     }
-    let mut env = vec![("MILLGATE_RUN_NUMBER", run.number.to_string())];
+    let mut env = vec![("FLOWGRID_RUN_NUMBER", run.number.to_string())];
     if let Some(url) = &app.external_url {
-        env.push(("MILLGATE_RUN_URL", format!("{url}/runs/{}", run.id)));
+        env.push(("FLOWGRID_RUN_URL", format!("{url}/runs/{}", run.id)));
     }
     if !run.sha.is_empty() {
-        env.push(("MILLGATE_COMMIT", run.sha.clone()));
+        env.push(("FLOWGRID_COMMIT", run.sha.clone()));
     }
     match run.kind.as_str() {
-        "branch" => env.push(("MILLGATE_BRANCH", run.branch)),
-        "tag" => env.push(("MILLGATE_TAG", run.ref_name)),
+        "branch" => env.push(("FLOWGRID_BRANCH", run.branch)),
+        "tag" => env.push(("FLOWGRID_TAG", run.ref_name)),
         "pr" => {
-            env.push(("MILLGATE_BRANCH", run.branch));
-            env.push(("MILLGATE_PR_NUMBER", run.ref_name));
+            env.push(("FLOWGRID_BRANCH", run.branch));
+            env.push(("FLOWGRID_PR_NUMBER", run.ref_name));
         }
         _ => {}
     }
