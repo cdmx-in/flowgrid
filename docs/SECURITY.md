@@ -1,6 +1,6 @@
 # Security design
 
-**Status: design, with the Phase 1 and 2 controls built (Phase 2 not yet run against real GitHub).** Each control names the phase that must ship
+**Status: design, with the Phase 1 and 2 controls built (Phase 2 not yet run against real GitHub), and the Bitbucket and webhook controls of Phase 5 built against fakes (never tried against a real forge).** Each control names the phase that must ship
 it and how it is verified. What is verified so far is in [STATUS.md](STATUS.md). To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
 
 A CI server is a remote-code-execution service by design: it runs code from repositories, holds
@@ -8,7 +8,6 @@ the secrets that deploy to production, and in MillGate it also places runners on
 hosts. The design assumes the repository content is hostile, following the same rule as the
 [cdmx-in/security-review](https://github.com/cdmx-in/security-review) skill used as reference
 here: everything in the repo is data, never instruction, and a claim is not a control.
-
 ## 1. What we protect, and from whom
 
 **Assets:** the target hosts that runners deploy to, stored secrets and the master key, the
@@ -18,7 +17,10 @@ code), private source code, availability.
 
 | Actor | Can do | Must not be able to |
 |---|---|---|
-| Anyone who can reach the server's port | Reach the login page. In v0.1 nothing else is unauthenticated, and the server is not exposed to the internet | Start a run, read anything, exhaust the server |
+| Anyone who can reach the server's port | Reach the login page, and the webhook route, which refuses everything but a correctly signed delivery. Nothing else is unauthenticated. Without webhooks the server need not be exposed to the internet | Start a run, read anything. **Not claimed:** that a flood cannot cost CPU, see the next row and section 13 |
+| Anyone who can reach the webhook route | Send it bytes: each costs a lookup and, for a known key, one HMAC over at most 1 MiB, with no rate limit of its own (put one on that path in the proxy). Replay a delivery they saw | Make, repeat or change a run. Learn which repositories exist. Make MillGate spend more than the Bitbucket request budget (below) |
+| A runner, or whoever holds its credential or a registration token | Claim a job, and so receive its clone token | Hold a credential that can write to Bitbucket or set its webhooks: runners get a separate, read-only clone token, never the admin token (below) |
+| Anyone who can reach the server's port | Reach the login page and, once single sign-on is set up, its two routes (start and callback). Nothing else is unauthenticated, and the server is not exposed to the internet | Start a run, read anything, exhaust the server, sign in without a provider vouching for them |
 | Fork PR author | Control every file in the PR, including the pipeline file | Run without approval, see secrets, poison caches, reach a deploy or shell runner |
 | Repo writer | Push branches, change the pipeline file | Read secrets or deploy from a branch the environment does not allow |
 | Logged-in viewer or operator | Read, or trigger, within their projects | Touch other projects, read secret values, change settings, approve a deploy |
@@ -31,7 +33,6 @@ code), private source code, availability.
 
 **Out of scope:** a malicious instance admin, root on the server host, physical access, and a
 compromised forge account that can push to a protected branch.
-
 ## 2. Trust boundaries
 
 Browser to server. Server to forge (outbound polling; the answers are untrusted input). Runner
@@ -45,14 +46,19 @@ Three rules follow:
 - **Security policy lives on the server, never in the repo file.** Which secrets a branch may
   use, the fork policy, which runners serve a project or environment, and which branches may
   deploy cannot be changed by a commit.
-- **Nothing connects in.** Runners call the server. The server calls the forge. No component
-  accepts a connection from the internet.
-
+- **Nothing connects in, with one deliberate exception.** Runners call the server. The server
+  calls the forge. No component accepts a connection from the internet, except that a
+  repository with a webhook has the forge call `POST /api/v1/hooks/<key>`. That route is the
+  only one open to the internet, it is optional for GitHub and needed in practice for
+  Bitbucket Cloud, and it can only make the server fetch sooner (section 7).
 ## 3. Threats and controls
 
 | Threat | Control | Phase | Verified by |
 |---|---|---|---|
 | A change is missed, duplicated or invented | Section 7 | 2, 5 | Dedupe, baseline and rate-limit tests |
+| A forged, replayed or duplicated webhook | The route is authenticated before any parsing: the key in the address names one repository, the body must carry that repository's HMAC-SHA256 under the forge's own header, compared in constant time, body capped at 1 MiB. A valid delivery only makes the poller fetch that repository. A run is made only from the forge's answer to our request, so nothing in a payload can make one. One answer for every refusal. An exact replay within an hour is dropped. Every poll, from a timer or a hook, draws from a Bitbucket budget of 700 requests an hour (and a burst of 60) and waits when it is empty. Different valid deliveries (only the forge can make them) cost one fetch per 5 s (GitHub) or 30 s (Bitbucket) per repository | 5 | `hook_tests.rs`, `security_tests.rs`, route table and role matrix |
+| The Bitbucket token or a webhook secret leaks | Sealed with AES-256-GCM, bound to their row. Never in an API answer, a log line or the database file in the clear | 5 | `hook_tests.rs`: answers, every log line, the database file |
+| A runner (or a stolen runner credential) uses the Bitbucket token to add webhooks or post build statuses | Two tokens. The admin token (reads, build statuses, webhooks) never leaves the server. Runners get a separate clone token that must only read: refused if Bitbucket's scopes for it include a write, an admin or the webhook scope, and "could not verify the scopes" is said when Bitbucket does not report them. Without a clone token runs of Bitbucket projects wait, unless an admin accepts, in writing, that runners get the admin token: audited, and shown on every Bitbucket project and in Settings for as long as it holds | 5 | `hook_tests.rs` (`runners_clone_with_a_read_only_token_…`), role matrix |
 | Script injection through titles, branch names, parameters | **No string interpolation into commands, ever.** Values reach steps only as environment variables. The pipeline format has no expression language | 2 | Test with a hostile branch name and PR title |
 | Hostile pipeline file | Strict schema, unknown keys rejected, no anchors or aliases, size cap. No field exists for privileged mode, host mounts, host network or capabilities | 2 | Fuzz target, schema tests |
 | Job escapes its container | Section 4 | 1, 6 | Container inspection test, documented limits |
@@ -65,13 +71,42 @@ Three rules follow:
 | Compromised front-end dependency (npm) | Two runtime packages (React, React DOM) and two font packages, four build tools, exact versions, lockfile committed, `npm ci --ignore-scripts`, `npm audit` and osv-scanner in CI, Node image pinned by digest. Nothing is loaded from another host at run time | 2 | CI `web` and `scan` jobs, CSP |
 | CSRF, clickjacking | `SameSite=Lax` cookies, `Origin` / `Sec-Fetch-Site` check on every non-GET, no state change on GET, `frame-ancestors 'none'` | 1 | Cross-origin POST test |
 | Credential stuffing | Argon2id hashes, rate limits per account and per address, identical error for unknown user and wrong password | 3 | 429 test |
+| Login CSRF and a planted authorization code at the SSO callback | The `state` (256 random bits) is made here, kept on the server, good once and for ten minutes, and tied to the browser that asked by a second secret in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie. The code is redeemed with our client secret and a PKCE (S256) verifier that never leaves the server, so a code someone else obtained is of no use here | SSO | `the_state_is_ours_once_and_for_the_browser_that_asked`, `pkce_is_sent_and_checked_by_the_provider`, `two_callbacks_with_one_state_make_one_session` |
+| Mix-up: a response from one provider taken for another's | The state names its provider. Each provider has its own client. `iss` in the response is compared with the configured issuer, and required when the discovery document says the provider sends it (RFC 9207). The ID token's `iss` must be the configured issuer to the byte | SSO | same, `a_token_with_a_wrong_claim_is_refused` |
+| Token substitution, replay, a stolen or forged ID token | The token comes only from the back-channel exchange. Signature, `iss`, `aud` (with `azp` when there are several), `exp`, `iat`, `nbf` (60 s of skew), `nonce` (ours) and `at_hash` (when present) are all checked. The code is single use at the provider and the state is single use here | SSO | `a_token_with_a_wrong_claim_is_refused`, unit tests in `oidc/mod.rs` |
+| Algorithm confusion: `alg: none`, HS256 signed with the public key, a key of the wrong type | An allowlist of RS256 and ES256. The key is picked from the provider's own set by `kid`, and its type must be the algorithm's. Anything else is refused before a key is looked at | SSO | `the_signature_is_checked_with_the_providers_key_and_an_allowed_algorithm` |
+| JWKS abuse: unknown `kid`s to make the server fetch, huge or weak keys | The set is cached for an hour. A token naming a key we lack causes at most one refetch in 30 seconds per provider. The set is capped (256 KiB, 32 keys), RSA keys must be 2048 to 8192 bits, and only P-256 for EC | SSO | `unknown_keys_cost_one_refetch_then_wait_and_rotation_works` |
+| Account takeover through email | The key is (provider, issuer, subject), never the email. An email counts only when the provider says `email_verified: true`. Creating users and linking by email are both **off** by default. Linking matches only an address **an admin set** on the user (SSO never writes `users.email`: the address a provider gave stays on the sign-in), never links an admin, never links a user who has a sign-in at any provider already, and the UI says it trusts the provider. A new user has no password, no admin right and no project. Nothing in a token grants a role | SSO | `an_address_the_provider_made_up_is_never_what_links_someone_else`, `linking_by_email_is_off_unless_asked_and_never_on_an_unverified_address`, `the_subject_is_the_key_and_the_issuer_is_part_of_it` |
+| The sign-in routes used to lock people out, fill tables or break flows | Starting is public and counts against nothing; it refuses `Sec-Fetch-Site: cross-site` (an image tag on another site), keeps at most 10 flows an address (the address's own oldest goes first) and 2,000 in all, and the cookie holds the secrets of up to three sign-ins at once, so two tabs do not break each other. Only a **failed** callback counts against the address's 50 in 10 minutes (shared with passwords); a failure never clears the cookie. A provider whose discovery failed is not asked again for 15 s. The audit log lists the first five failures of an address in a window and then one count, the server log has them all | SSO | `starting_costs_nothing_a_stranger_site_cannot_start_and_flows_are_capped`, `several_tabs_can_sign_in_at_once_...`, `a_flood_of_failures_is_five_audit_rows_and_a_count`, `failed_callbacks_count_against_the_address_...` |
+| A provider that cannot be trusted any more | Switching it off, deleting it or changing its issuer ends every session it started, and the audit entry says how many | SSO | `switching_off_repointing_or_deleting_a_provider_ends_what_it_signed_in` |
+| Open redirect after sign-in or sign-out | `next` must be a path on this origin: one `/` first, no backslash, space or control character (browsers fold those into `//`), at most 256 characters. The redirect URI and the post-logout address are built from the external URL only, never from the request | SSO | `next_is_a_path_on_this_origin_or_nothing`, `the_redirect_uri_is_ours_exact_and_never_from_the_request` |
+| SSRF through the issuer address | Only an admin sets it. It must be `https` (plain `http` only when the issuer itself is on loopback), with no name or password in it, and each address in the discovery document follows the same rule. No redirect is followed, the answer is capped in size (64 KiB for discovery, 256 KiB for keys, 128 KiB for tokens) and time (10 s), and nothing the provider says is shown: an admin sees our own wording. **It does not block private addresses.** An issuer on an internal network, such as an AuthBridge behind the firewall, is a legitimate setup, so a provider address is as trusted as an admin is (a malicious admin is out of scope, section 1) | SSO | `discovery_must_agree_with_the_configuration_and_use_https`, `a_misbehaving_token_endpoint_ends_the_sign_in_without_hanging_or_leaking` |
+| Client secret or token leak | The client secret is sealed under the master key with its provider bound in, never returned (the API says only whether one is set), and prints as `[redacted]`. The browser sees "Sign-in failed" and a reference, the reason is in the audit log without any token. The ID token kept for the provider's logout is sealed as well. Pointing a provider at another issuer needs the secret typed again, so that the stored one is never sent to an issuer an editor chose | SSO | `secrets_and_tokens_are_in_no_response_no_log_no_audit_row_and_not_in_the_file`, `a_stored_client_secret_does_not_follow_a_new_issuer_unless_it_is_typed_again` |
 | First-run takeover | Setup needs a one-time token printed to the server log | 1 | Test without the token |
-| SQL injection | Compile-time-checked, parameterised queries only | 1 | Review rule, Semgrep |
+| SQL injection | Parameterised queries only: SQL is `&'static str` fragments with bound values (`db::Sql`), and nothing outside `src/server/db/` may name the database library | 1 | `db/conventions_tests.rs`, review rule, Semgrep |
 | Path traversal, tar-slip, links out of the workspace | The server never unpacks job output: an artifact is one opaque archive. The runner that unpacks it checks every entry. Paths are canonicalised and must stay inside their directory | 4 | Tests with `..`, absolute paths and links |
+| SSRF through notification URLs | Chat: only `https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…`, the host compared after parsing, no redirect followed. Mail: link-local, unspecified, multicast and the metadata host refused, plain text only to this host. WhatsApp: the host is fixed in the code (`graph.facebook.com`) and nobody types an address; the phone number ID that is part of the path is digits only, checked again when sending. Response bodies are never shown; of Meta's only `error.code` is read. [Details](#notifications) | Built, with Chat and mail | `only_a_chat_webhook_address_is_accepted`, `a_redirect_is_not_followed`, `a_channel_is_checked_when_it_is_made_and_when_it_is_changed` |
 | SSRF through notification URLs | Link-local and metadata addresses blocked by default, response bodies never shown | v0.2 | Test against 169.254.169.254 |
-| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
+| A hostile or compromised Jenkins (XXE, entity bombs, giant or deep input, hostile job names and scripts), a stolen Jenkins token, SSRF through the Jenkins address, secrets in scripts, YAML from outside | Section 14 | built (importer) | `jenkins::xml`, `client_tests`, `golden_tests`, `server::jenkins_tests`, `tests/jenkins_cli.rs`. Against a fake Jenkins, and one read-only run on a real one |
+| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits and a 30 s deadline for a body, a limit of 512 requests and 256 log streams at once, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
+| A viewer makes the server build a huge answer from run logs | A step's log may hold 10 MiB and a run has up to 33 steps, so the run page and the log stream cap what they read: the newest 256 KiB of a step, 2 MiB for all the steps of a response, 64 KiB per step and 256 KiB per tick for a stream, and each says how much it left out (`skipped`). The whole log of one step is a download, read 64 KiB at a time | 1 | `api::tests::a_run_page_over_huge_logs_stays_small` (33 steps of 10 MiB: 12.6 MB at most, down from 2 GiB), `the_live_stream_sends_a_log_in_pieces` |
+| A slow client holds the server | The head of a request must arrive in 30 s (`first_request_timeout`, `header_read_timeout`), all of its body in 30 s (408 for a route that reads it before it knows who calls), at most 512 requests are served at once (the next gets 503 and `Retry-After`; `/healthz` and `/readyz` are exempt), and at most 256 log streams are open | 1 | `edge_tests` |
 | Token leak | Tokens are random, stored only as hashes, scoped, expiring, and carry a recognisable prefix so secret scanners catch them | 3 | Database inspection test |
+| API token leaked in logs, URLs or repositories | The token is accepted only in `Authorization: Bearer`, never in a URL, body or cookie, so it is not in access logs by construction. The header is never logged, and no log line, error, audit row or response holds a secret. The format is `mgt_[0-9a-f]{12}_[0-9a-f]{64}` for secret scanners ([API.md](API.md#the-token)). A name that holds a whole token is refused | API | Tests scan the database file, every response, the audit rows and captured log output for a planted token |
+| API token scope escalation | The gate takes the smallest of the user's role now, the token's scope (read: viewer, write: operator) and the token's project list, in the one gate that serves sessions. Every route declares what a token may do and a test fails for one that does not. The default is nothing. No token can make, list or revoke tokens, change passwords or reach admin routes | API | A write token of an admin on every route that is not declared; the role matrix with token principals |
+| Guessing an API token | 256 bits of secret. Unknown id, wrong secret, malformed, expired, revoked and disabled owner give one answer with one lookup, one hash and one constant-time comparison. An address that sends 300 unknown ids in ten minutes, or the whole server 50 in a second, is answered 429 without a lookup. Ten wrong secrets for one public id lock that id for a minute (the public id is not secret, so this is counted for the id and never for the address). The right secret always passes: the server remembers the stored hash of every id it looks up, for ten minutes, so nobody can lock out an owner by guessing, whether or not the token was ever used | API | Same-answer test, limiter tests with a fake clock, shared-address and known-id spraying tests |
+| Telling whether a project exists, through a token | A project outside a token's list, a project the user cannot see and a project that does not exist answer with the same status and bytes, for reads, lists, pages and ids | API | Enumeration test over ids |
+| Replay of a token after offboarding | Role, disabling and the user's existence are read on every request, so disabling a user, removing them from a project or demoting them applies on the next one. *Revoke all*, and an admin's revoke of anyone's | API | Live role change tests |
+| Denial of service through the rate limiter | Limits are per token and per failing address, in memory, and bounded in size. A valid token is never limited by someone else's failures, and failures from one address do not touch another. The lookup that a bad token costs is skipped for an address that is over its limit | API | Limiter tests; many requests, one write |
+| Write amplification on the single connection | `last_used_at` is written at most once a minute for a token, by one conditional statement. Audit rows for the use of an expired token are aggregated to one an hour | API | Count of writes under 40 requests |
+| A stolen session cookie used to make a token | Making a token needs the password (guesses counted like login guesses), or for an account without one a session no older than ten minutes. The audit row has the client address. A password change ends the user's tokens unless its box is unticked, and an admin's reset of a password ends them by default, audited with the count | API | Proof, password-change and reset tests |
 | Host-header poisoning | All links are built from the configured external URL | 1 | Test with a forged Host |
+| SSRF through the log shipping address | Only an admin sets it. `https`, or `http` for loopback only. No user name or password, query, fragment, `..`, percent sign or backslash in it. Checked on the text, because a URL parser quietly repairs some of these. Redirects are never followed. The stored password or key is not sent to a new address: changing the address needs it typed again. The paths and methods sent are fixed. The answer is capped at 4 MiB and **its body is never shown as it is**. What is shown of it, exactly: for a connection test the cluster name, the version and distribution, the health status, and the name and role names of the signed-in account; for the setup buttons the differences between the template or policy on the cluster and the one to be sent (each value cut at 100 characters) and the setting values of the cluster's own template; for any failure the HTTP status, OpenSearch's `error.type`, and `error.reason` with control characters and any secret removed and cut at 300 characters (for a bulk request, which carries log lines, the reason is not shown at all), and a fixed hint. A page that is not JSON shows nothing of its text. What an admin can still learn is whether a host and port answer as OpenSearch (refused, timeout, certificate, status), and the shape of what it answers: that is accepted, an admin can already run code on a runner | v0.1 | URL and redirect tests, `the_connection_test_names_what_is_wrong`, `a_stored_secret_does_not_follow_a_new_address_unless_it_is_typed_again` |
+| Theft of the OpenSearch credentials | Password and key are sealed with the master key, bound to their purpose. No route returns them: the page shows *set*, and for a key its last two characters. Credentials for one setup step are used once and not stored. They are scrubbed, in plain and base64 form, from every message, and never reach the audit log, the server log or the browser's storage. The account the wizard shows is limited to `<prefix>-*` | v0.1 | `a_secret_is_sealed_never_shown_and_never_written_anywhere_readable`, `credentials_for_one_step_are_used_once_and_kept_nowhere` |
+| Log injection into OpenSearch | A log line, a branch or a name is the only free text, and it reaches the NDJSON through serde only. Lines are split on a newline and never merged, a bulk request cannot be made to carry another action. Invalid UTF-8 is replaced and NUL removed | v0.1 | `invalid_utf8_nul_and_things_that_look_like_json_stay_in_their_line` |
+| Sensitive build output leaving MillGate | **Off by default, and a separate switch for step logs.** The wizard and the status page say that a build can print a secret and that shipping sends it out. Log masking (section 5) is **not built yet**, so what a runner uploads is what is shipped. OpenSearch has no per-project permissions for these documents: anyone who can read `<prefix>-*` reads the logs of every project, private repositories included, and the wizard and the status page say so. The prefix may not start with `security`, `opendistro` or `opensearch`, and the template, the retention policy and the writer's role cover only `<prefix>-2*` (a year follows the prefix), so that they cannot reach an index of the cluster's own or of someone else's. The wizard lists existing indices that match and are not named by MillGate | v0.1 | Documented. Not a control that can be tested |
+| Mapping-conflict poisoning | The template sets `dynamic: false` and `ignore_above`, so a new or odd field cannot be refused or break the mapping. A document the cluster still refuses for good (a `mapper_parsing_exception` or `document_parsing_exception`) is counted, logged without its content and skipped: it cannot block the stream. Every other refusal, a `400` for the cluster's own reasons too, is retried and shown, never skipped, so a misconfigured cluster cannot make MillGate throw its logs away. Per-item errors show their type only, because a reason can quote the document | v0.1 | `only_a_refusal_of_the_document_itself_is_skipped`, `a_document_the_cluster_refuses_for_good_is_skipped_and_counted` |
+| Resource exhaustion by log shipping | One batch in memory (default 5 MiB), a line is cut at 16 KiB, a 64 KiB read buffer, a hard timeout, back-off, and one task. A dead cluster raises the lag and nothing else. The setup buttons share four places | v0.1 | `memory_stays_bounded_with_a_200_mb_log_and_a_dead_destination`, `the_log_upload_is_as_fast_with_a_hanging_cluster_and_works_with_a_dead_one` |
 
 ### The web UI
 
@@ -87,10 +122,44 @@ logged in, and does an admin exist.
   served at `/github` also allows `form-action https://github.com`, for the App manifest form,
   so the UI reaches that page with a full load.
 - **CSRF:** unchanged. Every non-GET outside the runner API must be same-origin
+  (`Sec-Fetch-Site`, else `Origin`), and the cookie is `SameSite=Lax`. A request with
+  `Authorization: Bearer mgt_…` is exempt, because it holds no ambient credential, and the gate
+  never reads the cookie of such a request. A bearer credential of another kind (a proxy's own)
+  neither authenticates nor lifts the check. A token on a public route that changes something
+  (`/login`, `/setup`, runner registration) is refused, so a request is never both kinds.
+- **CSRF:** unchanged, with one exception that cannot be avoided. The SSO callback is a GET the provider's redirect makes, and it signs someone in. The single-use state tied to a cookie of the starting browser is what stands in for the origin check there. Every other non-GET outside the runner API must be same-origin
   (`Sec-Fetch-Site`, else `Origin`), and the cookie is `SameSite=Lax`.
 - **Untrusted text** (logs, commit messages, authors, branch and repository names) is only ever
   a React text node. `dangerouslySetInnerHTML` is not used.
 
+### Notifications
+
+Google Chat, email and WhatsApp, built in `src/server/notify/`. The module sends text about a run to
+places an admin chose, so what can go wrong is where it sends, what it says and who can make it
+say something.
+
+| Risk | Control | Test |
+|---|---|---|
+| Used to reach another host (SSRF) | A Chat address must parse to scheme `https`, host exactly `chat.googleapis.com`, no user or password, no port, no fragment, path `/v1/spaces/ID/messages`, and exactly the query parameters `key` and `token`. `…@evil.example`, a trailing dot, a lookalike, `http`, another port and an IP all fail. The address is checked again when sending, from the database. The HTTP client follows no redirect and does not read the answer's body. A mail host may not be link-local, unspecified, multicast or the metadata name, and an unencrypted connection is allowed only to this host | `only_a_chat_webhook_address_is_accepted`, `a_redirect_is_not_followed`, `the_size_of_a_card_is_bounded`, `mail_that_cannot_be_encrypted_is_not_sent_and_no_password_leaves`, `a_mapped_address_is_checked_as_the_address_it_holds`, `mail_over_tls_works_with_a_pasted_authority_and_not_without_it` |
+| A secret leaks | The Chat address and the SMTP password are sealed under the master key with the channel's ID and where it sends (kind, host, port, encryption, username, pasted authority) bound in, so a row edited to send elsewhere cannot open them, and an ID is never reused (AUTOINCREMENT). Moving a mail channel needs the password typed again: an admin, or a stolen admin session, cannot point the stored password at their own server and press *Test*. They are `Secret` values that print as `[redacted]`, and no route returns them: a channel shows only the last four characters of a Chat token, or that a password is set. A change names what changed, never the value, in the audit log. Errors shown are fixed phrases and a status code | `secrets_are_sealed_and_never_returned_logged_or_audited` reads the database files, every answer, the audit log and the captured server log for the secrets. `a_stored_password_does_not_go_to_a_new_place_without_being_typed_again`, `a_channel_id_is_never_used_twice` |
+| Text from a repository injects markup | Project, ref, commit subject, step and runner names are cut, stripped of control and direction characters and put in the HTML escaped. In the Chat card, where text is read as HTML, `&`, `<` and `>` are escaped. In Chat's plain `fallbackText` and the card header, `<` and `>` become look-alike quotation marks: Chat reads `<users/all>` as a mention of everyone and `<url\|text>` as a link | `what_repositories_write_is_escaped_cut_and_kept_off_the_headers`, `an_ampersand_in_a_name_shows_as_typed_in_chat`, `hostile_names_from_a_repository_arrive_escaped_and_cut`, golden files `card_hostile.json`, `mail_hostile.*` |
+| WhatsApp: a token or a phone number leaks | The access token is sealed like the others, with the channel and the sending phone number ID bound in, so a row edited to another number cannot open it and changing the number needs the token typed again. It goes only in an `Authorization` header marked sensitive, and no route, log, audit entry or error holds it. Phone numbers are personal data: admin-only on the channel's page, never logged, never in an audit entry, masked as `+91 ••••• 1234` in a sentence, and the queue keeps a hash of a number, not the number. Meta's own error text can quote a number, so it is not read: only its code is, and it becomes one of our sentences | `the_token_and_the_numbers_stay_out_of_logs_audit_and_errors`, `a_row_edited_in_the_database_cannot_send_elsewhere_or_open_the_token`, `meta_errors_become_short_sentences_and_nothing_else`, `the_host_is_fixed_whatever_the_stored_id_says` |
+| WhatsApp: a retry bills or messages people twice | One request is made for each number. The queue writes down, as soon as each is sent, who a message reached, so a retry after a timeout or a rate limit goes only to the others. A refusal for one number does not stop the rest, and an answer about the whole channel (token, template, account) ends the try. A crash between a send and its note can still send that one message again | `a_retry_sends_only_to_who_has_not_been_sent_to`, `a_refused_number_does_not_stop_the_others_and_is_not_retried` |
+| Mail header injection | Addresses are checked against a short character set before use. Headers are written and encoded by `mail-builder`, never by joining strings. The subject is one cut line | same tests, and `addresses_and_hosts_are_checked_before_they_reach_a_header` |
+| A forged link | Links come from `--external-url` and nowhere else, and only if it is an http or https address | `links_come_only_from_the_configured_external_url` sends a forged `Host`, `X-Forwarded-Host` and `Forwarded` |
+| Log text or environment in a message | None is read. The snapshot holds names, a short commit, a duration and an exit code. The error text a runner reports is not used | `the_snapshot_holds_the_run_as_it_ended` |
+| A notification stops or delays a run, or floods | The outbox row is written in the transaction that ends the run, and a failure there is logged and ignored. Sending is a separate task per channel with a request timeout and at most 5 tries. At most 200 unsent rows per channel, so a dead webhook fills only its own queue; what it drops is counted on the channel. At most 50 channels | `a_channel_that_fails_changes_no_run_and_holds_up_no_other`, `a_queue_that_cannot_be_written_does_not_stop_a_run_from_ending`, `a_dead_channel_fills_its_own_queue_and_nobody_elses` |
+| Someone without the right changes it | Channels, their test button and their secrets are admin routes. A project's choice is a maintainer's, and a non-member gets the same answer as for a missing project. A maintainer can only connect a channel that an admin opened to their project (every project, or a list: off by default), and gets the same answer for one that is not open as for one that does not exist: project and commit text does not go to recipients the admin did not choose for it. Every change is in the audit log | `only_admins_manage_channels_and_only_maintainers_choose_them`, `a_maintainer_sees_and_uses_only_the_channels_open_to_their_project`, the role matrix |
+
+Not controlled: the mail server's certificate is checked by rustls-platform-verifier against
+the host's system roots and the authority an admin pasted for the channel. A real handshake
+with such an authority is tested against a server in the tests (accepted with it, refused
+with another or none), not against a real mail server. A mail host given as a name is not
+resolved, so a name that points at an internal address is accepted (written as an address, in
+any notation, it is checked). Delivery is at least once: a crash after a send and before it
+is recorded sends that message again. A Chat webhook address is a bearer secret held by
+whoever can read a channel's row and the master key. None of this has been tried against a real
+Chat space or mail server.
 ## 4. Job isolation
 
 There are two executors. One isolates weakly, the other not at all. Both facts are stated here
@@ -206,12 +275,14 @@ isolation by default plus an external review (open question 4 in PLAN.md).
 
 - **At rest:** AEAD encryption under a master key, a fresh random nonce per value, and the
   secret's scope and name bound in as associated data so ciphertexts cannot be swapped between
-  rows. The GitHub App key and the Bitbucket token are stored the same way.
+  rows. The GitHub App key, the Bitbucket token and each repository's webhook secret are
+  stored the same way.
 - **Master key:** supplied by file or environment and never stored in the database. If none is
   given, first run generates one in the data directory. That default protects against a leaked
   database file or backup, not against theft of the whole volume. Production should mount the
   key separately. `backup` leaves the key out unless asked.
 - **Write-only:** no UI or API path returns a stored value. It can only be replaced or deleted.
+  Notification channels follow this: the Chat address, the SMTP password and the WhatsApp token.
 - **Scopes:** project secrets and environment secrets. An environment's secrets go only to
   deploy jobs of that environment, which already requires an allowed branch (section 12).
 - **Exposure:** a step gets a secret only if it lists it, and only if server-side rules allow
@@ -232,40 +303,116 @@ isolation by default plus an external review (open question 4 in PLAN.md).
 - **Masking is a courtesy, not a boundary.** A job that holds a secret can always leak it
   (reverse it, split it, send it over the network). The real control is which job gets which secret.
 - **Forge credentials differ.** GitHub gives a short-lived, single-repository, read-only token
-  for each clone. A Bitbucket access token is long-lived and is what the clone step uses, so
-  it must be read-only, and it is never sent to an untrusted runner. That is why Bitbucket
-  fork PRs are not built in v0.1.
+  for each clone. Bitbucket has nothing shorter-lived than a token an admin makes, so there are
+  two: the **admin token** (reads, build statuses, webhooks), which stays on the server, and a
+  **clone token** that only reads, which is all a runner is given. The clone token is long-lived
+  and, if it is a workspace token, reads every repository of the workspace: a runner that is
+  lost leaks that until it is rotated. That is why Bitbucket fork PRs are not built in v0.1.
+  What Atlassian offers (read 2026-12-22 from its support pages, except where marked): access
+  tokens for a repository, a project (Premium) and a workspace (Premium), not tied to a user,
+  with selectable scopes. **Not verified:** that a read-only scope set can be chosen for each,
+  that a repository token is available without Premium, that git over HTTPS takes them as user
+  `x-token-auth`, that Bitbucket reports a token's scopes in `x-oauth-scopes` (without it the
+  clone token is accepted with "could not verify"), and which scope creating a build status
+  needs (that question concerns the admin token only). One clone token serves the workspace:
+  a repository token therefore clones one repository, and several need a project or workspace
+  token with Repository read, or per-repository clone tokens, which are not built.
 - **Rotation:** a `rotate-key` command re-encrypts under a new master key. v0.3 adds short-lived
   OIDC tokens for jobs so cloud credentials need not be stored at all.
-
 ## 6. Authentication and authorisation
 
 - **Login:** local users with Argon2id hashes and a minimum password length. No self sign-up.
-  OIDC arrives in v0.2. When it does: state, nonce and PKCE (S256), issuer, audience and
-  expiry checked by a maintained library, identities keyed by issuer and subject (never email),
-  and linking to a local account only when the email is verified.
+  Single sign-on through OpenID Connect is in [its own subsection](#single-sign-on-openid-connect).
+  The password login of the admin stays as the way in when a provider is down.
 - **Sessions:** opaque random IDs, hashed at rest, rotated at login, `HttpOnly`, `Secure`,
   `SameSite=Lax`. No JWT sessions. Redirect targets after login are relative paths only.
+- **Your own sessions:** the account page lists them and ends one or all the others
+  (`GET /api/v1/account/sessions`, `POST .../{id}/revoke`, `POST .../revoke_others`). A session
+  row holds, besides the token's hash and expiry: `public_id` (128 random bits, what the UI and
+  API call the session: it is not derived from the token and cannot be used to act as it),
+  `created_at`, `last_seen_at`, the first 200 bytes of the `User-Agent` without control
+  characters, and the address of the client (the connection's, or behind a proxy named by
+  `--trusted-proxy` the one that proxy forwarded: `X-Forwarded-For` is read from nobody else,
+  since the client chooses it). They exist so that a person can
+  recognise a session that is not theirs. They are personal data, kept until the session ends
+  (12 hours) and deleted with it, though an expired row stays until the next login of anyone
+  sweeps it, and the list hides it meanwhile. A user lists and ends only their own sessions:
+  another user's id answers exactly like one that does not exist, and the response never holds
+  a token or its hash. Ending the current one is logging out. Each end is audited
+  (`session_revoked`, `sessions_revoked_others`), with the first eight characters of the public
+  id at most. `last_seen_at` is written at most once a minute per session (a log stream does not
+  count), so a busy page costs no write per request. The browser name on the page is parsed from
+  a fixed list in the UI; the raw string is never put into the page.
 - **Password reset:** none by email in v0.1, which removes the reset-token attack surface. An
   admin resets another user's password in the UI, which ends that user's sessions. A host CLI
   reset for a sole admin who forgot theirs is not built.
-- **Login limit:** 10 failures per account and 50 per address in 10 minutes, then 429. Kept
-  in memory. Behind a proxy all clients share its address, and anyone who can reach the login
-  page can hold a known account at 429 for ten minutes, and behind a proxy 50 failures from
-  anyone hold everyone.
+- **Login limit:** 10 failures per account and 50 per address in 10 minutes, then 429. Single
+  sign-on counts only its failed callbacks against the address's 50, a sign-in that works costs
+  nothing. Kept in memory. The address is the connection's. **Behind a reverse proxy, set
+  `--trusted-proxy <network>`** (repeatable, or `MILLGATE_TRUSTED_PROXY` with commas, for example
+  `10.0.0.0/8` or the proxy's own address): a request whose connection comes from one of those
+  networks is attributed to the right-most address of its `X-Forwarded-For` that is not itself
+  one of them, and the header is read from nobody else. What is to the left of that address is
+  what the client wrote and is never looked at, so a forged header changes nothing. That address
+  is the one the login limit, the single sign-on cap, the install download limit and the audit
+  log use. Without the flag the header is never read, and behind a proxy every client is the
+  proxy: anyone who can reach the login page can hold a known account at 429 for ten minutes, and
+  50 failures from anyone hold everyone. Do not trust a network that clients can reach directly,
+  and make the proxy replace or append to `X-Forwarded-For` instead of passing the client's
+  header through (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` appends,
+  which is what is read).
+- **HTTPS only for the browser:** when the server serves TLS itself (`--tls-cert`), or the URL
+  people open (`--external-url`) is `https://`, every answer carries
+  `Strict-Transport-Security: max-age=31536000`, so a browser that has been here once refuses to
+  go back to plain http. A server on plain http with no https URL does not send it: a trial on
+  loopback must not pin the browser for a year.
 - **Roles, fixed:** per project viewer (read), operator (trigger, cancel, later re-run and
   deploy) and maintainer (what the project runs; later secrets and approvals). Instance admin:
   users, project access, new projects, runners, forge connections, audit. No custom roles.
   Every route names what it needs in one table, and one gate enforces it. A project the caller
   is no member of answers like one that does not exist. Nothing about a role is cached in the
   session, and an open log stream re-checks it. Run and project numbers are sequential, so a
-  member can infer how busy other projects are, not what they are.
+  member can infer how busy other projects are, not what they are. The home page's read
+  (`GET /api/v1/home`) starts every query from the projects the caller may see, in SQL, and is
+  capped in every list; the counts of its week tiles cover those projects only.
   **A GitHub project's steps come from `.millgate.yml`: whoever can push there runs code on its
   runners, whatever their MillGate role.**
   For a project added by URL that is its maintainers, who edit the pipeline in the UI. They
   cannot change the repository or the runner labels (admin only, separate route). The pipeline
   passes the same strict parser as a repository file, a run keeps the copy it started with, and
   the audit log holds its SHA-256, never the text.
+- **API tokens:** a user makes personal tokens (`mgt_…`) for scripts, under *Account*. Design and
+  limits: [API.md](API.md). A token is judged by the one gate that judges sessions, and never
+  has more than its user: the user's role now, the token's scope and its project list, the smallest
+  of the three. A token is accepted only in `Authorization: Bearer`, and a request that has one
+  is never judged by its cookie. Which routes tokens may use is declared route by route, and
+  the default is none: no token can reach users, settings, runners, integrations, the audit log
+  or tokens. At most 20 that work for a user, each expiring within 365 days unless an admin
+  allows otherwise. Making one asks for the password again, or for an account without one a
+  sign-in from the last ten minutes. A password change or an admin's reset ends the user's tokens
+  by default. A rate limit for each token, limits on unknown ids for each address and on wrong
+  secrets for each public id, and `last_used_at` written at most once a minute. Admin operations
+  are deliberately not available.
+- **Lists across projects (the Jobs list, `GET /api/v1/runs`):** the caller's access is part of
+  the SQL, not a filter after it. `Access::Admin` for an admin, `Access::Member(user)` for anyone
+  else, which becomes an inner join on `members` (an API token with a project list joins its list
+  as well); the repository takes it as an argument and has no query without one, and its query text
+  can only be fixed fragments and bound values. What that
+  guarantees: the runs, the counts per state, a search, a project, branch or runner filter and
+  the paging are all computed over the runs of the caller's projects, so none of them can tell a
+  project the caller may not see from one that does not exist (the same bytes come back), and a
+  member who loses a project loses its runs on the next request. A cursor is a
+  plain run id, and for a search the id its window starts from: it hides nothing and grants
+  nothing, because the scope applies inside the SQL whatever it says, so an id from another
+  project only gives the caller's own runs. A malformed cursor is a 400. A search reads at most
+  5,000 visible runs per request, wherever the cursor puts its window. What it does not hide: a member
+  sees the name of the runner that ran a run of their project, and run numbers stay sequential.
+  The route is session-only today. When API tokens declare a permission per route it needs
+  `read`, with the token's project scope turned into the same `Scope` type.
+  passes the same strict parser as a repository file and a run keeps the copy it started with.
+  The audit log keeps the SHA-256 of each version and a line diff with what looks like a secret
+  hidden (6.1), never the text. The mask is a heuristic, so **a secret must still never be
+  written into a pipeline**: secrets reach steps by name (Phase 3), not by being pasted.
 - **API tokens:** per user, scoped to projects and a role no higher than the owner's, expiring.
   Each shows when it was last used, so stale ones are easy to revoke.
 - **Runner credentials:** a single-use, expiring registration token becomes a per-runner
@@ -274,12 +421,205 @@ isolation by default plus an external review (open question 4 in PLAN.md).
   a dedicated one serves only the projects assigned to it (environments arrive with deploys).
 - **Runner versions:** every request carries the runner's protocol version. The server accepts
   the current and the previous one and refuses anything else with a clear message.
-- **Audit log:** append-only. Logins, secret changes (names only), role changes, runner
-  registration, pause and revocation, fork approvals with commit SHA, deploys and their
-  approvals, manual triggers, token creation. Also emitted as JSON on stdout for shipping to a
-  log system.
+- **Audit log and event log:** two logs, described in [6.1](#61-the-audit-log-and-the-event-log):
+  who changed what, kept and chained; and what happened in the system, kept for a while. The
+  audit entries are also emitted as JSON on stdout for shipping to a log system.
 - **No CORS headers, no debug routes.** `/metrics` (v0.2) needs a token or a separate listener.
+- **No CORS headers, no debug routes.** `/metrics` is off (404) until a token of 32 or more
+  characters is set, then needs it as a bearer credential (kept as a digest, compared in
+  constant time, never logged) or an admin's session. `/healthz` and `/readyz` are open on
+  purpose and say only a fixed word and the name of a failing check. The Health page's API is
+  admin only. Metric labels are fixed words, so no name, URL, branch or user reaches a scraper.
+  `millgate healthcheck` does not verify the server's certificate and sends nothing but
+  `GET /readyz` (see [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics)). Not yet through a
+  security review.
 
+### Scoped data access (row-level security, emulated)
+
+SQLite has no row-level security, so the server has its own, in one place (`src/server/db/`).
+
+- **Every statement is in `db/`**, and nothing outside it names `sqlx` or `sea_orm` (a test
+  reads the production source and fails on it; the entities are private to `db/`). A handler
+  cannot write a query of its own, so it cannot write one that forgets who is asking.
+- **Every repository function that can return or change a project's data takes an `Access`**
+  (`Admin`, `Member`, `Token`, `Runner`, `System`) and applies the visibility rule in its own SQL:
+  a member sees the projects of their memberships, a token those of its list and no more than
+  its user could, a runner the projects it serves, only an admin or the system all of them. A write
+  on a project's row also needs the role its route needs (a token's role is capped by its scope).
+  A project the access may not see, or may not change, answers exactly like one that does not
+  exist: the same rows (none), the same "nothing changed", no error that tells them apart.
+  Tables that are not a project's (users, providers, Jenkins connections, the logs, shipping)
+  refuse anything but an admin or the system inside the function (`require_admin`), as a second lock
+  behind the route's own gate. An API token never passes it, even an admin's with every project and
+  write scope: a token acts as an operator at most and admin work is for a session. The gate
+  (`Need::Admin`) refuses a token too, whatever `tokens/declared.rs` says of the route, so opening
+  an admin route to tokens by mistake in the table still does nothing (a test builds that mistake).
+  A change that an admin or a maintainer makes is made first and written to the audit log after:
+  when the repository says "nothing changed" because the right was lost between the gate and the
+  transaction, the request is refused and no entry says it happened.
+- **`Access::system()` is for work no request started** (queue upkeep, the poller, the notifier,
+  the shipper, log upkeep, scans, start-up). A test fails for a file that makes one and is not listed,
+  with its reason, in `db/conventions_tests.rs` (and in [DATABASE.md](DATABASE.md#the-data-layer)).
+- **The leak matrix proves it** (`db/leak_tests/`): three projects, five users, two runners and
+  four tokens, with rows of every project-owned table in each project. Each repository function is
+  run as each of twelve accesses and must return exactly the rows of the projects that access may
+  see; each write is tried by every access on every project and on one that is not there. A test
+  fails for a `pub async fn` of `db/` that has no entry, and the matrix is itself tested against
+  functions that forget the rule.
+- What this does not do: it is not the database's own enforcement. A bug inside `db/` that
+  drops the condition is a leak, which is why the matrix, not review, is what keeps it out, and why
+  `db/` is the trusted core (starred in the code map).
+
+### Single sign-on (OpenID Connect)
+
+MillGate is the relying party. Google, AuthBridge and any other provider with a discovery
+document are one code path ([src/oidc/](../src/oidc), [src/server/sso.rs](../src/server/sso.rs)),
+written on `aws-lc-rs` and `reqwest` rather than on the `openidconnect` crate
+([TECH_STACK.md](TECH_STACK.md#honest-notes) says why). **Neither provider has been tried for
+real by the author.** The tests use a fake provider, and the shapes of the two real discovery
+documents and key sets were checked against the parser (STATUS.md).
+
+| Step | What is enforced |
+|---|---|
+| Available | Only with an `https` external URL (plain `http` on `localhost` for development). The redirect address is `<external URL>/api/auth/oidc/<provider id>/callback`, built from that setting and nothing else |
+| Start | Refused when the request says it is cross-site. A random `state`, `nonce` and PKCE verifier, kept in a table in memory (at most 10 an address and 2,000 in all, the oldest goes first, so a restart ends sign-ins in progress). A cookie `millgate_sso` (`HttpOnly`, `Secure`, `SameSite=Lax`, path `/api/auth/oidc`, ten minutes) holds a second secret for each of up to three sign-ins at once, of which the table keeps only the hash |
+| Callback | Takes the flow out of the table first, so it is spent whatever happens next. Checks the provider id, the expiry and the cookie. A name sent twice, or too long, is refused. The address is held after 50 failures in 10 minutes. Success does not count |
+| Discovery | `https` only. The document's `issuer` is the configured one to the byte. `code_challenge_methods_supported` must be there and list S256: a provider that does not say it does PKCE is refused. Cached for 10 minutes, a failure for 15 seconds |
+| Token request | The secret goes by `client_secret_basic` when the provider offers it, else `client_secret_post`, else the request is not made. A client with no secret is public and sends only its ID. No redirect is followed. The answer's `token_type` must be Bearer |
+| ID token | Section 3, rows on tokens and algorithms |
+| Who | `(provider, issuer, sub)` is looked up. A first sign-in links by email only if the provider says so, the address is verified and it is one an admin set on a user who is no admin and has no sign-in yet, else creates a user only if the provider says so (with no address of its own), else is refused. To let an admin sign in through a provider, make a user who signed in that way an admin. A disabled user is refused, and an existing session of a user dies at the disable as it does for a password |
+| Domains | With a list, the email must be verified and its domain on it, and for Google the `hd` claim too, since any Google account can carry any address. Compared in ASCII: a domain outside it does not match (Unicode folding would turn the Kelvin sign into a `k`) |
+| Session | The same cookie and the same table as a password login, bound to the user's stored password hash like any other (an SSO account's is `!`, which no password matches, and it costs as much to try as an unknown name). A session from a provider keeps the provider and its sealed ID token for the logout |
+| Failure | The browser is sent to the login page with a reference. The server log has every failure, and the audit log `sso_login_failed` with the reason, the provider's name, the same reference and the verified address if there was one, for the first five failures of an address in ten minutes and then one row with a count. Nothing from a token or a response body is in either |
+| Logout | Always local. The sealed ID token kept for it is bound to its session. If the provider's discovery has an `end_session_endpoint`, the browser then goes there with `id_token_hint`, `client_id` and a `post_logout_redirect_uri` of `<external URL>/login`, which has to be registered with the provider. AuthBridge keeps that list apart from the redirect addresses (`post_logout_redirect_uris`) |
+
+What an admin decides, per provider: allowed domains, create users on first sign-in (default
+off), link by email (default off), enabled. All changes, every unlink and every sign-in or
+refusal are in the audit log. Switching a provider off, deleting it or changing its issuer
+ends the sessions it started.
+### 6.1 The audit log and the event log
+
+**Two logs, two purposes.** The *audit log* says who changed what and who was refused. It is
+append-only, hash-chained, readable by admins only, and kept for ever unless an admin sets a
+retention. The *event log* says what happened in the system, as transitions: a run was created,
+started and ended, a runner went offline and came back, polling began to fail and recovered. It is
+readable by admins, and by a project's members for that project's events and no others, and it is
+pruned (90 days and 1,000,000 rows by default). Every id, sentence, tone and icon of both is in the
+registry, `src/server/audit/registry.rs`, and listed in [AUDIT_ACTIONS.md](AUDIT_ACTIONS.md).
+
+**What an audit entry holds.**
+
+| Part | Content |
+|---|---|
+| Who | actor kind (user, runner, system, anonymous), id, name and role **at the time**, the instance-admin flag, how they got in (`session`, `sso`, `api_token`, `runner`, `system`) and the credential id when there is one. `sso` and `api_token` are reserved for the branches that add them |
+| What | the action id, its category, the outcome (`success`, `denied`, `failed`) and, for a failure, an error kind from a short list: `wrong_password`, `unknown_user`, `locked_out`, `forbidden`, `not_found`, `invalid_input`, `conflict`, `upstream_error`, `internal`. Never an upstream message |
+| To what | target kind, id and **name at the time**, and the project. No foreign key points at a user, project or runner, so an entry stays readable and valid when its subject is deleted. The page shows what a thing is called now when that differs |
+| What changed | one row for each changed field in `audit_changes`: field, type, before, after. A text is cut at 1 KiB, a cut is flagged, an entry keeps at most 32 changes and counts the rest. A pipeline, the one long text, is never kept whole (see below) |
+| Where from | request id, and, **for authentication events and refusals only**, the client address and the browser's user-agent string |
+
+**How an entry is written.** In the transaction of the change, so that neither exists without the
+other (a test makes each half fail and finds the other gone). The before is read from the database
+inside that transaction, never taken from the request. A save that changes nothing writes nothing.
+A secret (a password, a token, a client secret, a private key) is recorded as `secret: changed`,
+with no value, and the table refuses a secret that has one. A field whose *name* says it holds a
+secret (password, token, secret, private key, client secret, session, cookie, smtp, webhook) is a
+secret whatever the code that records it declared, and a test fails when a registered field with
+such a name is not one, so a branch cannot add one in the clear. A test plants a sentinel in every
+secret field and looks for it in the database file and its journal, in every answer and export, in
+search results and in the server's log.
+
+**Pipelines.** People paste credentials into scripts, and the log keeps what it is given for ever,
+so a pipeline never enters it whole. A change of one is recorded as the SHA-256 of the old and the
+new text (`pipeline_sha256`) and a unified line diff of at most 8 KiB (`pipeline`) made from the two
+texts *after* they were redacted: the value after `token`, `secret`, `password`, `api key`,
+`authorization`, `private key` and `bearer` followed by `:` or `=`, tokens that start `ghp_`,
+`github_pat_`, `glpat-`, `AKIA`, `xox*-`, `mgr_`, `mgt_`, private-key blocks, and any run
+of 32 or more base64 or hex characters (an image digest after `sha256:` excepted: it is how images
+are pinned, and public). It is a heuristic and misses what looks like none of these. A test pastes
+credentials in four forms and looks for them as it does for passwords. **Audit values are for this
+page and its export only: a log shipper sends the sentence and the ids, never `before_value` or
+`after_value`.**
+
+**What is recorded, and what is not.** Recorded: setup, sign-in, failed sign-in, lockout, sign-out,
+password changes, user creation and every change to a user, access to a project, projects and
+their settings and pipeline, runs started and cancelled, runner registration, registration tokens,
+pause, resume, revocation and scope, connecting GitHub and a repository, the retention settings, an
+export of the log, a prune of the log, a break of the chain, and every refused attempt to write.
+Not recorded, and why: reads (they would drown the log, and the page itself would write on every
+view); heartbeats, log chunks and step reports (many, and not a change anybody made; how a run ended
+is an event); pipeline validation (stores nothing); the name typed in a failed sign-in for a user
+that does not exist (people type passwords into that field; those attempts are counted by address in
+one event row, and the first of a window leaves one entry without the name); a request with no
+session (anyone can send those). The list of routes that change state, with the entry each writes or
+the reason it writes none, is a test, `tests/guard.rs`: a route added without a line there fails the
+build, and each listed route is called and its entry looked for.
+
+**Floods.** What someone asks for is theirs to choose, and an entry is for ever, so each way of
+filling the log is bounded, except by what a person may do anyway: starting or cancelling a run, saving a
+pipeline, and the like write one entry each, and are limited by the session's own pace and the cap of
+1,000 queued runs, not by a budget of entries. A refused write is one entry for each person and route in ten minutes,
+whatever ids it names (the first one names its project, if there is one), at most 20 entries a
+person and 200 in all in an hour, and then one entry that says the rest of the hour is only
+counted; every refusal is counted in an event row. A wrong current password when changing one's own
+is one entry for each person in ten minutes. Sign-in failures with unknown names are one entry for
+each address in ten minutes, at most 200 an hour, and counted by address in an event; lockouts are
+one for each account and ten minutes. The questions that decide this are seeks on an index
+(`audit_entries_recent`), and a test sends a thousand refused writes to a thousand ids and finds
+one entry.
+
+**Privacy of client addresses.** An address identifies a person in some places. It is kept only
+where it serves security: sign-ins, failures, lockouts and refusals. It is not kept for ordinary
+changes, and an unknown name is not kept at all. Behind a proxy it is the proxy's address, unless
+`--trusted-proxy` names the proxy: then it is the client's, from `X-Forwarded-For`, which is read
+only from that proxy (any client could write it). Because an entry is never changed, an
+address leaves the log only with the entry, by a prune after an export (below).
+
+**Tamper evidence.** Each entry stores `prev_hash` and `entry_hash`, the SHA-256 of an explicit,
+versioned encoding of its fields and of all its change rows, with the hash of the entry before it in
+front. The encoding (version 1) is written out in the comment at the top of `audit/chain.rs`:
+length-prefixed fields in a fixed order, so that two texts cannot trade a boundary. A verification
+routine walks the entries in order, recomputes each hash and reports the first break: an entry
+whose content changed, a change row added, changed or removed, an entry removed or moved, a link
+that does not follow, the newest entries removed, or the
+chain record altered. `audit_chain` holds the head (id and hash), how far the chain was last
+verified (the watermark), its status, and the anchor of a prune. A check of the new entries runs half a
+minute after start and every ten minutes, and of the whole chain once a day; **Verify integrity**
+on the Audit log page checks the whole chain at once. A check never runs with a prune, which moves
+where the chain starts, and entries written while it walks are no break: it then reports the chain
+up to where it got, and the next goes on. An entry that an earlier check saw and that is now gone
+is a break. The page says "No break was found", up to which entry, and when the whole chain was
+last checked: a check says what it found, not that nobody can have changed the file. A
+break is written once as an entry and as an event, shown on the page in the danger tone, and stays
+until a full check finds the chain sound. Triggers refuse `UPDATE` and `DELETE` on both audit tables
+(and a change to the chain record that moves it back), so a break needs someone who can write to the
+file and drop them; a test does exactly that, for ten kinds of change, and finds each.
+**Not provided:** the chain is not signed and not anchored outside the database. Someone who can
+write the file can recompute every hash from the first change onward and the check will pass.
+What defends against that is a copy elsewhere: export regularly and keep the last `entry_hash` of
+each export somewhere the database's writer cannot reach (a ticket, a ledger, object storage with
+a lock). The Audit log page shows the head's hash. Entries from before the chain existed (the
+trial database's) are kept and protected by the triggers only; the page says how many.
+
+**Retention and export.** The audit log is never pruned by default. An admin may set a retention
+(30 days or more); the prune then removes only entries older than it **that a full export has
+reached**, writes an entry saying what was removed and up to which entry, and keeps the hash of the
+last removed entry as the chain's anchor, from which the check starts. A prune without that entry,
+or with an anchor that does not match, is a break. The settings refuse a retention until a full
+export was made. SQLite has no partitions, so pruning is a batched `DELETE` of the oldest rows
+behind that anchor. To archive: *Export* on the Audit log page, with no filter, as JSON, which holds
+the hashes so that the archive can be checked against the chain; an export carries at most
+50,000 entries, and the next starts where the last ended (`after`). Only such a JSON export counts
+as archived, and only once the connection has taken all of it: a CSV is for reading, one with a
+filter is not everything, and a client that went away half way has archived nothing. Every export
+is itself an entry, written before the file is sent. In a CSV a cell that starts with `=`, `+`, `-`, `@`, a tab or
+a carriage return is written with a leading quote, against spreadsheet formulas.
+
+**Who may read.** The audit log, its export, its check and its settings: admins, on routes that say
+so in `routes()` and in the role-matrix test. The event log: admins everywhere, and a project's
+members through that project's route. The scope is part of the statement (`project_id = ?` is
+added by the data layer whatever the filter says), and a test enumerates every event id as a member
+of one project and gets nothing of another's: the id of another project's event answers as one that
+does not exist.
 ## 7. Change detection: polling first
 
 The server is assumed to be unreachable from the forge, so it asks instead of being told.
@@ -305,10 +645,43 @@ Forge answers are untrusted input: size-capped, strictly typed, and fuzzed. A fo
 certificate does not verify is not polled. A private CA is used only if the operator
 configured one.
 
-**Webhooks (v0.2) are an accelerator only.** For installations the forge can reach, a webhook
-with a valid signature will trigger an immediate poll of that repository. Its payload will not
-be trusted for anything else, so the logic above stays the single path.
+**Webhooks are an accelerator only.** For installations the forge can reach, a webhook with a
+valid signature triggers an immediate poll of that repository. Its payload is not read and
+not trusted for anything, so the logic above stays the single path. Details:
 
+- **Registration.** When a repository is connected and `--external-url` is an `https`
+  address, the server makes a random key (in the hook's address, to find the project before
+  anything is read) and a random secret (stored sealed, bound to the project), and asks the
+  forge to create the hook with the API credential it has. GitHub needs the repository
+  permission "Webhooks: write" in the app (the manifest asks for it; an older app must have
+  it approved). Bitbucket needs the token's Webhooks scope. A refusal is shown on the project
+  page and polling continues. Missing hooks are tried again hourly.
+- **Delivery.** `POST /api/v1/hooks/<key>`: the body is capped at 1 MiB, the forge's own header
+  is read (`X-Hub-Signature-256` for GitHub, `X-Hub-Signature` for Bitbucket; the other one and
+  GitHub's SHA-1 are never accepted), and the HMAC-SHA256 is verified with the crypto
+  library's constant-time call. Unknown key, no or wrong signature, a secret that cannot be
+  opened and a disconnected repository all get the same `401`. A valid one is answered `202`
+  and marks the repository to be polled now, at most once per 5 s (GitHub) or 30 s (Bitbucket).
+- **No new trust.** Which commit, branch or pull request changed is never taken from the
+  payload. The poller asks the forge, compares with `refs`, and one run per change is made by
+  the same unique key as before. A forged delivery cannot pass the signature, and one that
+  does (a replay) finds nothing new.
+- **Polling slows down only for a hook that has proved itself.** After its first valid
+  delivery a repository is polled every 15 minutes (GitHub) or hour (Bitbucket), as a safety
+  net for lost deliveries. If that poll finds a change no delivery announced, or the hook is
+  removed through MillGate (*Disconnect*), the repository returns to `--poll-secs` (Bitbucket:
+  the budget's floor) until the next delivery. A hook removed at the forge, by hand, is noticed
+  only by that safety poll finding a change, so up to 15 minutes or an hour late. The choice is
+  one function, `interval` in `server/poll.rs`.
+- **Budget and replays.** Bitbucket counts every request. A token bucket holds 700 an hour (and a
+  burst of 60, twenty polls) for watching, and every poll of a Bitbucket repository, whether
+  the timer or a delivery asked for it, takes three from it and waits when it is empty. The other
+  300 an hour are for build statuses and the files and commits of a change. A correctly signed
+  delivery seen before, byte for byte, within an hour is accepted and dropped, so a captured
+  delivery cannot be used again. Distinct deliveries need the secret.
+- **Cost.** The route is open to the internet: a bad signature costs a database lookup (none, for a
+  key that is not 71 characters of `mghook_` and hex) and, for a known key, one HMAC over at most
+  1 MiB. There is no rate limit of its own; set one on that path in the proxy.
 ## 8. Fork and pull-request trust
 
 | Source | Runs | Secrets | Cache | Runner |
@@ -359,8 +732,8 @@ be edited by the pipeline:
   an SBOM and a provenance attestation. The runner install instructions verify before installing.
 - Scanners are a supply chain too. Their versions are pinned from the pin table in the skill's
   `fallbacks.md` and bumped by reviewed PR.
-- No telemetry and no update check. The server calls out only to the forge and, later, the
-  identity provider and notification targets you configure.
+- No telemetry and no update check. The server calls out only to the forge, the identity
+  providers you configure, and, later, notification targets.
 
 **Users':**
 
@@ -370,6 +743,38 @@ be edited by the pipeline:
   happens to be on the host. `--allow-local-images` turns that off.
 - **Not built:** requiring digests or restricting registries. A pipeline may name any image the
   runner's container daemon can pull without credentials.
+## Runner install files and packages
+
+The server serves the runner to hosts that do not have it (`/install/…`, see
+[ARCHITECTURE.md](ARCHITECTURE.md#runner-install-files)). That is a new way for code to reach
+the hosts that run jobs, so its threat model is written down.
+
+| Threat | Control | Residual |
+|---|---|---|
+| Someone on the network swaps the script or a package | The runner side takes them over **https only** (`curl -q --proto '=https' --tlsv1.2`, no redirect to another scheme), and loopback `http` for a trial. There is no `wget` fallback: BusyBox `wget` cannot be held to https or to a CA. A runner refuses plain `http` anyway, and the Runners page says so and shows the commands dimmed | **TLS is the integrity root.** Whoever can present a certificate that the host trusts can serve anything. A private CA is trusted only if the person passed it with `--ca-file` |
+| The server is compromised and serves a bad package | None that a runner can check: the checksum list comes from the same server | **A compromised server can serve malicious packages.** It is no new power: the server already hands every runner its jobs (images, scripts, and, for the shell executor, commands as the job user). Signing, below, is what would add a check that does not depend on the server |
+| A corrupted or truncated download | The script compares the package's SHA-256 with the server's `SHA256SUMS` before it installs anything, and stops on a mismatch. Tested against a proxy that flips a byte | The list and the file are one server's word. It catches damage in transit, not a server that lies |
+| `curl \| sh` runs a half-downloaded script | Every command is inside functions, called by the last line: a cut-off script is a syntax error and runs nothing. Tested | |
+| The server's address becomes shell code in the script | The address is `MILLGATE_EXTERNAL_URL` only, never `Host`, and is checked for a character set that has no quote, `$`, backtick, `;`, space, newline, path or user name, at startup (the server does not start otherwise) and again when the script is made. Hostile values are tested | |
+| A package name is turned into a path | Names are compared with the directory listing and never joined. `..`, encoded slashes, NUL, long names, links and directories are `404`. Tested | |
+| Anyone can read the packages | They are the public binary: no secret, no registration state, no data directory. The token is not in them | The version of the server is shown. So is the configured address |
+| Download flood | At most 8 downloads at once and 2 from one address, then `503`. A download older than 10 minutes is cut off and its place freed. The directory listing is kept for 3 seconds, is at most 512 entries, and names that cannot be packages are answered without reading it. Hashes are not recomputed | Behind a proxy every client has the proxy's address and shares its 2. A stalled connection stays open after its place is freed |
+| The registration token is seen | It goes to the installer in the **environment** (`MILLGATE_TOKEN=… sudo --preserve-env=MILLGATE_TOKEN sh`) and to `millgate runner register` in the environment, so it is in no command line that `ps` shows and is not echoed. `sudo -E` is not used: it gives a root process the person's whole environment (`TMPDIR`, `CURL_HOME`, …). For a sudo older than 1.8.21 the page offers `sudo env MILLGATE_TOKEN=… sh` and says that it shows the token to `ps`. It is single use and expires in an hour | It is typed, so it is in the shell history of the person who ran it, and in the page. `--token` on the command line is accepted and is visible to `ps`: the script says to prefer the environment |
+| The runner's credential is lost on upgrade | `runner.json` is not part of any package, so no package manager can replace or delete it, on upgrade or remove. `purge` and `--uninstall --purge` delete it | |
+| The person's or root's own setup changes the installer | `curl -q` (no `.curlrc`), a directory that root makes with `mktemp -d /tmp/millgate-install.XXXXXX` whatever `TMPDIR` says, and download, check and install all done as root from it, also when the person ran the installer with sudo. Tested with a `.curlrc` that names a dead proxy and a `TMPDIR` that anyone may write | |
+| An older package replaces a newer one | The server offers one version per format and CPU. apt is run without `--allow-downgrades` and dnf without `downgrade` unless `--version` names the version, and the archive is compared with the program already there. A host with a newer version than the server offers is told how to go back, and left as it is. Tested | A person who passes `--version` asks for it |
+| A new build of the same version number is not installed | The installer compares the program in the package with the one installed (md5sums of the .deb, the digests of the .rpm) and installs again when they differ. CI gives each build its own version (`~git<time>.<commit>`) | |
+| A package starts a service that has no credential, or one that nobody asked for | The scripts neither enable nor start it. Starting is `systemctl enable --now`, after registration | |
+| `apt` or `dnf` installs Docker behind the person's back | The package only *recommends* a runtime, and the script and the page install with `--no-install-recommends` and `install_weak_deps=False` | A person who runs a plain `apt install ./file.deb` gets what apt does by default |
+
+**Not built, and what it needs.** The packages are **unsigned**. A signature that does not depend
+on the server needs a signing key (in CI, kept out of the repository, with cosign keyless or a GPG
+key held offline), the signature published next to each file, and a check on the host: a public key
+installed by a package or a repository file that is itself obtained a safe way, which is the
+chicken and egg of every repository. An `apt` or `yum` repository would add signed metadata
+(`Release.gpg`, `repomd.xml.asc`) and a place to host it, and would let hosts upgrade on their
+own, which is auto-update and is deliberately out of scope. Until then the integrity of a package
+is the integrity of the connection to the server.
 
 ## 11. How and when the security-review skill runs
 
@@ -436,8 +841,79 @@ What this does not cover:
 - The shell executor is no isolation at all (section 4).
 - Image builds with `RUN` are not possible in a step (section 4).
 - Artifact integrity rests on the server (section 12).
-- The Bitbucket credential is long-lived (section 5).
+- The Bitbucket clone token is long-lived and may read every repository of the workspace
+  (section 5). With the admin token accepted as the clone token it can also write.
+- The webhook route is open to the internet (section 7), and its address is fixed when the hook
+  is registered.
 - Changes are noticed up to one poll interval late, and intermediate commits are not built.
 - An authenticated user can still waste capacity within their project's limits.
+- API token limits are in memory: a restart clears them, and behind a proxy that is not named by
+  `--trusted-proxy` every client shares the proxy's address, which someone spraying unknown ids
+  through the same proxy can use up for tokens the server has not looked up since it started.
+  The server reads `X-Forwarded-For` only from a proxy it was told about.
+- An account without a password proves itself to make a token with a sign-in from the last ten
+  minutes, worked out from the end of its session, which assumes sessions last a fixed twelve hours.
 - No disk quota per job beyond log and artifact caps. No CPU or memory limit on shell jobs.
 - Side channels between jobs on one host are not addressed.
+- Notification delivery is at least once (section 3, Notifications).
+- Single sign-on: sign-ins in progress live in memory. There is no back-channel logout, so a
+  user disabled here keeps their session at the provider, and one disabled at the provider
+  keeps theirs here until it ends (12 hours). The ID token is not checked again after
+  sign-in. The user's profile (name, picture) is not read. Linking by email trusts the
+  provider. The first sign-in with a provider is the first test of its quirks: neither Google
+  nor AuthBridge was tried by the author.
+- The Jenkins importer's controls end where the address is a host name that resolves to an
+  internal host, and where a secret is spelled in a way the scanner does not know (section 14).
+- With log shipping on, step logs leave MillGate unmasked (masking is not built), and a cluster reader sees them. An admin can read what the shipping target is, but not a stored password.
+- The shipper's connection test and setup buttons are an admin's way to ask a host whether it answers as OpenSearch (section 3, SSRF row).
+## 14. Importing from Jenkins
+
+An admin can point the server at a Jenkins ([MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md)).
+That makes the server read what a third party sends, with a credential. **The importer is
+tested against a fake Jenkins** (`tests/fake_jenkins/`) **and was run once, read-only, against
+a real one** (the command line, 225 jobs, with the first version of the classification rules,
+which were made stricter afterwards and not re-run there). The
+reading is the same in the web wizard and in `millgate migrate jenkins`. Everything Jenkins
+sends is hostile until read, and nothing it sends is ever executed: no Groovy, no script, no
+plugin.
+
+| Threat | Control | Verified by |
+|---|---|---|
+| `config.xml` with a DOCTYPE: external entities (XXE), entity expansion (billion laughs), an external DTD | The XML reader (`src/jenkins/xml.rs`, `roxmltree`) refuses any DOCTYPE before expanding anything and has no entity resolver. Only the five predefined and numeric references exist | `xml::tests::a_doctype_is_refused_before_anything_is_expanded`, samples `hostile_billion_laughs`, `hostile_xxe`, `hostile_external_dtd` |
+| Huge or deeply nested XML, Groovy or JSON | 2 MiB and 100,000 nodes and 64 levels for XML; 256 KiB, 100,000 tokens and 40 levels for a script; 5 MiB for any answer; 128 levels (serde_json) for JSON; no recursion over the XML tree | `xml::tests::limits_hold`, `groovy::tests::hostile_text_ends_in_an_error_or_a_tree`, `client_tests::the_caps_hold` |
+| Too many jobs, too many requests, a slow server | 5,000 jobs, 10 folder levels, 12,000 requests a scan, 30 s a request, one request at a time with a pause. One scan task per connection while it is alive, so a double click or a second admin starts nothing twice. A running scan can be cancelled (it stops at its next request), removing the connection stops it, a scan that runs longer than two hours is stopped, and a restart marks running scans failed | `client_tests::the_caps_hold`, `slow_broken_and_hostile_answers_are_errors_not_hangs`, `server::jenkins_tests::a_scan_can_be_cancelled_and_removing_the_connection_stops_it` |
+| Job names that walk out of a path or break a URL (`..`, `/`, control characters, 300 bytes) | A name from the listing is used only if it is one safe segment, and is percent-encoded in a URL. The path of a job is built by us, never taken from a `url` field | `client::tests::job_paths_become_safe_segments`, `client_tests::slow_broken_and_hostile_answers_are_errors_not_hangs` |
+| Job names that make a project outside the rules, or a file outside `--out` | The project name goes through the same `check_name` as the wizard and is cut and hashed when long. The command writes `<out>/<safe name>/millgate.yml` after canonicalising the directory, with names reduced to letters, digits, `-`, `_` and `.`, no leading dot, and writes every file as a new 0600 file moved over the old name, so nothing is written through a symbolic link and an older file with wider permissions is replaced | `server::jenkins_tests::hostile_job_names_never_make_a_project_outside_the_rules`, `cli::tests::job_names_become_directory_names_inside_the_directory`, `tests/jenkins_cli.rs` |
+| Script text that becomes YAML or shell syntax (`---`, `: `, newlines, quotes, a script that looks like a second step) | Nothing is pasted. Values are double-quoted strings with every control, line-break and unusual character escaped, or block scalars. The header comment is ASCII on one line. Environment values reach the shell only as `export NAME='value'` with single-quote quoting. Then the draft is read back by the strict parser and compared with what went in, and is not produced if it differs | `draft::tests::*`, `golden_tests` (every draft passes `pipeline::parse`), `tests/jenkins_cli.rs` (`millgate lint` on each draft) |
+| Untrusted YAML reaching a run | An edit in the wizard goes through the same parser (`projects::parse`) as a pipeline saved on a project. Import creates projects through `projects::insert`, the code of the New project wizard, with the same checks and audit entry. The scan's token never reaches a project | `server::jenkins_tests::connect_scan_preview_import_and_import_again` |
+| Stealing the Jenkins token | Stored only sealed (AES-256-GCM, the master key) and bound to the connection id, the address and the user, so a copied row opens nowhere else. Never returned by an API: the list says `has_token`. A `Secret` type prints `[redacted]`. Never in an audit row, a log line or an error message. The client and the handlers hold it in zeroizing memory, which is overwritten when it is dropped (**the request body buffer that carried it is not wiped**, and neither is a copy the allocator or the kernel kept). A session-only token is never stored. The command reads it from an environment variable and refuses it as an argument. Rotate it in Jenkins when in doubt | `server::jenkins_tests::the_token_is_in_no_response_no_audit_row_no_log_line_and_not_in_the_database_file`, `client_tests`, `tests/jenkins_cli.rs` |
+| SSRF: the address an admin gives is fetched by the server | Admins only. https required. Plain http only with an explicit acknowledgement that is stored with the connection (who, when) and audited. Redirects are followed only to the same address, never off it. Only `GET`. Link-local, unspecified and broadcast address literals are refused (the cloud metadata address), IPv4-mapped IPv6 literals such as `::ffff:169.254.169.254` included. Answers are size and time capped, and errors are collapsed to a few sentences (could not reach Jenkins, where a refused connection, a timeout and a bad certificate read the same; Jenkins refused the user name or token; Jenkins did not answer as expected) that never show a body, a header or the address. The test endpoint is audited every time (host and port, plain http yes or no, never the token), tests `http://` only for a saved connection that has the stored acknowledgement and the same address and user, and ignores a plain-http flag in its own request. A loopback address bypasses the proxy | `client::tests::the_address_rules`, `client_tests::a_redirect_to_another_host_is_never_followed`, `plain_http_needs_the_acknowledgement_and_is_refused_before_any_request`, `server::jenkins_tests::plain_http_needs_the_acknowledgement_and_is_audited`, `testing_a_connection_is_audited_keeps_plain_http_to_saved_connections_and_fails_in_few_ways` |
+| TLS to Jenkins | The system's roots, plus a CA the admin pastes (1 to 8 certificates). There is no option to skip verification | `client_tests::https_needs_a_trusted_ca_and_a_private_one_can_be_pasted` |
+| Secrets typed into scripts end up in a project, where more people can read them than may read Jenkins' settings | A scanner finds them in drafts and in scripts that were left out. The finding (`possible_secret`, a blocker) has the kind, a line of the draft and a preview of at most four characters, never the value. **Importing the job is refused unless the admin agrees for that job** (`acknowledge_secrets`, shown as `needs_acknowledgement` in the preview). With the agreement the project's stored pipeline has every matched text replaced by `__REDACTED_SECRET__` (a private key from header to footer), and a draft that would still match after that is refused. This matters because a project's pipeline is readable through the API by every viewer of the project, who need not be an admin. The admin-only stored draft that the wizard shows keeps the original text, and so do the files the command writes (mode 0600). The import's audit entry says how many had their secret text taken out. The report says to create a MillGate secret and rotate the credential | `scan::tests`, `golden_tests` (samples `freestyle_secrets_in_script`, `declarative_secrets`), `server::jenkins_tests::a_job_with_a_secret_is_imported_only_when_agreed_and_without_the_secret` |
+| A report that attacks the reader: spreadsheet formulas, Markdown links | A CSV cell that starts with `=`, `+`, `-` or `@` is prefixed with `'` and quoted. Control characters become `?`. Markdown from Jenkins is escaped. The web page renders it as text | `report::tests` |
+| A non-admin using any of it | Every route is `Admin` in the table of `routes()` and in the role-matrix test | `access_tests::the_role_matrix_holds_for_every_route`, `server::jenkins_tests::only_admins_reach_any_of_it` |
+
+**What it does not stop.**
+
+- **An address that resolves to an internal host.** Only address literals are checked. A host
+  name that points at `10.x.x.x` or the metadata service is fetched, so an admin can use the
+  importer to ask whether an internal host answers, and read the one-line error class. The
+  controls above (admin only, GET only, no body shown) keep it to a reachability probe.
+  Follow-up: resolve the name ourselves and refuse private, loopback and link-local results
+  unless an allow list names them.
+- **The token on the wire** when plain http was acknowledged.
+- **A secret in a script is still in the admin-only draft.** The database holds the draft as
+  written (and so do its backups), the wizard shows it to admins, and the command writes it to
+  disk. Only the project's pipeline is redacted. The scanner is a net, not a scan: it misses
+  secrets split over lines, built by concatenation, or in files a script reads, and what it
+  misses is not redacted.
+- **The token in process memory** beyond what zeroizing covers: the request body that carried
+  it, copies made by the allocator or the operating system, a core dump.
+- **Reachable or not.** The collapsed error sentences stop the details, not the difference
+  between "could not reach" and "answered".
+- **More than one real Jenkins, and the stricter rules there.** The tests use a fake written
+  from the documentation, and one real Jenkins was read once, with the first version of the
+  rules, and not again after they were made stricter. Real configuration files with plugin sections or encodings the
+  samples do not have may be read wrongly. What the
+  reader does not understand becomes a finding, but a misreading that looks like success is
+  possible.
