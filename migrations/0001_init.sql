@@ -387,7 +387,7 @@ CREATE TABLE steps (
   step_index INTEGER NOT NULL CHECK (step_index >= 0),
   name TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN
-    ('queued', 'running', 'success', 'failure', 'cancelled', 'timed_out', 'skipped')),
+    ('queued', 'running', 'success', 'failure', 'cancelled', 'timed_out', 'lost', 'skipped')),
   exit_code INTEGER,
   PRIMARY KEY (run_id, step_index)
 ) STRICT;

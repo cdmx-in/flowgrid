@@ -455,3 +455,38 @@ async fn looking_for_transitions_that_are_not_there_writes_nothing() -> anyhow::
     assert_eq!(states.len(), 3);
     done(dir)
 }
+
+#[tokio::test]
+async fn a_run_whose_runner_went_silent_is_lost_with_its_running_step() -> anyhow::Result<()> {
+    // The end-to-end tests found this: a run that ends `lost` ends its running step as `lost`
+    // too, and a schema that does not know that state refuses the update, so the run stayed
+    // `running` for ever and the reaper logged an error every second.
+    let (app, dir) = test_app().await?;
+    let p = project(&app, "api-server").await?;
+    let r = runner(&app, "build-01").await?;
+    let (run, _) = queue::create(&app, p).await?.expect("a run");
+    assert!(queue::claim(&app, r).await?.is_some());
+    sqlx::query("UPDATE steps SET state = 'running' WHERE step_index = 0")
+        .execute(&app.db)
+        .await?;
+    sqlx::query("UPDATE runs SET lease_expires_at = 1 WHERE state = 'running'")
+        .execute(&app.db)
+        .await?;
+    queue::expire(&app).await?;
+    assert_eq!(
+        text(&app, "SELECT state FROM runs WHERE id = 1").await?,
+        "lost"
+    );
+    assert_eq!(
+        text(&app, "SELECT group_concat(state) FROM (SELECT state FROM steps WHERE run_id = 1 ORDER BY step_index)")
+            .await?
+            .split(',')
+            .next()
+            .unwrap_or(""),
+        "lost"
+    );
+    // Ended already: ending it again changes nothing.
+    assert!(!queue::end(&app, run, "lost", "again").await?);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
