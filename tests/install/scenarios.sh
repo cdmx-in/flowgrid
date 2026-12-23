@@ -408,6 +408,13 @@ main_phase() {
 
   # --- The other format, on a host that has a package manager.
   if [ "$FAMILY" = rpm ]; then
+    # apt and dpkg as extra packages (EPEL has both) do not make it a Debian host.
+    mkdir -p /tmp/aptshim && printf '#!/bin/sh\nexit 1\n' >/tmp/aptshim/apt-get && cp /tmp/aptshim/apt-get /tmp/aptshim/dpkg
+    chmod 755 /tmp/aptshim/*
+    OUT=$(PATH=/tmp/aptshim:$PATH MILLGATE_TOKEN=$T3 sh /tmp/runner.sh --no-start --name alsoapt 2>&1); RC=$?
+    says "an rpm host that also has apt: exit status 0" "rc=$RC" "rc=0"
+    expect "  the rpm package is the one installed" rpm -q millgate-runner
+    purge
     run_with "$T3" --no-start --format tar --version "$V2_BIN" --name astar
     says "--format tar on an rpm host: exit status 0" "rc=$RC" "rc=0"
     expect "  the program is in /usr/local/bin" mode /usr/local/bin/millgate "755 root:root"

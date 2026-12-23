@@ -3,7 +3,7 @@ Subject: [MillGate] billing-api: run 17 failed
 ✗ Failed
 Run 17 failed
 
-A step failed. The run stopped there.
+A step failed.
 
 Project: billing-api
 Branch: main

@@ -187,6 +187,12 @@ Builds that are not releases carry `~git<commit time>.<commit>` in the package v
 `MILLGATE_BUILD`), so apt and dnf see each as newer than the one before and older than the release. Settings such as `HTTPS_PROXY` and `MILLGATE_RUNTIME` go in
 `/etc/millgate/runner.env`.
 
+Each run gets its own Docker network. On a host that already has many, Docker can run out of
+address pools, and every run then fails with `all predefined address pools have been fully
+subnetted`. Set `MILLGATE_RUN_SUBNETS` in `/etc/millgate/runner.env` to a free IPv4 range from /16 to
+/28, such as `10.250.200.0/24`, and restart the runner: it takes a /28 of it for each run. The range
+must not overlap anything the host reaches.
+
 To **upgrade** a runner, run the script again (upgrade the server first). To **remove** one, run it
 with `--uninstall`, then revoke the runner on the Runners page.
 

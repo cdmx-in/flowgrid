@@ -3,7 +3,7 @@ Subject: [MillGate] <script>alert(1)</script> "quoted" 'single' & café 😀 Bcc
 ✗ Failed
 Run 17 failed
 
-A step failed. The run stopped there.
+A step failed.
 
 Project: <script>alert(1)</script> "quoted" 'single' & café 😀 Bcc: evil@example.com
 Branch: feature/<b>x</b> X-Injected: 1

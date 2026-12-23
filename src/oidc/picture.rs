@@ -43,7 +43,9 @@ pub async fn fetch(http: &Http, issuer: &str, address: &str) -> R<Picture> {
 async fn get(http: &Http, issuer: &str, address: &str) -> R<Picture> {
     let loopback = check_issuer(issuer)?;
     let url = url_ok(address, loopback, "the picture address")?;
-    let own = Url::parse(issuer).is_ok_and(|i| i.host_str() == url.host_str());
+    // The scheme and port too: the issuer's own trust does not extend to another port on its
+    // host, which can be a different, unrelated service.
+    let own = Url::parse(issuer).is_ok_and(|i| i.origin() == url.origin());
     let client = if own {
         http.client.clone()
     } else {
