@@ -272,14 +272,14 @@ async fn what_an_entry_mentions_may_be_deleted_and_the_entry_stays_readable() ->
 {
     let (app, dir) = test_app().await?;
     let boss = history(&app).await?;
-    let raj = count(&app, "SELECT id FROM users WHERE username = 'raj'").await?;
+    let raj = count(&app, "SELECT id FROM users WHERE email = 'raj'").await?;
     let at = format!("/api/v1/audit/{}", last(&app, "user.disabled").await?.id);
     let (_, before, _) = call(&app, get(&at, &boss)).await?;
     assert_eq!(before["entry"]["target"]["exists"], true);
 
     sqlx::raw_sql(
-        "DELETE FROM members; DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE username = 'raj');
-         DELETE FROM users WHERE username = 'raj'; DELETE FROM runs; DELETE FROM runner_projects;
+        "DELETE FROM members; DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE email = 'raj');
+         DELETE FROM users WHERE email = 'raj'; DELETE FROM runs; DELETE FROM runner_projects;
          DELETE FROM projects;",
     )
     .execute(&app.db)

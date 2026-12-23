@@ -27,19 +27,22 @@ export function Activity({ me, id }: { me: Me; id?: number }) {
   );
 }
 
-/** Runs and Activity, the two tabs of a project. They are links (two pages), drawn like the tabs of tabs.tsx. A project's runs are the newest 50. */
-export function ProjectTabs({ id, at, runs }: { id: string; at: "runs" | "activity"; runs?: number }) {
+export type ProjectAt = "runs" | "pipeline" | "activity";
+
+/** Runs, Pipeline and Activity, the tabs of a project. They are links, drawn like the tabs of tabs.tsx. A project's runs are the newest 50. */
+export function ProjectTabs({ id, at, runs }: { id: string; at: ProjectAt; runs?: number }) {
   const current = (name: string) => (at === name ? "page" : undefined);
   return (
     <nav className="tabs" aria-label="Project">
       <Link to={`/projects/${id}`} aria-current={current("runs")}><TabLabel tab={{ label: "Runs", icon: "rocket", count: runs === undefined ? undefined : runs >= 50 ? "50+" : runs }} /></Link>
+      <Link to={`/projects/${id}?tab=pipeline`} aria-current={current("pipeline")}><TabLabel tab={{ label: "Pipeline", icon: "file_code" }} /></Link>
       <Link to={`/projects/${id}/activity`} aria-current={current("activity")}><TabLabel tab={{ label: "Activity", icon: "history" }} /></Link>
     </nav>
   );
 }
 
-/** What a project is, at the head of each of its pages: its name, role, where it comes from, how it runs, and its two tabs. */
-export function ProjectHeader({ p, at, actions }: { p: Project; at: "runs" | "activity"; actions?: ReactNode }) {
+/** What a project is, at the head of each of its pages: its name, role, where it comes from, how it runs, and its tabs. */
+export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; actions?: ReactNode }) {
   const last = p.runs[0]?.state;
   const tone = stateTone(last);
   return (

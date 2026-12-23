@@ -2,6 +2,7 @@
 
 mod clone;
 mod docker;
+mod native;
 
 use crate::net::is_loopback;
 use crate::protocol::{self, Heartbeat, HeartbeatReply, Job, Register, Registered};
@@ -81,6 +82,11 @@ pub struct RunOptions {
     /// `runsc` (gVisor) or `kata-runtime`. The runner does not start without it
     #[arg(long, env = "MILLGATE_RUNTIME")]
     runtime: Option<String>,
+    /// IPv4 range that the network of each run is cut from, a /28 each, such as
+    /// `10.250.200.0/24`. For a host whose Docker address pools are used up. It must not
+    /// overlap anything the host reaches. Without it, Docker picks the addresses
+    #[arg(long, env = "MILLGATE_RUN_SUBNETS")]
+    run_subnets: Option<String>,
 }
 
 /// What registration leaves on disk, mode 0600.

@@ -240,6 +240,7 @@ async fn keys_are_id_and_foreign_keys_are_named_for_what_they_point_at() -> anyh
         "event_states",
         "project_polls",
         "project_hooks",
+        "user_avatars",
     ]
     .into();
     let mut bad = Vec::new();
@@ -655,6 +656,7 @@ async fn deleting_follows_the_policy_of_each_foreign_key() -> anyhow::Result<()>
         ("api_token_projects", 0),
         ("members", 0),
         ("user_identities", 0),
+        ("user_avatars", 0),
         ("jenkins_connections", 1),
     ] {
         let n: i64 =

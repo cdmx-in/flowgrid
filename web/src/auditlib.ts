@@ -65,21 +65,6 @@ export function actorLabel(a: Pick<Actor, "kind" | "id" | "name">, me?: number |
   return a.name || "A user";
 }
 
-/** Letters for an avatar: the first of up to two words. Works on any script. */
-export function initials(name: string): string {
-  const letters = Array.from(name.trim()).filter((c) => /[\p{L}\p{N}]/u.test(c));
-  const parts = name.trim().split(/[\s._-]+/).filter(Boolean).map((w) => Array.from(w).find((c) => /[\p{L}\p{N}]/u.test(c)) ?? "");
-  const pick = parts.length > 1 ? [parts[0], parts[1]] : letters.slice(0, 2);
-  return pick.join("").toUpperCase() || "?";
-}
-
-/** One of eight colour classes, the same for the same name. */
-export function avatarClass(name: string): string {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.codePointAt(0)!) >>> 0;
-  return `av-${h % 8}`;
-}
-
 /** "Chrome 159 on Linux" from a user agent. */
 export function browserOf(ua: string | undefined): string {
   if (!ua) return "";

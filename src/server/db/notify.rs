@@ -7,6 +7,7 @@
 
 use super::entity::{notify_channels, notify_outbox};
 use super::{Access, Conn, Result, Sql};
+use crate::protocol::Job;
 use crate::server::auth::Role;
 use crate::server::notify::{Config, Event, MAX_PENDING, Outcome, Rule, Tls, clean};
 use sea_orm::{ColumnTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter};
@@ -35,12 +36,28 @@ struct RunFacts {
     finished_at: Option<i64>,
     project: String,
     runner: String,
+    /// The resolved pipeline, to tell a step the run stopped at from one `on_failure: ignore`
+    /// let it past.
+    job: String,
 }
 
 #[derive(FromQueryResult)]
 struct StepFacts {
+    step_index: i64,
     name: String,
     exit_code: Option<i64>,
+    state: String,
+}
+
+/// Whether a step at this index (0 is the checkout, never ignored) was told to go unnoticed.
+fn ignored(job: &str, step_index: i64) -> bool {
+    let steps = serde_json::from_str::<Job>(job)
+        .map(|j| j.steps)
+        .unwrap_or_default();
+    usize::try_from(step_index - 1)
+        .ok()
+        .and_then(|i| steps.get(i))
+        .is_some_and(|s| s.on_failure == "ignore")
 }
 
 /// Restricts a statement to the projects whose run the access may end: a runner of the project,
@@ -155,7 +172,7 @@ pub async fn enqueue(c: &impl Conn, access: &Access, run_id: i64, state: &str) -
 async fn snapshot(c: &impl Conn, run_id: i64, outcome: Outcome) -> Result<Event> {
     let run = Sql::new(
         "SELECT r.number, r.kind, r.ref_name, r.branch, r.sha, r.message, r.started_at, r.finished_at,
-                p.name AS project, COALESCE(u.name, '') AS runner
+                p.name AS project, COALESCE(u.name, '') AS runner, r.job
          FROM runs r JOIN projects p ON p.id = r.project_id
            LEFT JOIN runners u ON u.id = r.runner_id
          WHERE r.id = ",
@@ -164,17 +181,29 @@ async fn snapshot(c: &impl Conn, run_id: i64, outcome: Outcome) -> Result<Event>
     .one::<RunFacts>(c)
     .await?
     .ok_or_else(|| DbErr::RecordNotFound(format!("run {run_id}")))?;
-    let step = Sql::new(
-        "SELECT name, exit_code FROM steps
-         WHERE run_id = ",
-    )
-    .bind(run_id)
-    .text(
-        " AND state IN ('failure', 'timed_out', 'lost', 'cancelled')
-         ORDER BY step_index LIMIT 1",
-    )
-    .one::<StepFacts>(c)
-    .await?;
+    // A run that passed stopped at nothing, however a step beside it was marked. Of a run that
+    // did not, the first step that ends it: a cancel or a lost runner always does, whatever
+    // `on_failure` says (the runner never read it, having never decided the step's outcome);
+    // a failure or a timeout only when its own step was not told to go unnoticed.
+    let step = if outcome == Outcome::Success {
+        None
+    } else {
+        Sql::new(
+            "SELECT step_index, name, exit_code, state FROM steps
+             WHERE run_id = ",
+        )
+        .bind(run_id)
+        .text(
+            " AND state IN ('failure', 'timed_out', 'lost', 'cancelled')
+             ORDER BY step_index",
+        )
+        .all::<StepFacts>(c)
+        .await?
+        .into_iter()
+        .find(|s| {
+            matches!(s.state.as_str(), "cancelled" | "lost") || !ignored(&run.job, s.step_index)
+        })
+    };
     // From the server's own clock, and not for a run whose runner went silent: the time until
     // the server noticed says nothing about the build.
     let duration = match (run.started_at, run.finished_at) {
@@ -889,4 +918,36 @@ pub async fn mark_delivered(
         .exec(c)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod ignored_tests {
+    use super::ignored;
+
+    fn job(on_failure: &[&str]) -> String {
+        let steps: Vec<_> = on_failure
+            .iter()
+            .map(|f| {
+                format!(
+                    r#"{{"image":"x","script":"x","timeout_secs":null,"on_failure":"{f}","uses":"","with":{{}},"headers":{{}}}}"#
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"run_id":1,"project_id":1,"repo_url":"","commit":"","depth":0,"clone_token":"",
+                "cache":[],"env":[],"steps":[{}]}}"#,
+            steps.join(",")
+        )
+    }
+
+    #[test]
+    fn a_step_is_ignored_only_when_its_own_entry_says_so() {
+        let j = job(&["", "ignore", "continue"]);
+        assert!(!ignored(&j, 0), "the checkout, index 0, is never ignored");
+        assert!(!ignored(&j, 1));
+        assert!(ignored(&j, 2));
+        assert!(!ignored(&j, 3));
+        assert!(!ignored(&j, 99), "past the end: not ignored");
+        assert!(!ignored("not json", 1));
+    }
 }

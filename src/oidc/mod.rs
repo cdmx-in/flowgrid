@@ -4,6 +4,7 @@
 //!
 //! Nothing here touches the database or the request. The server calls it with plain values.
 
+pub mod picture;
 pub mod token;
 
 use crate::net::is_loopback;
@@ -20,17 +21,35 @@ pub const SKEW: i64 = 60;
 const MAX_DISCOVERY: usize = 64 * 1024;
 const MAX_JWKS: usize = 256 * 1024;
 const MAX_TOKEN_RESPONSE: usize = 128 * 1024;
+const MAX_USERINFO: usize = 64 * 1024;
 const MAX_KEYS: usize = 32;
 
 /// Why a step failed. It goes to the audit log and the server log, never to the browser.
 /// It is built from fixed text, status codes and host names: nothing from a response body,
-/// a token or a secret is ever put in one.
+/// a token or a secret is ever put in one. The kind, if any, is all the sign-in page is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Why(pub String);
+pub struct Why(pub String, pub Option<Kind>);
+
+/// What kind of refusal it is, for the person at the sign-in page. Without one it is a fault in
+/// the set-up, which is the admin's to fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// This person may not come in.
+    Access,
+    /// The provider gave no verified email address.
+    Email,
+    /// Another try would do.
+    Retry,
+}
 
 impl Why {
+    /// A fault in the set-up, or anything else the person can do nothing about.
     pub fn new(text: impl Into<String>) -> Self {
-        Why(text.into())
+        Why(text.into(), None)
+    }
+
+    pub fn of(kind: Kind, text: impl Into<String>) -> Self {
+        Why(text.into(), Some(kind))
     }
 }
 
@@ -176,6 +195,7 @@ pub struct Discovery {
     pub token_endpoint: Url,
     pub jwks_uri: Url,
     pub end_session_endpoint: Option<Url>,
+    pub userinfo_endpoint: Option<Url>,
     /// `client_secret_basic` is offered, or the provider did not say (its default).
     pub basic: bool,
     pub post: bool,
@@ -230,6 +250,8 @@ pub fn parse_discovery(body: &[u8], issuer: &str) -> R<Discovery> {
         jwks_uri: endpoint("jwks_uri")?,
         // Without a usable one there is no provider logout, which is no error.
         end_session_endpoint: endpoint("end_session_endpoint").ok(),
+        // Without one, a name or picture comes from the ID token or not at all.
+        userinfo_endpoint: endpoint("userinfo_endpoint").ok(),
         basic: methods.is_none() || offers("client_secret_basic"),
         post: offers("client_secret_post"),
         iss_in_response: doc
@@ -421,6 +443,7 @@ pub struct Identity {
     pub email: Option<String>,
     pub hd: Option<String>,
     pub name: Option<String>,
+    pub picture: Option<String>,
 }
 
 /// The left half of the access token's SHA-256, as the `at_hash` claim has it.
@@ -479,6 +502,7 @@ pub fn check_claims(c: &token::Claims, e: &Expect) -> R<Identity> {
         email: c.email.clone().filter(|_| c.email_verified),
         hd: c.hd.clone(),
         name: c.name.clone(),
+        picture: c.picture.clone(),
     })
 }
 
@@ -629,6 +653,32 @@ pub async fn exchange(
             .get("access_token")
             .and_then(Value::as_str)
             .map(str::to_owned),
+    })
+}
+
+/// What the userinfo endpoint says of a person, for display.
+pub struct Profile {
+    pub name: Option<String>,
+    pub picture: Option<String>,
+}
+
+/// Asks the userinfo endpoint. The answer counts only if it is about the subject of the ID token
+/// (OpenID Connect Core 5.3.2).
+pub async fn userinfo(http: &Http, url: &Url, access_token: &str, sub: &str) -> R<Profile> {
+    let request = http
+        .client
+        .get(url.clone())
+        .header("accept", "application/json")
+        .bearer_auth(access_token);
+    let body = http.send(request, MAX_USERINFO, "userinfo").await?;
+    let doc: Value = serde_json::from_slice(&body).map_err(|_| Why::new("userinfo is not JSON"))?;
+    let text = |key: &str| doc.get(key).and_then(Value::as_str).map(str::to_owned);
+    if text("sub").as_deref() != Some(sub) {
+        return Err(Why::new("userinfo is about another subject"));
+    }
+    Ok(Profile {
+        name: text("name"),
+        picture: text("picture"),
     })
 }
 

@@ -98,7 +98,7 @@ async fn health_checks_do_not_touch_the_login_limiter() -> anyhow::Result<()> {
         form(
             "/api/v1/login",
             "",
-            format!(r#"{{"username":"{name}","password":"wrong"}}"#),
+            format!(r#"{{"email":"{name}","password":"wrong"}}"#),
         )
     };
     assert_eq!(call(&app, login("a")?).await?.0, StatusCode::UNAUTHORIZED);
@@ -482,12 +482,18 @@ async fn runners_are_listed_with_the_state_the_metrics_count() -> anyhow::Result
     let (_, admin) = user(&app, "admin", true).await?;
     let time = now();
     for (name, protocol, seen, paused, revoked) in [
-        ("online", 2, time, 0, 0),
-        ("paused", 2, time, 1, 0),
-        ("offline", 2, time - 1000, 0, 0),
+        ("online", i64::from(crate::protocol::VERSION), time, 0, 0),
+        ("paused", i64::from(crate::protocol::VERSION), time, 1, 0),
+        (
+            "offline",
+            i64::from(crate::protocol::VERSION),
+            time - 1000,
+            0,
+            0,
+        ),
         ("outdated", 1, time, 0, 0),
-        ("revoked", 2, time, 0, 1),
-        ("never", 2, 0, 0, 0),
+        ("revoked", i64::from(crate::protocol::VERSION), time, 0, 1),
+        ("never", i64::from(crate::protocol::VERSION), 0, 0, 0),
     ] {
         let id = fixtures::runner(&app.db, name, "linux,x86", 3, name).await?;
         sqlx::query(

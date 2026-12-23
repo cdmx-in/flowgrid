@@ -1,10 +1,11 @@
 //! What the server and the runner say to each other: JSON over HTTPS, runner calls server.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Bump on any incompatible change. Upgrade the server first. Until the first release the
 /// server speaks only this version, afterwards this one and the previous one.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const VERSION_HEADER: &str = "millgate-protocol";
 
 /// Largest log body in one request, and largest stored log of one step.
@@ -54,6 +55,12 @@ pub struct JobStep {
     pub image: String,
     pub script: String,
     pub timeout_secs: Option<u64>,
+    /// `""` to end the run when this step fails, `continue` or `ignore` to go on.
+    pub on_failure: String,
+    /// A step the runner has built in; `image` and `script` are then empty. `""`: a script.
+    pub uses: String,
+    pub with: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]

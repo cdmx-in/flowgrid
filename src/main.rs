@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod checks;
 mod forge;
 mod hash;
 mod healthcheck;
@@ -90,6 +91,11 @@ fn lint(file: &std::path::Path, max_timeout: u64) -> anyhow::Result<()> {
         .read_to_end(&mut source)?;
     // The same message the run would show.
     pipeline::parse(&source, max_timeout).map_err(|e| anyhow::anyhow!("{e}"))?;
+    // What parsed is UTF-8. Warnings do not fail the check.
+    for warning in checks::check(&String::from_utf8_lossy(&source), max_timeout).warnings {
+        let line = warning.line.unwrap_or(1);
+        eprintln!("{}:{line}: warning: {}", file.display(), warning.message);
+    }
     println!("{}: ok", file.display());
     Ok(())
 }

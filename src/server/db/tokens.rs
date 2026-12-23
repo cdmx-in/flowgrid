@@ -23,7 +23,7 @@ pub struct Found {
     pub expires_at: Option<i64>,
     pub revoked_at: Option<i64>,
     pub last_used_at: Option<i64>,
-    pub username: String,
+    pub email: String,
     pub admin: bool,
     pub disabled: bool,
 }
@@ -35,7 +35,7 @@ pub async fn find(c: &impl Conn, public_id: &str) -> Result<Option<Found>> {
         "SELECT t.id AS id, t.user_id AS user_id, t.name AS name, t.public_id AS public_id,
                 t.secret_hash AS secret_hash, t.scope AS scope, t.all_projects AS all_projects,
                 t.expires_at AS expires_at, t.revoked_at AS revoked_at,
-                t.last_used_at AS last_used_at, u.username AS username,
+                t.last_used_at AS last_used_at, u.email AS email,
                 u.is_admin AS admin, u.disabled AS disabled
          FROM api_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.public_id = ",
@@ -214,7 +214,7 @@ pub async fn list(
         return Ok(Vec::new());
     }
     let mut q = Sql::new(
-        "SELECT t.id AS id, t.user_id AS user_id, u.username AS owner, t.public_id AS public_id,
+        "SELECT t.id AS id, t.user_id AS user_id, u.email AS owner, t.public_id AS public_id,
                 t.name AS name, t.scope AS scope, t.all_projects AS all_projects,
                 (SELECT json_group_array(json_object('id', p.id, 'name', p.name))
                    FROM api_token_projects a JOIN projects p ON p.id = a.project_id

@@ -1,0 +1,507 @@
+// The pipeline as numbered steps: to read on a project's page, to change in the wizard. Errors and warnings are shown in a
+// list above the steps, on the step, under the field and on the line. A state is an icon and words, never colour alone.
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Project } from "./api";
+import { failureChip, type Input, ON_FAILURE, STAGES, type StepType, TYPES, typeOf } from "./catalog";
+import { CodeBlock, CodeEditor, type Marks } from "./code";
+import { ConfirmDialog, Dialog } from "./dialog";
+import { Chip, type Tone } from "./entity-ui";
+import { Icon } from "./icons";
+import { Select } from "./select";
+import {
+  addStep, BLANK, type Block, type Field, type Form, innerComments, type Issue, issuesOf, leadOf, moveStep, removeStep, scriptLine, secondsText, setStep,
+  splitStep, stageHeadings, type StepFields, summary, type Unit,
+} from "./steps";
+import { Link } from "./ui";
+
+/** Not an image anyone has: what the Jenkins import writes where it cannot know (src/jenkins/draft.rs). */
+const PLACEHOLDER = "replace-with-your-build-image";
+const TONES: Tone[] = ["teal", "violet", "rose", "accent"];
+const stepIcon = (name: string) =>
+  /test|spec/i.test(name) ? "check_circle" : /lint|check|scan|audit/i.test(name) ? "shield_check" : /deploy|release|publish|ship/i.test(name) ? "rocket"
+    : /build|compile|package|make/i.test(name) ? "tools" : "play";
+
+/** The lines of a text with something wrong, for the code to mark. */
+export const fileMarks = (issues: Issue[]): Marks => {
+  const marks: Marks = new Map();
+  // Errors come first in the list, so the first mark of a line is the one that stays.
+  for (const i of issues) if (i.line && !marks.has(i.line)) marks.set(i.line, { kind: i.kind, text: i.message });
+  return marks;
+};
+
+/** The marks of one step's commands: its issues' lines of the file, as lines of its script. */
+function commandMarks(source: string, step: { line?: number; end_line?: number }, issues: Issue[]): Marks {
+  return fileMarks(issues.filter((i) => i.field === "run").map((i) => ({ ...i, line: i.line ? scriptLine(source, step, i.line) : null })));
+}
+
+function Note({ issue, id }: { issue: Issue; id?: string }) {
+  return (
+    <p className={`pl-note ${issue.kind}`} id={id}>
+      <Icon name={issue.kind === "error" ? "x_circle" : "alert_triangle"} />
+      <span><b className="sr">{issue.kind}: </b>{issue.message}</span>
+    </p>
+  );
+}
+
+/** The problems of the whole pipeline: the count, and each one, which goes to its step and field. */
+export function Problems({ steps, issues, onPick }: { steps: number; issues: Issue[]; onPick: (issue: Issue) => void }) {
+  const [all, setAll] = useState(false);
+  const few = issues.length <= 6;
+  return (
+    <div className={issues.length ? "pl-problems" : "pl-problems fine"}>
+      <p className="pl-count" role="status" aria-live="polite">
+        <Icon name={issues.some((i) => i.kind === "error") ? "x_circle" : issues.length ? "alert_triangle" : "check_circle"} />{summary(steps, issues)}
+      </p>
+      {issues.length > 0 && (
+        <ul>
+          {(all || few ? issues : issues.slice(0, 5)).map((issue, n) => (
+            <li key={n}>
+              <button type="button" className={`pl-problem ${issue.kind}`} onClick={() => onPick(issue)}>
+                <Icon name={issue.kind === "error" ? "x_circle" : "alert_triangle"} />
+                <span>
+                  <b>{issue.step !== null ? `Step ${issue.step + 1}` : issue.line ? `Line ${issue.line}` : "Pipeline"}<span className="sr">, {issue.kind}</span></b>{" "}
+                  {issue.message}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!few && <button type="button" className="pl-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${issues.length - 5} more`}</button>}
+    </div>
+  );
+}
+
+export function ViewSwitch({ view, onView }: { view: "steps" | "yaml"; onView: (view: "steps" | "yaml") => void }) {
+  return (
+    <div className="pl-switch" role="group" aria-label="View">
+      <button type="button" aria-pressed={view === "steps"} onClick={() => onView("steps")}><Icon name="rows" />Steps</button>
+      <button type="button" aria-pressed={view === "yaml"} onClick={() => onView("yaml")}><Icon name="file_code" />YAML</button>
+    </div>
+  );
+}
+
+/** One step of the list: its number on the rail, a head with name, facts, state and actions, and the body under it. */
+function Step({ i, name, image, uses, onFailure, timeout, issues, checked, open, onToggle, actions, children }: {
+  i: number; name: string; image: string; uses: string; onFailure?: string; timeout: string; issues: Issue[]; checked: boolean;
+  open: boolean; onToggle: () => void; actions?: ReactNode; children: ReactNode;
+}) {
+  const errors = issues.filter((x) => x.kind === "error").length;
+  const warnings = issues.length - errors;
+  const type = typeOf(uses);
+  return (
+    <li className={`pl-step ent-t-${TONES[i % TONES.length]}`} id={`pl-s${i}`}>
+      <span className="pl-node" aria-hidden="true">{i + 1}</span>
+      <div className="pl-card">
+        <div className="pl-head">
+          <button type="button" className="pl-toggle" aria-expanded={open} aria-controls={`pl-s${i}-body`} onClick={onToggle}>
+            <Icon name={open ? "chevron_down" : "chevron_right"} />
+            <span className="ent-ico" aria-hidden="true"><Icon name={type?.icon ?? stepIcon(name)} /></span>
+            <strong><span className="sr">Step {i + 1}: </span>{name || "Unnamed step"}</strong>
+          </button>
+          <div className="pl-chips">
+            {uses ? <Chip icon={type?.icon ?? "tools"}>{type?.name ?? uses}</Chip>
+              : image === PLACEHOLDER ? <Chip tone="accent" icon="alert_triangle">Choose an image</Chip>
+              : <Chip icon="server"><span className="pl-image" title={image}>{image || "No image"}</span></Chip>}
+            {failureChip(onFailure) && <Chip icon="skip">{failureChip(onFailure)}</Chip>}
+            {timeout && <Chip icon="clock"><span className="sr">Timeout </span>{timeout}</Chip>}
+            {errors > 0 && <Chip tone="bad" icon="x_circle">{errors} {errors === 1 ? "error" : "errors"}</Chip>}
+            {warnings > 0 && <Chip tone="accent" icon="alert_triangle">{warnings} {warnings === 1 ? "warning" : "warnings"}</Chip>}
+            {checked && !issues.length && <Chip tone="ok" icon="check_circle">Ready</Chip>}
+          </div>
+          {actions && <div className="pl-actions" role="group" aria-label={`Actions of step ${i + 1}`}>{actions}</div>}
+        </div>
+        <div className="pl-stepbody" id={`pl-s${i}-body`} hidden={!open}>{children}</div>
+      </div>
+    </li>
+  );
+}
+
+/** Which steps are folded. All start open. */
+function useFolded() {
+  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
+  const set = (key: number, fold: boolean) => setFolded((old) => {
+    const next = new Set(old);
+    if (fold) next.add(key); else next.delete(key);
+    return next;
+  });
+  return [folded, set] as const;
+}
+
+/** Brings step `i`, or one of its fields, into sight and focus, once it is drawn. */
+function reveal(i: number, field?: Field | null) {
+  requestAnimationFrame(() => {
+    const step = document.getElementById(`pl-s${i}`);
+    const at = (field && document.getElementById(`pl-s${i}-${field}`)) || step?.querySelector<HTMLElement>(".pl-toggle");
+    step?.scrollIntoView({ block: "nearest" });
+    at?.focus();
+  });
+}
+
+const StageHeading = ({ name }: { name: string }) => <li className="pl-stage"><h3>{name}</h3></li>;
+
+/** What a built-in step is given, to read. */
+function Given({ uses, inputs, headers }: { uses: string; inputs: Record<string, string>; headers: Record<string, string> }) {
+  const type = typeOf(uses);
+  const rows: [string, string][] = [
+    // By the names the form gives: "Code scan", not "code".
+    ...Object.entries(inputs).map(([k, v]): [string, string] => {
+      const f = type?.inputs.find((x) => x.key === k);
+      const word = f?.yesNo !== undefined ? (v === "true" ? "Yes" : "No") : f?.options?.find(([value]) => value === v)?.[1];
+      return [f?.label ?? k, word ?? v];
+    }),
+    ...Object.entries(headers).map(([k, v]): [string, string] => [`Header ${k}`, v]),
+  ];
+  return (
+    <>
+      {type && <p className="muted pl-hint">{type.about}</p>}
+      {rows.length > 0 && <dl className="review">{rows.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd><code>{v}</code></dd></Fragment>)}</dl>}
+    </>
+  );
+}
+
+/** The pipeline of a project's page: the steps to read, or the file. */
+export function ProjectPipeline({ p }: { p: Project }) {
+  const [view, setView] = useState<"steps" | "yaml">("steps");
+  const [folded, fold] = useFolded();
+  const check = p.check;
+  const issues = useMemo(() => issuesOf(check), [check]);
+  const steps = check?.steps.every((s) => s.run !== undefined) ? check.steps : [];
+  const may = p.role === "admin" || p.role === "maintainer";
+  if (p.github) {
+    return (
+      <div className="pl-source">
+        <span className="ent-ico ent-t-teal" aria-hidden="true"><Icon name="file_code" /></span>
+        <div>
+          <strong>Steps come from <code>.millgate.yml</code> in the repository</strong>
+          <p>MillGate reads the file at each commit it builds. Change the steps there.</p>
+        </div>
+      </div>
+    );
+  }
+  const steppable = steps.length > 0;
+  const headings = stageHeadings(steps.map((s) => s.stage));
+  const shown = steppable ? view : "yaml";
+  return (
+    <section className="pl" aria-label="Pipeline">
+      <div className="pl-bar">
+        {steppable && <ViewSwitch view={view} onView={setView} />}
+        {may && <Link to={`/projects/${p.id}/edit?step=1`} className="btn"><Icon name="pencil" />Edit pipeline</Link>}
+      </div>
+      {check && <Problems steps={steps.length} issues={issues} onPick={(issue) => {
+        if (issue.step === null || !steppable) return setView("yaml");
+        setView("steps");
+        fold(issue.step, false);
+        reveal(issue.step);
+      }} />}
+      {shown === "steps" ? (
+        <ol className="pl-steps">
+          {steps.map((s, i) => {
+            const own = issues.filter((x) => x.step === i);
+            return (
+              <Fragment key={i}>
+                {headings[i] && <StageHeading name={headings[i]} />}
+                <Step i={i} name={s.name} image={s.image} uses={s.uses ?? ""} onFailure={s.on_failure} timeout={secondsText(s.timeout_secs)} issues={own} checked={!check?.problem}
+                  open={!folded.has(i)} onToggle={() => fold(i, !folded.has(i))}
+                  actions={may && <Link to={`/projects/${p.id}/edit?step=${i + 1}`} className="btn"><Icon name="pencil" />Edit<span className="sr"> step {i + 1}</span></Link>}>
+                  {s.uses ? <Given uses={s.uses} inputs={s.with ?? {}} headers={s.headers ?? {}} />
+                    : <CodeBlock name={s.name} lang="shell" text={s.run!} marks={commandMarks(p.pipeline, s, own)} />}
+                  {own.map((issue, n) => <Note key={n} issue={issue} />)}
+                </Step>
+              </Fragment>
+            );
+          })}
+        </ol>
+      ) : <CodeBlock name=".millgate.yml" lang="yaml" text={p.pipeline} marks={fileMarks(issues)} />}
+    </section>
+  );
+}
+
+const UNIT_NAMES = [{ value: "s", label: "seconds" }, { value: "m", label: "minutes" }, { value: "h", label: "hours" }];
+
+/** A timeout as a number and a unit. Text that is neither (from the file) is shown as it is, to be put right. */
+function Timeout({ id, value, onChange, disabled, described, invalid }: {
+  id: string; value: string; onChange: (value: string) => void; disabled: boolean; described?: string; invalid?: boolean;
+}) {
+  const m = /^(\d*)([smh])$/.exec(value);
+  const [unit, setUnit] = useState<Unit>((m?.[2] as Unit) ?? "m");
+  if (value && !m) {
+    return (
+      <label>Timeout
+        <input id={id} value={value} disabled={disabled} aria-invalid={invalid} aria-describedby={described} onChange={(e) => onChange(e.target.value)} />
+      </label>
+    );
+  }
+  return (
+    <div className="pl-timeout">
+      <label>Timeout
+        <input id={id} inputMode="numeric" placeholder="Server limit" value={m?.[1] ?? ""} disabled={disabled} maxLength={6} aria-invalid={invalid}
+          aria-describedby={described} onChange={(e) => { const n = e.target.value; if (/^\d*$/.test(n)) onChange(n && `${n}${m?.[2] ?? unit}`); }} />
+      </label>
+      <Select aria-label="Timeout unit" value={m?.[2] ?? unit} options={UNIT_NAMES} disabled={disabled}
+        onChange={(v) => { setUnit(v as Unit); if (m?.[1]) onChange(`${m[1]}${v}`); }} />
+    </div>
+  );
+}
+
+/** One input of a built-in step. `strict`: the browser checks it, in the dialog; the editor leaves that to the server. */
+function InputField({ f, value, onChange, strict }: { f: Input; value: string; onChange: (value: string) => void; strict?: boolean }) {
+  if (f.yesNo !== undefined) {
+    return (
+      <label className="check">
+        <input type="checkbox" checked={value ? value === "true" : f.yesNo} onChange={(e) => onChange(e.target.checked === f.yesNo ? "" : String(e.target.checked))} />
+        <span>{f.label}{f.hint && <small> {f.hint}</small>}</span>
+      </label>
+    );
+  }
+  const label = f.required ? f.label : `${f.label}, optional`;
+  const common = { value, placeholder: f.placeholder, spellCheck: false, autoCapitalize: "off", required: strict && f.required };
+  const options = f.options?.map(([value, label]) => ({ value, label }));
+  return (
+    <label>{label}
+      {!options ? (f.area ? <textarea {...common} rows={3} onChange={(e) => onChange(e.target.value)} />
+        : <input {...common} type={strict ? f.type : undefined} pattern={strict ? f.pattern : undefined} onChange={(e) => onChange(e.target.value)} />)
+        : f.multiple ? <Select multiple block clearable placeholder={f.placeholder} options={options} value={value ? value.split(",") : []} onChange={(v) => onChange(v.join(","))} />
+          : <Select block clearable placeholder={f.placeholder} options={options} value={value} onChange={onChange} />}
+      {f.hint && <small>{f.hint}</small>}
+    </label>
+  );
+}
+
+function Headers({ rows, onChange, strict }: { rows: [string, string][]; onChange: (rows: [string, string][]) => void; strict?: boolean }) {
+  const set = (n: number, row: [string, string]) => onChange(rows.map((r, i) => (i === n ? row : r)));
+  return (
+    <fieldset className="pl-headers">
+      <legend>Headers</legend>
+      <p className="muted pl-hint">Stored as plain text in the pipeline: anyone who can see the project can read them.</p>
+      {rows.map(([name, value], n) => (
+        <div className="pl-header" key={n}>
+          <input aria-label={`Name of header ${n + 1}`} placeholder="Name" value={name} maxLength={64} spellCheck={false} autoCapitalize="off"
+            required={strict} pattern={strict ? "[A-Za-z0-9_\\-]+" : undefined} onChange={(e) => set(n, [e.target.value, value])} />
+          <input aria-label={`Value of header ${n + 1}`} placeholder="Value" value={value} maxLength={1024} spellCheck={false} onChange={(e) => set(n, [name, e.target.value])} />
+          <button type="button" className="pl-icon pl-remove" title="Remove" aria-label={`Remove header ${n + 1}`} onClick={() => onChange(rows.filter((_, i) => i !== n))}><Icon name="trash" /></button>
+        </div>
+      ))}
+      <button type="button" disabled={rows.length >= 16} onClick={() => onChange([...rows, ["", ""]])}><Icon name="plus" />Add header</button>
+    </fieldset>
+  );
+}
+
+/** The inputs of a built-in step: what its type takes, anything else the file gives it (to be taken out), and headers. */
+function Inputs({ step, onChange, strict }: { step: StepFields; onChange: (fields: Partial<StepFields>) => void; strict?: boolean }) {
+  const type = typeOf(step.uses);
+  const known = type?.inputs ?? [];
+  const inputs: Input[] = [...known, ...Object.keys(step.with).filter((k) => !known.some((f) => f.key === k)).map((key) => ({ key, label: key }))];
+  return (
+    <>
+      {type && <p className="muted pl-hint">{type.about}{type.note && ` ${type.note}`}</p>}
+      {inputs.length > 0 && (
+        <div className="pair pl-pair">
+          {inputs.map((f) => <InputField key={f.key} f={f} strict={strict} value={step.with[f.key] ?? ""} onChange={(v) => onChange({ with: { ...step.with, [f.key]: v } })} />)}
+        </div>
+      )}
+      {(type?.headers || step.headers.length > 0) && <Headers rows={step.headers} strict={strict} onChange={(headers) => onChange({ headers })} />}
+    </>
+  );
+}
+
+function OnFailure({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
+  return (
+    <label>If this step fails
+      <Select block disabled={disabled} value={value || "stop"} options={ON_FAILURE} onChange={(v) => onChange(v === "stop" ? "" : v)} />
+    </label>
+  );
+}
+
+/** A new step: first its type, under its stage, then its name and what it needs. */
+function AddStep({ open, number, image, onClose, onAdd }: {
+  open: boolean; number: number; image: string; onClose: () => void; onAdd: (fields: StepFields) => void;
+}) {
+  const [draft, setDraft] = useState<StepFields>();
+  const [dirty, setDirty] = useState(false);
+  const [wrong, setWrong] = useState("");
+  const type = draft && typeOf(draft.uses);
+  const back = () => { setDraft(undefined); setDirty(false); setWrong(""); };
+  const close = () => { back(); onClose(); };
+  const set = (fields: Partial<StepFields>) => { setDraft((d) => d && { ...d, ...fields }); setDirty(true); setWrong(""); };
+  const pick = (t?: StepType) => setDraft(t ? { ...BLANK, name: t.name, stage: t.stage, uses: t.uses }
+    : { ...BLANK, name: `step ${number}`, image, run: 'echo "replace with your commands"\n' });
+  const choice = (icon: string, name: string, about: string, t?: StepType) => (
+    <button type="button" key={name} className="pl-type" autoFocus={!t} data-autofocus={t ? undefined : ""} onClick={() => pick(t)}>
+      <Icon name={icon} /><span><strong>{name}</strong><small>{about}</small></span>
+    </button>
+  );
+  // Outside the page's own <form>: a form cannot hold another.
+  return createPortal(
+    <Dialog open={open} onClose={close} title={draft ? `New step: ${type?.name ?? "Script"}` : "Add step"} dirty={dirty} error={wrong}
+      footer={<>
+        {draft && <button type="button" onClick={back}>Back</button>}
+        <button type="button" onClick={close}>Cancel</button>
+        {draft && <button type="submit" form="pl-add" className="primary">Add step</button>}
+      </>}>
+      {!draft ? (
+        <div className="stack">
+          {choice("play", "Script", "Your own commands, in the image you choose.")}
+          {STAGES.map((stage) => (
+            <section className="pl-types" key={stage}>
+              <h3>{stage}</h3>
+              {TYPES.filter((t) => t.stage === stage).map((t) => choice(t.icon, t.name, t.about, t))}
+            </section>
+          ))}
+        </div>
+      ) : (
+        <form id="pl-add" className="stack" onSubmit={(e) => {
+          e.preventDefault();
+          e.stopPropagation(); // React's events go by its own tree: the page's form is not to hear of it.
+          if (new Set(draft.headers.map(([name]) => name)).size < draft.headers.length) return setWrong("Two headers have the same name.");
+          onAdd(draft);
+          close();
+        }} onKeyDown={(e) => { if (e.key === "Escape" && e.target instanceof HTMLTextAreaElement) e.preventDefault(); }}>
+          <div className="pair pl-pair">
+            <label>Name<input autoFocus value={draft.name} required maxLength={64} onChange={(e) => set({ name: e.target.value })} /></label>
+            <label>Stage, optional<input value={draft.stage} maxLength={32} onChange={(e) => set({ stage: e.target.value })} /></label>
+          </div>
+          {draft.uses ? <Inputs step={draft} strict onChange={set} /> : (
+            <>
+              <label>Image<input value={draft.image} required maxLength={256} placeholder="Such as alpine:3" spellCheck={false} autoCapitalize="off"
+                onChange={(e) => set({ image: e.target.value })} /></label>
+              <CodeEditor name={draft.name || "step"} lang="shell" label="Commands" value={draft.run.replace(/\n$/, "")} onChange={(v) => set({ run: `${v}\n` })} />
+            </>
+          )}
+          <Timeout id="pl-add-timeout" value={draft.timeout} disabled={false} onChange={(timeout) => set({ timeout })} />
+          <OnFailure value={draft.on_failure} onChange={(on_failure) => set({ on_failure })} />
+        </form>
+      )}
+    </Dialog>,
+    document.body,
+  );
+}
+
+function StepForm({ i, block, count, issues, checked, open, onToggle, source, onChange, onMove, onRemove, onSplit }: {
+  i: number; block: Block; count: number; issues: Issue[]; checked: boolean; open: boolean; onToggle: () => void; source: string;
+  onChange: (fields: Partial<Block>) => void; onMove: (by: 1 | -1) => void; onRemove: () => void; onSplit: (at: number) => void;
+}) {
+  const commands = useRef<HTMLTextAreaElement>(null);
+  // A box that was never entered has its cursor at the end, which nobody chose: split then only explains itself.
+  const entered = useRef(false);
+  const locked = !!block.locked;
+  const builtin = !!block.uses;
+  const of = (field: Field | null) => issues.filter((x) => x.field === field);
+  // What has no field of its own here is said at the top.
+  const placed: (Field | null)[] = ["name", "stage", "timeout", "on_failure", ...(builtin ? [] : ["image", "run"] as const)];
+  const props = (field: Field) => ({
+    "aria-invalid": of(field).some((x) => x.kind === "error") || undefined,
+    "aria-describedby": of(field).map((_, n) => `pl-s${i}-${field}-${n}`).join(" ") || undefined,
+  });
+  const notes = (field: Field) => of(field).map((issue, n) => <Note key={n} id={`pl-s${i}-${field}-${n}`} issue={issue} />);
+  const run = props("run");
+  return (
+    <Step i={i} name={block.name} image={block.image} uses={block.uses} onFailure={block.on_failure} timeout={block.timeout} issues={issues} checked={checked} open={open} onToggle={onToggle}
+      actions={<>
+        <button type="button" className="pl-icon" title="Move up" aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => onMove(-1)}><Icon name="arrow_up" /></button>
+        <button type="button" className="pl-icon" title="Move down" aria-label={`Move step ${i + 1} down`} disabled={i === count - 1} onClick={() => onMove(1)}><Icon name="arrow_down" /></button>
+        {!builtin && <button type="button" className="pl-icon" title="Split at the cursor" aria-label={`Split step ${i + 1} at the cursor`} disabled={locked || !open || count >= 32}
+          onClick={() => onSplit(entered.current && commands.current ? block.run.slice(0, commands.current.selectionStart).split("\n").length - 1 : 0)}><Icon name="scissors" /></button>}
+        <button type="button" className="pl-icon pl-remove" title="Remove" aria-label={`Remove step ${i + 1}`} disabled={count === 1} onClick={onRemove}><Icon name="trash" /></button>
+      </>}>
+      {locked && <p className="pl-note warning"><Icon name="lock" /><span>This step has <code>{block.locked}</code>, which the form cannot keep. Change it in the YAML view.</span></p>}
+      {issues.filter((x) => !placed.includes(x.field)).map((issue, n) => <Note key={n} issue={issue} />)}
+      <div className="pl-fields">
+        <div>
+          <label>Name<input id={`pl-s${i}-name`} value={block.name} disabled={locked} maxLength={64} {...props("name")} onChange={(e) => onChange({ name: e.target.value })} /></label>
+          {notes("name")}
+        </div>
+        {!builtin && <div className="pl-wide">
+          <label>Image<input id={`pl-s${i}-image`} value={block.image === PLACEHOLDER ? "" : block.image} placeholder="Choose an image, such as alpine:3" disabled={locked}
+            maxLength={256} spellCheck={false} autoCapitalize="off" {...props("image")} onChange={(e) => onChange({ image: e.target.value })} /></label>
+          {notes("image")}
+        </div>}
+        <div>
+          <label>Stage, optional<input id={`pl-s${i}-stage`} value={block.stage} disabled={locked} maxLength={32} {...props("stage")} onChange={(e) => onChange({ stage: e.target.value })} /></label>
+          {notes("stage")}
+        </div>
+        <div>
+          <Timeout id={`pl-s${i}-timeout`} value={block.timeout} disabled={locked} onChange={(timeout) => onChange({ timeout })}
+            invalid={props("timeout")["aria-invalid"]} described={props("timeout")["aria-describedby"]} />
+          {notes("timeout")}
+        </div>
+        <div>
+          <OnFailure value={block.on_failure} disabled={locked} onChange={(on_failure) => onChange({ on_failure })} />
+          {notes("on_failure")}
+        </div>
+      </div>
+      {(builtin || Object.keys(block.with).length > 0 || block.headers.length > 0) && (
+        <fieldset className="pl-commands pl-inputs" disabled={locked}>
+          <legend className="sr">Inputs of step {i + 1}</legend>
+          <Inputs step={block} onChange={onChange} />
+        </fieldset>
+      )}
+      {!builtin && (
+        <>
+          <fieldset className="pl-commands" disabled={locked} onFocus={() => { entered.current = true; }}>
+            <legend className="sr">Commands of step {i + 1}</legend>
+            {/* The newline that ends the block is not drawn as an empty line; each change puts it back. */}
+            <CodeEditor id={`pl-s${i}-run`} name={block.name || `step ${i + 1}`} lang="shell" label={`Commands of step ${i + 1}`} value={block.run.replace(/\n$/, "")} box={commands}
+              onChange={(value) => onChange({ run: `${value}\n` })} marks={commandMarks(source, { line: block.start + 1, end_line: block.end }, issues)}
+              invalid={run["aria-invalid"]} describedBy={run["aria-describedby"]} />
+          </fieldset>
+          {notes("run")}
+        </>
+      )}
+    </Step>
+  );
+}
+
+/** A place to go: step `step` and its field, asked again by a new `n`. */
+export interface Target { step: number; field: Field | null; n: number }
+
+/** The steps as forms. Each change rewrites only the lines of its step (steps.ts). `structure`: steps moved, came or went. */
+export function StepsEditor({ form, issues, checked, target, onChange }: {
+  form: Form; issues: Issue[]; checked: boolean; target?: Target; onChange: (form: Form, structure: boolean) => void;
+}) {
+  const [folded, fold] = useFolded();
+  const [asking, setAsking] = useState<{ kind: "remove"; step: number } | { kind: "split"; step: number; at: number }>();
+  const [adding, setAdding] = useState(false);
+  const n = form.blocks.length;
+  const headings = stageHeadings(form.blocks.map((b) => b.stage));
+  const image = [...form.blocks].reverse().find((b) => !b.uses)?.image ?? "";
+  useEffect(() => {
+    const block = target && form.blocks[target.step];
+    if (!block) return;
+    fold(block.key, false);
+    reveal(target.step, target.field);
+  }, [target?.n]);
+  const asked = asking && form.blocks[asking.step];
+  const lost = asking?.kind === "remove" && asked ? asked.start - leadOf(form, asking.step) + innerComments(form, asking.step).length : 0;
+  const splittable = asking?.kind === "split" && asked && asking.at > 0 && asked.run.split("\n").slice(asking.at).join("").trim() !== "";
+  return (
+    <>
+      <ol className="pl-steps">
+        {form.blocks.map((block, i) => (
+          <Fragment key={block.key}>
+            {headings[i] && <StageHeading name={headings[i]} />}
+            <StepForm i={i} block={block} count={n} source={form.source} checked={checked} issues={issues.filter((x) => x.step === i)}
+              open={!folded.has(block.key)} onToggle={() => fold(block.key, !folded.has(block.key))}
+              onChange={(fields) => onChange(setStep(form, i, fields), false)}
+              onMove={(by) => { onChange(moveStep(form, i, by), true); reveal(i + by); }}
+              onRemove={() => setAsking({ kind: "remove", step: i })} onSplit={(at) => setAsking({ kind: "split", step: i, at })} />
+          </Fragment>
+        ))}
+      </ol>
+      <button type="button" className="pl-add" disabled={n >= 32} onClick={() => setAdding(true)}><Icon name="plus" />Add step</button>
+      <AddStep open={adding} number={n + 1} image={image === PLACEHOLDER ? "" : image} onClose={() => setAdding(false)}
+        onAdd={(fields) => { onChange(addStep(form, fields), true); reveal(n, "name"); }} />
+      <ConfirmDialog open={asking?.kind === "remove"} onClose={() => setAsking(undefined)} title={`Remove the step ${asked?.name || "without a name"}?`} tone="danger" confirm="Remove"
+        onConfirm={() => { if (asking) onChange(removeStep(form, asking.step), true); setAsking(undefined); }}>
+        <p>{asked?.uses ? "It leaves" : "Its commands leave"} the pipeline{lost ? `, and ${lost === 1 ? "1 comment line" : `${lost} comment lines`} of it` : ""}. Nothing is stored until you save.</p>
+      </ConfirmDialog>
+      <ConfirmDialog open={asking?.kind === "split"} onClose={() => setAsking(undefined)} title="Split this step?" confirm={splittable ? "Split" : "OK"}
+        onConfirm={() => { if (asking?.kind === "split" && splittable) onChange(splitStep(form, asking.step, asking.at), true); setAsking(undefined); }}>
+        {splittable && asking?.kind === "split"
+          ? <p>Line {asking.at + 1} and what follows becomes a new step. Steps do not share a shell: a <code>cd</code> or a variable set above that line is gone below it.</p>
+          : <p>Put the cursor in the commands, on the line where the second step should start, then press split again.</p>}
+      </ConfirmDialog>
+    </>
+  );
+}

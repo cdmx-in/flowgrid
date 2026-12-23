@@ -28,12 +28,14 @@ millgate/
 │   ├── main.rs                 ✓ subcommands: server, runner (register, run), healthcheck, lint, migrate jenkins; backup (not implemented)
 │   ├── healthcheck.rs          ✓ `millgate healthcheck`: asks this host's /readyz, for a container HEALTHCHECK
 │   ├── hash.rs                 ✓ hex and SHA-256 text: the one spelling used by tokens, the audit chain, the installer and the importer
-│   ├── net.rs                  ✓ what "loopback" means, once
+│   ├── net.rs                  ✓ what "loopback" and "a public address" mean, once
 │   ├── protocol.rs             ✓ messages between server and runner, protocol version, size caps
 │   ├── pipeline.rs          ★  ✓ YAML into a typed Pipeline, strict subset, errors with line numbers
+│   ├── checks.rs               ✓ what the editor and lint say beyond the parser: step lines, the field of an error, warnings
 │   ├── secrets.rs           ★  ✓ seal and open, key loading. Exposure rules later
 │   ├── oidc/                   ✓ the OpenID Connect client
-│   │   ├── mod.rs           ★  ✓ discovery, keys, signatures, claim checks, PKCE, token request
+│   │   ├── mod.rs           ★  ✓ discovery, keys, signatures, claim checks, PKCE, token request, userinfo
+│   │   ├── picture.rs       ★  ✓ fetching a person's picture: public addresses only, size cap, type by magic bytes
 │   │   └── token.rs         ★  ✓ a JWT read as data (fuzzed). `fixtures/` hold real discovery and key documents
 │   ├── mask.rs              ★  log masking, used by runner and server
 │   ├── archive.rs           ★  pack and safely unpack an artifact, SHA-256
@@ -59,12 +61,12 @@ millgate/
 │   ├── server/
 │   │   ├── mod.rs              ✓ options, router, limits, headers, origin check, route-table test; opens the database through `db::Db`
 │   │   ├── auth.rs          ★  ✓ passwords, sessions, roles, the permission gate, the login limit
-│   │   ├── users.rs         ★  ✓ users, project access, own password
+│   │   ├── users.rs         ★  ✓ users, names and pictures, project access, own password
 │   │   ├── home.rs             ✓ the home dashboard (its reads are `db/runs_home.rs`)
 │   │   ├── sessions_list.rs ★  ✓ a user's own sessions: list, end one, end the others, last-seen time; their linked sign-ins (reads and writes are `db/sessions.rs`)
 │   │   ├── userpages_tests.rs  ✓ home scoping, tiles, sessions, and the database's names
 │   │   ├── sso.rs           ★  ✓ SSO start and callback, flow state, who the subject is here, provider logout
-│   │   ├── sso_admin.rs     ★  ✓ providers, their check, linked sign-ins, a user's email
+│   │   ├── sso_admin.rs     ★  ✓ providers, their check, linked sign-ins
 │   │   ├── sso_tests.rs        ✓ the SSO scenarios, against `tests/fake_oidc`
 │   │   ├── access_tests.rs     ✓ role matrix, non-members, revocation
 │   │   ├── security_tests.rs   ✓ forgery, replay, races, limits
@@ -127,7 +129,7 @@ millgate/
 │   │   │   ├── mod.rs          ✓ `Db` (the one pooled connection, SeaORM on the sqlx pool), `Tx`, `Conn`, `Error`; opens and migrates
 │   │   │   ├── access.rs    ★  ✓ `Access` (Admin, Member, Token, Runner, System) and the visibility rule: `condition` for the query builder, `Sql::within` / `within_role` for raw statements
 │   │   │   ├── sql.rs       ★  ✓ `Sql`: fixed `&'static str` fragments and bound values, the one raw-statement type
-│   │   │   ├── entity/         ✓ 53 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` writes them)
+│   │   │   ├── entity/         ✓ 54 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` writes them)
 │   │   │   ├── projects.rs, forge.rs, github.rs, bitbucket.rs  ✓ projects, sources, polls, hooks, refs, members; the forge settings; the role of a caller in a project or run
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
@@ -152,6 +154,8 @@ millgate/
 │       ├── mod.rs              ✓ register, claim loop, heartbeat, drain
 │       ├── docker.rs        ★  ✓ container executor: network, workspace volume, limits, cleanup
 │       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
+│       ├── native.rs        ★  ✓ the built-in steps (`uses:`): a pinned image and a fixed command for each
+│       ├── trigger.js       ★  ✓ the `zscan` and `qa-sephire` steps: start a run, wait for its verdict
 │       └── clone.rs         ★  ✓ the fixed, hardened clone step
 ├── web/                        ✓ the React UI (TypeScript, Vite). Node at build time only
 │   ├── package.json  package-lock.json  .npmrc   ✓ exact versions, no install scripts
@@ -162,7 +166,7 @@ millgate/
 │                                 tablelogic.ts, menu.tsx, tabs.tsx, fields.tsx (the 12-hour date and time), time.ts and timeview.tsx
 │                                 (every time), ui.tsx, api.ts, entities.ts, user.ts, appearance.ts and prefs.ts (theme), style.css
 │                               ✓ the user's pages: home.tsx, account.tsx, help.tsx, userui.tsx, format.ts, roles.ts, signin.ts, helptext.ts;
-│                                 jobs.tsx and jobs-logic.ts (the Jobs page); tokenpages.tsx, tokens.ts, tokens.css, apihelp.tsx, openapi.ts
+│                                 jobs.tsx and jobs-logic.ts (the Jobs page); projects.tsx (the Projects list); tokenpages.tsx, tokens.ts, tokens.css, apihelp.tsx, openapi.ts
 │                               ✓ the admin portal: users.tsx, userlogic.ts, runners.tsx, runner_install.tsx and runner_commands.ts,
 │                                 mgmtprojects.tsx, health.tsx and stats.ts (the Overview), pages.tsx (projects, GitHub, Bitbucket),
 │                                 notify.tsx and notifylogic.ts (Notifications), sso-page.tsx, sso-parts.tsx, sso.ts, sso.css (single sign-on),
@@ -171,6 +175,9 @@ millgate/
 │                                 logbits.tsx, entrydialog.tsx, auditselect.tsx, icons.tsx, auditlib.ts, auditTime.ts, auditlog.css (the logs)
 │                               ✓ the background: ambient.ts, ambient-toggle.tsx, ambient.css; the project pages: run.tsx, wizard.tsx,
 │                                 editor.ts, log.ts, art.tsx (own SVG), scene.ts, starter.yml
+│                               ✓ the pipeline as steps and code: pipeline-ui.tsx, steps.ts (edits one step's lines of the file),
+│                                 code.tsx (every code block and editor), highlight.ts, pipeline.css,
+│                                 catalog.ts (the built-in step types of the add-step wizard)
 ├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers, ID token, Jenkins config, script and modules. Planned: archive, mask
 ├── clippy.toml                 ✓ tests may unwrap
 ├── tests/                      ✓ e2e.rs: real containers. health.rs: the binary on sockets, TLS and healthcheck, no Docker. jenkins_cli.rs:

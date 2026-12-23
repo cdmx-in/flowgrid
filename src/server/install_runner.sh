@@ -239,7 +239,11 @@ detect_platform() {
   FORMAT_AUTO=0
   if [ -z "$FORMAT" ]; then
     FORMAT_AUTO=1
-    if have dpkg && have apt-get; then
+    # A Red Hat system may carry apt and dpkg as extra packages: the package database that owns
+    # the system's own files is the one to use.
+    if have rpm && { have dnf || have yum; } && rpm -qf /etc/os-release >/dev/null 2>&1; then
+      FORMAT=rpm
+    elif have dpkg && have apt-get; then
       FORMAT=deb
     elif have rpm && { have dnf || have yum; }; then
       FORMAT=rpm

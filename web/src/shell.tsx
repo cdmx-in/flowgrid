@@ -10,7 +10,7 @@ import { type Crumb, describe, type Portal } from "./routes";
 import { toggleTheme, useTheme } from "./appearance";
 import { ConfirmDialog } from "./dialog";
 import { go, Link, onLeaveAsk, usePath } from "./ui";
-import { avatarColour, initials, menuFor, type MenuItem, roleLabel } from "./user";
+import { avatarColour, displayName, fullName, initials, menuFor, type MenuItem, type Person, roleLabel } from "./user";
 
 const Svg = ({ d }: { d: string }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>
@@ -58,8 +58,18 @@ function NavLinks({ items, path }: { items: NavItem[]; path: string }) {
   });
 }
 
-export function Avatar({ name, large }: { name: string; large?: boolean }) {
-  return <span className={`avatar av${avatarColour(name)}${large ? " large" : ""}`} aria-hidden="true">{initials(name)}</span>;
+/** A person's picture over their initials: the initials are what is seen while it loads, when there is none, and when it fails.
+ *  The colour follows the address, so that a change of name does not change it. */
+export function Avatar({ user, large }: { user: Person; large?: boolean }) {
+  const [broken, setBroken] = useState("");
+  const src = user.avatar && user.avatar !== broken ? user.avatar : "";
+  return (
+    <span className={`avatar av${avatarColour(user.email)}${large ? " large" : ""}`} aria-hidden="true">
+      {initials(displayName(user))}
+      {/* `loaded` covers the initials, which a picture with a clear background would otherwise show through. */}
+      {src && <img key={src} src={src} alt="" onLoad={(e) => e.currentTarget.classList.add("loaded")} onError={() => setBroken(src)} />}
+    </span>
+  );
 }
 
 const SUN = "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2";
@@ -123,17 +133,17 @@ function UserMenu({ me, portal, onLogout }: { me: Me; portal: Portal; onLogout: 
   return (
     <div className="user-menu" ref={wrap}>
       <button ref={button} id="user-button" type="button" className="ghost user-btn" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`${me.username} ${roleLabel(me)} account menu`} aria-controls={open ? "user-menu-list" : undefined} onKeyDown={onButton}
+        title={fullName(me)} aria-label={`${displayName(me)} ${roleLabel(me)} account menu`} aria-controls={open ? "user-menu-list" : undefined} onKeyDown={onButton}
         onClick={() => { start.current = "first"; setOpen(!open); }}>
-        <Avatar name={me.username} />
-        <span className="user-name">{me.username}</span>
+        <Avatar user={me} />
+        <span className="user-name">{displayName(me)}</span>
         <span className="badge">{roleLabel(me)}</span>
       </button>
       {open && (
         <div className="menu-panel" onKeyDown={inMenu}>
           <div className="menu-head">
-            <Avatar name={me.username} large />
-            <div><strong className="wrap">{me.username}</strong><span className="badge">{roleLabel(me)}</span></div>
+            <Avatar user={me} large />
+            <div><strong className="wrap">{displayName(me)}</strong>{me.name && <span className="muted wrap">{me.email}</span>}<span className="badge">{roleLabel(me)}</span></div>
           </div>
           <div role="menu" id="user-menu-list" aria-labelledby="user-button">
             {items.map((item, i) => item === "divider"

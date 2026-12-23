@@ -1,12 +1,12 @@
 //! The container executor: a network and a workspace volume per run, a container per step.
 
-use super::{Refused, RunOptions, Server, clone};
+use super::{Refused, RunOptions, Server, clone, native};
 use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
 use anyhow::{Context, bail};
 use bollard::Docker;
 use bollard::models::{
-    ContainerCreateBody, HostConfig, HostConfigLogConfig, Mount, MountType, NetworkCreateRequest,
-    VolumeCreateRequest,
+    ContainerCreateBody, HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
+    NetworkCreateRequest, VolumeCreateRequest,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
@@ -15,6 +15,7 @@ use bollard::query_parameters::{
 };
 use futures_util::{StreamExt, TryStreamExt};
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -35,6 +36,8 @@ pub struct Executor {
     allow_local_images: bool,
     /// `None` is the daemon's default.
     runtime: Option<String>,
+    /// The /28s a run's network may use. Empty: the daemon picks.
+    subnets: Vec<String>,
     memory: i64,
     nano_cpus: i64,
 }
@@ -97,13 +100,28 @@ struct Scope {
     labels: HashMap<String, String>,
 }
 
-struct Container<'a> {
-    image: &'a str,
+struct Container {
+    image: String,
     command: Vec<String>,
     env: Vec<String>,
     /// Cache volumes and where they go.
     caches: Vec<(String, String)>,
     timeout: Duration,
+}
+
+/// What a step's end does to the run: `Some` ends it here. A failure that the run goes on
+/// past (`continue`) is kept in `failed`, to be the run's state at the end. A cancel always ends.
+fn after(state: State, on_failure: &str, failed: &mut Option<State>) -> Option<State> {
+    match (state, on_failure) {
+        (State::Success, _) => None,
+        (State::Cancelled, _) => Some(state),
+        (_, "ignore") => None,
+        (_, "continue") => {
+            failed.get_or_insert(state);
+            None
+        }
+        _ => Some(state),
+    }
 }
 
 impl Executor {
@@ -132,6 +150,10 @@ impl Executor {
             step_timeout: Duration::from_secs(options.step_timeout),
             allow_local_images: options.allow_local_images,
             runtime: options.runtime.clone(),
+            subnets: match &options.run_subnets {
+                Some(range) => run_subnets(range)?,
+                None => Vec::new(),
+            },
             memory: i64::from(options.memory_mb) * 1024 * 1024,
             nano_cpus: i64::from(options.cpus) * 1_000_000_000,
         })
@@ -241,14 +263,7 @@ impl Executor {
             (RUN_LABEL.to_owned(), job.run_id.to_string()),
         ]);
         let scope = Scope { name, labels };
-        self.docker
-            .create_network(NetworkCreateRequest {
-                name: scope.name.clone(),
-                labels: Some(scope.labels.clone()),
-                ..Default::default()
-            })
-            .await
-            .context("cannot create the run's network")?;
+        self.create_network(&scope).await?;
         self.docker
             .create_volume(VolumeCreateRequest {
                 name: Some(scope.name.clone()),
@@ -283,8 +298,10 @@ impl Executor {
 
         let mut env = clone::env();
         env.extend(clone::credential(&job.repo_url, &job.clone_token));
-        let mut containers = vec![Container {
-            image: clone::IMAGE,
+        // Without the checkout there is nothing to go on with.
+        let mut on_failures = vec![String::new()];
+        let mut containers = vec![anyhow::Ok(Container {
+            image: clone::IMAGE.to_owned(),
             command: clone::command(&job.repo_url, &job.commit, job.depth),
             env,
             // Elsewhere, so that the checkout starts from an empty workspace.
@@ -294,7 +311,7 @@ impl Executor {
                 .map(|(i, (name, _))| (name.clone(), format!("/cache/{i}")))
                 .collect(),
             timeout: self.step_timeout,
-        }];
+        })];
         for step in &job.steps {
             let mut env: Vec<String> = [
                 "CI=true",
@@ -306,11 +323,10 @@ impl Executor {
             .to_vec();
             // Values from the repository, such as a branch name, are only ever values.
             env.extend(job.env.iter().map(|(k, v)| format!("{k}={v}")));
-            containers.push(Container {
-                image: &step.image,
+            let built = if step.uses.is_empty() {
                 // The script is an argument, never spliced into the wrapper. The umask lets
                 // later steps of another user change what this one wrote.
-                command: [
+                let command = [
                     "/bin/sh",
                     "-c",
                     r#"umask 000; exec /bin/sh -e -c "$1""#,
@@ -318,19 +334,36 @@ impl Executor {
                     &step.script,
                 ]
                 .map(String::from)
-                .to_vec(),
-                env,
-                caches: volumes
-                    .iter()
-                    .map(|(name, path)| (name.clone(), format!("{WORKSPACE}/{path}")))
-                    .collect(),
-                timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
-                    self.step_timeout.min(Duration::from_secs(s))
-                }),
-            });
+                .to_vec();
+                Ok(native::Action {
+                    image: step.image.clone(),
+                    command,
+                    env: Vec::new(),
+                })
+            } else {
+                native::action(&step.uses, &step.with, &step.headers, |name| {
+                    std::env::var(name).ok()
+                })
+            };
+            // A step this runner cannot build fails as that step, and `on_failure` applies.
+            containers.push(built.map(|built| {
+                let caches = step_caches(&built.env, &volumes);
+                Container {
+                    image: built.image,
+                    command: built.command,
+                    // Last, so that nothing of the run's can stand in for them.
+                    env: env.into_iter().chain(built.env).collect(),
+                    caches,
+                    timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
+                        self.step_timeout.min(Duration::from_secs(s))
+                    }),
+                }
+            }));
+            on_failures.push(step.on_failure.clone());
         }
 
-        for (idx, container) in containers.into_iter().enumerate() {
+        let mut failed = None;
+        for (idx, (container, on_failure)) in containers.into_iter().zip(on_failures).enumerate() {
             if *cancel.borrow() {
                 return Ok(State::Cancelled);
             }
@@ -347,9 +380,13 @@ impl Executor {
                 sent: 0,
             };
             let step_name = format!("{}-{idx}", scope.name);
-            let result = self
-                .step(server, &step_name, &scope, container, &mut log, cancel)
-                .await;
+            let result = match container {
+                Ok(container) => {
+                    self.step(server, &step_name, &scope, container, &mut log, cancel)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
             let (state, exit_code) = match &result {
                 Err(error) if error.downcast_ref::<Gone>().is_some() => return Err(Gone.into()),
                 Ok(done) => *done,
@@ -367,16 +404,48 @@ impl Executor {
             deliver(server, || server.post(&path).json(&done))
                 .await
                 .map_err(|_| Gone)?;
-            if state != State::Success {
-                return Ok(state);
+            if let Some(end) = after(state, &on_failure, &mut failed) {
+                return Ok(end);
             }
         }
-        Ok(State::Success)
+        Ok(failed.unwrap_or(State::Success))
     }
 
     /// A step's image must be pullable, so that a pipeline cannot run whatever happens to
     /// be on the host, such as an image built there for another project. Only our pinned
     /// clone image, or `--allow-local-images`, uses a local copy unasked.
+    /// The daemon picks the addresses, unless the operator gave a range: then the first /28 of
+    /// it that is free. The daemon refuses a taken one, so two runs never share a subnet.
+    async fn create_network(&self, scope: &Scope) -> anyhow::Result<()> {
+        let request = |subnet: Option<&String>| NetworkCreateRequest {
+            name: scope.name.clone(),
+            labels: Some(scope.labels.clone()),
+            ipam: subnet.map(|subnet| Ipam {
+                config: Some(vec![IpamConfig {
+                    subnet: Some(subnet.clone()),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        if self.subnets.is_empty() {
+            self.docker.create_network(request(None)).await.context(
+                "cannot create the run's network (if Docker's address pools are used up, \
+                 set MILLGATE_RUN_SUBNETS on the runner)",
+            )?;
+            return Ok(());
+        }
+        for subnet in &self.subnets {
+            match self.docker.create_network(request(Some(subnet))).await {
+                Ok(_) => return Ok(()),
+                Err(error) if error.to_string().contains("overlaps") => {}
+                Err(error) => return Err(error).context("cannot create the run's network"),
+            }
+        }
+        bail!("cannot create the run's network: every subnet of MILLGATE_RUN_SUBNETS is in use")
+    }
+
     async fn pull(&self, image: &str) -> anyhow::Result<()> {
         if (self.allow_local_images || image == clone::IMAGE)
             && self
@@ -413,13 +482,13 @@ impl Executor {
         server: &Server,
         name: &str,
         scope: &Scope,
-        container: Container<'_>,
+        container: Container,
         log: &mut Log,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(State, Option<i64>)> {
         let deadline = Instant::now() + container.timeout;
         tokio::select! {
-            result = self.pull(container.image) => result?,
+            result = self.pull(&container.image) => result?,
             () = cancelled(cancel) => return Ok((State::Cancelled, None)),
             () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
         }
@@ -434,7 +503,7 @@ impl Executor {
             })
             .collect();
         let body = ContainerCreateBody {
-            image: Some(container.image.to_owned()),
+            image: Some(container.image),
             entrypoint: Some(command.by_ref().take(1).collect()),
             cmd: Some(command.collect()),
             env: Some(container.env),
@@ -524,6 +593,40 @@ impl Executor {
     }
 }
 
+/// A cache is a path the pipeline wrote, which a symlink can turn into /usr/local/bin. A step
+/// whose own env holds a key, such as zscan's or qa-sephire's, gets none, so there is nowhere
+/// for it to put a program that reads the key back.
+fn step_caches(built_env: &[String], volumes: &[(String, &String)]) -> Vec<(String, String)> {
+    if built_env.is_empty() {
+        volumes
+            .iter()
+            .map(|(name, path)| (name.clone(), format!("{WORKSPACE}/{path}")))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The /28s of an IPv4 range from /16 to /28.
+fn run_subnets(range: &str) -> anyhow::Result<Vec<String>> {
+    let parsed = range.split_once('/').and_then(|(ip, bits)| {
+        Some((
+            u32::from(ip.parse::<Ipv4Addr>().ok()?),
+            bits.parse::<u32>().ok()?,
+        ))
+    });
+    let Some((start, bits @ 16..=28)) = parsed else {
+        bail!("MILLGATE_RUN_SUBNETS: an IPv4 range from /16 to /28, such as 10.250.200.0/24");
+    };
+    anyhow::ensure!(
+        start & (u32::MAX >> bits) == 0,
+        "MILLGATE_RUN_SUBNETS: {range} does not start on a /{bits} boundary"
+    );
+    Ok((0..1_u32 << (28 - bits))
+        .map(|n| format!("{}/28", Ipv4Addr::from(start + n * 16)))
+        .collect())
+}
+
 fn short_hash(data: &[u8]) -> String {
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
     digest.as_ref()[..4]
@@ -543,3 +646,68 @@ impl std::fmt::Display for Gone {
 }
 
 impl std::error::Error for Gone {}
+
+#[cfg(test)]
+mod tests {
+    use super::{State, after, run_subnets, step_caches};
+
+    #[test]
+    fn a_step_with_its_own_key_gets_no_cache() {
+        let cache = "c".to_owned();
+        let path = "deps".to_owned();
+        let volumes = [(cache.clone(), &path)];
+        assert_eq!(
+            step_caches(&[], &volumes),
+            [(cache.clone(), "/workspace/deps".to_owned())],
+            "a script step mounts its caches"
+        );
+        assert_eq!(
+            step_caches(&["MG_KEY=x".to_owned()], &volumes),
+            [],
+            "a step with its own env (zscan, qa-sephire) mounts none, \
+             so a symlink in a cache cannot shadow a program it runs"
+        );
+    }
+
+    #[test]
+    fn a_range_is_cut_into_28s() {
+        let all = run_subnets("10.250.200.0/24").unwrap();
+        assert_eq!(all.len(), 16);
+        assert_eq!(all[1], "10.250.200.16/28");
+        assert_eq!(all[15], "10.250.200.240/28");
+        assert_eq!(run_subnets("10.0.0.16/28").unwrap(), ["10.0.0.16/28"]);
+        for bad in [
+            "10.0.0.0/29",
+            "10.0.0.0/8",
+            "10.0.0.1/24",
+            "10.0.0.0",
+            "fd00::/24",
+            "",
+        ] {
+            assert!(run_subnets(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_failure_stops_goes_on_or_is_ignored() {
+        let mut failed = None;
+        for (state, how) in [(State::Success, ""), (State::Failure, "ignore")] {
+            assert_eq!(after(state, how, &mut failed), None);
+        }
+        assert_eq!(failed, None);
+        assert_eq!(after(State::TimedOut, "continue", &mut failed), None);
+        assert_eq!(after(State::Failure, "continue", &mut failed), None);
+        assert_eq!(
+            failed,
+            Some(State::TimedOut),
+            "the first failure is the run's"
+        );
+        for how in ["", "continue", "ignore"] {
+            assert_eq!(
+                after(State::Cancelled, how, &mut failed),
+                Some(State::Cancelled)
+            );
+        }
+        assert_eq!(after(State::Failure, "", &mut failed), Some(State::Failure));
+    }
+}

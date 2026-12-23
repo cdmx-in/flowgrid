@@ -421,7 +421,7 @@ fn bearer(line: &str) -> Option<String> {
 }
 
 /// What Jenkins sets for every build, and the closest thing MillGate sets.
-const JENKINS_VARIABLES: &[(&str, &str)] = &[
+pub(crate) const JENKINS_VARIABLES: &[(&str, &str)] = &[
     ("BUILD_NUMBER", "MILLGATE_RUN_NUMBER"),
     ("BUILD_ID", "MILLGATE_RUN_NUMBER"),
     ("BUILD_URL", "MILLGATE_RUN_URL"),

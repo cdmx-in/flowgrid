@@ -113,15 +113,13 @@ async fn fill_a_data_directory_for_the_pages() -> anyhow::Result<()> {
         (5, "temp-contractor", 0),
         (6, "zoe", 0),
     ] {
-        sqlx::query(
-            "INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, ?, ?)",
-        )
-        .bind(id)
-        .bind(name)
-        .bind(&hash)
-        .bind(admin)
-        .execute(&app.db)
-        .await?;
+        sqlx::query("INSERT INTO users (id, email, password_hash, is_admin) VALUES (?, ?, ?, ?)")
+            .bind(id)
+            .bind(name)
+            .bind(&hash)
+            .bind(admin)
+            .execute(&app.db)
+            .await?;
     }
     let pipeline = pipelines().0;
     for (id, name) in [
@@ -405,7 +403,7 @@ async fn fill_a_data_directory_for_the_pages() -> anyhow::Result<()> {
     }
     let mut c = Changes::default();
     c.secret("password");
-    c.text("username", None, Some("temp-contractor"));
+    c.text("email", None, Some("temp-contractor"));
     c.bool("admin", None, Some(false));
     entries.push((
         end - 13 * day,

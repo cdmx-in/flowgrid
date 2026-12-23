@@ -2,9 +2,10 @@
 -- schema_tests.rs. Placeholders only: hosts are *.invalid, secrets are an empty sealed blob.
 -- Order follows the foreign keys.
 
-INSERT INTO users (id, username, password_hash, email, is_admin) VALUES
-  (1, 'admin', 'hash-placeholder', 'admin@example.invalid', 1),
-  (2, 'dev', '', 'dev@example.invalid', 0);
+INSERT INTO users (id, email, password_hash, is_admin) VALUES
+  (1, 'admin@example.invalid', 'hash-placeholder', 1),
+  (2, 'dev@example.invalid', '', 0);
+INSERT INTO user_avatars (user_id, mime, image, hash) VALUES (2, 'image/png', x'00', 'hash-placeholder');
 
 INSERT INTO sso_providers (id, name, kind, issuer_url, client_id, client_secret, create_users, link_by_email, enabled, created_at)
   VALUES (1, 'Company', 'generic', 'https://sso.example.invalid', 'client-placeholder', x'00', 1, 1, 1, 1700000000);

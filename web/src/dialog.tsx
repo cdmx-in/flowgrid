@@ -6,7 +6,7 @@ export interface DialogProps {
   open: boolean;
   onClose: () => void;
   title: string;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
   drawer?: boolean;
   children: ReactNode;
   /** The actions: a sticky bar under the body. */

@@ -12,7 +12,7 @@ async fn mk(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)>
         .await
         .map_err(|_| anyhow::anyhow!("hash"))?;
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO users (username,password_hash,is_admin) VALUES (?,?,?) RETURNING id",
+        "INSERT INTO users (email,password_hash,is_admin) VALUES (?,?,?) RETURNING id",
     )
     .bind(name)
     .bind(hash)
@@ -51,7 +51,7 @@ async fn disabled_admin_cannot_finish_a_held_request() -> anyhow::Result<()> {
     let body = Body::from_stream(futures_util::stream::once(async move {
         rx.await.ok();
         Ok::<_, std::io::Error>(format!(
-            r#"{{"username":"backdoor","password":"{PW}","admin":true}}"#
+            r#"{{"email":"backdoor@example.com","password":"{PW}","admin":true}}"#
         ))
     }));
     let held = tokio::spawn({
@@ -70,7 +70,7 @@ async fn disabled_admin_cannot_finish_a_held_request() -> anyhow::Result<()> {
     let code = held.await??.0;
     let made = n(
         &app,
-        "SELECT COUNT(*) FROM users WHERE username='backdoor' AND is_admin=1",
+        "SELECT COUNT(*) FROM users WHERE email = 'backdoor@example.com' AND is_admin=1",
     )
     .await?;
     assert_eq!((code, made), (StatusCode::UNAUTHORIZED, 0));
@@ -89,11 +89,7 @@ async fn login_in_flight_does_not_outlive_a_disable() -> anyhow::Result<()> {
         .await?;
     send(
         &app,
-        form(
-            "/api/v1/login",
-            "",
-            r#"{"username":"nobody","password":"x"}"#,
-        )?,
+        form("/api/v1/login", "", r#"{"email":"nobody","password":"x"}"#)?,
     )
     .await?; // decoy
     let permits = app.hashing.clone().acquire_many_owned(4).await?;
@@ -102,7 +98,7 @@ async fn login_in_flight_does_not_outlive_a_disable() -> anyhow::Result<()> {
         let req = form(
             "/api/v1/login",
             "",
-            format!(r#"{{"username":"bob","password":"{PW}"}}"#),
+            format!(r#"{{"email":"bob","password":"{PW}"}}"#),
         )?;
         async move { send(&app, req).await }
     });
@@ -215,7 +211,7 @@ async fn disabled_admin_loses_a_request_that_is_still_hashing() -> anyhow::Resul
         let req = form(
             "/api/v1/users",
             &rogue,
-            format!(r#"{{"username":"backdoor","password":"{PW}","admin":true}}"#),
+            format!(r#"{{"email":"backdoor@example.com","password":"{PW}","admin":true}}"#),
         )?;
         async move { send(&app, req).await }
     });
@@ -229,7 +225,11 @@ async fn disabled_admin_loses_a_request_that_is_still_hashing() -> anyhow::Resul
     drop(permits);
     held.await??;
     assert_eq!(
-        n(&app, "SELECT COUNT(*) FROM users WHERE username='backdoor'").await?,
+        n(
+            &app,
+            "SELECT COUNT(*) FROM users WHERE email = 'backdoor@example.com'"
+        )
+        .await?,
         0
     );
     Ok(())

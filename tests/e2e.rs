@@ -269,7 +269,8 @@ impl Harness {
             Ok(between(&harness.server.output(), "\"setup_token\":\"", "\"").map(str::to_owned))
         })
         .await?;
-        let mut account = json!({"token": "nope", "username": "admin", "password": PASSWORD});
+        let mut account =
+            json!({"token": "nope", "email": "admin@example.com", "password": PASSWORD});
         ensure!(harness.post("/api/v1/setup", &account).await?.0 == StatusCode::FORBIDDEN);
         account["token"] = token.into();
         ensure!(harness.post("/api/v1/setup", &account).await?.0 == StatusCode::NO_CONTENT);
@@ -280,7 +281,7 @@ impl Harness {
             .http
             .post(format!("{}/api/v1/login", harness.url))
             .header("origin", &harness.url)
-            .json(&json!({"username": "admin", "password": PASSWORD}))
+            .json(&json!({"email": "admin@example.com", "password": PASSWORD}))
             .send()
             .await?;
         ensure!(response.status() == StatusCode::NO_CONTENT, "login failed");

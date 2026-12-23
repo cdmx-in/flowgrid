@@ -59,6 +59,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `sso.provider_updated` | integrations | info | settings | Priya changed a single sign-on provider |
 | `sso.provider_deleted` | integrations | warning | trash | Priya deleted a single sign-on provider |
 | `user.email_changed` | users | info | user | Priya set the email of raj |
+| `user.name_changed` | users | info | user | Priya set the name of raj |
 | `notification.channel_added` | integrations | info | plug | Priya added the notification channel |
 | `notification.channel_changed` | integrations | info | settings | Priya changed the notification channel |
 | `notification.channel_deleted` | integrations | warning | trash | Priya deleted the notification channel |
@@ -116,7 +117,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `auth.signed_in` | auth | success | log_in | Priya signed in |
 | `auth.signed_out` | auth | neutral | log_out | Priya signed out |
 | `auth.locked_out` | auth | danger | lock | Sign-in for raj is locked after repeated failures from 10.0.0.5 |
-| `auth.unknown_user_attempts` | auth | warning | shield_alert | 3 sign-in attempts with unknown names from 10.0.0.5 |
+| `auth.unknown_user_attempts` | auth | warning | shield_alert | 3 sign-in attempts with unknown emails from 10.0.0.5 |
 | `auth.sessions_ended` | auth | info | log_out | 3 sessions of raj were ended: password reset |
 | `access.denied` | security | warning | shield_alert | Priya tried to open api-server without access |
 | `system.started` | system | info | activity | MillGate started (0.1.0) |

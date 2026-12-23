@@ -12,13 +12,13 @@ commented by section. This page is what the file promises, and how to change it.
 | Names are snake_case, `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`: tables, columns, indexes, triggers | One spelling, no quoting anywhere |
 | Every table is `STRICT` (SQLite refuses a text in an integer column) | Types are real |
 | Tables are plural nouns. A table with exactly one row is named for the thing (`github_app`, `bitbucket_workspace`, `audit_chain`) or is `*_settings`, and its `id` is 1 by `CHECK` | Reads like the data |
-| The primary key is `id INTEGER PRIMARY KEY`. Exceptions: a join or list table (the key is its columns), a table keyed by a hash that is looked up (`sessions`, `registration_tokens`), `event_states` (its key), and the one-to-one extensions of a project (`project_polls`, `project_hooks`: the key is the project's) | |
+| The primary key is `id INTEGER PRIMARY KEY`. Exceptions: a join or list table (the key is its columns), a table keyed by a hash that is looked up (`sessions`, `registration_tokens`), `event_states` (its key), and the one-to-one extensions of a project (`project_polls`, `project_hooks`: the key is the project's) or of a user (`user_avatars`) | |
 | A foreign key is `<singular of the table it points at>_id` (`runner_id`, `sso_provider_id`), with a role in front where the role matters (`created_by_user_id`, `started_by_user_id`) | A name says what it points at; a test checks it |
 | Every foreign key has an index that starts with its columns, and an explicit `ON DELETE` (`CASCADE`, `SET NULL` or `RESTRICT`, never SQLite's default) | Deletes are decisions; joins are fast |
 | Every point in time is `<what>_at`, `INTEGER`, seconds since the epoch, UTC. NULL until it happens; where the code has no time to give, a documented `0` says "never" (`runners.last_seen_at`, `runs.lease_expires_at`, `runs.available_at`, `project_hooks.last_delivery_at`, `bitbucket_workspace.clone_fallback_at`, `notify_outbox.next_attempt_at`) | One clock, one format; APIs turn it into RFC 3339 |
 | A boolean is `INTEGER NOT NULL CHECK (x IN (0, 1))`. A state, kind, role, outcome, status or category is `TEXT NOT NULL CHECK (x IN (...))` with every value the code writes. `NOT NULL` unless the code stores NULL | Bad data cannot be written, by a bug or by hand |
 | A list is a table: one row per item, `UNIQUE` per owner, a `position` where the order is shown. No comma-separated, space-separated or JSON-array column | One value per column |
-| A `BLOB` is a secret sealed under the master key, never returned by an API. A hash is `TEXT` (hex) | |
+| A `BLOB` is a secret sealed under the master key, never returned by an API; the one exception is `user_avatars.image`, a picture. A hash is `TEXT` (hex) | |
 | Where a column holds structure on purpose, it is a snapshot or a document, and says so: `runs.job` (what was resolved when the run was made), `notify_outbox.event` (the message as it will be sent), `project_url_sources.pipeline` (the file the user edits, hashed as text), `jenkins_jobs.draft` | |
 | The audit and event tables name their subjects (user, project, runner, run) with a plain id and the name as it was, **with no foreign key**, on purpose: a row stays true after its subject is renamed or gone | |
 
@@ -28,7 +28,7 @@ A rule that does not fit gets its exception written here and in the test, not si
 
 | Policy | Used for |
 |---|---|
-| `CASCADE` | A pure child: it means nothing without its parent. Members, sessions, API tokens and their project list, identities, labels, the rows of a project's source, polls, hooks and refs, steps and a step's log offsets, notification recipients, subscriptions and outbox rows, everything a Jenkins scan found, a provider's scopes and domains |
+| `CASCADE` | A pure child: it means nothing without its parent. A user's picture, members, sessions, API tokens and their project list, identities, labels, the rows of a project's source, polls, hooks and refs, steps and a step's log offsets, notification recipients, subscriptions and outbox rows, everything a Jenkins scan found, a provider's scopes and domains |
 | `SET NULL` | A user who did something: `created_by_user_id`, `started_by_user_id`, `plain_http_acknowledged_by_user_id` of a Jenkins connection, and the project a Jenkins job became. The thing outlives him; the audit log keeps who |
 | `RESTRICT` | History: a project or a runner that has runs cannot be deleted (`runs.project_id`, `runs.runner_id`), and an audit entry that has changes. Users, projects and runners are disabled, paused or revoked, never deleted by the application |
 
@@ -37,6 +37,7 @@ A rule that does not fit gets its exception written here and in the test, not si
 ```mermaid
 erDiagram
   users ||--o{ sessions : "signs in"
+  users ||--o| user_avatars : "looks like"
   users ||--o{ api_tokens : owns
   users ||--o{ members : "belongs to"
   users ||--o{ user_identities : "is known as"
@@ -131,7 +132,8 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 
 | Table | Purpose | Delete |
 |---|---|---|
-| `users` | Someone who can sign in: name, password hash (`''` for SSO only), email, `is_admin`, `disabled`. Disabled, never deleted | |
+| `users` | Someone who can sign in: email (what they sign in with, lower case, unique in any case), `name` (shown to others, at most 100 characters, `''` for none), password hash (`!` for SSO only), `is_admin`, `disabled`. Disabled, never deleted | |
+| `user_avatars` | A user's picture from their provider: `mime` (PNG, JPEG, GIF or WebP, by `CHECK`), the bytes (at most 1 MiB) and their SHA-256. Keyed by the user | CASCADE |
 | `sso_providers` | An OpenID Connect provider; the client secret is sealed | |
 | `sso_provider_scopes` | The scopes asked of it, in the typed order (`position`) | CASCADE |
 | `sso_provider_domains` | The email domains admitted; no rows means any | CASCADE |
@@ -267,7 +269,7 @@ handler / background job  ->  db::<area>::function(&Db or &Tx, &Access, ..)  -> 
   raw and ORM statements share the connection. **`Tx`** is a transaction on it (rolled back when
   dropped). A change and the audit entry that describes it are one `Tx`. Never hold either across
   slow work.
-* **Entities** (`db/entity/`, 53, one per table) are generated from the migrated schema and are
+* **Entities** (`db/entity/`, 54, one per table) are generated from the migrated schema and are
   private to `db/`: types come from the table (`INTEGER` `i64`, a `CHECK (x IN (0, 1))` flag
   `bool`, `TEXT` `String`, `BLOB` `Vec<u8>`, nullable `Option`). `entity_tests` fails when a file
   differs from what the schema generates, and when a compiled entity differs from its table (columns,

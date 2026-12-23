@@ -368,7 +368,7 @@ pub async fn check(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<C
 pub struct Linked {
     id: i64,
     user_id: i64,
-    username: String,
+    user_email: String,
     provider_id: i64,
     provider: String,
     email: String,
@@ -403,7 +403,7 @@ pub async fn identities(
             .map(|l| Linked {
                 id: l.id,
                 user_id: l.user_id,
-                username: l.username,
+                user_email: l.user_email,
                 provider_id: l.provider_id,
                 provider: l.provider,
                 email: l.email,
@@ -441,64 +441,6 @@ pub async fn unlink(
         "sso_identity_unlinked",
         audit::user(row.user_id),
         &row.name,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Email {
-    email: String,
-}
-
-/// The address a provider that links by email matches. Empty takes it away.
-pub async fn set_email(
-    State(app): State<App>,
-    Extension(by): Extension<Caller>,
-    Path(id): Path<i64>,
-    Json(form): Json<Email>,
-) -> Result<StatusCode, Fail> {
-    let email = form.email.trim().to_ascii_lowercase();
-    let shape = email.split_once('@').is_some_and(|(local, domain)| {
-        !local.is_empty() && domain.contains('.') && !domain.contains('@')
-    });
-    if !email.is_empty()
-        && (!shape
-            || !email.is_ascii()
-            || email.len() > 254
-            || email
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace() || "<>\"'".contains(c)))
-    {
-        return Err(bad("Email: an address such as name@example.com, or empty."));
-    }
-    let access = db::Access::of(&by);
-    let tx = app.store.begin().await?;
-    match db::users::set_email(&tx, &access, id, &email).await? {
-        db::users::EmailSet::Done => {}
-        db::users::EmailSet::Unknown => {
-            return Err(Fail::Status(StatusCode::NOT_FOUND, "not found"));
-        }
-        db::users::EmailSet::Taken => {
-            return Err(Fail::Status(
-                StatusCode::CONFLICT,
-                "that address belongs to another user",
-            ));
-        }
-    }
-    let detail = if email.is_empty() {
-        "removed"
-    } else {
-        email.as_str()
-    };
-    audit::record(
-        &tx,
-        audit::by(&by),
-        "user_email_set",
-        audit::user(id),
-        detail,
     )
     .await?;
     tx.commit().await?;

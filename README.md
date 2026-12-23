@@ -103,7 +103,7 @@ docker compose logs millgate | grep setup_token   # the one-time setup token
 
 The limits and every setting are in [`compose.yaml`](compose.yaml) and explained in [Run the server in a container](docs/GETTING_STARTED.md#run-the-server-in-a-container-with-limits).
 
-Open <http://127.0.0.1:8080/setup>, paste the token and create the admin. Then **Runners → New registration token**: the page prints the commands for your build host, with the token filled in:
+Open <http://127.0.0.1:8080/setup>, paste the token and create the admin (an email address and a password, which is what you sign in with). Then **Runners → New registration token**: the page prints the commands for your build host, with the token filled in:
 
 ```sh
 curl -q -fsSL --proto '=https' --tlsv1.2 https://millgate.example.com/install/runner.sh | sudo sh -s -- --no-register

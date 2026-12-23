@@ -484,14 +484,12 @@ struct Env {
 }
 
 async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)> {
-    sqlx::query(
-        "INSERT OR IGNORE INTO users (username, password_hash, is_admin) VALUES (?, '', ?)",
-    )
-    .bind(name)
-    .bind(admin)
-    .execute(&app.db)
-    .await?;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+    sqlx::query("INSERT OR IGNORE INTO users (email, password_hash, is_admin) VALUES (?, '', ?)")
+        .bind(name)
+        .bind(admin)
+        .execute(&app.db)
+        .await?;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
         .bind(name)
         .fetch_one(&app.db)
         .await?;

@@ -54,6 +54,10 @@ tower = { version = "0.5.3", features = ["util"] }
 # A mail server with TLS, for the notification tests. Already in the tree.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12"] }
 
+# Backtraces keep file and line; full debug info only fills the disk.
+[profile.dev]
+debug = "line-tables-only"
+
 # Password hashing is unusably slow in a debug build without this.
 [profile.dev.package.argon2]
 opt-level = 3

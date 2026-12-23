@@ -1,10 +1,11 @@
 //! Users, their flags and passwords, and what an admin grants them in projects.
 //!
-//! An account is not project data. The lookups made before anyone is signed in (by name, by
-//! email for a single sign-on) take no access. A user's own password is the caller's own row
-//! (`access.user()`). The users list, the flags, an admin's password reset, email addresses and
-//! the grants of projects (`set_member`) are for an admin: `access.require_admin()` is their
-//! first line, so a route that let anyone else in fails loudly instead of leaking.
+//! An account is not project data. The lookups made before anyone is signed in (by email, at the
+//! password login and at a single sign-on) take no access. A user's own password is the caller's own row
+//! (`access.user()`). The users list, the flags, an admin's password reset, names, email addresses
+//! and the grants of projects (`set_member`) are for an admin: `access.require_admin()` is their
+//! first line, so a route that let anyone else in fails loudly instead of leaking. Pictures are
+//! for anyone signed in.
 
 use super::{Access, Conn, Result, Sql};
 use sea_orm::FromQueryResult;
@@ -22,18 +23,18 @@ pub async fn exists(c: &impl Conn) -> Result<bool> {
     Ok(any.unwrap_or(false))
 }
 
-/// What signing in with a name needs of the account.
+/// What signing in with a password needs of the account.
 #[derive(Clone, FromQueryResult)]
 pub struct Login {
     pub id: i64,
     pub password_hash: String,
 }
 
-/// The enabled user of this name. Before anyone is signed in: no access.
-pub async fn login_by_name(c: &impl Conn, username: &str) -> Result<Option<Login>> {
-    Sql::new("SELECT id, password_hash FROM users WHERE username = ")
-        .bind(username)
-        .text(" AND disabled = 0")
+/// The enabled user of this address, in any letter case. Before anyone is signed in: no access.
+pub async fn login_by_email(c: &impl Conn, email: &str) -> Result<Option<Login>> {
+    Sql::new("SELECT id, password_hash FROM users WHERE lower(email) = lower(")
+        .bind(email)
+        .text(") AND disabled = 0")
         .one(c)
         .await
 }
@@ -42,7 +43,10 @@ pub async fn login_by_name(c: &impl Conn, username: &str) -> Result<Option<Login
 #[derive(Clone, Debug, FromQueryResult)]
 pub struct Listed {
     pub id: i64,
-    pub username: String,
+    pub email: String,
+    pub name: String,
+    /// The start of the hash of their picture, if they have one.
+    pub avatar: Option<String>,
     pub admin: bool,
     pub disabled: bool,
     /// From the audit log: `None` for an account that predates it.
@@ -55,7 +59,9 @@ pub struct Listed {
 pub async fn list(c: &impl Conn, access: &Access, now: i64) -> Result<Vec<Listed>> {
     access.require_admin()?;
     Sql::new(
-        "SELECT u.id AS id, u.username AS username, u.is_admin AS admin, u.disabled AS disabled,
+        "SELECT u.id AS id, u.email AS email, u.is_admin AS admin, u.disabled AS disabled,
+                u.name AS name,
+                (SELECT substr(a.hash, 1, 12) FROM user_avatars a WHERE a.user_id = u.id) AS avatar,
                 (SELECT MIN(e.created_at) FROM audit_entries e
                   WHERE e.target_kind = 'user' AND e.target_id = u.id
                     AND e.action IN ('user.created', 'user.sso_created', 'auth.setup_completed')) AS created_at,
@@ -65,7 +71,7 @@ pub async fn list(c: &impl Conn, access: &Access, now: i64) -> Result<Vec<Listed
                 (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at >= ",
     )
     .bind(now)
-    .text(") AS sessions FROM users u ORDER BY u.username")
+    .text(") AS sessions FROM users u ORDER BY u.email")
     .all(c)
     .await
 }
@@ -95,18 +101,18 @@ struct Id {
     id: i64,
 }
 
-/// A new user. `None`: the name is taken (in any letter case).
+/// A new user. `None`: the address is taken (in any letter case).
 pub async fn add(
     c: &impl Conn,
     access: &Access,
-    username: &str,
+    email: &str,
     password_hash: &str,
     admin: bool,
 ) -> Result<Option<i64>> {
     access.require_admin()?;
     let row: Option<Id> =
-        Sql::new("INSERT OR IGNORE INTO users (username, password_hash, is_admin) VALUES (")
-            .bind(username)
+        Sql::new("INSERT OR IGNORE INTO users (email, password_hash, is_admin) VALUES (")
+            .bind(email)
             .text(", ")
             .bind(password_hash)
             .text(", ")
@@ -122,11 +128,11 @@ pub async fn add(
 /// signed in: no access.
 pub async fn create_first_admin(
     c: &impl Conn,
-    username: &str,
+    email: &str,
     password_hash: &str,
 ) -> Result<Option<i64>> {
-    let row: Option<Id> = Sql::new("INSERT INTO users (username, password_hash, is_admin) SELECT ")
-        .bind(username)
+    let row: Option<Id> = Sql::new("INSERT INTO users (email, password_hash, is_admin) SELECT ")
+        .bind(email)
         .text(", ")
         .bind(password_hash)
         .text(", 1 WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id")
@@ -252,19 +258,17 @@ pub enum EmailSet {
     Taken,
 }
 
-/// The address a provider that links by email matches, as an admin sets it. Empty takes it away.
-/// Unique among users, in any letter case.
+/// Another address for a user, as an admin sets it: what they sign in with, and what a provider
+/// that links by email matches. Unique among users, in any letter case.
 pub async fn set_email(c: &impl Conn, access: &Access, id: i64, email: &str) -> Result<EmailSet> {
     access.require_admin()?;
     let done = Sql::new("UPDATE users SET email = ")
         .bind(email)
         .text(" WHERE id = ")
         .bind(id)
-        .text(" AND (")
-        .bind(email)
-        .text(" = '' OR NOT EXISTS (SELECT 1 FROM users WHERE id != ")
+        .text(" AND NOT EXISTS (SELECT 1 FROM users WHERE id != ")
         .bind(id)
-        .text(" AND lower(email) = ")
+        .text(" AND lower(email) = lower(")
         .bind(email)
         .text("))")
         .exec(c)
@@ -283,11 +287,111 @@ pub async fn set_email(c: &impl Conn, access: &Access, id: i64, email: &str) -> 
     })
 }
 
+/// The name a user is shown by, as an admin sets it (`""`: none). Returns what it was; `None`:
+/// no such user.
+pub async fn set_name(
+    c: &impl Conn,
+    access: &Access,
+    id: i64,
+    name: &str,
+) -> Result<Option<String>> {
+    access.require_admin()?;
+    let old: Option<String> = Sql::new("SELECT name FROM users WHERE id = ")
+        .bind(id)
+        .scalar(c)
+        .await?;
+    Sql::new("UPDATE users SET name = ")
+        .bind(name)
+        .text(" WHERE id = ")
+        .bind(id)
+        .exec(c)
+        .await?;
+    Ok(old)
+}
+
+/// What a person is shown as.
+#[derive(Clone, Debug, Default, FromQueryResult)]
+pub struct Profile {
+    pub name: String,
+    /// The start of the hash of their picture, if they have one.
+    pub avatar: Option<String>,
+}
+
+/// The caller's own name and picture.
+pub async fn profile(c: &impl Conn, access: &Access) -> Result<Profile> {
+    let Some(user) = access.user() else {
+        return Ok(Profile::default());
+    };
+    let row: Option<Profile> = Sql::new(
+        "SELECT u.name AS name,
+                (SELECT substr(a.hash, 1, 12) FROM user_avatars a WHERE a.user_id = u.id) AS avatar
+         FROM users u WHERE u.id = ",
+    )
+    .bind(user)
+    .one(c)
+    .await?;
+    Ok(row.unwrap_or_default())
+}
+
+/// A picture as it is served.
+#[derive(FromQueryResult)]
+pub struct Avatar {
+    pub mime: String,
+    pub image: Vec<u8>,
+}
+
+/// Any user's picture, for anyone signed in: colleagues see each other. Not project data.
+pub async fn avatar(c: &impl Conn, access: &Access, id: i64) -> Result<Option<Avatar>> {
+    if access.user().is_none() {
+        return Ok(None);
+    }
+    Sql::new("SELECT mime, image FROM user_avatars WHERE user_id = ")
+        .bind(id)
+        .one(c)
+        .await
+}
+
+/// What a provider said of a user as they signed in. `None` keeps what is there. A picture is its
+/// type, bytes and hash. During a single sign-on callback: no access.
+pub async fn set_profile(
+    c: &impl Conn,
+    id: i64,
+    name: Option<&str>,
+    picture: Option<(&str, Vec<u8>, &str)>,
+) -> Result<()> {
+    if let Some(name) = name {
+        Sql::new("UPDATE users SET name = ")
+            .bind(name)
+            .text(" WHERE id = ")
+            .bind(id)
+            .exec(c)
+            .await?;
+    }
+    if let Some((mime, image, hash)) = picture {
+        Sql::new("INSERT INTO user_avatars (user_id, mime, image, hash) VALUES (")
+            .bind(id)
+            .text(", ")
+            .bind(mime)
+            .text(", ")
+            .bind(image)
+            .text(", ")
+            .bind(hash)
+            .text(
+                ") ON CONFLICT (user_id) DO UPDATE SET mime = excluded.mime,
+                   image = excluded.image, hash = excluded.hash
+                 WHERE user_avatars.hash != excluded.hash",
+            )
+            .exec(c)
+            .await?;
+    }
+    Ok(())
+}
+
 /// The user a provider's verified address may be linked to.
 #[derive(Clone, FromQueryResult)]
 pub struct Candidate {
     pub id: i64,
-    pub username: String,
+    pub email: String,
     pub password_hash: String,
     pub disabled: bool,
     pub admin: bool,
@@ -295,13 +399,13 @@ pub struct Candidate {
     pub identities: i64,
 }
 
-/// The user whose address an admin set to this one, in any letter case. During a single sign-on
-/// callback, before anyone is signed in: no access.
+/// The user who has this address, in any letter case. During a single sign-on callback, before
+/// anyone is signed in: no access.
 pub async fn link_candidate(c: &impl Conn, email: &str) -> Result<Option<Candidate>> {
     Sql::new(
-        "SELECT id, username, password_hash, disabled, is_admin AS admin,
+        "SELECT id, email, password_hash, disabled, is_admin AS admin,
                 (SELECT COUNT(*) FROM user_identities WHERE user_id = users.id) AS identities
-         FROM users WHERE email != '' AND lower(email) = lower(",
+         FROM users WHERE lower(email) = lower(",
     )
     .bind(email)
     .text(")")
@@ -309,28 +413,16 @@ pub async fn link_candidate(c: &impl Conn, email: &str) -> Result<Option<Candida
     .await
 }
 
-/// Whether a user of this name exists, in any letter case. During a single sign-on callback.
-pub async fn name_taken(c: &impl Conn, name: &str) -> Result<bool> {
-    let taken: Option<bool> =
-        Sql::new("SELECT EXISTS(SELECT 1 FROM users WHERE lower(username) = lower(")
-            .bind(name)
-            .text("))")
-            .scalar(c)
-            .await?;
-    Ok(taken.unwrap_or(false))
-}
-
 /// A user a provider's first sign-in makes: no admin, and a hash no password verifies against.
 /// During a single sign-on callback, before anyone is signed in: no access.
-pub async fn create_sso(c: &impl Conn, name: &str, password_hash: &str) -> Result<i64> {
-    let row: Option<Id> =
-        Sql::new("INSERT INTO users (username, password_hash, is_admin) VALUES (")
-            .bind(name)
-            .text(", ")
-            .bind(password_hash)
-            .text(", 0) RETURNING id")
-            .one(c)
-            .await?;
+pub async fn create_sso(c: &impl Conn, email: &str, password_hash: &str) -> Result<i64> {
+    let row: Option<Id> = Sql::new("INSERT INTO users (email, password_hash, is_admin) VALUES (")
+        .bind(email)
+        .text(", ")
+        .bind(password_hash)
+        .text(", 0) RETURNING id")
+        .one(c)
+        .await?;
     row.map(|r| r.id)
         .ok_or_else(|| sea_orm::DbErr::RecordNotInserted)
 }

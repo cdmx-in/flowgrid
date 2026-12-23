@@ -250,10 +250,17 @@ impl Browser {
 
 /// The page a failed sign-in ends on, and its reference.
 fn failed(reply: &Reply) -> Option<String> {
+    let rest = reply.location.strip_prefix("/login?sso_error=")?;
+    Some(rest.split('&').next().unwrap_or_default().to_owned())
+}
+
+/// The kind of refusal the sign-in page is told of: `""` for none.
+fn why(reply: &Reply) -> &str {
+    assert!(failed(reply).is_some(), "{}", reply.location);
     reply
         .location
-        .strip_prefix("/login?sso_error=")
-        .map(str::to_owned)
+        .split_once("&why=")
+        .map_or("", |(_, why)| why)
 }
 
 async fn reasons(env: &Env) -> anyhow::Result<String> {
@@ -288,7 +295,7 @@ async fn a_google_shaped_sign_in_creates_a_user_with_nothing() -> anyhow::Result
 
     let (_, who) = reply(&env.app, page("/api/v1/session", &me.cookie())?).await?;
     let who: Value = serde_json::from_str(&who)?;
-    assert_eq!(who["user"]["username"], "dana");
+    assert_eq!(who["user"]["email"], "dana@example.com");
     assert_eq!(
         (
             who["user"]["admin"].clone(),
@@ -301,24 +308,16 @@ async fn a_google_shaped_sign_in_creates_a_user_with_nothing() -> anyhow::Result
     let (_, projects) = reply(&env.app, page("/api/v1/projects", &me.cookie())?).await?;
     assert_eq!(projects, "[]");
     let hash: String =
-        sqlx::query_scalar("SELECT password_hash FROM users WHERE username = 'dana'")
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE email = 'dana@example.com'")
             .fetch_one(&env.app.db)
             .await?;
     assert_eq!(hash, auth::NO_PASSWORD);
-    // The address the provider gave is on the sign-in, never on the user: only an admin puts
-    // one there, and linking trusts only that.
-    let on_user: String = sqlx::query_scalar("SELECT email FROM users WHERE username = 'dana'")
-        .fetch_one(&env.app.db)
-        .await?;
     let on_sign_in: String = sqlx::query_scalar("SELECT email FROM user_identities")
         .fetch_one(&env.app.db)
         .await?;
+    assert_eq!(on_sign_in, "dana@example.com");
     assert_eq!(
-        (on_user.as_str(), on_sign_in.as_str()),
-        ("", "dana@example.com")
-    );
-    assert_eq!(
-        env.n("SELECT is_admin FROM users WHERE username = 'dana'")
+        env.n("SELECT is_admin FROM users WHERE email = 'dana@example.com'")
             .await?,
         0
     );
@@ -384,6 +383,9 @@ async fn client_authentication_follows_discovery() -> anyhow::Result<()> {
             b.as_object_mut().map(|o| o.remove("client_secret"));
         })
         .await?;
+    // Another person: the address of the first has an account by now.
+    env.fake
+        .edit(|d| d.user = User::new("sub-2", "other@example.com"));
     assert_eq!(
         Browser::at("198.51.100.3")
             .sign_in(&env.app, public)
@@ -1069,26 +1071,39 @@ async fn nobody_is_made_unless_the_admin_said_so_and_the_browser_learns_nothing(
     Ok(())
 }
 
+#[tokio::test]
+async fn a_first_sign_in_makes_no_user_without_a_verified_address() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env.provider("generic", |_| {}).await?;
+    for verified in [Some(false), None] {
+        env.fake.edit(|d| d.user.email_verified = verified);
+        let mut browser = Browser::at("198.51.100.85");
+        assert!(failed(&browser.sign_in(&env.app, id).await?).is_some() && !browser.signed_in());
+        assert!(
+            reasons(&env)
+                .await?
+                .contains("the provider sent no verified email address"),
+            "{verified:?}"
+        );
+    }
+    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 1);
+    assert_eq!(env.n("SELECT COUNT(*) FROM user_identities").await?, 0);
+    env.done();
+    Ok(())
+}
+
 /// A user the admin made, with an address, who has never signed in through SSO.
 async fn bob(env: &Env, email: &str) -> anyhow::Result<i64> {
     let (code, text) = env
         .admin(
             "/api/v1/users",
-            json!({"username": "bob", "password": "bob's long password"}),
+            json!({"email": email, "password": "bob's long password"}),
         )
         .await?;
     anyhow::ensure!(code == StatusCode::OK, "{text}");
-    let id = serde_json::from_str::<Value>(&text)?["id"]
+    Ok(serde_json::from_str::<Value>(&text)?["id"]
         .as_i64()
-        .unwrap_or_default();
-    let (code, text) = env
-        .admin(
-            &format!("/api/v1/sso/users/{id}/email"),
-            json!({"email": email}),
-        )
-        .await?;
-    anyhow::ensure!(code == StatusCode::NO_CONTENT, "{text}");
-    Ok(id)
+        .unwrap_or_default())
 }
 
 #[tokio::test]
@@ -1107,16 +1122,17 @@ async fn linking_by_email_is_off_unless_asked_and_never_on_an_unverified_address
         })
         .await?;
     assert!(failed(&Browser::at("198.51.100.17").sign_in(&env.app, off).await?).is_some());
-    // The same address at a provider that does not link, but creates: a new user, not Bob.
+    // The same address at a provider that does not link, but creates: refused. No second
+    // account for an address, and no way into the first.
     let creates = env
         .provider("generic", |b| b["name"] = json!("creates"))
         .await?;
-    assert_eq!(
-        Browser::at("198.51.100.17")
-            .sign_in(&env.app, creates)
+    let mut other = Browser::at("198.51.100.17");
+    assert!(failed(&other.sign_in(&env.app, creates).await?).is_some() && !other.signed_in());
+    assert!(
+        reasons(&env)
             .await?
-            .location,
-        "/"
+            .contains("an account with that address already exists")
     );
     assert_eq!(
         env.n(&format!(
@@ -1125,7 +1141,7 @@ async fn linking_by_email_is_off_unless_asked_and_never_on_an_unverified_address
         .await?,
         0
     );
-    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 3);
+    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 2);
 
     // On, but the provider does not say the address is verified, or does not say at all.
     let on = env
@@ -1157,10 +1173,10 @@ async fn linking_by_email_is_off_unless_asked_and_never_on_an_unverified_address
     assert_eq!(browser.sign_in(&env.app, on).await?.location, "/");
     let (_, who) = reply(&env.app, page("/api/v1/session", &browser.cookie())?).await?;
     assert!(
-        who.contains("\"username\":\"bob\"") && who.contains("\"password\":true"),
+        who.contains("\"email\":\"bob@example.com\"") && who.contains("\"password\":true"),
         "{who}"
     );
-    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 3);
+    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 2);
     assert_eq!(
         env.audited("user.sso_linked")
             .await?
@@ -1214,9 +1230,15 @@ async fn the_subject_is_the_key_and_the_issuer_is_part_of_it() -> anyhow::Result
         .fetch_one(&env.app.db)
         .await?;
     assert_eq!(email, "renamed@example.com");
-    // Another subject with the old address is a new user.
+    // Another subject with the old address is not that user, and gets no second account for it.
     env.fake
         .edit(|d| d.user = User::new("other-sub", "one@example.com"));
+    let mut stranger = Browser::at("198.51.100.19");
+    assert!(failed(&stranger.sign_in(&env.app, id).await?).is_some() && !stranger.signed_in());
+    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 2);
+    // With an address of its own it is a new user.
+    env.fake
+        .edit(|d| d.user = User::new("other-sub", "two@example.com"));
     assert_eq!(
         Browser::at("198.51.100.19")
             .sign_in(&env.app, id)
@@ -1229,7 +1251,7 @@ async fn the_subject_is_the_key_and_the_issuer_is_part_of_it() -> anyhow::Result
     // provider's address to another issuer, and the old identities no longer match.
     let other = fake::start().await?;
     other.edit(|d| {
-        d.user = User::new("same-sub", "one@example.com");
+        d.user = User::new("same-sub", "three@example.com");
         d.redirect_uri = format!("https://ci.example/api/auth/oidc/{id}/callback");
     });
     let mut body = env.body("generic");
@@ -1261,7 +1283,7 @@ async fn a_disabled_user_is_refused_and_a_session_dies_with_the_disable() -> any
     let mut browser = Browser::at("198.51.100.20");
     assert_eq!(browser.sign_in(&env.app, id).await?.location, "/");
     let user: i64 = env
-        .n("SELECT id FROM users WHERE username = 'alice'")
+        .n("SELECT id FROM users WHERE email = 'alice@example.com'")
         .await?;
     let (_, up) = reply(&env.app, page("/api/v1/projects", &browser.cookie())?).await?;
     assert_eq!(up, "[]");
@@ -1293,7 +1315,7 @@ async fn an_sso_user_cannot_use_a_password_not_even_an_empty_one() -> anyhow::Re
         form(
             "/api/v1/login",
             "",
-            json!({"username": name, "password": password}).to_string(),
+            json!({"email": name, "password": password}).to_string(),
         )
     };
     let nobody = reply(&env.app, login("nobody", "x")?).await?;
@@ -1307,7 +1329,7 @@ async fn an_sso_user_cannot_use_a_password_not_even_an_empty_one() -> anyhow::Re
     ] {
         // The answer is the one for a name nobody has: it does not say the account exists.
         assert_eq!(
-            reply(&env.app, login("alice", password)?).await?,
+            reply(&env.app, login("alice@example.com", password)?).await?,
             nobody,
             "{password:?}"
         );
@@ -1354,7 +1376,7 @@ async fn failed_callbacks_count_against_the_address_and_a_real_user_still_gets_i
     let mut request = form(
         "/api/v1/login",
         "",
-        r#"{"username":"admin","password":"correct horse battery"}"#,
+        r#"{"email":"admin@example.com","password":"correct horse battery"}"#,
     )?;
     request.extensions_mut().insert(ConnectInfo(held.address));
     assert_eq!(
@@ -1367,7 +1389,7 @@ async fn failed_callbacks_count_against_the_address_and_a_real_user_still_gets_i
     let mut request = form(
         "/api/v1/login",
         "",
-        r#"{"username":"admin","password":"correct horse battery"}"#,
+        r#"{"email":"admin@example.com","password":"correct horse battery"}"#,
     )?;
     request.extensions_mut().insert(ConnectInfo(other.address));
     assert_eq!(
@@ -1384,7 +1406,7 @@ async fn failed_callbacks_count_against_the_address_and_a_real_user_still_gets_i
     let mut request = form(
         "/api/v1/login",
         "",
-        r#"{"username":"admin","password":"correct horse battery"}"#,
+        r#"{"email":"admin@example.com","password":"correct horse battery"}"#,
     )?;
     request.extensions_mut().insert(ConnectInfo(busy.address));
     assert_eq!(
@@ -1497,11 +1519,16 @@ async fn secrets_and_tokens_are_in_no_response_no_log_no_audit_row_and_not_in_th
     let env = Env::new().await?;
     let capture = logs();
     let id = env.provider("authbridge", |_| {}).await?;
+    // The access token also goes to userinfo, and the picture is fetched.
+    let picture = format!("{}/picture", env.fake.url);
+    env.fake
+        .edit(|d| d.userinfo = Some(json!({"sub": "sub-1", "picture": picture})));
     let mut browser = Browser::at("198.51.100.24");
     let started = browser.start(&env.app, id, "").await?;
     let callback = Browser::at_provider(&started.location).await?.unwrap();
     let end = browser.back(&env.app, &callback).await?;
     assert_eq!(end.location, "/");
+    assert_eq!((env.fake.hits().userinfo, env.fake.hits().picture), (1, 1));
     let (id_token, access, code) = env.fake.edit(|d| {
         let code = reqwest::Url::parse(&callback).ok().and_then(|u| {
             u.query_pairs()
@@ -1840,7 +1867,7 @@ async fn providers_are_validated_audited_and_never_give_their_secret_back() -> a
     let user = env.n("SELECT user_id FROM user_identities").await?;
     assert_eq!(
         env.admin(
-            &format!("/api/v1/sso/users/{user}/email"),
+            &format!("/api/v1/users/{user}"),
             json!({"email": "not an address"})
         )
         .await?
@@ -1849,7 +1876,7 @@ async fn providers_are_validated_audited_and_never_give_their_secret_back() -> a
     );
     assert_eq!(
         env.admin(
-            &format!("/api/v1/sso/users/{user}/email"),
+            &format!("/api/v1/users/{user}"),
             json!({"email": "a@example.com"})
         )
         .await?
@@ -1857,12 +1884,9 @@ async fn providers_are_validated_audited_and_never_give_their_secret_back() -> a
         StatusCode::NO_CONTENT
     );
     assert_eq!(
-        env.admin(
-            "/api/v1/sso/users/1/email",
-            json!({"email": "A@example.com"})
-        )
-        .await?
-        .0,
+        env.admin("/api/v1/users/1", json!({"email": "A@example.com"}))
+            .await?
+            .0,
         StatusCode::CONFLICT
     );
     assert_eq!(
@@ -2023,7 +2047,7 @@ async fn password_login_from(
     let mut request = form(
         "/api/v1/login",
         "",
-        r#"{"username":"admin","password":"correct horse battery"}"#,
+        r#"{"email":"admin@example.com","password":"correct horse battery"}"#,
     )?;
     request.extensions_mut().insert(ConnectInfo(address));
     Ok(router(env.app.clone()).oneshot(request).await?.status())
@@ -2055,14 +2079,9 @@ async fn an_address_the_provider_made_up_is_never_what_links_someone_else() -> a
             .location,
         "/"
     );
-    let on_user: String = sqlx::query_scalar("SELECT email FROM users WHERE username = 'ceo'")
-        .fetch_one(&env.app.db)
+    let mallory: i64 = env
+        .n("SELECT id FROM users WHERE email = 'ceo@corp.example'")
         .await?;
-    assert_eq!(
-        on_user, "",
-        "the provider's address was written on the user"
-    );
-    let mallory: i64 = env.n("SELECT id FROM users WHERE username = 'ceo'").await?;
 
     // The real CEO signs in at the second. They must not land in Mallory's account.
     env.register(links);
@@ -2126,10 +2145,7 @@ async fn an_address_the_provider_made_up_is_never_what_links_someone_else() -> a
 
     // And never an admin: the way in for one is a user who was made one.
     let (code, _) = env
-        .admin(
-            "/api/v1/sso/users/1/email",
-            json!({"email": "boss@corp.example"}),
-        )
+        .admin("/api/v1/users/1", json!({"email": "boss@corp.example"}))
         .await?;
     assert_eq!(code, StatusCode::NO_CONTENT);
     env.register(links);
@@ -2507,7 +2523,7 @@ async fn an_account_with_no_password_costs_the_work_of_an_unknown_name() -> anyh
     let decoy = env.app.decoy_hash.get().cloned().unwrap_or_default();
     assert!(decoy.starts_with("$argon2"));
     assert_eq!(unknown, vec![decoy.clone()]);
-    assert_eq!(login("alice").await?, vec![decoy]);
+    assert_eq!(login("alice@example.com").await?, vec![decoy]);
     env.done();
     Ok(())
 }
@@ -2663,28 +2679,20 @@ async fn domains_match_in_ascii_and_names_outside_it_are_not_folded_into_ones_th
             .location,
         "/"
     );
-    // A user name made from an address keeps only ASCII, and the Kelvin sign is not one.
+    // An address outside ASCII makes no user, and the Kelvin sign is not one.
     let free = env
         .provider("generic", |b| b["name"] = json!("open"))
         .await?;
     env.fake
         .edit(|d| d.user = User::new("k-3", "\u{212A}ev@example.com"));
-    assert_eq!(
-        Browser::at("198.51.100.80")
-            .sign_in(&env.app, free)
-            .await?
-            .location,
-        "/"
-    );
-    assert_eq!(
-        env.n("SELECT COUNT(*) FROM users WHERE username = 'ev'")
-            .await?,
-        1
-    );
+    let before = env.n("SELECT COUNT(*) FROM users").await?;
+    let mut kelvin = Browser::at("198.51.100.80");
+    assert!(failed(&kelvin.sign_in(&env.app, free).await?).is_some() && !kelvin.signed_in());
+    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, before);
     // An admin cannot set an address that is not ASCII either.
     let (code, _) = env
         .admin(
-            "/api/v1/sso/users/1/email",
+            "/api/v1/users/1",
             json!({"email": "\u{212A}ev@example.com"}),
         )
         .await?;
@@ -2767,5 +2775,398 @@ async fn preview_provider() -> anyhow::Result<()> {
     });
     println!("PREVIEW_ISSUER={}", fake.url);
     tokio::time::sleep(Duration::from_secs(4 * 3600)).await;
+    Ok(())
+}
+
+// --- What the sign-in page is told ---------------------------------------------------------
+
+/// Signs a new browser in and says what kind of refusal the sign-in page was told of.
+async fn refused(env: &Env, id: i64, ip: &str) -> anyhow::Result<String> {
+    let mut browser = Browser::at(ip);
+    let end = browser.sign_in(&env.app, id).await?;
+    assert!(!browser.signed_in(), "{}", end.location);
+    // The reference, the kind, and nothing else: no reason, address or detail.
+    let reference = failed(&end).unwrap_or_default();
+    let kind = why(&end).to_owned();
+    let tail = if kind.is_empty() {
+        String::new()
+    } else {
+        format!("&why={kind}")
+    };
+    assert_eq!(reference.len(), 8, "{}", end.location);
+    assert_eq!(end.location, format!("/login?sso_error={reference}{tail}"));
+    Ok(kind)
+}
+
+#[tokio::test]
+async fn a_refusal_that_is_about_the_person_says_so_and_a_set_up_fault_does_not()
+-> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let strict = env
+        .provider("google", |b| {
+            b["domains"] = json!("example.com");
+            b["link_by_email"] = json!(true);
+        })
+        .await?;
+    let shut = env
+        .provider("generic", |b| {
+            b["name"] = json!("shut");
+            b["create_users"] = json!(false);
+        })
+        .await?;
+    let taking = env
+        .provider("generic", |b| b["name"] = json!("taking"))
+        .await?;
+    let person = |email: &str, hd: Option<&str>| {
+        let mut user = User::new(email, email);
+        user.hd = hd.map(str::to_owned);
+        env.fake.edit(|d| d.user = user);
+    };
+
+    env.register(strict);
+    person("out@elsewhere.org", Some("elsewhere.org"));
+    assert_eq!(refused(&env, strict, "198.51.100.101").await?, "access");
+    person("no-hd@example.com", None);
+    assert_eq!(refused(&env, strict, "198.51.100.102").await?, "access");
+    env.fake.edit(|d| d.user.email_verified = Some(false));
+    assert_eq!(refused(&env, strict, "198.51.100.103").await?, "email");
+    // The admin's address is never linked.
+    sqlx::query("UPDATE users SET email = 'boss@example.com' WHERE is_admin = 1")
+        .execute(&env.app.db)
+        .await?;
+    person("boss@example.com", Some("example.com"));
+    assert_eq!(refused(&env, strict, "198.51.100.104").await?, "access");
+
+    env.register(shut);
+    person("nobody@example.com", None);
+    assert_eq!(refused(&env, shut, "198.51.100.105").await?, "access");
+
+    env.register(taking);
+    bob(&env, "bob@example.com").await?;
+    person("bob@example.com", None);
+    assert_eq!(refused(&env, taking, "198.51.100.106").await?, "access");
+    person("new@example.com", None);
+    env.fake.edit(|d| d.user.email_verified = None);
+    assert_eq!(refused(&env, taking, "198.51.100.107").await?, "email");
+    // A disabled user, after one good sign-in.
+    person("carol@example.com", None);
+    let mut carol = Browser::at("198.51.100.108");
+    assert_eq!(carol.sign_in(&env.app, taking).await?.location, "/");
+    sqlx::query("UPDATE users SET disabled = 1 WHERE email = 'carol@example.com'")
+        .execute(&env.app.db)
+        .await?;
+    assert_eq!(refused(&env, taking, "198.51.100.109").await?, "access");
+
+    // Set-up faults: a signature that does not verify, a code that cannot be traded, a
+    // provider that is switched off.
+    env.fake.edit(|d| d.signer.key = Key::Rogue);
+    assert_eq!(refused(&env, taking, "198.51.100.110").await?, "");
+    env.fake.edit(|d| {
+        d.signer.key = Key::RsaA;
+        d.mode = Mode::Status(500);
+    });
+    assert_eq!(refused(&env, taking, "198.51.100.111").await?, "");
+    env.fake.edit(|d| d.mode = Mode::Normal);
+    let mut body = env.body("generic");
+    body["name"] = json!("taking");
+    body["enabled"] = json!(false);
+    env.admin(&format!("/api/v1/sso/providers/{taking}"), body)
+        .await?;
+    assert_eq!(refused(&env, taking, "198.51.100.112").await?, "");
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sign_in_that_another_try_would_fix_says_so() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env.provider("generic", |_| {}).await?;
+    let callback =
+        |id: i64, query: &str| format!("/api/auth/oidc/{id}/callback?code=x&state={query}");
+    let state_of = |url: &str| -> String {
+        reqwest::Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default()
+    };
+    let mut me = Browser::at("198.51.100.120");
+    assert_eq!(
+        why(&me.get(&env.app, &callback(id, "nope")).await?),
+        "retry"
+    );
+    // Another provider's state.
+    let state = state_of(&me.start(&env.app, id, "").await?.location);
+    let r = me.get(&env.app, &callback(id + 1, &state)).await?;
+    assert_eq!(why(&r), "retry");
+    // Another browser.
+    let state = state_of(&me.start(&env.app, id, "").await?.location);
+    let mut thief = Browser::at("198.51.100.121");
+    assert_eq!(
+        why(&thief.get(&env.app, &callback(id, &state)).await?),
+        "retry"
+    );
+    // Expired.
+    let state = state_of(&me.start(&env.app, id, "").await?.location);
+    env.app.sso.expire_flows();
+    assert_eq!(
+        why(&me.get(&env.app, &callback(id, &state)).await?),
+        "retry"
+    );
+    // The provider saying no is about the person. Any other error code is not.
+    for (error, kind) in [("access_denied", "access"), ("invalid_scope", "")] {
+        let state = state_of(&me.start(&env.app, id, "").await?.location);
+        let r = me
+            .get(
+                &env.app,
+                &format!("/api/auth/oidc/{id}/callback?error={error}&state={state}"),
+            )
+            .await?;
+        assert_eq!(why(&r), kind, "{error}");
+    }
+    // Held after too many.
+    let mut held = Browser::at("198.51.100.122");
+    for _ in 0..50 {
+        let _ = env
+            .app
+            .limiter
+            .strike_address("198.51.100.122", super::now());
+    }
+    assert_eq!(why(&held.get(&env.app, &callback(id, "x")).await?), "retry");
+    env.done();
+    Ok(())
+}
+
+// --- Name and picture ----------------------------------------------------------------------
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
+
+/// The signed-in person's `name` and `avatar`, as the session says them.
+async fn shown(env: &Env, browser: &Browser) -> anyhow::Result<(String, Value)> {
+    let (_, body) = reply(&env.app, page("/api/v1/session", &browser.cookie())?).await?;
+    let who: Value = serde_json::from_str(&body)?;
+    let name = who["user"]["name"].as_str().unwrap_or("?").to_owned();
+    Ok((name, who["user"]["avatar"].clone()))
+}
+
+/// The picture route's status, type and bytes.
+async fn picture(app: &App, uri: &str, cookie: &str) -> anyhow::Result<(u16, String, Vec<u8>)> {
+    let response = router(app.clone()).oneshot(page(uri, cookie)?).await?;
+    let code = response.status().as_u16();
+    let kind = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let body = axum::body::to_bytes(response.into_body(), 2 << 20).await?;
+    Ok((code, kind, body.to_vec()))
+}
+
+async fn sign_in(env: &Env, id: i64) -> anyhow::Result<Browser> {
+    let mut browser = Browser::at("198.51.100.130");
+    let end = browser.sign_in(&env.app, id).await?;
+    assert_eq!(end.location, "/");
+    Ok(browser)
+}
+
+#[tokio::test]
+async fn a_name_and_picture_in_the_id_token_are_kept_and_served() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env.provider("authbridge", |_| {}).await?;
+    let address = format!("{}/picture", env.fake.url);
+    env.fake.edit(|d| {
+        d.user.name = "  Ada\u{7}\nLovelace ".into();
+        d.user.extra.insert("picture".into(), json!(address));
+        // There is a userinfo endpoint, and nothing is missing, so it is not asked.
+        d.userinfo = Some(json!({"sub": "sub-1", "name": "Not asked"}));
+    });
+    let browser = sign_in(&env, id).await?;
+    assert_eq!(env.fake.hits().userinfo, 0);
+    let (name, avatar) = shown(&env, &browser).await?;
+    assert_eq!(name, "AdaLovelace");
+    let hash = crate::hash::sha256_hex(PNG);
+    let avatar = avatar.as_str().unwrap_or_default().to_owned();
+    let user = env.n("SELECT user_id FROM user_avatars").await?;
+    assert_eq!(
+        avatar,
+        format!("/api/v1/users/{user}/avatar?v={}", &hash[..12])
+    );
+    // The stored type is the bytes', not the `text/html` the server claimed.
+    let (code, kind, bytes) = picture(&env.app, &avatar, &browser.cookie()).await?;
+    assert_eq!(
+        (code, kind.as_str(), bytes.as_slice()),
+        (200, "image/png", PNG)
+    );
+    // Anyone signed in may see it, nobody else, and a user without one has none.
+    assert_eq!(picture(&env.app, &avatar, &env.admin).await?.0, 200);
+    assert_eq!(picture(&env.app, &avatar, "").await?.0, 401);
+    let none = picture(&env.app, "/api/v1/users/1/avatar", &env.admin).await?;
+    assert_eq!(none.0, 404);
+    // The admin's list has both.
+    let (_, list) = env.admin("/api/v1/users", Value::Null).await?;
+    let list: Value = serde_json::from_str(&list)?;
+    let listed = list
+        .as_array()
+        .and_then(|l| l.iter().find(|u| u["id"] == user))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(listed["name"], "AdaLovelace");
+    assert_eq!(listed["avatar"], avatar.as_str());
+
+    // A provider that sends neither, or a picture that cannot be had, changes nothing.
+    env.fake.bend(|claims| {
+        claims.remove("name");
+        claims.remove("picture");
+    });
+    env.fake.edit(|d| d.userinfo = None);
+    let browser = sign_in(&env, id).await?;
+    assert_eq!(
+        shown(&env, &browser).await?,
+        ("AdaLovelace".into(), json!(avatar))
+    );
+    env.fake.edit(|d| {
+        d.tweak = None;
+        d.user.name = "x".repeat(300);
+        d.picture = b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec();
+    });
+    let browser = sign_in(&env, id).await?;
+    let (name, kept) = shown(&env, &browser).await?;
+    assert_eq!((name.len(), kept), (100, json!(avatar)));
+    // A new name and picture replace the old ones.
+    env.fake.edit(|d| {
+        d.user.name = "Ada".into();
+        d.picture = b"GIF89a-new".to_vec();
+    });
+    let browser = sign_in(&env, id).await?;
+    let (name, new) = shown(&env, &browser).await?;
+    assert_eq!(name, "Ada");
+    assert_ne!(new, json!(avatar));
+    let new = new.as_str().unwrap_or_default();
+    assert_eq!(
+        picture(&env.app, new, &browser.cookie()).await?.1,
+        "image/gif"
+    );
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_id_token_lacks_comes_from_userinfo_about_the_same_subject() -> anyhow::Result<()>
+{
+    let env = Env::new().await?;
+    let id = env.provider("generic", |_| {}).await?;
+    let address = format!("{}/picture", env.fake.url);
+    env.fake.bend(|claims| {
+        claims.remove("name");
+    });
+    // Somebody else's answer is not used, not a part of it.
+    env.fake.edit(|d| {
+        d.userinfo = Some(json!({"sub": "sub-2", "name": "Mallory", "picture": address}));
+    });
+    let browser = sign_in(&env, id).await?;
+    assert_eq!(shown(&env, &browser).await?, (String::new(), Value::Null));
+    assert_eq!((env.fake.hits().userinfo, env.fake.hits().picture), (1, 0));
+    env.fake.edit(|d| {
+        d.userinfo = Some(json!({"sub": "sub-1", "name": "Alice", "picture": address}));
+    });
+    let browser = sign_in(&env, id).await?;
+    let (name, avatar) = shown(&env, &browser).await?;
+    assert_eq!(name, "Alice");
+    assert!(avatar.is_string(), "{avatar}");
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_that_is_too_big_not_an_image_or_near_us_is_refused_and_the_sign_in_is_not()
+-> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env.provider("generic", |_| {}).await?;
+    let own = format!("{}/picture", env.fake.url);
+    // `localhost` is not the issuer's host (`127.0.0.1`), so it is held to the public rule.
+    let other = own.replace("127.0.0.1", "localhost");
+    let mut too_big = PNG.to_vec();
+    too_big.resize((1 << 20) + 1, 0);
+    let cases = [
+        (own.as_str(), too_big, 1),
+        (own.as_str(), b"<svg/>".to_vec(), 1),
+        (other.as_str(), PNG.to_vec(), 0),
+        ("https://10.1.2.3/p.png", PNG.to_vec(), 0),
+    ];
+    for (address, bytes, called) in cases {
+        let claim = address.to_owned();
+        env.fake.bend(move |claims| {
+            claims.insert("picture".into(), json!(claim));
+        });
+        env.fake.edit(|d| d.picture = bytes);
+        let before = env.fake.hits().picture;
+        let browser = sign_in(&env, id).await?;
+        assert_eq!(shown(&env, &browser).await?.1, Value::Null, "{address}");
+        assert_eq!(env.fake.hits().picture - before, called, "{address}");
+    }
+    assert_eq!(env.n("SELECT COUNT(*) FROM user_avatars").await?, 0);
+    // Exactly the limit is kept.
+    let mut full = PNG.to_vec();
+    full.resize(1 << 20, 0);
+    env.fake.edit(|d| {
+        d.picture = full;
+        d.tweak = None;
+        d.user.extra.insert("picture".into(), json!(own));
+    });
+    sign_in(&env, id).await?;
+    assert_eq!(
+        env.n("SELECT length(image) FROM user_avatars").await?,
+        1 << 20
+    );
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_sets_and_clears_a_name_and_the_log_has_it() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let add = |name: &str| json!({"email": "bob@example.com", "password": "bob's long password", "name": name});
+    for bad in ["x".repeat(101), "a\u{0}b".into(), "two\nlines".into()] {
+        let (code, text) = env.admin("/api/v1/users", add(&bad)).await?;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{bad:?}");
+        assert!(text.contains("Name: at most 100 characters."), "{text}");
+    }
+    let long = "é".repeat(100);
+    let (code, text) = env
+        .admin("/api/v1/users", add(&format!(" {long} ")))
+        .await?;
+    assert_eq!(code, StatusCode::OK, "{text}");
+    let id = serde_json::from_str::<Value>(&text)?["id"]
+        .as_i64()
+        .unwrap_or_default();
+    let uri = format!("/api/v1/users/{id}");
+    let name = || async {
+        let row: String = sqlx::query_scalar("SELECT name FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_one(&env.app.db)
+            .await?;
+        anyhow::Ok(row)
+    };
+    assert_eq!(name().await?, long);
+    let (code, _) = env.admin(&uri, json!({"name": "x".repeat(101)})).await?;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    for (sent, stored) in [("  Bob  ", "Bob"), ("Bob", "Bob"), ("", "")] {
+        let (code, _) = env.admin(&uri, json!({"name": sent})).await?;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(name().await?, stored);
+    }
+    // Another change leaves the name alone.
+    env.admin(&uri, json!({"name": "Bob"})).await?;
+    env.admin(&uri, json!({"admin": false})).await?;
+    assert_eq!(name().await?, "Bob");
+    // Once for each real change.
+    assert_eq!(env.audited("user.name_changed").await?.len(), 3);
+    let changes = env
+        .n("SELECT COUNT(*) FROM audit_changes WHERE field = 'name'")
+        .await?;
+    assert_eq!(changes, 4);
+    env.done();
     Ok(())
 }

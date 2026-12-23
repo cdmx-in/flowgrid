@@ -50,7 +50,7 @@ async fn post(app: &App, uri: &str, cookie: &str) -> anyhow::Result<Reply> {
 /// A user made directly, without hashing a password. Its password hash is empty.
 async fn person(app: &App, name: &str, admin: bool) -> anyhow::Result<i64> {
     Ok(sqlx::query_scalar(
-        "INSERT INTO users (username, password_hash, is_admin) VALUES (?, '', ?) RETURNING id",
+        "INSERT INTO users (email, password_hash, is_admin) VALUES (?, '', ?) RETURNING id",
     )
     .bind(name)
     .bind(admin)
@@ -354,7 +354,7 @@ async fn run_now_is_offered_exactly_when_the_route_accepts() -> anyhow::Result<(
     }
     person(&app, "root", true).await?;
     for name in ["viewer", "operator", "maintainer", "root"] {
-        let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
             .bind(name)
             .fetch_one(&app.db)
             .await?;
@@ -419,10 +419,9 @@ async fn week(app: &App, now: i64) -> anyhow::Result<auth::Caller> {
     run(app, manual, "success", now + 1, Some(10)).await?;
     Ok(auth::Caller {
         id: 0,
-        username: "admin".into(),
+        email: "admin".into(),
         admin: true,
         password: true,
-        email: None,
         sso_provider: None,
         session_hash: String::new(),
         via: super::tokens::Via::Session,
@@ -537,10 +536,9 @@ async fn home_is_bounded() -> anyhow::Result<()> {
     }
     let admin = auth::Caller {
         id: 0,
-        username: "a".into(),
+        email: "a".into(),
         admin: true,
         password: true,
-        email: None,
         sso_provider: None,
         session_hash: String::new(),
         via: super::tokens::Via::Session,
@@ -584,7 +582,13 @@ async fn a_run_that_waits_says_why() -> anyhow::Result<()> {
         queue::waiting_reason(&app, 2, "").await?,
         "no runner is registered"
     );
-    runner_seen(&app, ("r", "linux", 1), 2, now()).await?;
+    runner_seen(
+        &app,
+        ("r", "linux", 1),
+        i64::from(crate::protocol::VERSION),
+        now(),
+    )
+    .await?;
     let home = get(&app, "/api/v1/home", &carol).await?.json();
     assert_eq!(reasons(&home), ["every matching runner is busy"]);
     // The queued run is in the running list with the same reason. The running one has none.
@@ -626,10 +630,9 @@ async fn attention_counts_past_its_cap() -> anyhow::Result<()> {
     }
     let admin = auth::Caller {
         id: 0,
-        username: "a".into(),
+        email: "a".into(),
         admin: true,
         password: true,
-        email: None,
         sso_provider: None,
         session_hash: String::new(),
         via: super::tokens::Via::Session,
@@ -648,10 +651,9 @@ async fn attention_counts_past_its_cap() -> anyhow::Result<()> {
     }
     let user = auth::Caller {
         id: bob,
-        username: "bob".into(),
+        email: "bob".into(),
         admin: false,
         password: true,
-        email: None,
         sso_provider: None,
         session_hash: String::new(),
         via: super::tokens::Via::Session,
@@ -1063,11 +1065,11 @@ async fn a_login_records_what_the_client_sends() -> anyhow::Result<()> {
     let hash = auth::hash_password(&app, PW.into())
         .await
         .map_err(|_| anyhow::anyhow!("hash"))?;
-    sqlx::query("INSERT INTO users (username, password_hash) VALUES ('alice', ?)")
+    sqlx::query("INSERT INTO users (email, password_hash) VALUES ('alice', ?)")
         .bind(hash)
         .execute(&app.db)
         .await?;
-    let body = format!(r#"{{"username":"alice","password":"{PW}"}}"#);
+    let body = format!(r#"{{"email":"alice","password":"{PW}"}}"#);
     let mut request = form("/api/v1/login", "", body)?;
     request
         .headers_mut()
@@ -1247,7 +1249,7 @@ async fn the_user_list_and_the_runner_list_carry_what_their_pages_show() -> anyh
     let cookie = super::tests::log_in(&app, "").await?;
     let users = get(&app, "/api/v1/users", &cookie).await?.json();
     let admin = &users[0];
-    assert_eq!(admin["username"], "admin");
+    assert_eq!(admin["email"], "admin@example.com");
     assert!(admin["created_at"].as_i64().unwrap_or(0) > 0, "{admin}");
     assert!(admin["last_login_at"].as_i64().unwrap_or(0) > 0, "{admin}");
     assert_eq!(admin["sessions"], 1);

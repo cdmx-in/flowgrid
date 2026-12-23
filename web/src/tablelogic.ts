@@ -24,6 +24,8 @@ export interface ColumnBase<T> {
   filter?: FilterDef;
   /** A different value for the CSV file, when the accessor is not what a person reads. */
   csv?: (row: T) => Cell;
+  /** Instead of one, several columns in the CSV file, when one column on screen holds two things (a name and an address). */
+  csvColumns?: { header: string; value: (row: T) => Cell }[];
 }
 
 export const PAGE_SIZES = [10, 25, 50, 100] as const;
@@ -192,7 +194,8 @@ export function csvCell(v: Cell): string {
 export function toCsv<T>(columns: ColumnBase<T>[], rows: T[]): string {
   const line = (cells: Cell[]) => cells.map(csvCell).join(",");
   // The BOM tells a spreadsheet that the file is UTF-8, so that names with accents and other scripts survive.
-  return "\ufeff" + [line(columns.map((c) => c.header)), ...rows.map((r) => line(columns.map((c) => (c.csv ?? c.accessor)(r))))].join("\r\n") + "\r\n";
+  const out = columns.flatMap((c) => c.csvColumns ?? [{ header: c.header, value: c.csv ?? c.accessor }]);
+  return "\ufeff" + [line(out.map((c) => c.header)), ...rows.map((r) => line(out.map((c) => c.value(r))))].join("\r\n") + "\r\n";
 }
 
 // ---- the view in the URL

@@ -23,7 +23,7 @@ struct IdName {
 /// users, projects, runners and runs have names to look up.
 pub async fn name_of(c: &impl Conn, access: &Access, kind: TargetKind, id: i64) -> Result<String> {
     let q = match kind {
-        TargetKind::User => Sql::new("SELECT username AS name FROM users WHERE id = ").bind(id),
+        TargetKind::User => Sql::new("SELECT email AS name FROM users WHERE id = ").bind(id),
         TargetKind::Project => Sql::new("SELECT name FROM projects WHERE id = ")
             .bind(id)
             .within(access, "id"),
@@ -45,7 +45,7 @@ pub async fn current_names(
     ids: &[i64],
 ) -> Result<HashMap<i64, String>> {
     let q = match kind {
-        "user" => Sql::new("SELECT id, username AS name FROM users WHERE id IN "),
+        "user" => Sql::new("SELECT id, email AS name FROM users WHERE id IN "),
         "project" => Sql::new("SELECT id, name FROM projects WHERE id IN "),
         "runner" => Sql::new("SELECT id, name FROM runners WHERE id IN "),
         "run" => Sql::new("SELECT id, '#' || number AS name FROM runs WHERE id IN "),
@@ -217,7 +217,7 @@ pub async fn runner_liveness(c: &impl Conn, access: &Access) -> Result<Vec<Liven
 
 /// A user's name, if they exist.
 pub async fn user_name(c: &impl Conn, id: i64) -> Result<Option<String>> {
-    Ok(Sql::new("SELECT username AS name FROM users WHERE id = ")
+    Ok(Sql::new("SELECT email AS name FROM users WHERE id = ")
         .bind(id)
         .one::<Named>(c)
         .await?
@@ -239,18 +239,19 @@ pub async fn user_is_admin(c: &impl Conn, id: i64) -> Result<bool> {
 }
 
 #[derive(FromQueryResult)]
-struct UserByName {
+struct UserByEmail {
     id: i64,
-    username: String,
+    email: String,
     disabled: bool,
 }
 
-/// A user by the name typed at sign-in: its id, its name, and whether it is disabled.
-pub async fn user_by_name(c: &impl Conn, name: &str) -> Result<Option<(i64, String, bool)>> {
-    let row: Option<UserByName> =
-        Sql::new("SELECT id, username, disabled FROM users WHERE username = ")
-            .bind(name)
+/// A user by the address typed at sign-in: its id, its address, and whether it is disabled.
+pub async fn user_by_email(c: &impl Conn, email: &str) -> Result<Option<(i64, String, bool)>> {
+    let row: Option<UserByEmail> =
+        Sql::new("SELECT id, email, disabled FROM users WHERE lower(email) = lower(")
+            .bind(email)
+            .text(")")
             .one(c)
             .await?;
-    Ok(row.map(|r| (r.id, r.username, r.disabled)))
+    Ok(row.map(|r| (r.id, r.email, r.disabled)))
 }

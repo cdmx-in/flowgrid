@@ -25,7 +25,7 @@ struct T {
 
 async fn session(app: &App, name: &str, admin: bool) -> anyhow::Result<String> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO users (username, password_hash, is_admin) VALUES (?, '', ?) RETURNING id",
+        "INSERT INTO users (email, password_hash, is_admin) VALUES (?, '', ?) RETURNING id",
     )
     .bind(name)
     .bind(admin)
@@ -1028,7 +1028,7 @@ async fn a_job_with_a_secret_is_imported_only_when_agreed_and_without_the_secret
     assert!(pipeline.contains("__REDACTED_SECRET__"));
     assert!(pipeline::parse(pipeline.as_bytes(), 3600).is_ok());
     let viewer = session(&t.app, "viewer", false).await?;
-    sqlx::query("INSERT INTO members (user_id, project_id, role) VALUES ((SELECT id FROM users WHERE username = 'viewer'), ?, 'viewer')").bind(project).execute(&t.app.db).await?;
+    sqlx::query("INSERT INTO members (user_id, project_id, role) VALUES ((SELECT id FROM users WHERE email = 'viewer'), ?, 'viewer')").bind(project).execute(&t.app.db).await?;
     let (code, shown) = t
         .send(
             &viewer,

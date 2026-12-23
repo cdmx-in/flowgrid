@@ -154,7 +154,7 @@ fn blurb(event: &Event) -> &'static str {
     match event.outcome {
         Outcome::Success if event.recovered => "The first success after a failure.",
         Outcome::Success => "Every step passed.",
-        Outcome::Failure => "A step failed. The run stopped there.",
+        Outcome::Failure => "A step failed.",
         Outcome::Cancelled => "The run was stopped on request.",
         Outcome::TimedOut => "The run or one of its steps ran out of time.",
         Outcome::Lost => "The runner stopped responding, so the result is not known.",

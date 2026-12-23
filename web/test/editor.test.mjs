@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addStep, insertion, lineRange, takers } from "../src/editor.ts";
+import { insertion, lineRange, takers } from "../src/editor.ts";
 
 test("lineRange", () => {
   assert.deepEqual(lineRange("ab\ncd\n", 1), [0, 2]);
@@ -13,11 +13,6 @@ test("Tab and Enter", () => {
   assert.equal(insertion("Enter", "a:\n    run: x", 13), "\n    ");
   assert.equal(insertion("Enter", "  a", 0), "\n");
   assert.equal(insertion("x", "", 0), null);
-});
-
-test("addStep", () => {
-  const starter = "# c\nsteps:\n  - name: a\n";
-  assert.equal(addStep("steps:\n  - name: b", starter), "steps:\n  - name: b\n  - name: a\n");
 });
 
 test("takers", () => {

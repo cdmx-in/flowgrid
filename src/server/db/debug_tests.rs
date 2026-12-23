@@ -88,9 +88,9 @@ fn a_generated_model_prints_none_of_its_secret_columns() {
         "{:?}",
         users::Model {
             id: 1,
-            username: "ada".into(),
             password_hash: hash.into(),
             email: "ada@example.invalid".into(),
+            name: "Ada".into(),
             is_admin: false,
             disabled: false,
         }

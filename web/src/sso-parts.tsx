@@ -1,9 +1,9 @@
 // Single sign-on, the small parts other pages use: the buttons on the sign-in page, and a user's
-// linked sign-ins. The settings page for providers is in sso.tsx.
+// linked sign-ins. The pages for providers are in sso-page.tsx.
 import { useState } from "react";
 import { api, type User } from "./api";
 import { ConfirmDialog } from "./dialog";
-import { Alert, fields, useAction, useData } from "./ui";
+import { Alert, useAction, useData } from "./ui";
 import { type Button, type Identities, type Kind, type Linked, startUrl } from "./sso";
 import { Time } from "./timeview";
 import "./sso.css";
@@ -51,17 +51,16 @@ export function SignInButtons({ providers, next }: { providers: Button[]; next: 
 
 export const useIdentities = () => useData<Identities>("/sso/identities");
 
-/** On a user's card: the sign-ins linked to them, and the address a provider may link by. */
+/** On a user's card: the sign-ins linked to them. */
 export function SignIns({ user, sso }: { user: User; sso: ReturnType<typeof useIdentities> }) {
   const action = useAction();
-  const [saved, setSaved] = useState(false);
   const [unlinking, setUnlinking] = useState<Linked>();
   const { data, reload } = sso;
   const mine = data?.identities.filter((i) => i.user_id === user.id) ?? [];
   if (!data || (data.providers === 0 && mine.length === 0)) return null;
   const person = data.users.find((u) => u.id === user.id);
   return (
-    <section className="sso-signins" aria-label={`Sign-ins of ${user.username}`}>
+    <section className="sso-signins" aria-label={`Sign-ins of ${user.email}`}>
       <h3>Single sign-on</h3>
       <Alert>{action.error}</Alert>
       {!person?.password && <p className="muted">No password: this account signs in through a provider.</p>}
@@ -79,16 +78,6 @@ export function SignIns({ user, sso }: { user: User; sso: ReturnType<typeof useI
         onConfirm={() => action.run(async () => { await api(`/sso/identities/${unlinking!.id}/unlink`, {}); setUnlinking(undefined); await reload(); })}>
         <p>Their sessions through it end at once.</p>
       </ConfirmDialog>
-      <form className="inline" onSubmit={(e) => {
-        const { email } = fields(e);
-        setSaved(false);
-        action.run(async () => { await api(`/sso/users/${user.id}/email`, { email }); await reload(); setSaved(true); });
-      }}>
-        <input name="email" type="email" maxLength={254} defaultValue={person?.email ?? ""} key={person?.email ?? ""}
-          aria-label={`Email of ${user.username}, for linking`} placeholder="Email, to link a first sign-in" autoComplete="off" />
-        <button type="submit" disabled={action.busy}>Save email</button>
-        {saved && <span className="muted" role="status">Saved.</span>}
-      </form>
     </section>
   );
 }

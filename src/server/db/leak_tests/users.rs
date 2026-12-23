@@ -19,8 +19,8 @@ pub fn entries() -> Vec<Entry> {
             "asked before anyone is signed in: whether the setup is done",
         ),
         Entry::open(
-            "users::login_by_name",
-            "a user is looked up by name before anyone is known",
+            "users::login_by_email",
+            "a user is looked up by address before anyone is known",
         ),
         Entry::open("users::list", "admin-only: require_admin (a test below)"),
         Entry::open(
@@ -58,11 +58,23 @@ pub fn entries() -> Vec<Entry> {
             "admin-only: require_admin (a test below)",
         ),
         Entry::open(
-            "users::link_candidate",
+            "users::set_name",
+            "admin-only: require_admin (a test below)",
+        ),
+        Entry::open(
+            "users::profile",
+            "the caller's own name and picture, by access.user()",
+        ),
+        Entry::open(
+            "users::avatar",
+            "a picture is not project data: anyone signed in sees it (a test below)",
+        ),
+        Entry::open(
+            "users::set_profile",
             "a single sign-on callback, before anyone is signed in",
         ),
         Entry::open(
-            "users::name_taken",
+            "users::link_candidate",
             "a single sign-on callback, before anyone is signed in",
         ),
         Entry::open(
@@ -96,8 +108,37 @@ async fn only_an_admin_reads_or_changes_other_users() -> anyhow::Result<()> {
             users::set_member(&f.db, &a, f.user_a, f.projects[2], Some("viewer"))
                 .await
                 .is_err(),
+            users::set_name(&f.db, &a, f.user_a, "A name")
+                .await
+                .is_err(),
         ];
-        assert_eq!(refused, [!super::administers(who); 8], "{who:?}");
+        assert_eq!(refused, [!super::administers(who); 9], "{who:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_picture_is_for_people_and_a_profile_is_ones_own() -> anyhow::Result<()> {
+    let f = Fixture::new().await?;
+    users::set_profile(
+        &f.db,
+        f.user_a,
+        Some("Ann"),
+        Some(("image/png", vec![1], "hash-of-the-picture")),
+    )
+    .await?;
+    for who in EVERYONE {
+        let a = f.access(who);
+        let seen = users::avatar(&f.db, &a, f.user_a).await?.is_some();
+        assert_eq!(seen, a.user().is_some(), "{who:?}");
+        let mine = users::profile(&f.db, &a).await?;
+        let own = a.user() == Some(f.user_a);
+        assert_eq!(mine.name == "Ann", own, "{who:?}");
+        assert_eq!(
+            mine.avatar.as_deref() == Some("hash-of-the-"),
+            own,
+            "{who:?}"
+        );
     }
     Ok(())
 }

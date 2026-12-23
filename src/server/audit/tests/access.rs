@@ -21,7 +21,7 @@ fn request(
         .header("origin", origin)
         .header("cookie", cookie)
         .header("authorization", bearer)
-        .header("millgate-protocol", "2")
+        .header("millgate-protocol", crate::protocol::VERSION.to_string())
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("request")
@@ -388,7 +388,7 @@ async fn a_refusal_is_one_entry_for_its_window_and_an_event_that_counts() -> any
             office(post(
                 "/api/v1/users",
                 &cookie,
-                &json!({"username": "x", "password": "long enough password"}),
+                &json!({"email": "x", "password": "long enough password"}),
             )),
         )
         .await?;
@@ -486,7 +486,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
             setup.target_name.as_str(),
             setup.via.as_str()
         ),
-        ("system", "admin", "system")
+        ("system", "admin@example.com", "system")
     );
     assert_eq!(
         count(
@@ -504,7 +504,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
             login.via.as_str(),
             login.actor_is_admin
         ),
-        ("admin", "admin", "session", true)
+        ("admin@example.com", "admin", "session", true)
     );
     assert_eq!(login.request_id.len(), 16);
 
@@ -513,7 +513,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
         post(
             "/api/v1/users",
             &admin,
-            &json!({"username": "carol", "password": "carol has a long password"}),
+            &json!({"email": "carol@example.com", "password": "carol has a long password"}),
         ),
     )
     .await?;
@@ -523,7 +523,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
             form(
                 "/api/v1/login",
                 "",
-                json!({"username": "carol", "password": password}).to_string(),
+                json!({"email": "carol@example.com", "password": password}).to_string(),
             )
             .expect("request"),
         )
@@ -544,7 +544,12 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
                 e.client_address.as_deref(),
                 e.target_name.as_str()
             ),
-            ("wrong_password", "failed", Some("10.0.0.5"), "carol")
+            (
+                "wrong_password",
+                "failed",
+                Some("10.0.0.5"),
+                "carol@example.com"
+            )
         );
         assert_eq!(
             changes(&app, e.id).await?,
@@ -558,7 +563,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
     .await?;
     assert_eq!(
         page["entries"][0]["message"],
-        "Sign-in failed for carol from 10.0.0.5 (9th attempt in 10 minutes)"
+        "Sign-in failed for carol@example.com from 10.0.0.5 (9th attempt in 10 minutes)"
     );
 
     // The tenth is the last the limit allows; the eleventh and after are refused, once in the
@@ -580,7 +585,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
             lock.error_kind.as_str(),
             lock.target_name.as_str()
         ),
-        ("denied", "locked_out", "carol")
+        ("denied", "locked_out", "carol@example.com")
     );
     assert_eq!(
         count(
@@ -605,11 +610,15 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
         post(
             "/api/v1/users",
             &admin,
-            &json!({"username": "dave", "password": "dave has a long password"}),
+            &json!({"email": "dave@example.com", "password": "dave has a long password"}),
         ),
     )
     .await?;
-    let dave = count(&app, "SELECT id FROM users WHERE username = 'dave'").await?;
+    let dave = count(
+        &app,
+        "SELECT id FROM users WHERE email = 'dave@example.com'",
+    )
+    .await?;
     call(
         &app,
         post(
@@ -619,7 +628,8 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
         ),
     )
     .await?;
-    let body = json!({"username": "dave", "password": "dave has a long password"}).to_string();
+    let body =
+        json!({"email": "dave@example.com", "password": "dave has a long password"}).to_string();
     assert_eq!(
         call(&app, from("10.0.0.6", form("/api/v1/login", "", body)?))
             .await?
@@ -633,7 +643,7 @@ async fn signing_in_and_failing_to_are_recorded_with_who_how_and_from_where() ->
             e.client_address.as_deref(),
             e.target_name.as_str()
         ),
-        ("forbidden", Some("10.0.0.6"), "dave")
+        ("forbidden", Some("10.0.0.6"), "dave@example.com")
     );
 
     // Signing in and out are events too.

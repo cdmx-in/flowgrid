@@ -85,7 +85,9 @@
                 "example": {
                   "user": {
                     "id": 3,
-                    "username": "ci-bot",
+                    "email": "ci-bot@example.com",
+                    "name": "CI bot",
+                    "avatar": null,
                     "admin": false
                   },
                   "credential": {
@@ -158,8 +160,11 @@
                     "name": "api-service",
                     "repo_url": "https://github.com/acme/api-service",
                     "last_state": "success",
+                    "last_number": 7,
+                    "last_at": 1798000000,
                     "role": "operator",
-                    "labels": "linux"
+                    "labels": "linux",
+                    "steps": 1
                   }
                 ]
               }
@@ -222,6 +227,25 @@
                   "repo_url": "https://github.com/acme/api-service",
                   "pipeline": "steps:\n  - name: test\n    image: rust:1-slim\n    run: cargo test\n",
                   "pipeline_sha256": "5f0c1d7f0c5a8e0f4b7d3a2e9c1b6a48d0e7f3a5b2c9d4e6f1a8b7c3d2e5f6a9",
+                  "check": {
+                    "problem": null,
+                    "steps": [
+                      {
+                        "name": "test",
+                        "image": "rust:1-slim",
+                        "timeout_secs": null,
+                        "run": "cargo test",
+                        "line": 2,
+                        "end_line": 4,
+                        "stage": "",
+                        "on_failure": "",
+                        "uses": "",
+                        "with": {},
+                        "headers": {}
+                      }
+                    ],
+                    "warnings": []
+                  },
                   "labels": "linux",
                   "github": false,
                   "forge": "",
@@ -551,7 +575,9 @@
                       "state": "success",
                       "exit_code": 0,
                       "log": "Cloning into 'workspace'...\n",
-                      "skipped": 0
+                      "skipped": 0,
+                      "stage": "",
+                      "on_failure": ""
                     },
                     {
                       "idx": 1,
@@ -559,7 +585,9 @@
                       "state": "running",
                       "exit_code": null,
                       "log": "",
-                      "skipped": 0
+                      "skipped": 0,
+                      "stage": "",
+                      "on_failure": ""
                     }
                   ],
                   "signature": "running0.success.running",
@@ -927,8 +955,19 @@
               "id": {
                 "type": "integer"
               },
-              "username": {
+              "email": {
                 "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "description": "The display name, or an empty string."
+              },
+              "avatar": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Where the picture is, for a signed-in browser. A token cannot fetch it."
               },
               "admin": {
                 "type": "boolean",
@@ -937,7 +976,9 @@
             },
             "required": [
               "id",
-              "username",
+              "email",
+              "name",
+              "avatar",
               "admin"
             ],
             "additionalProperties": false
@@ -1040,6 +1081,20 @@
             ],
             "description": "State of the newest run, or null"
           },
+          "last_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Number of the newest run, or null"
+          },
+          "last_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "When the newest run was made, in unix seconds, or null"
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -1053,6 +1108,13 @@
           "labels": {
             "type": "string",
             "description": "Runner labels, comma separated"
+          },
+          "steps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Steps in the pipeline. Null when it is read from the repository, or does not parse"
           }
         },
         "required": [
@@ -1060,8 +1122,11 @@
           "name",
           "repo_url",
           "last_state",
+          "last_number",
+          "last_at",
           "role",
-          "labels"
+          "labels",
+          "steps"
         ],
         "additionalProperties": false
       },
@@ -1126,6 +1191,87 @@
           },
           "pipeline_sha256": {
             "type": "string"
+          },
+          "check": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What `pipeline` says when read, or null without a text. `problem` is what stops it from running: null, or `line`, `message`, `step` (from 0, or null) and `field` (`name`, `image`, `run`, `timeout` or null). `warnings` never block: at most 50 of `step`, `field`, `line`, `code` and `message`. Lines count from 1",
+            "properties": {
+              "problem": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "timeout_secs": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "run": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer",
+                      "description": "First line of the step's list item"
+                    },
+                    "end_line": {
+                      "type": "integer",
+                      "description": "Last line of the step's list item"
+                    },
+                    "stage": {
+                      "type": "string",
+                      "description": "The stage that groups the step. Empty: none"
+                    },
+                    "on_failure": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "continue",
+                        "ignore"
+                      ],
+                      "description": "What a failure does. Empty: the run ends. continue: the rest run and the run fails. ignore: the rest run and it can succeed"
+                    },
+                    "uses": {
+                      "type": "string",
+                      "description": "A built-in step type. Empty: a script, with image and run"
+                    },
+                    "with": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "headers": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "labels": {
             "type": "string",
@@ -1193,6 +1339,7 @@
           "repo_url",
           "pipeline",
           "pipeline_sha256",
+          "check",
           "labels",
           "github",
           "forge",
@@ -1245,6 +1392,19 @@
           "skipped": {
             "type": "integer",
             "description": "Bytes of the log, from the offset asked for, that `log` leaves out because more than the cap was waiting. 0 when nothing was left out. The whole log is at `/api/v1/runs/{id}/steps/{idx}/log`."
+          },
+          "stage": {
+            "type": "string",
+            "description": "The stage that groups the step. Empty: none"
+          },
+          "on_failure": {
+            "type": "string",
+            "enum": [
+              "",
+              "continue",
+              "ignore"
+            ],
+            "description": "What a failure does. Empty: the run ends. continue: the rest run and the run fails. ignore: the rest run and it can succeed"
           }
         },
         "required": [
@@ -1253,7 +1413,9 @@
           "state",
           "exit_code",
           "log",
-          "skipped"
+          "skipped",
+          "stage",
+          "on_failure"
         ],
         "additionalProperties": false
       },

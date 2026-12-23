@@ -1,19 +1,52 @@
-// What may be done to which user, and the rules for a name and a password. Pure: users.tsx draws it, node tests it.
+// What may be done to which user, and the rules for an address and a password. Pure: users.tsx draws it, node tests it.
 // The server enforces the real rules; these only keep the screen from offering what will be refused.
 import type { User } from "./api";
 
-export const USERNAME_MAX = 64;
+export const EMAIL_MAX = 254;
+export const NAME_MAX = 100;
 export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 256;
 
-/** The server's rule: 1 to 64 of a-z 0-9 . _ - . Returns what is wrong, or "". */
-export function usernameProblem(name: string, taken: string[] = []): string {
-  if (!name) return "Enter a username.";
-  if (name.length > USERNAME_MAX) return `At most ${USERNAME_MAX} characters.`;
-  if (/[A-Z]/.test(name)) return "Use lower case letters only.";
-  if (!/^[a-z0-9._-]+$/.test(name)) return "Use a-z, 0-9, dot, dash and underscore only.";
-  if (taken.includes(name)) return "That username is taken.";
+/** The server's rule for an address (`email_address` in src/server/api.rs): trimmed, printable ASCII, at most 254, one "@",
+ *  1 to 64 without spaces before it, and after it two or more names of letters, digits and dashes, joined by dots. The server
+ *  lower-cases it, so `taken` is compared that way. Returns what is wrong, or "". */
+export function emailProblem(email: string, taken: string[] = []): string {
+  const address = email.trim();
+  if (!address) return "Enter an email address.";
+  if (address.length > EMAIL_MAX) return `At most ${EMAIL_MAX} characters.`;
+  if (/[^\x20-\x7e]/.test(address)) return "Use plain English letters, digits and symbols only.";
+  const [local, domain, more] = address.split("@");
+  if (!local || !domain || more !== undefined) return "Enter an address like name@example.com.";
+  if (local.length > 64) return "At most 64 characters before the @.";
+  if (local.includes(" ")) return "No spaces before the @.";
+  if (!domain.includes(".")) return "The part after the @ needs a dot, as in example.com.";
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(domain)) return "After the @, use letters, digits, dashes and single dots, as in example.com.";
+  if (taken.includes(address.toLowerCase())) return "That address is taken.";
   return "";
+}
+
+/** The server's rule for a name: at most 100 characters once trimmed, and no control characters. Empty is allowed. */
+export function nameProblem(name: string): string {
+  if (Array.from(name.trim()).length > NAME_MAX) return `At most ${NAME_MAX} characters.`;
+  return /\p{Cc}/u.test(name.trim()) ? "Remove the tabs, line breaks and other control characters." : "";
+}
+
+/** What an edit of `user` sends: only what changed. A `name` of "" clears it. An address is compared as the server keeps it. */
+export function userChanges(user: { name: string; email: string }, name: string, email: string): { name?: string; email?: string } {
+  const out: { name?: string; email?: string } = {};
+  if (name.trim() !== user.name) out.name = name.trim();
+  if (email.trim().toLowerCase() !== user.email.toLowerCase()) out.email = email.trim().toLowerCase();
+  return out;
+}
+
+/** The one line beside a disabled "Add user": what is still missing. "" when the form can be sent. */
+export function addUserWhy(name: string, email: string, password: string, taken: string[]): string {
+  if (nameProblem(name)) return "Check the name.";
+  const short = passwordProblem(password);
+  if (!email.trim() && short) return `Enter an email address and a password of ${PASSWORD_MIN} characters or more.`;
+  const mail = emailProblem(email, taken);
+  if (mail) return email.trim() ? "Check the email address." : mail;
+  return short ? `Enter a password of ${PASSWORD_MIN} characters or more.` : "";
 }
 
 /** The server's only rule for a password is its length. */

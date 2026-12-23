@@ -18,12 +18,12 @@ async fn call(app: &App, request: Request) -> anyhow::Result<(StatusCode, String
 
 /// A user with a session, made directly: no password is hashed.
 async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String)> {
-    sqlx::query("INSERT INTO users (username, password_hash, is_admin) VALUES (?, '', ?)")
+    sqlx::query("INSERT INTO users (email, password_hash, is_admin) VALUES (?, '', ?)")
         .bind(name)
         .bind(admin)
         .execute(&app.db)
         .await?;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = ?")
         .bind(name)
         .fetch_one(&app.db)
         .await?;

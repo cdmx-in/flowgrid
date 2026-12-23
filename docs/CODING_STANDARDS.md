@@ -127,7 +127,7 @@ changes.bool("disabled", Some(old.disabled), Some(disabled)); // no change, no e
 audit::change(
     &mut tx,
     audit::Entry::new("user.disabled", audit::Actor::user(&user))
-        .target(audit::Subject::user(id, &old.username))
+        .target(audit::Subject::user(id, &old.email))
         .changes(changes),
 ).await?;
 ```

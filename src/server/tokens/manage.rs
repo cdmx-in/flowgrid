@@ -6,6 +6,7 @@ use super::{
     DEFAULT_DAYS, Limited, MAX_ACTIVE, MAX_DAYS, PREFIX, REGEX, Scope, Secret, Via, generate,
     looks_like_token,
 };
+use crate::server::api::avatar_url;
 use crate::server::auth;
 use crate::server::auth::Caller;
 use crate::server::db::tokens::{Inserted, New, Row};
@@ -288,7 +289,7 @@ pub async fn create(
                 "Enter your password to make a token.",
             ));
         };
-        if let Err(wait) = app.limiter.attempt(&user.username, &address, now()) {
+        if let Err(wait) = app.limiter.attempt(&user.email, &address, now()) {
             return Err(Fail::Limited(Limited {
                 wait,
                 rate: None,
@@ -304,7 +305,7 @@ pub async fn create(
                 "Wrong password.",
             ));
         }
-        app.limiter.forgive(&user.username, &address);
+        app.limiter.forgive(&user.email, &address);
     } else if !recent(proof.session_created_at, now()) {
         return Err(Fail::Coded(
             StatusCode::FORBIDDEN,
@@ -425,7 +426,7 @@ pub async fn create(
         view: View {
             id,
             user_id: user.id,
-            owner: user.username,
+            owner: user.email,
             prefix: format!("{PREFIX}{}", made.public_id),
             public_id: made.public_id,
             name,
@@ -628,7 +629,9 @@ pub async fn set_settings(
 #[derive(Serialize)]
 struct Identity {
     id: i64,
-    username: String,
+    email: String,
+    name: String,
+    avatar: Option<String>,
     admin: bool,
 }
 
@@ -684,10 +687,13 @@ pub async fn me(
             },
         },
     };
+    let shown = db::users::profile(&app.store, &Access::of(&user)).await?;
     Ok(Json(Me {
         user: Identity {
             id: user.id,
-            username: user.username,
+            email: user.email,
+            name: shown.name,
+            avatar: avatar_url(user.id, shown.avatar),
             admin: user.admin,
         },
         credential,

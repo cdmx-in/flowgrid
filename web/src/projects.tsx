@@ -1,0 +1,60 @@
+// The Projects list: one row for each project the person may see, in the shared table (search, filters, sorting, pages).
+import { type Me, type ProjectRow } from "./api";
+import { Pill, sentence } from "./art";
+import { type DataColumn, DataTable } from "./datatable";
+import { Chip, ROLE_ICON, ROLE_TONE } from "./entity-ui";
+import { shortSource } from "./format";
+import { Icon } from "./icons";
+import { asRole, roleName } from "./roles";
+import { Time } from "./timeview";
+import { Alert, Link, Loading, Title, useData } from "./ui";
+
+/** A row of `/projects`. The last three are optional: a server may not send them. */
+export type Row = ProjectRow & { last_number?: number | null; last_at?: number | null; steps?: number | null };
+
+const STATES = ["running", "queued", "pending", "success", "failure", "timed_out", "lost", "cancelled", "skipped", "none"];
+const stateName = (s: string) => (s === "none" ? "No runs yet" : sentence(s.replace("_", " ")));
+const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
+
+/** `labels`: every runner label in use, for its filter. */
+export function projectColumns(labels: string[]): DataColumn<Row>[] {
+  return [
+    { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, render: (p) => <strong className="wrap">{p.name}</strong> },
+    { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true,
+      render: (p) => (p.repo_url ? <span className="wrap" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
+    { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true,
+      filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s) })) },
+      render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>) },
+    { id: "when", header: "When", accessor: (p) => p.last_at ?? 0, sortable: true, priority: 2,
+      render: (p) => (p.last_at != null ? <span className="muted">Run {p.last_number} · <Time at={p.last_at} relative /></span> : null) },
+    { id: "labels", header: "Runner labels", accessor: labelsOf, searchable: true, priority: 2,
+      filter: { type: "multi", label: "Label", options: labels.map((l) => ({ value: l, label: l })) },
+      render: (p) => (p.labels ? <span className="chips">{labelsOf(p).map((l) => <span key={l} className="tag">{l}</span>)}</span> : <span className="muted">Any</span>) },
+    { id: "steps", header: "Steps", accessor: (p) => p.steps ?? 0, sortable: true, align: "end", priority: 3, render: (p) => p.steps },
+    { id: "role", header: "Your role", accessor: (p) => roleName[asRole(p.role)], sortable: true, priority: 3,
+      render: (p) => { const role = asRole(p.role); return <Chip tone={ROLE_TONE[role]} icon={ROLE_ICON[role]}>{roleName[role]}</Chip>; } },
+  ];
+}
+
+export function Projects({ me }: { me: Me }) {
+  const { data, error, status } = useData<Row[]>("/projects", 5000);
+  if (!data) return <Loading error={error} status={status} />;
+  const labels = [...new Set(data.flatMap(labelsOf))].sort();
+  // Both pages are the admin's (routes.ts).
+  const add = (primary: string) => me.admin && (
+    <>
+      <Link to="/mgmt/integrations/jenkins" className="btn"><Icon name="download" />Import from Jenkins</Link>
+      <Link to="/mgmt/projects/new" className={`btn${primary}`}><Icon name="plus" />New project</Link>
+    </>
+  );
+  return (
+    <>
+      <Title aside={data.length > 0 && me.admin && <div className="actions">{add(" primary")}</div>}>Projects</Title>
+      <Alert>{error}</Alert>
+      <DataTable tableKey="my-projects" rows={data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} rowHref={(p) => `/projects/${p.id}`}
+        columns={projectColumns(labels)} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]}
+        emptyText={me.admin ? "Create one, or bring your jobs over from Jenkins." : "Ask an administrator to add you to one."}
+        emptyAction={add("")} />
+    </>
+  );
+}

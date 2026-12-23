@@ -19,7 +19,8 @@
 --   * A boolean is INTEGER NOT NULL CHECK (x IN (0, 1)). A state, kind, role or outcome has a
 --     CHECK (x IN (...)) with every value the code writes.
 --   * A list is a table (one row per item, UNIQUE per owner, `position` where order shows), never
---     a comma-separated or JSON column. A BLOB is a secret sealed under the master key.
+--     a comma-separated or JSON column. A BLOB is a secret sealed under the master key, but for
+--     `user_avatars.image`, which is a picture.
 --   * The audit and event tables name the user, project or runner they are about with a plain
 --     id and the name as it was, and have NO foreign keys on purpose: a row must stay true after
 --     its subject is renamed or gone. `runs.job` is a snapshot on purpose, too: what ran is what
@@ -32,14 +33,23 @@
 -- Someone who can sign in. A user is disabled, never deleted: the audit log names ids.
 CREATE TABLE users (
   id INTEGER PRIMARY KEY,
-  username TEXT NOT NULL CHECK (length(username) > 0),
+  email TEXT NOT NULL CHECK (length(email) > 0), -- what they sign in with, kept in lower case
+  name TEXT NOT NULL DEFAULT '',                -- shown to others, at most 100 characters. '': none
   password_hash TEXT NOT NULL,                  -- '' for a user who only signs in with SSO
-  email TEXT NOT NULL DEFAULT '',               -- set by an admin, to link a first SSO sign-in. '' none
   is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
   disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1))
 ) STRICT;
-CREATE UNIQUE INDEX users_name ON users (lower(username));
-CREATE UNIQUE INDEX users_email ON users (lower(email)) WHERE email != '';
+CREATE UNIQUE INDEX users_email ON users (lower(email));
+
+-- A user's picture, fetched from their provider at sign-in (at most 1 MiB, the type read from the
+-- bytes). Its key is the user's: there is one or none.
+-- ON DELETE CASCADE: a pure child.
+CREATE TABLE user_avatars (
+  user_id INTEGER PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  mime TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+  image BLOB NOT NULL,
+  hash TEXT NOT NULL                            -- SHA-256 of the bytes, in hex
+) STRICT;
 
 -- An OpenID Connect provider. MillGate is the relying party.
 CREATE TABLE sso_providers (

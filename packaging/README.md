@@ -25,7 +25,7 @@ commands for the formats and architectures the server has, with the token filled
 |---|---|---|
 | `/usr/bin/millgate` | 0755 | The same static binary as the server's |
 | `/lib/systemd/system/millgate-runner.service` (deb), `/usr/lib/systemd/system/…` (rpm) | 0644 | Not enabled and not started by the package: a new install has no registration |
-| `/etc/millgate/runner.env` | 0640 | `config\|noreplace`. Commented placeholders for `HTTPS_PROXY` and `MILLGATE_RUNTIME`. Nothing secret |
+| `/etc/millgate/runner.env` | 0640 | `config\|noreplace`. Commented placeholders, such as `HTTPS_PROXY`, `MILLGATE_RUNTIME` and `MILLGATE_RUN_SUBNETS`. Nothing secret |
 | `/var/lib/millgate-runner/` | 0700 | Empty. `runner.json`, the credential, is created by `millgate runner register` and is not part of the package |
 | `/usr/share/doc/millgate-runner/README`, the licence | 0644 | Apache-2.0 |
 

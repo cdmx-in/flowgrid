@@ -203,6 +203,8 @@ struct Code {
 
 #[derive(Default, Clone)]
 pub struct Hits {
+    pub userinfo: usize,
+    pub picture: usize,
     pub discovery: usize,
     pub jwks: usize,
     pub authorize: usize,
@@ -225,6 +227,10 @@ pub struct Data {
     pub iss_param: bool,
     pub iss_param_value: Option<String>,
     pub end_session: bool,
+    /// What the userinfo endpoint answers. `None`: discovery lists none.
+    pub userinfo: Option<Value>,
+    /// What `/picture` serves, whatever its name says it is.
+    pub picture: Vec<u8>,
     pub mode: Mode,
     pub at_hash: bool,
     /// What `token_type` says. `None`: it is left out.
@@ -273,6 +279,8 @@ pub async fn start() -> anyhow::Result<Fake> {
         iss_param: true,
         iss_param_value: None,
         end_session: true,
+        userinfo: None,
+        picture: b"\x89PNG\r\n\x1a\nfake".to_vec(),
         mode: Mode::Normal,
         at_hash: true,
         token_type: Some("Bearer"),
@@ -295,6 +303,8 @@ pub async fn start() -> anyhow::Result<Fake> {
         .route("/authorize", get(authorize))
         .route("/token", post(token))
         .route("/end-session", get(end_session))
+        .route("/userinfo", get(userinfo))
+        .route("/picture", get(picture))
         .route("/elsewhere", get(elsewhere).post(elsewhere))
         .with_state(fake.clone());
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -358,7 +368,29 @@ async fn discovery(State(fake): Shared) -> Response {
     if d.end_session {
         doc["end_session_endpoint"] = json!(format!("{base}/end-session"));
     }
+    if d.userinfo.is_some() {
+        doc["userinfo_endpoint"] = json!(format!("{base}/userinfo"));
+    }
     json_response(200, doc)
+}
+
+/// For the holder of the last access token issued, and nobody else.
+async fn userinfo(State(fake): Shared, headers: HeaderMap) -> Response {
+    let mut d = fake.data.lock().unwrap();
+    d.hits.userinfo += 1;
+    let bearer = format!("Bearer {}", d.access_token);
+    let sent = headers.get(header::AUTHORIZATION);
+    if sent.and_then(|v| v.to_str().ok()) != Some(bearer.as_str()) {
+        return json_response(401, json!({"error": LEAK}));
+    }
+    json_response(200, d.userinfo.clone().unwrap_or_default())
+}
+
+async fn picture(State(fake): Shared) -> Response {
+    let mut d = fake.data.lock().unwrap();
+    d.hits.picture += 1;
+    // A lying type: the server reads the bytes.
+    ([(header::CONTENT_TYPE, "text/html")], d.picture.clone()).into_response()
 }
 
 async fn jwks(State(fake): Shared) -> Response {

@@ -1,47 +1,14 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Me, type Project, type Runner } from "./api";
-import { addStep, insertion, lineRange, takers } from "./editor";
+import { CodeEditor, selectLine } from "./code";
+import { takers } from "./editor";
 import starter from "./starter.yml?raw";
 import { useRemember } from "./entities";
-import { Alert, Empty, go, guardLeaving, labelList, Link, Loading, Title, useAction, useData } from "./ui";
+import { Icon } from "./icons";
+import { fileMarks, Problems, StepsEditor, type Target, ViewSwitch } from "./pipeline-ui";
+import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep } from "./steps";
+import { Alert, Empty, go, guardLeaving, labelList, Link, Loading, Title, useAction, useData, useQuery } from "./ui";
 
-/** A text box with line numbers. The one line the parser refused is marked. */
-export function Editor({ value, onChange, bad, box }: {
-  value: string; onChange?: (value: string) => void; bad?: number;
-  box?: React.RefObject<HTMLTextAreaElement | null>;
-}) {
-  const nums = useRef<HTMLDivElement>(null);
-  // Escape hands Tab back to the browser, so that the keyboard is never trapped.
-  const free = useRef(false);
-  const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Escape") { free.current = true; return; }
-    if (!onChange || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || (e.key === "Tab" && free.current)) return;
-    free.current = false;
-    const el = e.currentTarget;
-    const text = insertion(e.key, el.value, el.selectionStart);
-    if (text === null) return;
-    e.preventDefault();
-    el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
-    onChange(el.value);
-  };
-  const lines = value.split("\n").length;
-  return (
-    <div className="editor">
-      <div className="nums" ref={nums} aria-hidden="true">
-        {Array.from({ length: lines }, (_, i) => <span key={i} className={i + 1 === bad ? "bad" : undefined}>{i + 1}</span>)}
-      </div>
-      <textarea ref={box} aria-label="Pipeline" aria-invalid={!!bad} wrap="off" spellCheck={false} autoCapitalize="off"
-        rows={Math.min(Math.max(lines, 6), 28)} value={value} readOnly={!onChange} onKeyDown={key}
-        onChange={(e) => onChange?.(e.target.value)}
-        onScroll={(e) => { if (nums.current) nums.current.scrollTop = e.currentTarget.scrollTop; }} />
-    </div>
-  );
-}
-
-interface Checked {
-  problem: { line: number; message: string } | null;
-  steps: { name: string; image: string; timeout_secs: number | null }[];
-}
 interface Fields { name: string; repo_url: string; labels: string; pipeline: string }
 
 const stages = ["Source", "Runners", "Pipeline", "Review"];
@@ -53,41 +20,83 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
   const [saved, setSaved] = useState<Fields>(first);
   const base = useRef(p?.pipeline_sha256 ?? "");
   const [now, setNow] = useState<Fields>(first);
-  const [at, setAt] = useState(0);
-  const [reached, setReached] = useState(p ? stages.length - 1 : 0);
-  const [checked, setChecked] = useState<Checked>();
-  const box = useRef<HTMLTextAreaElement>(null);
-  const action = useAction();
+  const [query] = useQuery();
   const github = !!p?.github;
   const canScript = !github;
+  // "Edit" of a step on the project's page comes here with `?step=N`: the pipeline stage, on that step.
+  const wanted = canScript && p ? Number(query.step) || 0 : 0;
+  const [at, setAt] = useState(wanted ? 2 : 0);
+  const [reached, setReached] = useState(p ? stages.length - 1 : 0);
+  const [checked, setChecked] = useState<{ source: string; result: Checked }>();
+  const [form, setForm] = useState<Form | null>(null);
+  const [view, setView] = useState<"steps" | "yaml">("steps");
+  const [target, setTarget] = useState<Target | undefined>(wanted ? { step: wanted - 1, field: null, n: 1 } : undefined);
+  /** The last form that the server read as it was meant: what "Undo" goes back to. */
+  const good = useRef<Form | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const action = useAction();
   const canAdmin = me.admin;
   const set = (key: keyof Fields) => (value: string) => setNow((n) => ({ ...n, [key]: value }));
   const dirty = (Object.keys(now) as (keyof Fields)[]).some((k) => now[k] !== saved[k]);
 
   const check = (source: string) => api<Checked>(`${p ? `/projects/${p.id}` : ""}/pipeline/validate`, { source });
+  const read = (source: string, result: Checked) => {
+    setChecked({ source, result });
+    const next = fromServer(source, result.steps);
+    setForm((f) => (f?.source === source ? f : next));
+    // A form being typed in stays: half a header name can make a file that the server reads no steps of.
+    if (!next && form?.source !== source) setView("yaml");
+  };
   useEffect(() => {
     if (!canScript) return;
     let stale = false;
-    const timer = setTimeout(() => check(now.pipeline).then((c) => { if (!stale) setChecked(c); }, () => {}), 500);
+    const source = now.pipeline;
+    const timer = setTimeout(() => check(source).then((result) => { if (!stale) read(source, result); }, () => {}), 300);
     return () => { stale = true; clearTimeout(timer); };
   }, [now.pipeline]);
   useEffect(() => guardLeaving(dirty), [dirty]);
 
+  // What was read and what the forms hold count only while they are of the text as it is now.
+  const fresh = checked?.source === now.pipeline ? checked.result : undefined;
+  const live = form?.source === now.pipeline ? form : null;
+  const changed = !!(fresh && live && !fresh.problem && differs(live, fresh.steps));
+  useEffect(() => { if (fresh && live && !fresh.problem && !changed) good.current = live; });
+  const issues = issuesOf(checked?.result);
+  const bad = checked?.result.problem;
+
   const show = (stage: number) => { setAt(stage); setReached((r) => Math.max(r, stage)); };
-  const next = () => action.run(async () => {
-    if (at === 2 && canScript) {
-      const result = await check(now.pipeline);
-      setChecked(result);
-      if (result.problem) return select(result.problem.line);
+  /** Goes to where a problem is: the field of its step, else its line of the file. */
+  const pick = (issue: Issue) => {
+    setAt(2);
+    const step = issue.step;
+    if (step !== null && live) {
+      setView("steps");
+      setTarget((t) => ({ step, field: issue.field, n: (t?.n ?? 0) + 1 }));
+    } else {
+      setView("yaml");
+      if (issue.line) requestAnimationFrame(() => selectLine(box.current, issue.line!));
     }
-    show(at + 1);
-  });
-  const select = (line: number) => {
-    box.current?.focus();
-    box.current?.setSelectionRange(...lineRange(now.pipeline, line));
   };
+  /** The server reads the text now: a problem stops the move, and so does a meaning that the forms did not intend. */
+  const verify = async () => {
+    if (!canScript) return true;
+    const source = now.pipeline;
+    const result = await check(source);
+    read(source, result);
+    if (result.problem) { pick(issuesOf(result)[0]!); return false; }
+    return !(live && differs(live, result.steps));
+  };
+  const next = () => action.run(async () => { if (at !== 2 || await verify()) show(at + 1); });
+  const change = (to: Form, structure: boolean) => {
+    // The numbers of the steps in what was read last are not these any more.
+    if (structure && to.source !== now.pipeline) setChecked(undefined);
+    setForm(to);
+    set("pipeline")(to.source);
+  };
+  const undo = () => (good.current ? change(good.current, true) : setView("yaml"));
 
   const save = (run: boolean) => action.run(async () => {
+    if ((!p || now.pipeline !== saved.pipeline) && !(await verify())) return;
     let id = p?.id;
     if (!id) {
       id = (await api<{ id: number }>("/projects", now)).id;
@@ -110,7 +119,6 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
     go(made ? `/runs/${made.id}` : `/projects/${id}`);
   });
 
-  const bad = checked?.problem;
   return (
     <>
       <Title aside={p && <Link to={`/projects/${p.id}`} className="btn ghost">Back to the project</Link>}>{p ? `Edit ${p.name}` : "New project"}</Title>
@@ -122,7 +130,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
           </li>
         ))}
       </ol>
-      <form className="panel" onSubmit={(e) => { e.preventDefault(); if (at < stages.length - 1) next(); }}>
+      <form className={at === 2 && canScript ? "pw" : "panel pw"} onSubmit={(e) => { e.preventDefault(); if (at < stages.length - 1) next(); }}>
         <Alert>{action.error}</Alert>
         {at === 0 && (
           <>
@@ -150,18 +158,33 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
         {at === 2 && (github ? (
           <p className="notice">The steps come from <code>.millgate.yml</code> in the repository. Change them there.</p>
         ) : (
-          <>
-            <Editor value={now.pipeline} onChange={set("pipeline")} bad={bad?.line} box={box} />
-            <div className="tools">
-              <span className="muted">Escape, then Tab, leaves the editor.</span>
-              <button type="button" onClick={() => set("pipeline")(addStep(now.pipeline, starter))}>Add step</button>
-            </div>
-            <div aria-live="polite">
-              {bad ? (
-                <button type="button" className="danger problem" onClick={() => select(bad.line)}>Line {bad.line}: {bad.message}</button>
-              ) : checked && <Outline steps={checked.steps} />}
-            </div>
-          </>
+          <div className="pl">
+            <div className="pl-bar"><ViewSwitch view={view} onView={(v) => { setTarget(undefined); setView(v); }} /></div>
+            {checked && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
+            {changed && (
+              <div className="alert pl-differs" role="alert">
+                <span>The server reads this differently from what the form shows, so it cannot be saved.</span>
+                <button type="button" onClick={undo}>Undo the change</button>
+              </div>
+            )}
+            {view === "yaml" ? (
+              <>
+                <CodeEditor name=".millgate.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
+                  marks={fileMarks(issues)} invalid={!!bad} />
+                <p className="muted pl-hint">Escape, then Tab, leaves the editor.</p>
+              </>
+            ) : live ? (
+              <>
+                <StepsEditor form={live} issues={issues} checked={!!checked && !bad} target={target} onChange={change} />
+                <p className="muted pl-hint">Comments, cache and clone settings stay as written. The YAML view changes them.</p>
+              </>
+            ) : fresh ? (
+              <p className="pl-note warning">
+                <Icon name="alert_triangle" />
+                <span>These steps cannot be shown as forms: {fresh.problem?.message ?? "they are written in a form that only the YAML view changes"}. Use the YAML view.</span>
+              </p>
+            ) : <Loading error="" />}
+          </div>
         ))}
         {at === 3 && (
           <>
@@ -170,8 +193,9 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
               <dt>Repository</dt><dd>{now.repo_url}</dd>
               <dt>Runner labels</dt><dd>{now.labels ? labelList(now.labels) : "Any runner"}</dd>
               <dt>Pipeline</dt>
-              <dd>{github ? "From .millgate.yml" : bad ? `Line ${bad.line}: ${bad.message}` : checked && <Outline steps={checked.steps} />}</dd>
+              <dd>{github ? "From .millgate.yml" : checked && <Outline steps={checked.result.steps} />}</dd>
             </dl>
+            {canScript && checked && issues.length > 0 && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
             {p && !dirty && <p className="muted">Nothing has changed.</p>}
           </>
         )}
@@ -179,11 +203,11 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
           {at > 0 && <button type="button" onClick={() => setAt(at - 1)}>Back</button>}
           {at < stages.length - 1 ? <button type="submit" className="primary" key="next" disabled={action.busy}>Next</button> : (
             <>
-              <button type="button" key="save" disabled={action.busy || !!bad || (!!p && !dirty)} onClick={() => save(false)}>
+              <button type="button" key="save" disabled={action.busy || !!bad || changed || (!!p && !dirty)} onClick={() => save(false)}>
                 {p ? "Save" : "Create"}
               </button>
               {!github && (
-                <button type="button" className="primary" key="run" disabled={action.busy || !!bad} onClick={() => save(true)}>
+                <button type="button" className="primary" key="run" disabled={action.busy || !!bad || changed} onClick={() => save(true)}>
                   {p ? (dirty ? "Save and run" : "Run") : "Create and run"}
                 </button>
               )}
@@ -207,9 +231,9 @@ function Takers({ labels, id }: { labels: string; id: number }) {
   );
 }
 
-const Outline = ({ steps }: { steps: Checked["steps"] }) => (
+const Outline = ({ steps }: { steps: ServerStep[] }) => (
   <ol className="outline">
-    {steps.map((s, i) => <li key={i}><strong>{s.name}</strong> <code>{s.image}</code>{s.timeout_secs ? ` ${s.timeout_secs}s` : ""}</li>)}
+    {steps.map((s, i) => <li key={i}><strong>{s.name}</strong> <code>{s.uses || s.image}</code>{s.timeout_secs ? ` ${secondsText(s.timeout_secs)}` : ""}</li>)}
   </ol>
 );
 

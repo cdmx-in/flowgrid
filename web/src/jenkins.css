@@ -156,7 +156,6 @@
 .jenkins .facts > div { display: contents; }
 .jenkins .facts dt { color: var(--muted); }
 .jenkins .facts dd { margin: 0; min-width: 0; }
-.jenkins .editor { border-radius: var(--radius-sm); overflow: hidden; }
 .jenkins .outline { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
 .jenkins .valid { display: flex; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-2); }
 .jenkins .problem { text-align: left; font-size: 0.85rem; font-family: var(--sans); margin-bottom: var(--space-3); }

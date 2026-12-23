@@ -41,7 +41,7 @@ pub struct Id {
 pub struct Session {
     authenticated: bool,
     needs_setup: bool,
-    user: Option<Caller>,
+    user: Option<SignedIn>,
     /// The ways to sign in besides a password. Only for someone who is not signed in.
     sso: Vec<super::sso::Button>,
     /// The version of this server, for the foot of the sidebar.
@@ -54,6 +54,62 @@ pub fn password_ok(password: &str) -> Result<(), Fail> {
     } else {
         Err(bad("Password: 12 to 256 characters."))
     }
+}
+
+/// The address a user signs in with, as it is stored: trimmed, in lower case, ASCII. `None`:
+/// not an address. Every way an address gets into `users` goes through here.
+pub fn email_address(typed: &str) -> Option<String> {
+    let email = typed.trim().to_ascii_lowercase();
+    let (local, domain) = email.split_once('@')?;
+    let label = |l: &str| {
+        !l.is_empty()
+            && l.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    let ok = email.len() <= 254
+        && (1..=64).contains(&local.len())
+        && local.bytes().all(|b| b.is_ascii_graphic())
+        && domain.contains('.')
+        && domain.split('.').all(label);
+    ok.then_some(email)
+}
+
+/// [`email_address`] of a form's field, or the answer that says what was wanted.
+pub fn email_ok(typed: &str) -> Result<String, Fail> {
+    email_address(typed).ok_or_else(|| bad("Email: an address such as name@example.com."))
+}
+
+/// The longest display name, in characters.
+const NAME_MAX: usize = 100;
+
+/// A display name a person typed: trimmed, short, with no control character. It may be empty.
+pub fn name_ok(typed: &str) -> Result<String, Fail> {
+    let name = typed.trim();
+    if name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+        return Err(bad("Name: at most 100 characters."));
+    }
+    Ok(name.to_owned())
+}
+
+/// A display name as a provider sends it: made to fit, never refused.
+pub fn clean_name(sent: &str) -> String {
+    let plain: String = sent.chars().filter(|c| !c.is_control()).collect();
+    let cut: String = plain.trim().chars().take(NAME_MAX).collect();
+    cut.trim_end().to_owned()
+}
+
+/// Where the UI finds a user's picture. The version changes with the bytes.
+pub fn avatar_url(id: i64, version: Option<String>) -> Option<String> {
+    version.map(|v| format!("/api/v1/users/{id}/avatar?v={v}"))
+}
+
+/// The signed-in user, with what they are shown as.
+#[derive(Serialize)]
+struct SignedIn {
+    #[serde(flatten)]
+    caller: Caller,
+    name: String,
+    avatar: Option<String>,
 }
 
 /// The client's address, as the connection shows it.
@@ -81,6 +137,17 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
     } else {
         Vec::new()
     };
+    let user = match user {
+        Some(caller) => {
+            let shown = db::users::profile(&app.store, &Access::of(&caller)).await?;
+            Some(SignedIn {
+                name: shown.name,
+                avatar: avatar_url(caller.id, shown.avatar),
+                caller,
+            })
+        }
+        None => None,
+    };
     Ok(Json(Session {
         authenticated: user.is_some(),
         needs_setup: !auth::has_users(&app.store).await?,
@@ -94,7 +161,7 @@ pub async fn session(State(app): State<App>, headers: HeaderMap) -> Result<Json<
 #[serde(deny_unknown_fields)]
 pub struct Setup {
     token: String,
-    username: String,
+    email: String,
     password: String,
 }
 
@@ -106,19 +173,17 @@ pub async fn setup(State(app): State<App>, Json(form): Json<Setup>) -> Result<St
     if expected != Some(given) {
         return refuse(StatusCode::FORBIDDEN, "Wrong or used setup token.");
     }
-    if form.username.is_empty() || form.username.len() > 64 {
-        return refuse(StatusCode::BAD_REQUEST, "Username: 1 to 64 characters.");
-    }
+    let email = email_ok(&form.email)?;
     password_ok(&form.password)?;
     let hash = auth::hash_password(&app, form.password).await?;
     let tx = app.store.begin().await?;
-    let Some(made) = db::users::create_first_admin(&tx, &form.username, &hash).await? else {
+    let Some(made) = db::users::create_first_admin(&tx, &email, &hash).await? else {
         return refuse(StatusCode::FORBIDDEN, "An admin already exists.");
     };
     // Nobody is signed in yet, so the system is the actor and the new admin what it did.
-    let admin = Subject::user(made, &form.username);
+    let admin = Subject::user(made, &email);
     let mut changes = Changes::default();
-    changes.text("username", None, Some(&form.username));
+    changes.text("email", None, Some(&email));
     let entry = Entry::new("auth.setup_completed", Actor::system())
         .target(admin.clone())
         .changes(changes);
@@ -134,7 +199,7 @@ pub async fn setup(State(app): State<App>, Json(form): Json<Setup>) -> Result<St
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Login {
-    username: String,
+    email: String,
     password: String,
 }
 
@@ -145,36 +210,37 @@ pub async fn login(
     Json(form): Json<Login>,
 ) -> Result<Response, Fail> {
     let address = address(peer);
-    if let Err(wait) = app.limiter.attempt(&form.username, &address, now()) {
+    // As stored, before anything counts it: another case or a space must not be a fresh budget.
+    let email = form.email.trim().to_ascii_lowercase();
+    if let Err(wait) = app.limiter.attempt(&email, &address, now()) {
         tracing::warn!(address, "too many logins");
         app.metrics.locked_out();
-        events::locked_out(&app, &form.username).await;
+        events::locked_out(&app, &email).await;
         return Ok(too_many(wait));
     }
-    let name = form.username.clone();
     if form.password.len() <= 256
         && let Some((id, cookie)) = auth::login(
             &app,
-            &name,
+            &email,
             form.password,
             &Client::new(&headers, address.clone()),
         )
         .await?
     {
-        app.limiter.forgive(&name, &address);
+        app.limiter.forgive(&email, &address);
         auth::end_session(&app, &headers).await?;
         let admin = names::user_is_admin(&app.store, id).await?;
-        let actor = Actor::signed_in(id, &name, admin);
-        let entry = Entry::new("auth.login", actor.clone()).target(Subject::user(id, &name));
+        let actor = Actor::signed_in(id, &email, admin);
+        let entry = Entry::new("auth.login", actor.clone()).target(Subject::user(id, &email));
         audit::change(&app.store, entry).await?;
         events::record(&app.store, LogEvent::new("auth.signed_in").actor(actor)).await?;
         return Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response());
     }
     app.metrics.login_failed();
-    events::login_failed(&app, &name).await?;
+    events::login_failed(&app, &email).await?;
     Err(Fail::Status(
         StatusCode::UNAUTHORIZED,
-        "Wrong username or password.",
+        "Wrong email or password.",
     ))
 }
 
@@ -185,7 +251,7 @@ pub async fn logout(
     // A session from a provider that has a logout of its own: the UI goes there next.
     let end = super::sso::end(&app, &user.session_hash).await?;
     let actor = Actor::user(&user);
-    let target = Subject::user(user.id, &user.username);
+    let target = Subject::user(user.id, &user.email);
     audit::change(
         &app.store,
         Entry::new("auth.logout", actor.clone()).target(target),
@@ -208,11 +274,16 @@ pub struct ProjectRow {
     id: i64,
     name: String,
     repo_url: String,
-    /// State of the newest run, if there is one.
+    /// State of the newest run, if there is one, and its number and when it was made.
     last_state: Option<String>,
+    last_number: Option<i64>,
+    last_at: Option<i64>,
     role: String,
     /// The labels a runner needs to take its runs, comma separated.
     labels: String,
+    /// How many steps the pipeline has. `None` when it is read from the repository, or does
+    /// not parse.
+    steps: Option<usize>,
 }
 
 /// The projects the caller may see: all of them for an admin, else those with a membership. An
@@ -233,8 +304,15 @@ pub async fn projects(
             name: p.name,
             repo_url: p.repo_url,
             last_state: p.last_state,
+            last_number: p.last_number,
+            last_at: p.last_at,
             role: p.role.unwrap_or_default(),
             labels: p.labels,
+            // ponytail: parsed on every list; keep the count with the pipeline if a server
+            // holds thousands.
+            steps: super::projects::parse(&app, &p.pipeline)
+                .ok()
+                .map(|p| p.steps.len()),
         })
         .collect();
     if let Some(token) = user.via.token() {
@@ -302,6 +380,9 @@ pub struct Project {
     /// The text a run of a URL project starts from. Empty for a GitHub project.
     pipeline: String,
     pipeline_sha256: String,
+    /// Steps, problem and warnings of `pipeline`, for those who may read it but not call
+    /// `validate`. `null` without a text.
+    check: Option<crate::checks::Checked>,
     labels: String,
     /// Follows a repository on a forge: its steps come from `.millgate.yml`.
     github: bool,
@@ -345,6 +426,8 @@ pub async fn project(
         name: p.name,
         repo_url: p.repo_url,
         pipeline_sha256: auth::hash_token(&p.pipeline),
+        check: (!p.pipeline.is_empty())
+            .then(|| crate::checks::check(&p.pipeline, app.max_step_timeout)),
         pipeline: p.pipeline,
         labels: p.labels,
         github: !p.forge.is_empty(),
@@ -440,6 +523,10 @@ pub async fn start_run(
 struct StepView {
     idx: i64,
     name: String,
+    /// The pipeline's `stage`. `""`: none, as for the checkout.
+    stage: String,
+    /// The pipeline's `on_failure`: `""`, `continue` or `ignore`.
+    on_failure: String,
     state: String,
     exit_code: Option<i64>,
     /// Text after the offset asked for, plain. The UI renders it as text, never as markup. At
@@ -515,14 +602,23 @@ pub async fn run(
     let rows = runs::steps(&app.store, &reader, id).await?;
     let mut steps = Vec::new();
     let mut offsets = Vec::new();
+    let plan = serde_json::from_str::<crate::pipeline::Pipeline>(&run.job).ok();
     // The steps share what one response may hold of logs.
     let share = (logs::RUN_VIEW / rows.len().max(1)).min(logs::STEP_VIEW);
     for row in rows {
         let at = from.get(steps.len()).copied().unwrap_or(0);
         let piece = logs::read_newest(&app, id, row.idx, at, share).await?;
         offsets.push(piece.end.to_string());
+        // Step 0 is the checkout, which is not the pipeline's.
+        let planned = plan
+            .as_ref()
+            .and_then(|p| p.steps.get(usize::try_from(row.idx - 1).ok()?));
+        let stage = planned.map(|s| s.stage.clone()).unwrap_or_default();
+        let on_failure = planned.map(|s| s.on_failure.clone()).unwrap_or_default();
         steps.push(StepView {
             idx: row.idx,
+            stage,
+            on_failure,
             name: row.name,
             state: row.state,
             exit_code: row.exit_code,
@@ -981,6 +1077,87 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
         let body = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
         Ok(serde_json::from_slice(&body)?)
+    }
+
+    #[test]
+    fn an_address_is_trimmed_lowercased_and_checked() {
+        let ok = |typed: &str| super::email_address(typed);
+        assert_eq!(
+            ok(" Bob.O'Brien+ci@Sub-1.Example.COM\n").as_deref(),
+            Some("bob.o'brien+ci@sub-1.example.com")
+        );
+        let long = format!("{}@example.com", "a".repeat(64));
+        assert_eq!(ok(&long), Some(long.clone()));
+        let too_long = format!("a@{}.com", "a".repeat(249));
+        assert_eq!(too_long.len(), 255);
+        for no in [
+            "",
+            "bob",
+            "bob@",
+            "@example.com",
+            "bob@localhost",
+            "bob@@example.com",
+            "a@b@example.com",
+            "bo b@example.com",
+            "bo\tb@example.com",
+            "bob@exa mple.com",
+            "bob@example..com",
+            "bob@example.com.",
+            "bob@ex_ample.com",
+            "bob@<example>.com",
+            "\u{212A}ev@example.com",
+            "bob@\u{212A}ite.example",
+            &format!("a{long}"),
+            &too_long,
+        ] {
+            assert_eq!(ok(no), None, "{no:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_project_list_says_the_last_run_and_the_steps_and_never_the_text()
+    -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let (_, admin) = user(&app, "admin", true).await?;
+        let (_, stranger) = user(&app, "stranger", false).await?;
+        let steps = "steps: [{name: a, image: alpine, run: 'echo pipeline-text'}]";
+        fixtures::project(&app.db, "a", "https://git.example/a", "", steps).await?;
+        fixtures::project(&app.db, "b", "https://git.example/b", "", "steps: []").await?;
+        fixtures::github_project(&app.db, "o/r", 5, 6).await?;
+        for number in [1, 2] {
+            sqlx::query(
+                "INSERT INTO runs (number, project_id, state, created_at, job)
+                 VALUES (?, 1, 'success', ?, '{}')",
+            )
+            .bind(number)
+            .bind(100 + number)
+            .execute(&app.db)
+            .await?;
+        }
+        let list = get(&app, &admin, "/api/v1/projects").await?;
+        let row = |name: &str| {
+            list.as_array()
+                .and_then(|rows| rows.iter().find(|r| r["name"] == name))
+                .map(|r| {
+                    serde_json::json!([r["last_number"], r["last_at"], r["steps"], r["pipeline"]])
+                })
+        };
+        assert_eq!(row("a"), Some(serde_json::json!([2, 102, 1, null])));
+        // Does not parse, and read from the repository.
+        for name in ["b", "o/r"] {
+            assert_eq!(row(name), Some(serde_json::json!([null, null, null, null])));
+        }
+        assert!(!list.to_string().contains("pipeline-text"));
+        let theirs = get(&app, &stranger, "/api/v1/projects").await?;
+        assert_eq!(theirs, serde_json::json!([]));
+        // The page's `check` is the text's, and there is none without a text.
+        let shown = get(&app, &admin, "/api/v1/projects/1").await?;
+        assert_eq!(shown["check"]["steps"][0]["run"], "echo pipeline-text");
+        assert_eq!(shown["check"]["problem"], Value::Null);
+        let github = get(&app, &admin, "/api/v1/projects/3").await?;
+        assert_eq!(github["check"], Value::Null);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[tokio::test]

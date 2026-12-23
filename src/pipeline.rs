@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_saphyr::{MergeKeyPolicy, Spanned};
+use std::collections::BTreeMap;
 
 pub const FILE: &str = ".millgate.yml";
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -12,6 +13,22 @@ pub const MAX_BYTES: usize = 64 * 1024;
 pub const DEFAULT_MAX_TIMEOUT: u64 = 3600;
 pub const MAX_STEPS: usize = 32;
 const MAX_CACHE: usize = 8;
+const MAX_HEADERS: usize = 16;
+
+/// The step types the runner has built in (`uses:`), and the inputs each takes under `with:`.
+/// The image and the command of each are the runner's: `runner/native.rs`.
+pub const ACTIONS: [(&str, &[&str]); 8] = [
+    ("secret-scan", &[]),
+    ("dependency-scan", &["severity"]),
+    ("code-scan", &["ruleset"]),
+    ("api-test", &["collection", "environment"]),
+    ("browser-test", &["version", "directory"]),
+    ("webhook", &["url", "method", "body", "expect"]),
+    ("zscan", &["profile", "kind", "fail_on", "wait"]),
+    ("qa-sephire", &["plan", "wait"]),
+];
+const METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
+const SEVERITIES: [&str; 5] = ["UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"];
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 pub struct Pipeline {
@@ -22,18 +39,51 @@ pub struct Pipeline {
     pub steps: Vec<Step>,
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+/// A script step has `image` and `run`. A built-in one has `uses` instead, and both are empty.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct Step {
     pub name: String,
     pub image: String,
     pub run: String,
     pub timeout_secs: Option<u64>,
+    /// Groups steps on the pages. Says nothing about the order: steps run as listed.
+    #[serde(default)]
+    pub stage: String,
+    /// What a failure of this step does. `""` (`stop`): the run ends. `continue`: the other
+    /// steps run and the run still fails. `ignore`: they run and it can still succeed.
+    #[serde(default)]
+    pub on_failure: String,
+    #[serde(default)]
+    pub uses: String,
+    #[serde(default)]
+    pub with: BTreeMap<String, String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Debug, PartialEq)]
 pub struct Error {
     pub line: u64,
     pub message: String,
+    /// The step, from 0, and its field, when the error is about one.
+    pub step: Option<usize>,
+    pub field: Option<&'static str>,
+}
+
+impl Error {
+    fn new(line: u64, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
+            step: None,
+            field: None,
+        }
+    }
+
+    fn of(mut self, step: usize, field: &'static str) -> Self {
+        (self.step, self.field) = (Some(step), Some(field));
+        self
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -62,10 +112,27 @@ struct RawClone {
 #[serde(deny_unknown_fields)]
 struct RawStep {
     name: Spanned<String>,
-    image: Spanned<String>,
-    run: Spanned<String>,
+    #[serde(default, deserialize_with = "present")]
+    image: Option<Spanned<String>>,
+    #[serde(default, deserialize_with = "present")]
+    run: Option<Spanned<String>>,
     #[serde(default)]
     timeout: Option<Spanned<String>>,
+    #[serde(default)]
+    stage: Option<Spanned<String>>,
+    #[serde(default)]
+    on_failure: Option<Spanned<String>>,
+    #[serde(default)]
+    uses: Option<Spanned<String>>,
+    #[serde(default)]
+    with: Option<Spanned<BTreeMap<String, String>>>,
+    #[serde(default)]
+    headers: Option<Spanned<BTreeMap<String, String>>>,
+}
+
+/// A key that is there is read as text even when nothing follows it.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Spanned<String>>, D::Error> {
+    Spanned::<String>::deserialize(d).map(Some)
 }
 
 pub fn valid_image(image: &str) -> bool {
@@ -86,8 +153,123 @@ fn valid_cache_path(path: &str) -> bool {
         })
 }
 
+/// A file of the repository, and nothing a program could take for one of its options.
+fn workspace_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 200
+        && !path.starts_with(['-', '/'])
+        && !path.split('/').any(|part| part == "..")
+        && !path.chars().any(char::is_control)
+}
+
+fn header_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+}
+
+/// The id of a record of another service: it goes into that service's address.
+fn record_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Why the inputs of a built-in step are not usable.
+fn check_action(uses: &str, with: &BTreeMap<String, String>) -> Result<(), String> {
+    let Some((_, inputs)) = ACTIONS.iter().find(|a| a.0 == uses) else {
+        let known: Vec<&str> = ACTIONS.iter().map(|a| a.0).collect();
+        return Err(format!("uses: one of {}", known.join(", ")));
+    };
+    for (key, value) in with {
+        if !inputs.contains(&key.as_str()) {
+            return Err(match inputs {
+                [] => format!("with: {uses} takes no inputs"),
+                _ => format!("with: {uses} takes {}", inputs.join(", ")),
+            });
+        }
+        if value.len() > 16 * 1024 || value.contains('\0') {
+            return Err(format!("with: {key}: at most 16 KiB"));
+        }
+    }
+    let get = |key: &str| with.get(key).map(String::as_str);
+    let paths: &[&str] = match uses {
+        "code-scan" => &["ruleset"],
+        "api-test" => &["collection", "environment"],
+        "browser-test" => &["directory"],
+        _ => &[],
+    };
+    if let Some(key) = paths
+        .iter()
+        .find(|k| get(k).is_some_and(|v| !workspace_path(v)))
+    {
+        return Err(format!("with: {key}: a path inside the repository"));
+    }
+    let one_of = |key: &str, allowed: &[&str]| match get(key) {
+        Some(v) if !allowed.contains(&v) => Err(format!("with: {key}: {}", allowed.join(", "))),
+        _ => Ok(()),
+    };
+    match uses {
+        "zscan" => {
+            if !record_id(get("profile").unwrap_or_default()) {
+                return Err("with: profile: the id of a ZScan scan profile".into());
+            }
+            one_of("kind", &["web", "code"])?;
+            one_of("fail_on", &["critical", "high", "medium", "low", "none"])?;
+            one_of("wait", &["true", "false"])?;
+        }
+        "qa-sephire" => {
+            if !record_id(get("plan").unwrap_or_default()) {
+                return Err("with: plan: the id of a QA Sephire test plan".into());
+            }
+            one_of("wait", &["true", "false"])?;
+        }
+        "dependency-scan" => {
+            if get("severity").is_some_and(|v| !v.split(',').all(|s| SEVERITIES.contains(&s))) {
+                return Err(format!("with: severity: some of {}", SEVERITIES.join(",")));
+            }
+        }
+        "api-test" if get("collection").is_none() => {
+            return Err("with: collection: the Postman collection to run".into());
+        }
+        "browser-test" => {
+            let version = get("version").unwrap_or_default();
+            if version.len() > 16
+                || version.split('.').count() != 3
+                || !version
+                    .split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(
+                    "with: version: the project's Playwright version, such as 1.56.1".into(),
+                );
+            }
+        }
+        "webhook" => {
+            let url = get("url").unwrap_or_default();
+            let rest = url
+                .strip_prefix("https://")
+                .or_else(|| url.strip_prefix("http://"));
+            if url.len() > 2048
+                || rest.is_none_or(str::is_empty)
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err("with: url: an http or https address".into());
+            }
+            if get("method").is_some_and(|m| !METHODS.contains(&m)) {
+                return Err(format!("with: method: one of {}", METHODS.join(", ")));
+            }
+            let status = |v: &str| v.len() == 3 && v.bytes().all(|b| b.is_ascii_digit());
+            if get("expect").is_some_and(|v| !status(v)) {
+                return Err("with: expect: an HTTP status, such as 200".into());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// `30s`, `10m` or `2h`.
-fn seconds(text: &str) -> Option<u64> {
+pub(crate) fn seconds(text: &str) -> Option<u64> {
     let unit = match text.chars().last()? {
         's' => 1,
         'm' => 60,
@@ -106,10 +288,7 @@ fn seconds(text: &str) -> Option<u64> {
 }
 
 fn at<T>(node: &Spanned<T>, message: impl Into<String>) -> Error {
-    Error {
-        line: node.referenced.line(),
-        message: message.into(),
-    }
+    Error::new(node.referenced.line(), message)
 }
 
 /// What the parser says, on one line and without control characters.
@@ -125,10 +304,7 @@ fn clean(message: &str) -> String {
 }
 
 pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
-    let whole = |line, message: &str| Error {
-        line,
-        message: message.to_owned(),
-    };
+    let whole = |line, message: &str| Error::new(line, message);
     if source.len() > MAX_BYTES {
         let line = source[..MAX_BYTES].iter().filter(|&&b| b == b'\n').count() as u64 + 1;
         return Err(whole(line, "the file is larger than 64 KiB"));
@@ -146,46 +322,110 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
         with_snippet: false,
         merge_keys: MergeKeyPolicy::Error,
     };
-    let raw: RawPipeline =
-        serde_saphyr::from_str_with_options(text, options).map_err(|e| Error {
-            line: e.location().map_or(1, |l| l.line()),
-            message: clean(&e.to_string()),
-        })?;
+    let raw: RawPipeline = serde_saphyr::from_str_with_options(text, options)
+        .map_err(|e| Error::new(e.location().map_or(1, |l| l.line()), clean(&e.to_string())))?;
 
     if raw.steps.value.is_empty() || raw.steps.value.len() > MAX_STEPS {
         return Err(at(&raw.steps, "steps: 1 to 32 of them"));
     }
     let mut steps = Vec::new();
-    for step in raw.steps.value {
+    for (i, step) in raw.steps.value.into_iter().enumerate() {
         let name = &step.name.value;
         if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
-            return Err(at(&step.name, "name: 1 to 64 bytes, one line"));
+            return Err(at(&step.name, "name: 1 to 64 bytes, one line").of(i, "name"));
         }
-        if !valid_image(&step.image.value) {
-            return Err(at(&step.image, "image: not a valid image reference"));
+        let stage = match &step.stage {
+            None => String::new(),
+            Some(t) if t.value.len() <= 32 && !t.value.chars().any(char::is_control) => {
+                t.value.clone()
+            }
+            Some(t) => return Err(at(t, "stage: at most 32 bytes, one line").of(i, "stage")),
+        };
+        let on_failure = match &step.on_failure {
+            None => String::new(),
+            Some(t) => match t.value.as_str() {
+                "stop" => String::new(),
+                "continue" | "ignore" => t.value.clone(),
+                _ => {
+                    let message = "on_failure: stop, continue or ignore";
+                    return Err(at(t, message).of(i, "on_failure"));
+                }
+            },
+        };
+        if let Some(uses) = &step.uses {
+            if step.image.is_some() || step.run.is_some() {
+                return Err(at(uses, "uses: a built-in step has no image and no run").of(i, "uses"));
+            }
+        } else {
+            let needs = |field: &'static str| {
+                let message = format!("missing field `{field}`: a step has image and run, or uses");
+                at(&step.name, message).of(i, field)
+            };
+            let image = step.image.as_ref().ok_or_else(|| needs("image"))?;
+            if !valid_image(&image.value) {
+                return Err(at(image, "image: not a valid image reference").of(i, "image"));
+            }
+            let run = step.run.as_ref().ok_or_else(|| needs("run"))?;
+            let text = &run.value;
+            if text.trim().is_empty() || text.len() > 16 * 1024 || text.contains('\0') {
+                return Err(at(run, "run: 1 byte to 16 KiB").of(i, "run"));
+            }
+            if let Some(with) = &step.with {
+                return Err(at(with, "with: only for a step with uses").of(i, "with"));
+            }
         }
-        let run = &step.run.value;
-        if run.trim().is_empty() || run.len() > 16 * 1024 || run.contains('\0') {
-            return Err(at(&step.run, "run: 1 byte to 16 KiB"));
+        let uses = step.uses.as_ref().map_or("", |u| u.value.as_str());
+        let with = step
+            .with
+            .as_ref()
+            .map(|w| w.value.clone())
+            .unwrap_or_default();
+        if let Some(node) = &step.uses {
+            check_action(uses, &with).map_err(|m| {
+                let field = if m.starts_with("uses") {
+                    "uses"
+                } else {
+                    "with"
+                };
+                at(node, m).of(i, field)
+            })?;
+        }
+        if let Some(headers) = &step.headers {
+            if uses != "webhook" {
+                return Err(at(headers, "headers: only for uses: webhook").of(i, "headers"));
+            }
+            let fine = |(name, value): (&String, &String)| {
+                header_name(name) && value.len() <= 1024 && !value.chars().any(char::is_control)
+            };
+            if headers.value.len() > MAX_HEADERS || !headers.value.iter().all(fine) {
+                let message = "headers: at most 16, a name of A-Z a-z 0-9 - _ and a one-line value";
+                return Err(at(headers, message).of(i, "headers"));
+            }
         }
         let timeout_secs = match &step.timeout {
             None => None,
             Some(t) => match seconds(&t.value) {
-                None => return Err(at(t, "timeout: a number with s, m or h, such as 10m")),
+                None => {
+                    let message = "timeout: a number with s, m or h, such as 10m";
+                    return Err(at(t, message).of(i, "timeout"));
+                }
                 Some(s) if s > max_timeout => {
-                    return Err(at(
-                        t,
-                        format!("timeout: the server allows at most {max_timeout}s"),
-                    ));
+                    let message = format!("timeout: the server allows at most {max_timeout}s");
+                    return Err(at(t, message).of(i, "timeout"));
                 }
                 some => some,
             },
         };
         steps.push(Step {
             name: step.name.value,
-            image: step.image.value,
-            run: step.run.value,
+            image: step.image.map(|v| v.value).unwrap_or_default(),
+            run: step.run.map(|v| v.value).unwrap_or_default(),
             timeout_secs,
+            stage,
+            on_failure,
+            uses: step.uses.map(|v| v.value).unwrap_or_default(),
+            with,
+            headers: step.headers.map(|v| v.value).unwrap_or_default(),
         });
     }
     if let Some(path) = raw.cache.get(MAX_CACHE) {
@@ -209,20 +449,18 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
 }
 
 /// Refuses anchors, aliases, tags and a second document, whatever the schema says.
-fn strict(text: &str) -> Result<(), Error> {
+pub(crate) fn strict(text: &str) -> Result<(), Error> {
     use granit_parser::{Event, Parser};
     let mut depth = 0u32;
     let mut documents = 0u32;
     for item in Parser::new_from_str(text) {
-        let (event, span) = item.map_err(|e| Error {
-            line: e.marker().line() as u64,
-            message: clean(&e.info()),
-        })?;
+        let (event, span) =
+            item.map_err(|e| Error::new(e.marker().line() as u64, clean(&e.info())))?;
         let refuse = |what: &str| {
-            Err(Error {
-                line: span.start.line() as u64,
-                message: format!("{what} are not allowed"),
-            })
+            Err(Error::new(
+                span.start.line() as u64,
+                format!("{what} are not allowed"),
+            ))
         };
         let (anchored, tagged) = match &event {
             Event::Alias { .. } | Event::UnresolvedAlias { .. } => return refuse("aliases"),
@@ -274,6 +512,90 @@ mod tests {
         assert_eq!(p.steps[0].run, "cargo test\n");
         let min = "steps: [{name: a, image: alpine, run: 'true'}]";
         assert_eq!(parse(min.as_bytes(), 1).unwrap().depth, 1);
+    }
+
+    #[test]
+    fn built_in_steps() {
+        let hook = "steps:\n  - name: n\n    stage: Notify\n    uses: webhook\n    with: {url: 'https://h/x', method: PUT, expect: 204}\n    headers: {X-Team: pay}\n";
+        let step = &parse(hook.as_bytes(), 1).unwrap().steps[0];
+        assert_eq!(
+            (step.stage.as_str(), step.uses.as_str()),
+            ("Notify", "webhook")
+        );
+        assert_eq!((step.image.as_str(), step.run.as_str()), ("", ""));
+        assert_eq!(step.with["expect"], "204");
+        assert_eq!(step.headers["X-Team"], "pay");
+        assert_eq!(step.on_failure, "");
+        let one = |rest: &str| parse(format!("steps:\n  - name: a\n    {rest}\n").as_bytes(), 1);
+        for good in [
+            "uses: secret-scan",
+            "uses: dependency-scan\n    with: {severity: 'HIGH,LOW'}",
+            "uses: code-scan\n    with: {ruleset: p/ci}",
+            "uses: api-test\n    with: {collection: tests/api.json}",
+            "uses: browser-test\n    with: {version: 1.56.1, directory: .}",
+            "uses: zscan\n    with: {profile: 2eb76212-aa, kind: code, fail_on: none, wait: false}",
+            "uses: qa-sephire\n    with: {plan: ef432512, wait: true}\n    on_failure: ignore",
+        ] {
+            one(good).unwrap();
+        }
+        for (bad, text) in [
+            ("uses: shell", "one of"),
+            ("uses: zscan", "profile"),
+            ("uses: zscan\n    with: {profile: ../scans}", "profile"),
+            (
+                "uses: zscan\n    with: {profile: a, fail_on: info}",
+                "fail_on",
+            ),
+            ("uses: qa-sephire\n    with: {plan: a, wait: 'no'}", "wait"),
+            ("uses: secret-scan\n    run: x", "no image and no run"),
+            ("uses: secret-scan\n    with: {a: b}", "takes no inputs"),
+            ("uses: api-test", "collection"),
+            (
+                "uses: api-test\n    with: {collection: --bail}",
+                "inside the repository",
+            ),
+            (
+                "uses: code-scan\n    with: {ruleset: ../x}",
+                "inside the repository",
+            ),
+            (
+                "uses: dependency-scan\n    with: {severity: ALL}",
+                "severity",
+            ),
+            ("uses: browser-test\n    with: {version: latest}", "version"),
+            (
+                "uses: webhook\n    with: {url: 'file:///etc/passwd'}",
+                "url",
+            ),
+            (
+                "uses: webhook\n    with: {url: 'https://h', method: 'X Y'}",
+                "method",
+            ),
+            (
+                "uses: webhook\n    with: {url: 'https://h'}\n    headers: {'a: b': c}",
+                "headers",
+            ),
+            (
+                "uses: webhook\n    with: {url: 'https://h'}\n    headers: {a: \"b\\r\\nc\"}",
+                "headers",
+            ),
+            (
+                "uses: secret-scan\n    headers: {a: b}",
+                "only for uses: webhook",
+            ),
+            (
+                "image: alpine\n    run: x\n    with: {a: b}",
+                "only for a step with uses",
+            ),
+            ("image: alpine", "missing field `run`"),
+            (
+                "uses: secret-scan\n    on_failure: retry",
+                "stop, continue or ignore",
+            ),
+        ] {
+            let error = one(bad).unwrap_err();
+            assert!(error.message.contains(text), "{bad}: {error}");
+        }
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/users", No),
     ("POST", "/api/v1/users/{id}", No),
     ("POST", "/api/v1/users/{id}/access", No),
+    ("GET", "/api/v1/users/{id}/avatar", No),
     ("GET", "/api/v1/audit", No),
     // The audit log and the event log: who changed what, and what happened. Admins, and members for their own projects.
     ("GET", "/api/v1/audit/integrity", No),
@@ -117,7 +118,6 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/sso/providers/{id}/delete", No),
     ("GET", "/api/v1/sso/identities", No),
     ("POST", "/api/v1/sso/identities/{id}/unlink", No),
-    ("POST", "/api/v1/sso/users/{id}/email", No),
     // Bitbucket, and the webhook of a repository (public, and proven by the forge's signature).
     ("GET", "/api/v1/bitbucket", No),
     ("POST", "/api/v1/bitbucket/connect", No),

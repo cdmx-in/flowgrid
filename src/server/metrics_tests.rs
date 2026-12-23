@@ -621,7 +621,7 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         form(
             "/api/v1/login",
             "",
-            r#"{"username":"nobody","password":"wrong"}"#,
+            r#"{"email":"nobody","password":"wrong"}"#,
         )
     };
     for _ in 0..12 {
@@ -986,7 +986,7 @@ async fn a_slow_database_ends_the_scrape_and_not_the_next_login() -> anyhow::Res
         form(
             "/api/v1/login",
             "",
-            r#"{"username":"admin","password":"correct horse battery"}"#,
+            r#"{"email":"admin@example.com","password":"correct horse battery"}"#,
         )?,
     )
     .await?;

@@ -245,6 +245,10 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
                     image: s.image,
                     script: s.run,
                     timeout_secs: s.timeout_secs,
+                    on_failure: s.on_failure,
+                    uses: s.uses,
+                    with: s.with,
+                    headers: s.headers,
                 })
                 .collect(),
         },

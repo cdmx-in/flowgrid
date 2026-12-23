@@ -129,11 +129,6 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
-        "/api/v1/sso/users/{id}/email",
-        Elsewhere("user.email_changed"),
-    ),
-    (
-        "POST",
         "/api/v1/account/sessions/revoke_others",
         Elsewhere("session.others_revoked"),
     ),
@@ -431,7 +426,7 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         post(
             "/api/v1/users",
             &admin,
-            &json!({"username": "raj", "password": "raj has a long password"})
+            &json!({"email": "raj@example.com", "password": "raj has a long password"})
         )
     );
     prove!(
@@ -495,7 +490,7 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         proven.insert("POST /api/v1/runners/token".to_owned());
         assert_eq!(
             last(&app, "runner.token_created").await?.actor_name,
-            "admin"
+            "admin@example.com"
         );
         answer["token"].as_str().unwrap_or_default().to_owned()
     };
@@ -503,7 +498,7 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         .method("POST")
         .uri("/api/v1/runner/register")
         .header("content-type", "application/json")
-        .header("millgate-protocol", "2")
+        .header("millgate-protocol", crate::protocol::VERSION.to_string())
         .body(Body::from(
             json!({"token": token, "name": "build-01", "labels": [], "capacity": 1}).to_string(),
         ))?;

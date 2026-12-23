@@ -45,12 +45,12 @@ pub(super) fn fast() -> Tuning {
 
 pub(super) async fn admin(app: &App) -> String {
     sqlx::query(
-        "INSERT OR IGNORE INTO users (username, password_hash, is_admin) VALUES ('admin', '', 1)",
+        "INSERT OR IGNORE INTO users (email, password_hash, is_admin) VALUES ('admin', '', 1)",
     )
     .execute(&app.db)
     .await
     .unwrap();
-    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = 'admin'")
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'admin'")
         .fetch_one(&app.db)
         .await
         .unwrap();
@@ -960,7 +960,7 @@ async fn the_log_upload_is_as_fast_with_a_hanging_cluster_and_works_with_a_dead_
             .method("POST")
             .uri(format!("/api/v1/runner/runs/{r}/steps/1/log?offset={at}"))
             .header("authorization", "Bearer mgr_test")
-            .header("millgate-protocol", "2")
+            .header("millgate-protocol", crate::protocol::VERSION.to_string())
             .body(Body::from(body))
             .unwrap();
         let started = Instant::now();

@@ -33,7 +33,7 @@ audit log with its event log. What was checked after the merge is under [The mer
 | User pages | Home, Account and Help for every signed-in user, over `GET /api/v1/home` and the user's own session list. See below |
 | Health and metrics | `/healthz`, `/readyz`, `millgate healthcheck` and an image `HEALTHCHECK`, a token-guarded Prometheus `/metrics`, and an admin-only Health page. Built and tested, **never scraped by a real Prometheus**. See below and [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics) |
 | Notifications | Google Chat (Cards v2 through a webhook), email (SMTP, HTML and text) and WhatsApp (an approved template through Meta's Business Cloud API): channels set by an admin, chosen per project by a maintainer, sent from an outbox with bounded retries. **Not tried against a real Chat space, mail server or WhatsApp: WhatsApp has only ever talked to a fake server in the tests.** Slack and a signed generic webhook are not built. See below |
-| Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout. **Tried only against a fake provider.** See below |
+| Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout, a name and picture from the provider, a `why` word on the sign-in page for a refusal. **Tried only against a fake provider.** See below |
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
 | Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). Listing and ending another user's sessions. A host CLI password reset |
@@ -179,6 +179,17 @@ integration), `cargo deny check`: pass. Not yet through CI or a security review.
 | A `FROM scratch` image builds in an ordinary step | Pass, end to end. The tar was also loaded and run once by hand | Pushing to a registry |
 | Which Dockerfiles need which capabilities | [Table](SECURITY.md#building-images-in-a-step), `docker run` with the step settings | arm64 |
 | [Bitbucket request budget](PLAN.md#bitbucket-request-budget) | Arithmetic. Endpoints and `ETag` header seen on anonymous requests | Anything with a token |
+
+## Built-in steps: what was verified
+
+- Each type's command, as the runner builds it, was run in its real image with all
+  capabilities dropped, on one workspace with planted problems and one without: gitleaks, Trivy,
+  Semgrep, Newman and curl passed the clean one and failed the other; Playwright passed a
+  one-case project.
+- `zscan` and `qa-sephire` were run against **a fake of each service only**, written from their
+  source. No real ZScan or QA Sephire was called.
+- **Not run:** a real runner executing a built-in step. The build host had no free Docker
+  network.
 
 ## Access control: what was verified
 
@@ -399,7 +410,7 @@ fmt, clippy `-D warnings` and `cargo deny check` pass, with no change to `Cargo.
 | A claim that says admin, a group or a role | Ignored |
 | A disabled user, a session dying with the disable, an SSO account against the password login, an empty password included | Pass |
 | Only failed callbacks count against the address; fifty-five sign-ins from one address hold nothing; a start costs nothing, is refused when it says cross-site, and is capped at ten flows an address; three tabs sign in at once | Pass |
-| A user made by one provider is never what another provider links by email; only an address an admin set links; never an admin, never a user with a sign-in at any provider | Pass |
+| A user made by one provider is never what another provider links by email; only the account's own address links; never an admin, never a user with a sign-in at any provider | Pass |
 | Switching a provider off, repointing it or deleting it ends its sessions, and the audit row counts them | Pass |
 | An account with no password costs the same verification, of the decoy, as an unknown name (a counter on `verify`) | Pass |
 | A flood of failures is five audit rows an address and a count; a provider that is down is not asked again for 15 s; a provider that does not list S256 is refused; `token_type` must be Bearer; domains match in ASCII; the sealed ID token is bound to its session | Pass |
@@ -769,8 +780,8 @@ internet traffic blocked at a firewall.
   (`/install/runner.sh`) do, and neither enables or starts it before a registration.
 - The checkout step also runs `chmod -R a+rwX` on the workspace, and steps run with `umask 000`,
   so that images with a non-root user can write. The volume is private to the run.
-- The server speaks **only the current** runner protocol (now 2). The "current and previous"
-  rule starts at the first release: a version 1 runner cannot run a version 2 job.
+- The server speaks **only the current** runner protocol (now 3). The "current and previous"
+  rule starts at the first release: a version 2 runner cannot run a version 3 job.
 - `/github/created` changes state on a GET, because GitHub's redirect is one. A single-use
   `state` protects it. So does `/api/auth/oidc/{id}/callback`, which signs someone in: a
   single-use `state` and a cookie of the browser that started it protect it, and it is in the

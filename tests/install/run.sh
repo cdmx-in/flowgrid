@@ -68,9 +68,9 @@ start_server() {
   ORIGIN=${2:-http://127.0.0.1:$1}
   BASE=http://127.0.0.1:$1
   curl -fsS -H "Origin: $ORIGIN" -H 'content-type: application/json' \
-    -d "{\"token\":\"$setup\",\"username\":\"admin\",\"password\":\"correct horse battery\"}" "$BASE/api/v1/setup" >/dev/null
+    -d "{\"token\":\"$setup\",\"email\":\"admin@example.com\",\"password\":\"correct horse battery\"}" "$BASE/api/v1/setup" >/dev/null
   COOKIE=$(curl -fsS -i -H "Origin: $ORIGIN" -H 'content-type: application/json' \
-    -d '{"username":"admin","password":"correct horse battery"}' "$BASE/api/v1/login" |
+    -d '{"email":"admin@example.com","password":"correct horse battery"}' "$BASE/api/v1/login" |
     tr -d '\r' | sed -n 's/^set-cookie: \(millgate_session=[^;]*\).*/\1/Ip' | head -1)
 }
 

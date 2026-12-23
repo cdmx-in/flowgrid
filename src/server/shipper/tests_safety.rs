@@ -662,6 +662,7 @@ async fn what_the_server_writes_for_a_run_is_what_is_shipped() {
             image: "alpine".into(),
             run: "true".into(),
             timeout_secs: None,
+            ..Default::default()
         }],
     };
     let tx = h.app.store.begin().await.unwrap();

@@ -19,7 +19,7 @@
   color: var(--tone); background: color-mix(in srgb, var(--tone) 20%, transparent);
 }
 .ent-tile > .ico { width: 2.25rem; height: 2.25rem; stroke-width: 1.6; }
-.ent-tile > .avatar { width: 100%; height: 100%; border: 0; border-radius: 0; font-size: 1.625rem; background: color-mix(in srgb, var(--hue) 22%, var(--surface)); }
+.ent-tile > .avatar { width: 100%; height: 100%; border: 0; border-radius: 0; font-size: 1.625rem; }
 .ent-main { display: grid; gap: var(--space-2); min-width: 0; }
 .ent-titlerow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
 .ent-titlerow h1 { min-width: 0; font-size: 1.75rem; line-height: 1.2; }
@@ -94,8 +94,6 @@
 .ent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--space-4); }
 /* Two columns hold three cards badly: the last one, alone in its row, takes the whole of it. */
 @container (min-width: 41rem) and (max-width: 61.99rem) { .ent-grid.fill > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
-.ent-split { display: grid; gap: var(--space-5); }
-@container (min-width: 64rem) { .ent-split { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; } }
 .ent-card, .ent-link { --tone: var(--accent); }
 .ent-card {
   display: grid; align-content: start; gap: var(--space-4); min-width: 0; padding: var(--pad-card); border-radius: var(--radius-lg);
@@ -144,7 +142,7 @@
   background: color-mix(in srgb, var(--tone) 7%, var(--surface)); box-shadow: var(--shadow-1); color: var(--ink); text-decoration: none; transition: background-color var(--ease);
 }
 .ent-link:hover { background: color-mix(in srgb, var(--tone) 14%, var(--surface)); }
-.ent-link-text { display: grid; gap: var(--space-0); min-width: 0; }
+.ent-link-text { display: grid; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
 .ent-link-text strong { color: var(--bright); font-weight: 600; }
 .ent-link-text span { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
 .ent-link .ent-go { width: 1.1rem; height: 1.1rem; color: var(--muted); transition: transform var(--ease), color var(--ease); }
