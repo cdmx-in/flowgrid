@@ -1,0 +1,95 @@
+/* The "Register a runner" panel. Colours, radii and shadows come from the theme's variables, so a
+   change of theme changes this too. Text is sentence case as written, with no transform. */
+.ri { display: grid; gap: var(--space-4); min-width: 0; }
+.ri > h3 { margin: 0; }
+.ri p, .ri ul, .ri ol, .ri h4, .ri h5 { margin: 0; }
+.ri h4 { font-size: 0.9375rem; font-weight: 600; color: var(--bright); }
+.ri h5 { font-size: 0.875rem; font-weight: 600; color: var(--bright); }
+.ri p + p, .ri .ri-notice p + ol, .ri .ri-notice p + .ri-code { margin-top: var(--space-2); }
+.ri code { overflow-wrap: anywhere; }
+
+/* Where the new runner is. A shape and a word, whatever the colour. */
+.ri-status {
+  display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--raised); color: var(--ink);
+}
+.ri-icon { flex: none; width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ri-status.is-wait .ri-icon { color: var(--muted); animation: ri-pulse 1.8s ease-in-out infinite; }
+.ri-status.is-ok { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); box-shadow: var(--shadow-1); }
+.ri-status.is-ok .ri-icon { color: var(--ok); stroke-width: 2.5; }
+@keyframes ri-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .ri-status .ri-icon { animation: none; } }
+
+.ri-needs { padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--raised); }
+.ri-needs h4 { margin-bottom: var(--space-2); }
+.ri-needs ul { padding-left: var(--space-4); display: grid; gap: var(--space-1); }
+
+/* A notice has a heading and a border on its left, so that it reads without its colour. */
+.ri-notice { padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-left-width: 4px; border-radius: var(--radius-md); background: var(--raised); min-width: 0; }
+.ri-notice h4 { margin-bottom: var(--space-2); }
+.ri-notice ol { padding-left: var(--space-5); display: grid; gap: var(--space-1); }
+.ri-notice.is-bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, var(--surface)); }
+.ri-notice.is-bad h4 { color: var(--bad); }
+.ri-notice.is-warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); }
+.ri-notice.is-warn h4 { color: var(--warn); }
+
+.ri-options { margin: 0; padding: var(--space-4) var(--space-4) var(--space-1); min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.ri-options legend { padding: 0 var(--space-2); font-weight: 600; color: var(--bright); }
+.ri-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: var(--space-1) var(--space-4); align-items: start; }
+.ri-options legend { grid-column: 1 / -1; }
+.ri-field { margin: 0 0 var(--space-3); }
+.ri-field small { overflow-wrap: anywhere; }
+.ri-field small.is-bad { color: var(--bad); font-weight: 500; }
+.ri-field input[aria-invalid="true"] { border-color: var(--bad); }
+
+.ri-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); border-bottom: 1px solid var(--line); }
+.ri-tabs button[role="tab"] {
+  min-width: 0; margin-bottom: -1px; padding: var(--space-2) var(--space-4); white-space: normal; text-align: left;
+  border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: transparent; color: var(--muted);
+}
+.ri-tabs button[role="tab"]:hover:enabled { border-color: transparent; border-bottom-color: var(--line-strong); background: var(--raised); color: var(--ink); }
+.ri-tabs button[role="tab"][aria-selected="true"] { border-bottom-color: var(--accent); background: var(--raised); color: var(--bright); }
+
+.ri-tabpanel { display: grid; gap: var(--space-4); min-width: 0; padding-top: var(--space-1); }
+.ri-notready { color: var(--bad); }
+.ri-package { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); color: var(--muted); }
+.ri-package > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.ri-arch { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
+
+.ri-code {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--log-bg);
+}
+.ri-code pre { margin: 0; min-width: 0; padding-block: var(--space-0); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.8125rem; line-height: 1.6; color: var(--ink); }
+.ri-code code { font-size: inherit; }
+.ri-code button { min-height: var(--tap); padding: var(--space-0) var(--space-3); }
+/* Not ready to run: the same text, outlined and quiet, under the notice that says why. */
+.ri-dim .ri-code { border-style: dashed; background: transparent; }
+.ri-dim .ri-code pre { color: var(--muted); }
+
+/* The three steps: the number sits in front of the title, so that what follows has the whole width. */
+.ri-flow { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-5); counter-reset: ri-step; }
+.ri-flow > li { counter-increment: ri-step; display: grid; gap: var(--space-3); min-width: 0; }
+.ri-flow > li > h4 { display: flex; align-items: center; gap: var(--space-3); font-size: 1rem; }
+.ri-flow > li > h4::before {
+  content: counter(ri-step); flex: none; display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); font-size: 0.8125rem; font-weight: 600; color: var(--ink);
+}
+.ri-blocks { display: grid; gap: var(--space-4); min-width: 0; }
+.ri-blocks > div { display: grid; gap: var(--space-1); min-width: 0; }
+
+.ri-more { padding: 0 var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.ri-more[open] { padding-bottom: var(--space-4); }
+.ri-more summary { display: flex; align-items: center; min-height: var(--tap); cursor: pointer; font-weight: 600; color: var(--bright); }
+.ri-more > * + * { margin-top: var(--space-3); }
+.ri-more h5 { margin-top: var(--space-4); }
+
+/* A narrow screen: the copy button goes above the command, which then has the whole line. */
+@media (max-width: 36rem) {
+  .ri-code { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-2) var(--space-3) var(--space-3); }
+  .ri-code button { grid-row: 1; justify-self: end; }
+  .ri-options { padding: var(--space-3) var(--space-3) var(--space-0); }
+  .ri-arch { margin-left: 0; }
+}

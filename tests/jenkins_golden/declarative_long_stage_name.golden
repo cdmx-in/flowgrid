@@ -1,0 +1,24 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  blocker scm_missing: 
+  info step_name_adjusted: A very long stage name that goes on and
+facts:
+  Type: Declarative pipeline
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_long_stage_name".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "A very long stage name that goes on and on and on and on and on"
+    image: "alpine:3"
+    run: |-
+      make

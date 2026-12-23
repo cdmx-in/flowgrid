@@ -1,0 +1,6 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<matrix-project plugin="matrix-project@822.v01b_8c85d16d2">
+  <scm class="hudson.scm.NullSCM"/><assignedNode>builders</assignedNode>
+  <axes><hudson.matrix.TextAxis><name>OS</name><values><string>a</string><string>b</string></values></hudson.matrix.TextAxis></axes>
+  <builders><hudson.tasks.Shell><command>make</command></hudson.tasks.Shell></builders>
+</matrix-project>

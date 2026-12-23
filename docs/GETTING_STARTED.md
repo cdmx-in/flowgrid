@@ -1,0 +1,510 @@
+# Getting started
+
+The longer version of the README's quick start: run MillGate from source or as an image, add a
+runner, connect a forge, set up sign-in and notifications, and write a pipeline file. For the
+design see [ARCHITECTURE.md](ARCHITECTURE.md), for what was verified and what was not see
+[STATUS.md](STATUS.md).
+
+**Status, in one line:** the forge integrations, single sign-on, notifications and log shipping were
+built against local fakes of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a
+mail server, WhatsApp's Graph API and OpenSearch, not against the real services (log shipping was also run once against a
+real OpenSearch 2.19.9, and the Jenkins importer once, read-only, against a real Jenkins). Where a
+section below says "has not been tried", that is still true. Details: [STATUS.md](STATUS.md).
+
+- [Run it](#run-it)
+- [Install a runner](#install-a-runner)
+- [Connect GitHub](#connect-github)
+- [Connect Bitbucket Cloud](#connect-bitbucket-cloud)
+- [Webhooks](#webhooks)
+- [Single sign-on](#single-sign-on)
+- [Notifications](#notifications)
+- [Migrate from Jenkins](#migrate-from-jenkins)
+- [Pipeline file](#pipeline-file)
+- [Run the server in a container, with limits](#run-the-server-in-a-container-with-limits)
+
+## Run it
+
+Needs Rust (the version in `rust-toolchain.toml`), Node 20.19+ or 22.12+ to build the web UI,
+and, on the runner host, Docker.
+
+```sh
+(cd web && npm ci --ignore-scripts && npm run build)   # the web UI, embedded by the next line
+cargo build --release
+
+# Server. It prints a one-time setup token in its log.
+./target/release/millgate server --data-dir ./data
+# Open http://localhost:8080/setup, create the admin, log in,
+# then Runners > New registration token.
+
+# Runner, in another shell
+MILLGATE_TOKEN=<token> ./target/release/millgate runner register \
+  --server http://127.0.0.1:8080 --data-dir ./runner-data
+./target/release/millgate runner run --data-dir ./runner-data
+```
+
+Then choose Projects > New project (an `https` URL, runner labels, and a pipeline in the
+`.millgate.yml` format with as many steps as you need), then Create and run. Or connect
+[GitHub](#connect-github) or [Bitbucket Cloud](#connect-bitbucket-cloud).
+
+**As an image** (the server only; jobs run on a runner elsewhere):
+
+```sh
+docker build -t millgate .
+docker run -d --name millgate -p 127.0.0.1:8080:8080 \
+  -e MILLGATE_INSECURE_HTTP=true -v millgate-data:/data millgate
+docker logs millgate 2>&1 | grep setup_token     # the one-time setup token
+```
+
+`docker ps` shows `healthy` after the first check (every 30 s, 20 s grace).
+
+- **From another machine, use TLS** (`--tls-cert`, `--tls-key`, or a proxy in front). Plain
+  HTTP beyond loopback is refused unless `--insecure-http` says a proxy handles TLS. The
+  session cookie is `Secure`, and a runner refuses plain `http` except on loopback. For a
+  private CA register with `--ca-file`. `HTTPS_PROXY` is honoured.
+- **The web UI** is inside the binary. Without the first command above, `cargo build` and
+  `cargo test` still work (the tests use the API), and the pages only say how to build the UI.
+  The Dockerfile builds it itself. For UI work, run the server and `npm run dev` in `web/`
+  (it proxies `/api` to `127.0.0.1:8080`; also start the server with
+  `--external-url http://localhost:5173` so the origin check accepts it).
+- Behind a proxy set `--external-url`. It is also the address in the runner install script, so it
+  must be exactly `https://host` or `https://host:port`, and the server will not start with
+  anything else. With an `https://` URL, or with `--tls-cert`, every answer carries
+  `Strict-Transport-Security: max-age=31536000`.
+- Behind a proxy also set **`--trusted-proxy <network>`** (`MILLGATE_TRUSTED_PROXY`; repeat the flag,
+  or separate with commas), for example `--trusted-proxy 10.0.0.0/8` or the proxy's own address.
+  A request that comes from that network is attributed to the right-most `X-Forwarded-For`
+  address that is not a proxy, and the header is read from nobody else. Without it every client
+  is the proxy to the login limit and the audit log, and 50 failed logins from anyone lock
+  everyone out for ten minutes. The proxy must add the client's address to the header
+  (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
+- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, takes 30 s at most
+  for the head and for the body of a request, and keeps 256 live log streams at most. None of
+  these is a flag.
+- To run steps under a sandbox runtime, register it with the container daemon and start the
+  runner with `--runtime runsc` (or `MILLGATE_RUNTIME`). Untried with gVisor and Kata.
+- A step's image is pulled before every step. To use images that exist only on the runner
+  host, start the runner with `--allow-local-images`: any pipeline can then use any of them.
+- **As services:** copy the binary to `/usr/local/bin`, the unit from [packaging/](../packaging)
+  to `/etc/systemd/system`, register the runner with `sudo` (default directory
+  `/var/lib/millgate-runner`), then `systemctl enable --now`. The units have not been run
+  under systemd yet.
+- **Single sign-on:** *Admin > Authentication > Single sign-on*, see [below](#single-sign-on). Needs `--external-url`.
+- **Runners on other hosts:** *Runners > New registration token* shows the install commands, with
+  the token filled in. The host needs no MillGate: the server serves the packages itself. See
+  [Install a runner](#install-a-runner).
+- **Users:** *Admin > Users*. A user sees only the projects they are given, as **viewer**
+  (read), **operator** (also run and cancel) or **maintainer**. Admins see everything.
+- **Your own pages, for everyone signed in:** *Home* (what needs attention, what runs now, your
+  projects with their last ten runs and *Run now*, the last seven days), *Jobs* (every run of the
+  projects you may see, newest first, with filters), *Account* (profile, password, your sessions
+  with sign-out, what your role allows, theme and time display kept in the browser), and *Help*
+  (the words, the roles, the pipeline file, common problems).
+- **API tokens:** *Account > API tokens* makes a personal token for scripts and other systems:
+  list projects, start and cancel a run, read its state and log, with your own permissions and
+  never more. Shown once, expiring, revocable. See [API.md](API.md), and *API help* in the UI.
+- **Audit log and Activity:** *Admin > Audit and logs > Audit log* records who changed what, with
+  the before and after of each field, in a hash chain that it can check; *Activity* shows what
+  happened in the system, and a project's members see their project's. See
+  [SECURITY.md](SECURITY.md#61-the-audit-log-and-the-event-log).
+- **Log shipping:** *Admin > Audit and logs > Log shipping > Set up* connects to OpenSearch, makes the
+  index template, an optional retention policy and the first index, shows the exact JSON first,
+  proves a document gets through, and only then turns it on. Indices rotate daily, monthly or
+  yearly. Build logs can contain secrets and leave MillGate when this is on. Tested against
+  OpenSearch 2.19.9. See [INTEGRATIONS.md](INTEGRATIONS.md#log-shipping-to-opensearch).
+- **Dedicated runners:** tick *Dedicated* before making a registration token, then pick the
+  runner's projects on the Runners page. Other runners take any project.
+- **Health and metrics:** `/healthz` and `/readyz` need no login. The image checks itself with
+  `millgate healthcheck` (a `HEALTHCHECK`, because it has no curl). `/metrics` is **off** until
+  `MILLGATE_METRICS_TOKEN` (32 characters or more) or `MILLGATE_METRICS_TOKEN_FILE` is set, then
+  asks for `Authorization: Bearer <token>`. Admins also get a *Health* page. Details, a
+  Prometheus scrape config and example alert rules:
+  [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics).
+- **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal
+  cancels them.
+- **Upgrade the server first, then the runners.** The server accepts the current and previous
+  runner protocol and refuses others.
+
+Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin millgate` runs the
+unit and server tests alone, against fakes of the GitHub and Bitbucket APIs, with no network. Nothing needs a
+database to build. After changing the schema, regenerate the entities:
+`UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` (see [DATABASE.md](DATABASE.md)).
+
+## Install a runner
+
+A runner is the same `millgate` binary. The host it runs on does not have it yet, so the server
+carries the runner itself and serves it, which also keeps the runner at the version that the server's
+protocol wants (the server accepts the current and the previous runner version only).
+
+**Needs on the runner host:** Linux on amd64 or arm64, systemd for the service, root or `sudo`,
+Docker or a compatible runtime that is running (the runner starts every step in a container, and
+the install script only warns when it is missing), and outbound HTTPS to the server. No inbound port.
+
+**On the server:** set `MILLGATE_EXTERNAL_URL` to the **https** address that runners use (a TLS
+proxy in front, or `--tls-cert` and `--tls-key`). A runner refuses plain `http` except on the
+loopback address, so a server without an https address cannot be used from another host, and the page
+says so. The image brings the packages for its own architecture in `/usr/share/millgate/packages`.
+A build from source has none: put files there, or in another directory named by
+`MILLGATE_PACKAGE_DIR`. See [packaging/README.md](../packaging/README.md) for other architectures.
+
+**Then**, on the Runners page (and in the dialog that shows a new registration token) the panel
+*Add a runner* gives three steps with the commands filled in: **install**, **register**, **run as a
+service**. The server address in them is the server's `MILLGATE_EXTERNAL_URL` when it has one, and
+the address of your browser otherwise, with a warning, because the install script is not served
+without it. Pick your system. For Debian and Ubuntu, or for RHEL,
+Rocky, Alma and Fedora, or any other Linux, and either the one line
+
+```sh
+curl -q -fsSL --proto '=https' --tlsv1.2 https://millgate.example.internal/install/runner.sh \
+  | MILLGATE_TOKEN=mgreg_… sudo --preserve-env=MILLGATE_TOKEN sh
+```
+
+or the manual steps, each a block of its own: download, `sha256sum -c`, `apt install ./….deb` or
+`dnf install ./….rpm` (or unpack the archive), register, `systemctl enable --now millgate-runner`.
+The page watches the runner list and says *Runner … connected* when it appears.
+
+`--preserve-env=MILLGATE_TOKEN` hands sudo the token and nothing else of your environment: `-E` would
+give a root process your `TMPDIR` and `CURL_HOME` too, and `sudo env MILLGATE_TOKEN=… sh`, which an
+older sudo (before 1.8.21) needs, puts the token in sudo's arguments, where `ps` shows it while the
+install runs. The installer itself starts `curl -q`, so that no `.curlrc` changes what it does, and
+works in a directory that root makes in `/tmp`, whatever `TMPDIR` says. It needs `curl`: BusyBox `wget`
+cannot be held to https or a CA, and is not used.
+
+Piping a script into a shell trusts the server and the connection to it, so
+`/install/runner.sh` is served as plain text: read it first. Nothing runs until the whole script has
+arrived. It takes `--name`, `--labels`, `--capacity`, `--ca-file` (a private CA), `--server` (which must
+name the server the script came from: a check, not a way to point it elsewhere), `--version`,
+`--format deb|rpm|tar`, `--no-register`, `--no-start`, and `--uninstall` (with `--purge`, which belongs to `--uninstall` and nothing else, to delete the
+credential). It checks the SHA-256 of the download against the server's `/install/SHA256SUMS`, installs,
+checks that Docker answers (a warning, nothing more), registers with the token from the environment,
+and starts the service. The server offers **one version** of each format and CPU, the newest it holds
+(versions are compared as dpkg does, so 0.10.0 is newer than 0.9.0). Running the installer again
+upgrades to it, puts a rebuild of the same version number in again (it compares the program, not
+only the number), and keeps the credential in `/var/lib/millgate-runner/runner.json`. It never goes
+back to an older version by itself: if the server was rolled back, run it with `--version <that one>`.
+Builds that are not releases carry `~git<commit time>.<commit>` in the package version (set by
+`MILLGATE_BUILD`), so apt and dnf see each as newer than the one before and older than the release. Settings such as `HTTPS_PROXY` and `MILLGATE_RUNTIME` go in
+`/etc/millgate/runner.env`.
+
+To **upgrade** a runner, run the script again (upgrade the server first). To **remove** one, run it
+with `--uninstall`, then revoke the runner on the Runners page.
+
+The server image is also a runner image, but a container that runs steps needs the container
+runtime's socket, which is root on the host: see the warning under
+[Run the server in a container](#run-the-server-in-a-container-with-limits). The packages have **not** been run under a real
+systemd host yet; see [STATUS.md](STATUS.md).
+
+## Connect GitHub
+
+Start the server with `--external-url`, the address you open in the browser (for a trial,
+`--external-url http://localhost:8080`). With an `http` address nothing on GitHub connects to
+the server, and it polls. With an `https` address that GitHub can reach, each repository you
+connect also gets a webhook (see [Webhooks](#webhooks)), and is polled far less often.
+
+1. **GitHub** in the menu, then *Connect GitHub* (give an organization name, or leave it
+   empty), then *Continue to GitHub*. Create the app. You are sent back to MillGate.
+2. Follow *Install it on repositories*, choose a test repository, reload the MillGate page and
+   click *Connect*.
+3. Add `.millgate.yml` (below) to the repository. What exists at the first poll is not built.
+
+**This has not been tried with a real App.** To check it, and tick the open boxes in
+[PLAN.md](PLAN.md#5-phases):
+
+| Do | Expect |
+|---|---|
+| Steps 1 and 2, then open the app's settings on GitHub | Connected. The app has no webhook of its own. Permissions: contents, pull requests and metadata read, statuses and repository webhooks write |
+| With an `https` `--external-url` GitHub can reach: connect a repository, then open its Settings, Webhooks | A hook to `/api/v1/hooks/...` with a green `ping` delivery. The project page says "webhook: working" |
+| Push to that repository | A run within a few seconds, not a poll interval. Redeliver the same delivery from GitHub: no second run |
+| An app made before this change (no Webhooks permission) | The project page says what to approve in the app's settings. Polling carries on |
+| Push a commit, push a new tag, open a pull request from a branch, push to it | A run for each within about 30 s. The commit shows `millgate/branch`, `millgate/tag` or `millgate/pr`, pending then success or failure |
+| Open a pull request from a fork | A `skipped` run, nothing executed, no status |
+| Use a private repository | The checkout step succeeds |
+| Leave it idle for more than an hour and watch the server log | No `GitHub rate limit` lines, and pushes are still picked up |
+
+Delete the test app on GitHub afterwards (Settings, Developer settings, GitHub Apps). A
+project's *Disconnect* button (admin) removes its hook and stops following the repository; the
+app itself cannot be removed from MillGate yet.
+
+## Notifications
+
+A run that ends (succeeded, failed, cancelled, timed out, lost) can post to **Google Chat** as a
+card, send **email** as HTML with a plain-text part, and message phones on **WhatsApp** with an
+approved template (what you need from Meta is in [INTEGRATIONS.md](INTEGRATIONS.md#whatsapp-what-you-need-from-meta)).
+Start the server with `--external-url` so that messages have an *Open run* button or link.
+
+1. **Admin > Integrations > Notifications** (an admin): add a Google Chat channel with the webhook address of
+   a space (Apps and integrations, Webhooks), or an email channel with a mail server, a
+   username and password, a sender and up to 10 recipients (and, for a server with a private
+   certificate authority, that authority's certificate), or a WhatsApp channel with the phone number ID, an
+   access token, the name and language of an approved template, and up to 20 phone numbers. Choose which projects may use it:
+   none until you say so. Press *Send test notification*.
+2. **A project's page, Notifications** (a maintainer or an admin): for each channel open to the
+   project choose *every finish*, *failures only*, or *failures and the first success after one*.
+
+The address, password and token are stored encrypted and never shown again, and moving an email
+channel to another server, or a WhatsApp channel to another sending number, needs the secret typed again. Slack and a signed generic webhook
+are **not built**.
+
+**This has not been tried against a real Chat space, a real mail server or real WhatsApp**, only
+against fakes in the tests and a mail sink on loopback. To check it, and tick the open boxes in
+[PLAN.md](PLAN.md#notifications-google-chat-and-email-built-ahead-of-v02):
+
+| Do | Expect |
+|---|---|
+| Add a Chat channel with a real webhook, *Send test notification* for each state | A card: header, status, details, *Open run* button; the phone notification reads the fallback text |
+| Add an email channel (port 587 STARTTLS, and 465 TLS), *Send test notification* for each state, open it in Gmail, Outlook and Apple Mail, light and dark | The coloured band with the state in words, a working button, a readable plain-text part |
+| Add a WhatsApp channel with a real token, phone number ID and an approved template, *Send a test* | A template message on each number. A wrong template name or language answers with a plain sentence and the code (`132001`), a bad token with `190` |
+| A wrong password, and a server with a self-signed certificate | A short refusal, with a code, and no secret or server text in it |
+| Subscribe a project with *failures and the first success after one*, fail a run, then pass it | Two messages, the second marked as the first success after a failure |
+
+Mail needs the server's certificate to be trusted by this host's own certificate store, or by an authority pasted into the channel.
+
+## Connect Bitbucket Cloud
+
+Bitbucket Cloud allows 1,000 API requests an hour. Polling ten repositories at the GitHub rate
+would use that in minutes, so without a webhook MillGate polls Bitbucket repositories no
+faster than the budget allows (10 repositories: every 155 s at best, 50: every 13 minutes).
+**Run it with an `https` `--external-url` that Bitbucket can reach**, and each connected
+repository gets a webhook: a push is seen at once, and the repository is polled once an hour
+as a safety net. That makes the server reachable from the forge, a deliberate exception to
+"nothing connects in" ([Webhooks](#webhooks)).
+
+1. In Bitbucket, make **two access tokens** (Workspace settings, Access tokens; workspace and
+   project tokens need a Premium workspace, a repository token covers one repository). The
+   *access token* MillGate works with: read for repositories and pull requests, build status,
+   and Webhooks. It stays on the server. The *clone token* runners clone with: Repository read
+   and nothing else. MillGate refuses one that Bitbucket says can write or manage webhooks.
+2. **Bitbucket** under Settings: give the workspace name and paste the access token (checked
+   by listing the workspace, then stored encrypted and shown nowhere; pasting again replaces
+   it), then paste the clone token. Until there is one, runs of Bitbucket projects wait, and
+   you may accept that runners get the access token instead, which can change repositories and
+   webhooks. That is audited and warned about on every project until you set a clone token.
+3. Pick repositories. Add `.millgate.yml` to one. What exists at the first poll is not built.
+
+**This has not been tried with Bitbucket Cloud.** To check it, and tick the open boxes in
+[PLAN.md](PLAN.md#5-phases):
+
+| Do | Expect |
+|---|---|
+| Steps 1 to 3 | Connected, repositories listed. Repository settings, Webhooks: a MillGate hook for push and pull request created and updated. If the token lacks the Webhooks scope, the project page says so and polling carries on |
+| Push a commit, a tag, open a pull request from a branch, push to it | A run for each within seconds. The commit shows build status `millgate/branch`, `millgate/tag` or `millgate/pr`, in progress and then successful or failed |
+| Open a pull request from a fork | A `skipped` run, nothing executed, no status |
+| Use a private repository | The checkout step succeeds (`x-token-auth` with the clone token) |
+| Paste a clone token that can write, then one that only reads | The first is refused if Bitbucket reports its scopes. The second is kept. If Bitbucket reports no scopes, the page says it could not verify them |
+| In the hook's request log (repository settings) look at a delivery | Answered `202`. A wrong secret in the hook gives `401` and no run |
+| Idle for an hour with a few repositories | No `429` in the server log. The project page shows the hook "working" after the first delivery |
+| *Disconnect* a project | The hook is gone from Bitbucket. The project stays, as one added by URL |
+
+## Webhooks
+
+A webhook is an accelerator and never a source of truth. Its route is
+`POST /api/v1/hooks/<key>`, open to anyone who can reach the server, so it is checked before
+anything is read: the key in the address names one repository, the body must be signed with
+that repository's own secret (GitHub `X-Hub-Signature-256`, Bitbucket `X-Hub-Signature`, both
+HMAC-SHA256, compared in constant time), and the body is capped at 1 MiB. A signed delivery does
+one thing: the server fetches that repository's branches, tags and pull requests from the
+forge, as the poller does. A run is only ever made from the forge's own answer, so a forged,
+replayed or duplicated delivery cannot make or repeat one. The secret is made per repository,
+registered through the forge's API and stored encrypted. Without an `https` `--external-url`
+no hook is registered. If the address changes, *Disconnect* and connect again.
+
+Keep `master.key` from the data directory (or pass `--master-key-file` with 64 hex
+characters kept elsewhere). Without it the stored app key, Bitbucket token and webhook secrets
+cannot be read.
+
+## Single sign-on
+
+People can sign in with Google, AuthBridge or any provider that speaks OpenID Connect (a
+discovery document at `<issuer>/.well-known/openid-configuration`). MillGate is the client. It
+uses the authorization code flow with PKCE, and the admin password login stays as the way in
+when a provider is down. Needs `--external-url`, with `https` (plain `http` works on
+`localhost`, to try it). Add a provider under *Admin > Authentication > Single sign-on*: pick Google,
+AuthBridge or Generic, and the page fills in what it can and shows the two addresses to register
+at the provider:
+
+- the **redirect address**, `<external URL>/api/auth/oidc/<id>/callback`
+- the **sign-out address**, `<external URL>/login`, for a provider that has a sign-out
+
+Per provider you choose the allowed email domains, whether a first sign-in **creates a user**
+(off by default: a new user has no password, no admin right and no project, and an admin grants
+access under *Users*), and whether it **links to an existing user with the same verified email**
+(off by default, and it trusts the provider: set the address on the user first, under *Users*.
+The address a provider gives is never written onto a user, an admin is never linked this way,
+and neither is a user who already signs in through a provider). A person is known by the
+provider's `sub`, never by their address. Switching a provider off, deleting it or changing
+its issuer ends the sessions it started.
+
+A generic provider must list `S256` in `code_challenge_methods_supported`, as Google and
+AuthBridge do. **Neither provider has been tried for real.** The code is tested against a fake provider, and the
+parser was checked against copies of Google's discovery document and keys and of an AuthBridge's,
+read on 2026-12-22. Treat the steps below as a plan, and tick the open boxes in
+[PLAN.md](PLAN.md#single-sign-on-built-ahead-of-v02) when each was seen to work.
+
+### Set up SSO with Google
+
+1. In the Google Cloud console: *APIs & Services, Credentials, Create credentials, OAuth client
+   ID*, type **Web application**. (If asked, configure the consent screen first. *Internal*
+   limits it to your Workspace.)
+2. In MillGate: *Add a provider*, **Google**. Copy the redirect address it shows into the
+   client's *Authorized redirect URIs*. Google has no sign-out address to register.
+3. Copy Google's client ID and secret into the form. The issuer is `https://accounts.google.com`
+   and the scopes `openid email profile`.
+4. *Allowed email domains*: your Workspace domain. With a list, the address must be verified,
+   its domain on the list, **and** Google's `hd` claim on the list too, because any Google
+   account can carry any address. A plain Gmail account has no `hd`, so it cannot pass a list.
+5. Save, press *Check the provider*, then sign in with *Continue with Google*.
+
+### Set up SSO with AuthBridge
+
+1. In AuthBridge's console, create an application (a confidential client, grant
+   `authorization_code`, scopes `openid email profile`). MillGate always sends PKCE with S256,
+   which AuthBridge requires.
+2. Register the redirect address MillGate shows in the application's `redirect_uris`, **and** the
+   sign-out address in its `post_logout_redirect_uris`. They are separate lists. Without the
+   second, *Log out* ends the MillGate session, and AuthBridge refuses the redirect back.
+3. In MillGate: *Add a provider*, **AuthBridge**. The issuer is AuthBridge's issuer exactly as its
+   discovery document says (`issuer`), such as `https://idp.example.com`, without a trailing slash
+   unless the document has one. Give the client ID and secret.
+4. AuthBridge identifies people by email and says `email_verified` only after the address was
+   proved (its documentation, not tested here). Even so, link-by-email stays an admin's choice.
+5. Save, *Check the provider*, sign in with *Continue with AuthBridge*.
+
+To check either one, and tick the boxes in the plan:
+
+| Do | Expect |
+|---|---|
+| Steps above, then *Check the provider* | "Reached the provider, issuer matches" and the number of signing keys |
+| Sign in with the button, with *Create users* on | You land on the projects page as a new user with no projects. *Users* shows the linked sign-in |
+| Sign in again | The same user, not another |
+| Sign in with an address outside *Allowed email domains* | The login page says "Sign-in failed" with a reference. *Audit* has `sso_login_failed` with the reason and the same reference |
+| Disable the user, then try | Refused, and the first session ended |
+| *Log out* from an SSO session (AuthBridge) | You end on the MillGate login page and AuthBridge no longer has the session |
+| Stop the provider, then sign in as the admin with the password | Works |
+
+## Migrate from Jenkins
+
+MillGate does not run Jenkinsfiles. It can read a Jenkins, say honestly what each job needs,
+and write a draft `.millgate.yml` where a faithful one exists. Read-only, `GET` only, and never
+runs Groovy.
+
+```sh
+read -rs JENKINS_API_TOKEN; export JENKINS_API_TOKEN   # type it: not echoed, not in the history. Never an argument
+millgate migrate jenkins --url https://jenkins.example.internal --user ci-reader --out ./jenkins-migration
+```
+
+That writes a report and one `millgate.yml` per job under `--out` and creates nothing else. Admins
+also have *Admin > Integrations > Jenkins import*: connect, scan, look at every job with its reasons, edit a
+draft, preview, then create projects. Guide: [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md).
+A job with a secret typed into its script is imported only when you agree, and the project's
+pipeline then has that text replaced. A job is called ready only when nothing in it silently runs
+differently.
+**Tested against a fake Jenkins, and once, read-only and from the command line, against a real
+one (225 jobs), with the first and less strict version of the rules, which was not repeated. The
+wizard has not been used against a real Jenkins.**
+
+## Pipeline file
+
+```yaml
+# .millgate.yml
+clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
+cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
+steps:                     # in order, each in its own container, stopping at the first failure
+  - name: test
+    image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
+    run: CARGO_HOME=$PWD/.cargo-home cargo test --locked
+    timeout: 30m           # optional: s, m or h, at most the server's --max-step-timeout (1h)
+```
+
+Unknown keys, anchors, aliases, tags and files over 64 KiB are refused with file and line.
+`millgate lint` says the same before you push.
+
+Every step sees `CI=true`, `MILLGATE_COMMIT`, `MILLGATE_RUN_NUMBER`, `MILLGATE_RUN_URL`, and
+by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
+`MILLGATE_PR_NUMBER`. They are values: branch names are never pasted into a script.
+
+## What it will not be
+
+- A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in
+  [PLAN.md](PLAN.md#6-migrating-from-jenkins) and the feature-by-feature comparison in
+  [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md).
+- A sandbox for hostile code in v0.1. Containers share the host kernel. See
+  [SECURITY.md](SECURITY.md#4-job-isolation).
+
+## Run the server in a container, with limits
+
+`compose.yaml` in the repository root is the supported way to run the server in a container:
+
+```sh
+docker compose up -d --build          # builds the image from this checkout
+docker compose logs millgate | grep setup_token   # the one-time token for /setup
+```
+
+Open `http://127.0.0.1:8080/setup` (loopback only: plain HTTP is safe there), enter the token, and
+create the first admin. Change anything with the shell or a `.env` file next to `compose.yaml`
+(never commit it):
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `MILLGATE_PORT`, `MILLGATE_BIND` | `8080`, `127.0.0.1` | the published port and address. Bind to another address only behind a TLS proxy |
+| `MILLGATE_CPUS` | `1.0` | CPU limit |
+| `MILLGATE_MEMORY` | `256m` | memory limit, with swap equal to it (none). Login hashing (Argon2) takes about 20 MiB per attempt, four at once, and is the largest user |
+| `MILLGATE_EXTERNAL_URL` | unset | the https address people open. Set it behind a proxy: the origin check, the runner install script and the Runners page use it |
+| `MILLGATE_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
+| `MILLGATE_IMAGE` | `millgate:local` | the image to run |
+
+What the file does and why:
+
+- **Limits:** 1 CPU, 256 MiB with no swap, 256 processes, 4,096 open files, three 10 MiB log files.
+  Raise them if the server has many projects, runners or a long audit log.
+- **Hardening:** read-only root file system, a 16 MiB `noexec` tmpfs for `/tmp`, every capability
+  dropped, `no-new-privileges`, and a distroless image that runs as an unprivileged user and writes only to
+  `/data`. The image has a health check (`millgate healthcheck`).
+- **Data:** one named volume, `/data`: the database, the logs and `master.key`. Back up the whole
+  volume; without `master.key` the stored secrets cannot be read. Changing the migration in a build
+  from source needs a fresh volume (the database remembers a checksum of it).
+- **No Docker socket.** The server runs no jobs. A runner on a build host does, and it
+  is outbound-only: see [Install a runner](#install-a-runner). Mounting the socket into the server
+  container would give a server bug root on the host.
+- **No network of its own** (`network_mode: bridge`), because one container needs none and a host
+  whose address pools are used up cannot create one. Remove the line on a host with room.
+
+For production put a TLS proxy in front (or use `MILLGATE_TLS_CERT` and `MILLGATE_TLS_KEY`), set
+`MILLGATE_EXTERNAL_URL`, and read the layouts and their risks in
+[ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
+
+## Planned for the pipeline file (syntax not final)
+
+```yaml
+steps:
+  - name: build
+    image: rust:1-slim
+    run: cargo build --release --locked
+    secrets: [REGISTRY_TOKEN]     # Phase 3: explicit, per step
+    artifacts: [target/release/app, deploy/]   # Phase 4
+
+deploy:                           # Phase 4
+  - environment: staging          # which hosts, branches and approvals: set on the server
+    run: ./deploy/install.sh      # runs on the target host, in the unpacked artifact
+```
+
+## Top risks
+
+1. **Job isolation.** A CI server runs other people's code. Step containers drop all
+   capabilities but share the host kernel. `millgate runner run --runtime <name>` puts them under
+   gVisor or Kata once the daemon has it, and the runner does not start if it is missing.
+   **It is off by default, and neither sandbox has been tried with MillGate.** The shell
+   executor planned for deploys is no boundary at all: a deploy job is a shell on that host.
+   See [SECURITY.md](SECURITY.md#4-job-isolation).
+2. **Scope.** v0.1 is about twice the size of the first plan. It ships as four milestones, and
+   what could be deferred is [open question 14](PLAN.md#7-open-questions). Good small CI
+   servers exist (Woodpecker CI is the closest).
+3. **Polling has limits.** A change is noticed up to a poll interval plus the length of a
+   round late, unless a webhook announces it. On GitHub, unchanged repositories cost no rate
+   limit (tested against a fake only), and after a round cut short by a limit, the repositories
+   left out go first. Bitbucket Cloud allows 1,000 API requests an hour, which is why it needs
+   a webhook for anything but a few repositories. The
+   [request budget](PLAN.md#bitbucket-request-budget) says what polling permits. Neither
+   forge has been tried for real.
+4. **Building container images inside jobs** is limited. Without added privileges, a step can
+   only package files into a `FROM scratch` image (or change a base image's metadata):
+   [recipe](SECURITY.md#building-images-in-a-step). A Dockerfile with `RUN` needs a Linux
+   capability that MillGate does not grant.

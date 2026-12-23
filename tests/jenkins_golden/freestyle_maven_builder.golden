@@ -1,0 +1,18 @@
+kind: freestyle
+class: manual
+repository: https://git.example.invalid/team/app.git
+labels: 
+runner labels: 
+plugins: git
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal unsupported_builder:Maven: 
+  warn tools_block: a JDK
+  info scm_branch: the branch main
+facts:
+  Type: Freestyle
+  Repository: https://git.example.invalid/team/app.git
+  Branch: main
+--- no draft

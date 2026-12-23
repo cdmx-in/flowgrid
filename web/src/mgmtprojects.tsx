@@ -1,0 +1,56 @@
+// The admin portal's Projects page: every project, who is in it, and the way to add one.
+import { useMemo } from "react";
+import { type DataColumn, DataTable } from "./datatable";
+import { Pill, sentence } from "./art";
+import type { MenuEntry } from "./menu";
+import type { ProjectRow, User } from "./api";
+import { Link, Loading, navigate, Title, useData } from "./ui";
+
+const source = (url: string): "github" | "bitbucket" | "other" => {
+  try {
+    const host = new URL(url).hostname;
+    return host === "github.com" || host.endsWith(".github.com") ? "github" : host === "bitbucket.org" ? "bitbucket" : "other";
+  } catch { return "other"; }
+};
+const SOURCE = { github: "GitHub", bitbucket: "Bitbucket", other: "Other URL" };
+
+export function ProjectsAdmin() {
+  const projects = useData<ProjectRow[]>("/projects", 5000);
+  const users = useData<User[]>("/users");
+  // How many people are in each project, worked out once for all of them.
+  const members = useMemo(() => {
+    const n = new Map<number, number>();
+    for (const u of users.data ?? []) for (const a of u.access) n.set(a.project_id, (n.get(a.project_id) ?? 0) + 1);
+    return n;
+  }, [users.data]);
+  const labelSet = useMemo(() => [...new Set((projects.data ?? []).flatMap((p) => p.labels.split(",").filter(Boolean)))].sort(), [projects.data]);
+  const columns = useMemo<DataColumn<ProjectRow>[]>(() => [
+    { id: "name", header: "Name", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, render: (p) => <strong className="wrap">{p.name}</strong> },
+    { id: "source", header: "Source", accessor: (p) => source(p.repo_url), sortable: true, searchBy: (p) => p.repo_url,
+      filter: { type: "select", label: "Source", options: Object.entries(SOURCE).map(([value, label]) => ({ value, label })) },
+      render: (p) => <span className="wrap source" title={p.repo_url}><span className="tag">{SOURCE[source(p.repo_url)]}</span> <span className="muted">{p.repo_url.replace(/^https?:\/\//, "")}</span></span> },
+    { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true,
+      filter: { type: "select", label: "State", options: ["success", "failure", "running", "queued", "timed_out", "cancelled", "lost", "skipped", "none"].map((v) => ({ value: v, label: v === "none" ? "No runs" : sentence(v.replace("_", " ")) })) },
+      render: (p) => p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span> },
+    { id: "labels", header: "Runner labels", accessor: (p) => p.labels.split(",").filter(Boolean), searchable: true, priority: 2,
+      filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l })) },
+      render: (p) => (p.labels ? <span className="chips">{p.labels.split(",").filter(Boolean).map((l) => <span key={l} className="tag">{l}</span>)}</span> : <span className="muted">Any</span>) },
+    { id: "members", header: "Members", accessor: (p) => members.get(p.id) ?? 0, sortable: true, align: "end", priority: 2, render: (p) => (users.data ? (members.get(p.id) ?? 0) : "…") },
+  ], [members, users.data, labelSet]);
+  if (!projects.data) return <Loading error={projects.error} status={projects.status} />;
+  const actions = (p: ProjectRow): (MenuEntry | "divider")[] => [
+    { id: "open", label: "Open", run: () => navigate(`/projects/${p.id}`) },
+    { id: "edit", label: "Edit", run: () => navigate(`/projects/${p.id}/edit`) },
+    // The users table, filtered by this project (its Project filter, in the address).
+    { id: "members", label: "Members", run: () => navigate(`/mgmt/users?f.projects=${p.id}`) },
+  ];
+  return (
+    <>
+      <Title aside={<Link to="/mgmt/projects/new" className="btn primary">New project</Link>}>Projects</Title>
+      <DataTable tableKey="projects" rows={projects.data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} columns={columns} noun={["project", "projects"]} csvName="millgate-projects"
+        error={projects.error && !projects.data ? projects.error : undefined} onRetry={projects.reload} rowActions={actions} rowHref={(p) => `/projects/${p.id}`} defaultSort={[{ id: "name", dir: "asc" }]}
+        emptyText={<>Add a project from a repository URL, or <a href="/mgmt/integrations/github">connect GitHub</a>.</>}
+        emptyAction={<Link to="/mgmt/projects/new" className="btn">Add the first project</Link>} />
+    </>
+  );
+}

@@ -1,0 +1,16 @@
+kind: scripted_pipeline
+class: manual
+repository: 
+labels: linux-x86
+runner labels: linux-x86
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal groovy_scripted: 
+  info node_label:linux-x86: linux-x86
+facts:
+  Type: Scripted pipeline
+  Jenkins labels: linux-x86
+--- no draft

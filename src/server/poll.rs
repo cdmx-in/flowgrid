@@ -1,27 +1,29 @@
 //! Change detection: list branches, tags and pull requests, compare with what was seen
-//! last, make one run per change, and tell the forge how each run went.
+//! last, make one run per change, and tell the forge how each run went. The same code serves
+//! GitHub and Bitbucket Cloud (`repo.rs` holds what differs). A webhook only asks for a
+//! repository to be polled now (`ask`), and a repository whose hook has delivered is polled
+//! rarely (`interval`). Nothing here reads a webhook's payload.
 
-use super::{App, now, queue};
-use crate::forge::answers;
-use crate::forge::github::{self, Error};
+use super::db::{self, Access};
+use super::repo::{Repo, Status};
+use super::{App, hooks, now, queue};
+use crate::forge::{Error, answers, other};
 use crate::pipeline;
 use anyhow::Context;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// What the sealed private key is bound to.
 pub const KEY_PURPOSE: &str = "github_app.private_key";
-
 /// A token that proves we are the app. The key is opened for each, and not kept.
 pub async fn jwt(app: &App) -> anyhow::Result<String> {
-    let row = sqlx::query!("SELECT client_id, private_key FROM github_app")
-        .fetch_optional(&app.db)
+    let creds = db::github::credentials(&app.store)
         .await?
         .context("GitHub is not connected")?;
-    let pem = String::from_utf8(app.key.open(KEY_PURPOSE, &row.private_key)?)?;
-    github::jwt(&row.client_id, &pem)
+    let pem = String::from_utf8(app.key.open(KEY_PURPOSE, &creds.private_key)?)?;
+    crate::forge::github::jwt(&creds.client_id, &pem)
 }
 
 /// For one checkout: a token for this repository, reading its content, nothing else, and
@@ -44,60 +46,175 @@ pub async fn clone_access(
 pub struct Project {
     pub id: i64,
     pub full_name: String,
-    pub installation: i64,
-    pub repo_id: i64,
+    pub repo: Repo,
     pub baselined: bool,
+    /// A hook is registered and has delivered, so polling is only a safety net.
+    pub hooked: bool,
+    /// A hook is registered, whether or not it has delivered.
+    pub has_hook: bool,
+}
+
+/// What the poller remembers between rounds. In memory: after a restart everything is polled
+/// once, which also catches what a hook missed while the server was down.
+#[derive(Default)]
+pub struct Clock {
+    /// Repositories a hook asked for and that were not polled since.
+    pub asked: HashSet<i64>,
+    /// Project to when it was last polled.
+    pub polled: HashMap<i64, i64>,
+    /// Project to when it was last polled because a hook asked.
+    pub hook_polled: HashMap<i64, i64>,
+    /// Project to when a hook was last registered for it, or tried.
+    pub hook_tried: HashMap<i64, i64>,
+    /// Correctly signed deliveries of the last hour, by signature, to drop exact replays.
+    pub deliveries: HashMap<String, i64>,
+    /// What Bitbucket may be asked for watching, polls by timer and polls a hook asked for.
+    pub bitbucket: Bucket,
+}
+
+/// How long a delivery is remembered, and how many are.
+const DELIVERY_KEEP_SECS: i64 = 3600;
+const DELIVERY_MAX: usize = 4096;
+
+impl Clock {
+    /// `false` if this very delivery, byte for byte, was seen within the hour: a replay, or the
+    /// forge trying again. Only correctly signed ones are asked about, so only the forge fills
+    /// this, and it is cleared if it ever fills up.
+    pub fn fresh(&mut self, tag: &[u8], time: i64) -> bool {
+        let key: String = tag.iter().map(|b| format!("{b:02x}")).collect();
+        if self.deliveries.len() >= DELIVERY_MAX {
+            self.deliveries
+                .retain(|_, at| time - *at < DELIVERY_KEEP_SECS);
+            if self.deliveries.len() >= DELIVERY_MAX {
+                self.deliveries.clear();
+            }
+        }
+        match self.deliveries.get(&key) {
+            Some(at) if time - *at < DELIVERY_KEEP_SECS => false,
+            _ => {
+                self.deliveries.insert(key, time);
+                true
+            }
+        }
+    }
+}
+
+/// Bitbucket's budget for watching, as a token bucket: `BITBUCKET_WATCH` requests an hour and
+/// a burst of `BITBUCKET_BURST`, so that no hour sees more than the two together. Every poll of
+/// a Bitbucket repository takes `BITBUCKET_COST` from it, whether the timer or a hook asked.
+pub struct Bucket {
+    pub tokens: f64,
+    pub at: i64,
+}
+
+impl Default for Bucket {
+    fn default() -> Self {
+        Self {
+            tokens: BITBUCKET_BURST,
+            at: now(),
+        }
+    }
+}
+
+impl Bucket {
+    /// Takes `n`, or says in how many seconds there will be that many.
+    pub fn take(&mut self, n: f64, time: i64) -> Result<(), i64> {
+        let rate = BITBUCKET_WATCH as f64 / 3600.0;
+        self.tokens = (self.tokens + (time - self.at).max(0) as f64 * rate).min(BITBUCKET_BURST);
+        self.at = time;
+        if self.tokens >= n {
+            self.tokens -= n;
+            return Ok(());
+        }
+        Err(((n - self.tokens) / rate).ceil() as i64)
+    }
+}
+
+// Seconds between two polls of one repository, by what is known of its hook. With a hook
+// that has delivered, polling is a safety net for lost deliveries. Without one it is the
+// only way a change is seen.
+//
+//                 | no proven hook                                  | proven hook
+//  GitHub         | --poll-secs: an unchanged repository costs      | 15 minutes
+//                 | no rate limit (conditional requests)            |
+//  Bitbucket      | --poll-secs, not faster than 700 requests an    | 1 hour
+//                 | hour allow for all such repositories            |
+const GITHUB_SAFETY_SECS: u64 = 15 * 60;
+const BITBUCKET_SAFETY_SECS: u64 = 60 * 60;
+/// Requests an hour kept for watching: 1,000 less 300 for what runs cost (PLAN.md).
+const BITBUCKET_WATCH: u64 = 700;
+/// One poll of a Bitbucket repository: branches, tags and pull requests, one page each.
+const BITBUCKET_COST: u64 = 3;
+/// How many requests the bucket holds at most: twenty polls.
+const BITBUCKET_BURST: f64 = 60.0;
+
+/// The fewest seconds between polls of a Bitbucket repository without a proven hook, when
+/// there are `unhooked` of them and `hooked` that are polled once an hour.
+fn bitbucket_floor(unhooked: u64, hooked: u64) -> u64 {
+    let left = BITBUCKET_WATCH
+        .saturating_sub(BITBUCKET_COST * hooked)
+        .max(BITBUCKET_COST);
+    (BITBUCKET_COST * unhooked * 3600).div_ceil(left)
+}
+
+fn interval(project: &Project, poll_secs: u64, floor: u64) -> u64 {
+    match (&project.repo, project.hooked) {
+        (Repo::Github { .. }, true) => poll_secs.max(GITHUB_SAFETY_SECS),
+        (Repo::Bitbucket { .. }, true) => poll_secs.max(BITBUCKET_SAFETY_SECS),
+        (Repo::Github { .. }, false) => poll_secs,
+        (Repo::Bitbucket { .. }, false) => poll_secs.max(floor),
+    }
+}
+
+/// The fewest seconds between two polls that hooks asked for. A replayed delivery, or a busy
+/// repository, can cost no more than this allows.
+// ponytail: a replayed delivery is not remembered, so one captured delivery can still cost a
+// fetch every gap. Keep a ring of recent signatures if that ever matters.
+fn gap(repo: &Repo) -> i64 {
+    match repo {
+        Repo::Github { .. } => 5,
+        Repo::Bitbucket { .. } => 30,
+    }
+}
+
+/// A hook says this project changed. It is polled at the next round, which starts now.
+pub fn ask(app: &App, project: i64) {
+    if let Ok(mut clock) = app.clock.lock() {
+        clock.asked.insert(project);
+    }
+    app.poll_now.notify_one();
+}
+
+/// Every project that follows a forge and the access sees, or just this one.
+pub async fn load(app: &App, access: &Access, only: Option<i64>) -> anyhow::Result<Vec<Project>> {
+    let rows = db::forge::followed(&app.store, access, only).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(Project {
+                id: r.id,
+                full_name: r.full_name,
+                repo: Repo::of(
+                    &r.forge,
+                    r.installation,
+                    r.github_repo_id,
+                    r.bitbucket_uuid,
+                    r.workspace,
+                )?,
+                baselined: r.baselined,
+                hooked: !r.forge_hook_id.is_empty() && r.last_delivery_at > 0,
+                has_hook: !r.forge_hook_id.is_empty(),
+            })
+        })
+        .collect())
 }
 
 /// One branch, tag or pull request as it is now.
-struct Seen {
-    kind: &'static str,
-    name: String,
-    sha: String,
-    pull: Option<answers::Pull>,
-}
-
-async fn list(app: &App, repo: &str, token: &str) -> Result<Vec<Seen>, Error> {
-    let mut seen = Vec::new();
-    let refs = [
-        ("branch", app.github.branches(repo, token).await?),
-        ("tag", app.github.tags(repo, token).await?),
-    ];
-    for (kind, list) in refs {
-        seen.extend(list.into_iter().map(|r| Seen {
-            kind,
-            name: r.name,
-            sha: r.sha,
-            pull: None,
-        }));
-    }
-    seen.extend(
-        app.github
-            .pulls(repo, token)
-            .await?
-            .into_iter()
-            .map(|p| Seen {
-                kind: "pr",
-                name: p.number.to_string(),
-                sha: p.sha.clone(),
-                pull: Some(p),
-            }),
-    );
-    Ok(seen)
-}
-
-async fn remember(tx: &mut sqlx::SqliteConnection, project: i64, seen: &Seen) -> sqlx::Result<()> {
-    sqlx::query!(
-        "INSERT INTO refs (project_id, kind, name, sha) VALUES (?, ?, ?, ?)
-         ON CONFLICT (project_id, kind, name) DO UPDATE SET sha = excluded.sha",
-        project,
-        seen.kind,
-        seen.name,
-        seen.sha
-    )
-    .execute(tx)
-    .await?;
-    Ok(())
+pub struct Seen {
+    pub kind: &'static str,
+    pub name: String,
+    pub sha: String,
+    pub pull: Option<answers::Pull>,
 }
 
 /// What a change becomes. `None` if the commit has no pipeline file.
@@ -130,14 +247,26 @@ async fn plan(
             return Ok(Some((run, queue::Plan::Skipped(why))));
         }
     }
-    let Some(file) = app
-        .github
-        .file(repo, pipeline::FILE, &seen.sha, token)
-        .await?
-    else {
+    // A head that is only the start of a hash (Bitbucket's pull requests) is made whole first.
+    let mut commit = None;
+    if run.sha.len() < 40 {
+        let (full, found) = project.repo.commit(app, repo, &run.sha, token).await?;
+        // What the forge says must still be the commit the list named.
+        if !full.starts_with(&run.sha) {
+            return Err(other(anyhow::anyhow!(
+                "the forge named another commit than the head"
+            )));
+        }
+        run.sha = full;
+        commit = Some(found);
+    }
+    let Some(file) = project.repo.file(app, repo, &run.sha, token).await? else {
         return Ok(None);
     };
-    let commit = app.github.commit(repo, &seen.sha, token).await?;
+    let commit = match commit {
+        Some(commit) => commit,
+        None => project.repo.commit(app, repo, &run.sha, token).await?.1,
+    };
     run.author = commit.author;
     run.message = commit.message;
     let plan = match pipeline::parse(&file, app.max_step_timeout) {
@@ -147,38 +276,32 @@ async fn plan(
     Ok(Some((run, plan)))
 }
 
-/// Polls one repository.
-pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
-    let jwt = jwt(app).await?;
-    let token = app
-        .github
-        .poll_token(&jwt, project.installation, project.repo_id)
-        .await?;
-    // By ID, every time: a freed name may belong to somebody else by now.
-    let name = app.github.name_of(project.repo_id, &token).await?;
-    if name != project.full_name {
-        let url = format!("https://github.com/{name}");
-        sqlx::query!(
-            "UPDATE projects SET name = CASE name WHEN full_name THEN ?1 ELSE name END,
-               full_name = ?1, repo_url = ?2 WHERE id = ?3",
-            name,
-            url,
-            project.id
-        )
-        .execute(&app.db)
-        .await?;
-        tracing::info!(project_id = project.id, "repository renamed");
-    }
-    let seen = list(app, &name, &token).await?;
-    let known: HashMap<(String, String), String> = sqlx::query!(
-        "SELECT kind, name, sha FROM refs WHERE project_id = ?",
-        project.id
-    )
-    .fetch_all(&app.db)
-    .await?
-    .into_iter()
-    .map(|r| ((r.kind, r.name), r.sha))
-    .collect();
+/// Polls one repository. How many runs it made.
+pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::Result<usize> {
+    let token = project.repo.token(app).await?;
+    // GitHub by ID, every time: a freed name may belong to somebody else by now. Bitbucket is
+    // asked by UUID, so its name is only for show.
+    let name = match &project.repo {
+        Repo::Github { .. } => {
+            let name = project.repo.name(app, &token).await?;
+            if name != project.full_name {
+                // The clone address follows `full_name`, and so does a name nobody changed.
+                let tx = app.store.begin().await?;
+                db::forge::github_renamed(&tx, access, project.id, &project.full_name, &name)
+                    .await?;
+                tx.commit().await?;
+                tracing::info!(project_id = project.id, "repository renamed");
+            }
+            name
+        }
+        Repo::Bitbucket { .. } => project.full_name.clone(),
+    };
+    let seen = project.repo.list(app, &name, &token).await?;
+    let known: HashMap<(String, String), String> = db::forge::refs(&app.store, access, project.id)
+        .await?
+        .into_iter()
+        .map(|r| ((r.kind, r.ref_name), r.sha))
+        .collect();
 
     // The lists were asked for by name. Nothing in them counts unless the name still is
     // this repository's.
@@ -187,25 +310,28 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
         || seen
             .iter()
             .any(|s| known.get(&(s.kind.to_owned(), s.name.clone())) != Some(&s.sha));
-    if differs && app.github.name_of(project.repo_id, &token).await? != name {
+    if differs
+        && matches!(project.repo, Repo::Github { .. })
+        && project.repo.name(app, &token).await? != name
+    {
         anyhow::bail!("the repository was renamed during the poll");
     }
 
     if !project.baselined {
         // What is already there is recorded and not built.
-        let mut tx = app.db.begin().await?;
+        let tx = app.store.begin().await?;
         for item in &seen {
-            remember(&mut tx, project.id, item).await?;
+            db::forge::remember_ref(&tx, access, project.id, item.kind, &item.name, &item.sha)
+                .await?;
         }
-        sqlx::query!("UPDATE projects SET baselined = 1 WHERE id = ?", project.id)
-            .execute(&mut *tx)
-            .await?;
+        db::forge::baselined(&tx, access, project.id).await?;
         tx.commit().await?;
-        return Ok(());
+        return Ok(0);
     }
 
     let mut present = std::collections::HashSet::new();
     let mut failed = None;
+    let mut made = 0;
     for item in &seen {
         let key = (item.kind.to_owned(), item.name.clone());
         present.insert(key.clone());
@@ -222,78 +348,165 @@ pub async fn project(app: &App, project: &Project) -> anyhow::Result<()> {
                 continue;
             }
         };
-        let mut tx = app.db.begin().await?;
+        let tx = app.store.begin().await?;
+        let mut inserted = None;
         if let Some((run, plan)) = &planned {
             // Not recorded as seen, so it is picked up when there is room.
-            if queue::full(&mut tx).await? {
+            if queue::full(&tx).await? {
                 anyhow::bail!("the queue is full");
             }
-            if let Some(id) = queue::insert(&mut tx, run, plan).await? {
-                tracing::info!(run_id = id, project_id = project.id, "run created");
-            }
+            inserted = queue::insert(&tx, run, plan).await?;
         }
-        remember(&mut tx, project.id, item).await?;
+        db::forge::remember_ref(&tx, access, project.id, item.kind, &item.name, &item.sha).await?;
         tx.commit().await?;
+        if let Some(run) = inserted {
+            made += 1;
+            tracing::info!(run_id = run.id, project_id = project.id, "run created");
+            queue::made(app, run);
+        }
     }
     for (kind, name) in known.keys().filter(|k| !present.contains(*k)) {
-        sqlx::query!(
-            "DELETE FROM refs WHERE project_id = ? AND kind = ? AND name = ?",
-            project.id,
-            kind,
-            name
-        )
-        .execute(&app.db)
-        .await?;
+        db::forge::forget_ref(&app.store, access, project.id, kind, name).await?;
     }
-    failed.map_or(Ok(()), Err)
+    failed.map_or(Ok(made), Err)
+}
+
+/// Whether a project is polled in this round.
+enum Due {
+    No,
+    /// `by_hook`: because a delivery asked, which is what a hooked repository waits for.
+    Yes {
+        by_hook: bool,
+    },
+    /// A hook asked, too soon after the last time: in this many seconds.
+    Wait(i64),
+}
+
+impl Clock {
+    fn due(&self, p: &Project, time: i64, secs: u64) -> Due {
+        let ago = |map: &HashMap<i64, i64>| time - map.get(&p.id).copied().unwrap_or(0);
+        if self.asked.contains(&p.id) {
+            let left = gap(&p.repo) - ago(&self.hook_polled);
+            return if left <= 0 {
+                Due::Yes { by_hook: true }
+            } else {
+                Due::Wait(left)
+            };
+        }
+        if ago(&self.polled) >= secs.cast_signed() {
+            Due::Yes { by_hook: false }
+        } else {
+            Due::No
+        }
+    }
 }
 
 /// One round over every connected repository, one after the other. A round that a rate limit
 /// cuts short is taken up again at the repository it was cut off in, unless that one already
 /// had the first turn: so none is left out for good, and none holds the others up.
+#[cfg(test)]
 pub async fn cycle(app: &App) -> anyhow::Result<()> {
-    let mut projects = sqlx::query_as!(
-        Project,
-        r#"SELECT id AS "id!", full_name, github_installation AS "installation!",
-                  github_repo_id AS "repo_id!", baselined AS "baselined!: bool"
-           FROM projects WHERE github_repo_id IS NOT NULL ORDER BY id"#
-    )
-    .fetch_all(&app.db)
-    .await?;
+    poll_all(app, None).await.map(drop)
+}
+
+/// The same, for the repositories that are due: `Some(seconds between polls)` is what
+/// `--poll-secs` says. A repository a hook asked for goes first in line, and one asked too
+/// soon after the last time comes back as the time to wait.
+/// The first of the answer is `true` if every repository was polled without an error.
+pub(super) async fn poll_all(
+    app: &App,
+    secs: Option<u64>,
+) -> anyhow::Result<(bool, Option<Duration>)> {
+    let access = Access::system();
+    let mut projects = load(app, &access, None).await?;
     let cursor = app.poll_cursor.load(Ordering::Relaxed);
     projects.sort_by_key(|p| (p.id <= cursor, p.id));
+    let count = |bitbucket: bool, hooked: bool| {
+        let n = projects
+            .iter()
+            .filter(|p| matches!(p.repo, Repo::Bitbucket { .. }) == bitbucket && p.hooked == hooked)
+            .count();
+        n as u64
+    };
+    let floor = bitbucket_floor(count(true, false), count(true, true));
+    let mut wait: Option<i64> = None;
+    let mut clean = true;
     for (turn, p) in projects.into_iter().enumerate() {
-        if app.github.blocked_until().is_some() {
-            break;
+        if p.repo.blocked_until(app).is_some() {
+            clean = false;
+            continue;
+        }
+        let mut by_hook = false;
+        if let Some(secs) = secs {
+            let due = app
+                .clock
+                .lock()
+                .map_or(Due::No, |c| c.due(&p, now(), interval(&p, secs, floor)));
+            match due {
+                Due::No => continue,
+                Due::Wait(left) => {
+                    wait = Some(wait.map_or(left, |w| w.min(left)));
+                    continue;
+                }
+                Due::Yes { by_hook: asked } => by_hook = asked,
+            }
+        }
+        // A poll of Bitbucket spends its budget, whoever asked. Short of it, the poll waits.
+        if matches!(p.repo, Repo::Bitbucket { .. }) {
+            let cost = BITBUCKET_COST as f64;
+            let taken = app
+                .clock
+                .lock()
+                .map_or(Ok(()), |mut c| c.bitbucket.take(cost, now()));
+            if let Err(left) = taken {
+                wait = Some(wait.map_or(left, |w| w.min(left)));
+                continue;
+            }
         }
         app.poll_cursor.store(p.id, Ordering::Relaxed);
-        let error = match project(app, &p).await {
-            Ok(()) => String::new(),
+        if let Ok(mut clock) = app.clock.lock() {
+            let time = now();
+            clock.polled.insert(p.id, time);
+            if by_hook {
+                clock.asked.remove(&p.id);
+                clock.hook_polled.insert(p.id, time);
+            }
+        }
+        let error = match project(app, &access, &p).await {
+            Ok(made) => {
+                // A change nobody announced: the hook is not doing its work.
+                if made > 0 && p.hooked && secs.is_some() && !by_hook {
+                    tracing::warn!(project_id = p.id, "a hook missed a change: polling faster");
+                    db::forge::hook_missed(&app.store, &access, p.id).await?;
+                }
+                String::new()
+            }
             Err(error) => {
+                if by_hook && let Ok(mut clock) = app.clock.lock() {
+                    // Not lost: asked again at the next round.
+                    clock.asked.insert(p.id);
+                }
                 // A token that was revoked early must not be used for its full hour.
                 if let Some(Error::Status(401)) = error.downcast_ref() {
-                    app.github.forget_token(p.repo_id);
+                    p.repo.forget_token(app);
                 }
                 tracing::warn!(
                     error = format!("{error:#}"),
                     project_id = p.id,
                     "poll failed"
                 );
+                clean = false;
                 format!("{error:#}")
             }
         };
-        sqlx::query!(
-            "UPDATE projects SET poll_error = ? WHERE id = ?",
-            error,
-            p.id
-        )
-        .execute(&app.db)
-        .await?;
-        if turn > 0 && app.github.blocked_until().is_some() {
+        super::audit::events::poll_result(app, p.id, &p.full_name, &error).await;
+        db::forge::poll_result(&app.store, &access, p.id, &error).await?;
+        if turn > 0 && p.repo.blocked_until(app).is_some() {
             app.poll_cursor.store(p.id - 1, Ordering::Relaxed);
         }
     }
-    Ok(())
+    let wait = wait.map(|w| Duration::from_secs(w.max(1).unsigned_abs()));
+    Ok((clean, wait))
 }
 
 fn status_of(state: &str) -> &'static str {
@@ -305,55 +518,44 @@ fn status_of(state: &str) -> &'static str {
     }
 }
 
-/// Sends the commit statuses GitHub does not have yet. Driven by the database, so a restart
+/// Sends the commit statuses the forge does not have yet. Driven by the database, so a restart
 /// or a rate limit loses none.
 pub async fn statuses(app: &App) -> anyhow::Result<()> {
-    if app.github.blocked_until().is_some() {
-        return Ok(());
-    }
-    let rows = sqlx::query!(
-        r#"SELECT r.id AS "id!", r.state, r.number, r.kind, r.sha, r.status_sent,
-                  p.full_name, p.github_installation AS "installation!",
-                  p.github_repo_id AS "repo_id!"
-           FROM runs r JOIN projects p ON p.id = r.project_id
-           WHERE p.github_repo_id IS NOT NULL AND r.sha != '' AND r.state != 'skipped'
-             AND r.status_sent != CASE
-               WHEN r.state IN ('queued', 'running') THEN 'pending'
-               WHEN r.state = 'success' THEN 'success'
-               WHEN r.state IN ('failure', 'timed_out') THEN 'failure'
-               ELSE 'error' END
-           ORDER BY r.id"#
-    )
-    .fetch_all(&app.db)
-    .await?;
+    let access = Access::system();
+    let rows = db::forge::statuses_due(&app.store, &access).await?;
     for row in rows {
+        let Some(repo) = Repo::of(
+            &row.forge,
+            row.installation,
+            row.github_repo_id,
+            row.bitbucket_uuid,
+            row.workspace,
+        ) else {
+            continue;
+        };
         // One repository that cannot be reached, such as after the app was uninstalled,
         // must not hold back the statuses of the others.
-        if app.status_paused(row.repo_id) {
+        if repo.blocked_until(app).is_some() || app.status_paused(row.project) {
             continue;
         }
         let status = status_of(&row.state);
-        let mut body = json!({
-            "state": status,
-            "context": format!("millgate/{}", row.kind),
-            "description": format!("run #{}: {}", row.number, row.state),
-        });
-        if let Some(url) = &app.external_url {
-            body["target_url"] = json!(format!("{url}/runs/{}", row.id));
-        }
-        let jwt = jwt(app).await?;
+        let update = Status {
+            state: status,
+            context: format!("millgate/{}", row.kind),
+            description: format!("run #{}: {}", row.number, row.state),
+            url: app
+                .external_url
+                .as_ref()
+                .map(|url| format!("{url}/runs/{}", row.run)),
+        };
         let sent = async {
-            let token = app
-                .github
-                .poll_token(&jwt, row.installation, row.repo_id)
-                .await?;
-            app.github
-                .status(&row.full_name, &row.sha, &token, &body)
+            let token = repo.token(app).await?;
+            repo.status(app, &row.full_name, &row.sha, &token, &update)
                 .await
                 // Refused for good, such as a commit that is gone: do not ask for ever.
                 .or_else(|error| match error {
-                    Error::Status(code @ (403 | 404 | 422)) => {
-                        tracing::warn!(code, run_id = row.id, "commit status refused");
+                    Error::Status(code @ (400 | 403 | 404 | 422)) => {
+                        tracing::warn!(code, run_id = row.run, "commit status refused");
                         Ok(())
                     }
                     error => Err(error),
@@ -362,37 +564,39 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
         .await;
         match sent {
             Ok(()) => {
-                sqlx::query!(
-                    "UPDATE runs SET status_sent = ? WHERE id = ?",
-                    status,
-                    row.id
-                )
-                .execute(&app.db)
-                .await?;
+                db::forge::status_sent(&app.store, &access, row.run, status).await?;
             }
             Err(error @ Error::RateLimited(_)) => return Err(error.into()),
             Err(error) => {
                 if let Error::Status(401) = error {
-                    app.github.forget_token(row.repo_id);
+                    repo.forget_token(app);
                 }
-                tracing::warn!(error = %error, run_id = row.id, "commit status failed");
-                app.pause_status(row.repo_id);
+                tracing::warn!(error = %error, run_id = row.run, "commit status failed");
+                app.pause_status(row.project);
             }
         }
     }
     Ok(())
 }
 
-/// The two loops: changes every `interval`, statuses as soon as a run moves.
+/// The two loops: changes when they are due, statuses as soon as a run moves. `interval` is
+/// `--poll-secs`.
 pub fn start(app: App, interval: Duration) {
     let poller = app.clone();
     tokio::spawn(async move {
         loop {
-            if let Err(error) = cycle(&poller).await {
-                tracing::error!(error = format!("{error:#}"), "poll cycle failed");
-            }
+            let began = std::time::Instant::now();
+            hooks::ensure(&poller).await;
+            let (clean, wait) = match poll_all(&poller, Some(interval.as_secs())).await {
+                Ok(done) => done,
+                Err(error) => {
+                    tracing::error!(error = format!("{error:#}"), "poll cycle failed");
+                    (false, None)
+                }
+            };
+            poller.metrics.polled(began.elapsed(), clean, interval);
             tokio::select! {
-                () = tokio::time::sleep(interval) => {}
+                () = tokio::time::sleep(wait.map_or(interval, |w| w.min(interval))) => {}
                 () = poller.poll_now.notified() => {}
             }
         }
@@ -412,4 +616,90 @@ pub fn start(app: App, interval: Duration) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(repo: Repo, hooked: bool) -> Project {
+        Project {
+            id: 1,
+            full_name: String::new(),
+            repo,
+            baselined: true,
+            hooked,
+            has_hook: hooked,
+        }
+    }
+
+    #[test]
+    fn the_interval_follows_the_forge_and_the_hook() {
+        let github = || Repo::Github {
+            installation: 1,
+            id: 1,
+        };
+        let bitbucket = || Repo::Bitbucket {
+            workspace: "w".into(),
+            uuid: "u".into(),
+        };
+        let at =
+            |repo, hooked, poll_secs, floor| interval(&project(repo, hooked), poll_secs, floor);
+        assert_eq!(at(github(), false, 30, 999), 30);
+        assert_eq!(at(github(), true, 30, 999), 900);
+        // Never faster than `--poll-secs`, whatever else says.
+        assert_eq!(at(github(), true, 3600, 999), 3600);
+        assert_eq!(at(bitbucket(), false, 30, 155), 155);
+        assert_eq!(at(bitbucket(), false, 600, 155), 600);
+        assert_eq!(at(bitbucket(), true, 30, 155), 3600);
+    }
+
+    #[test]
+    fn the_bucket_empties_and_refills_at_the_budget_rate() {
+        let mut bucket = Bucket {
+            tokens: BITBUCKET_BURST,
+            at: 1000,
+        };
+        // The burst, and not one request more.
+        let polls = (0..100)
+            .take_while(|_| bucket.take(3.0, 1000).is_ok())
+            .count();
+        assert_eq!(polls, 20);
+        // 700 an hour is one request in a little over five seconds: three takes 16.
+        assert_eq!(bucket.take(3.0, 1000), Err(16));
+        assert_eq!(bucket.take(3.0, 1010), Err(6));
+        assert_eq!(bucket.take(3.0, 1016), Ok(()));
+        // A long quiet time does not store up more than the burst.
+        assert!(bucket.take(BITBUCKET_BURST, 1_000_000).is_ok());
+        assert_eq!(bucket.take(3.0, 1_000_000), Err(16));
+    }
+
+    #[test]
+    fn a_delivery_is_new_once_an_hour() {
+        let mut clock = Clock::default();
+        assert!(clock.fresh(b"one", 100));
+        assert!(!clock.fresh(b"one", 100 + DELIVERY_KEEP_SECS - 1));
+        assert!(clock.fresh(b"two", 200));
+        assert!(clock.fresh(b"one", 100 + DELIVERY_KEEP_SECS));
+        // However many arrive, the memory is bounded.
+        for n in 0..(DELIVERY_MAX * 2) {
+            clock.fresh(n.to_string().as_bytes(), 300);
+        }
+        assert!(clock.deliveries.len() <= DELIVERY_MAX);
+    }
+
+    /// The table in docs/PLAN.md: three requests each, 700 an hour.
+    #[test]
+    fn bitbucket_polls_no_faster_than_its_budget_allows() {
+        let minutes = |n| bitbucket_floor(n, 0) as f64 / 60.0;
+        assert_eq!(
+            [10, 25, 50].map(|n| (minutes(n) * 10.0).round() / 10.0),
+            [2.6, 6.4, 12.9]
+        );
+        // Hooked ones use some of the budget too, and none is no wait at all.
+        assert!(bitbucket_floor(10, 20) > bitbucket_floor(10, 0));
+        assert_eq!(bitbucket_floor(0, 5), 0);
+        // However many hooked ones, the answer is finite.
+        assert!(bitbucket_floor(1, 10_000) > 0);
+    }
 }

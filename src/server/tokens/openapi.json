@@ -1,0 +1,1537 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MillGate API",
+    "version": "1",
+    "summary": "Run and read CI jobs with a personal API token.",
+    "description": "The same API the web UI uses, for the routes below. Authenticate with `Authorization: Bearer mgt_<public_id>_<secret>`. A token never does more than its user can: the smaller of the user's role now, the token's scope and the token's project list applies. Timestamps are Unix seconds, UTC. Errors are `{\"error\": {\"code\", \"message\"}}`. Admin operations, token management and everything about users, settings, runners and integrations are not available to tokens.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The server this document came from"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Identity"
+    },
+    {
+      "name": "Projects"
+    },
+    {
+      "name": "Runs"
+    },
+    {
+      "name": "Meta"
+    }
+  ],
+  "security": [
+    {
+      "bearerToken": []
+    }
+  ],
+  "paths": {
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getOpenApi",
+        "summary": "This document",
+        "tags": [
+          "Meta"
+        ],
+        "security": [],
+        "description": "Public. It holds no secret and no data of this instance.",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI 3.1 document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "getMe",
+        "summary": "Who am I",
+        "description": "The user, and for a token its name, scope, expiry and project list.",
+        "tags": [
+          "Identity"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                },
+                "example": {
+                  "user": {
+                    "id": 3,
+                    "username": "ci-bot",
+                    "admin": false
+                  },
+                  "credential": {
+                    "type": "api_token",
+                    "public_id": "a1b2c3d4e5f6",
+                    "name": "deploy pipeline",
+                    "scope": "write",
+                    "max_role": "operator",
+                    "expires_at": 1798761600,
+                    "projects": [
+                      {
+                        "id": 1,
+                        "name": "api-service"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "summary": "List projects",
+        "description": "The projects this token may see, by name. Without `limit`, every project is returned. With it, at most that many, and if there are more the response has `X-Next-Cursor` and a `Link` header with `rel=\"next\"`. Pass the cursor back unchanged.",
+        "tags": [
+          "Projects"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectRow"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 1,
+                    "name": "api-service",
+                    "repo_url": "https://github.com/acme/api-service",
+                    "last_state": "success",
+                    "role": "operator",
+                    "labels": "linux"
+                  }
+                ]
+              }
+            },
+            "headers": {
+              "X-Next-Cursor": {
+                "$ref": "#/components/headers/XNextCursor"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}": {
+      "get": {
+        "operationId": "getProject",
+        "summary": "Read a project",
+        "description": "Name, repository, pipeline and the latest 50 runs.",
+        "tags": [
+          "Projects"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                },
+                "example": {
+                  "id": 1,
+                  "name": "api-service",
+                  "repo_url": "https://github.com/acme/api-service",
+                  "pipeline": "steps:\n  - name: test\n    image: rust:1-slim\n    run: cargo test\n",
+                  "pipeline_sha256": "5f0c1d7f0c5a8e0f4b7d3a2e9c1b6a48d0e7f3a5b2c9d4e6f1a8b7c3d2e5f6a9",
+                  "labels": "linux",
+                  "github": false,
+                  "forge": "",
+                  "hook": "none",
+                  "hook_error": "",
+                  "clone_warning": "",
+                  "baselined": false,
+                  "poll_error": "",
+                  "paused": "",
+                  "runs": [
+                    {
+                      "id": 42,
+                      "number": 7,
+                      "state": "success",
+                      "trigger": "started by hand",
+                      "message": ""
+                    }
+                  ],
+                  "role": "operator"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/runs": {
+      "get": {
+        "operationId": "listRuns",
+        "summary": "List runs of a project",
+        "description": "Newest first. The cursor is the id of the last run seen, so runs started meanwhile do not move the next page. Default `limit` 50.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunRow"
+                  }
+                },
+                "example": [
+                  {
+                    "id": 42,
+                    "number": 7,
+                    "state": "success",
+                    "trigger": "started by hand",
+                    "message": ""
+                  }
+                ]
+              }
+            },
+            "headers": {
+              "X-Next-Cursor": {
+                "$ref": "#/components/headers/XNextCursor"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "startRun",
+        "summary": "Start a run",
+        "description": "Needs the operator role in the project and a token of write scope. Starts a run of the project's pipeline as it is now. Not for projects that build from GitHub.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStarted"
+                },
+                "example": {
+                  "id": 43
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A GitHub project, or the queue is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "code": "conflict",
+                    "message": "this project builds from GitHub, or the queue is full"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs": {
+      "get": {
+        "operationId": "listAllRuns",
+        "summary": "List runs of every project the token reaches",
+        "description": "Newest first, filtered by `state`, `project`, `kind`, `branch`, `runner`, `from`, `to` and `q`, and paged with `before` and `limit` (at most 50). An unknown parameter is a 400. A token that names projects sees only those.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 50",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "The `next` of the previous page",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": 42,
+                      "number": 7,
+                      "project_id": 1,
+                      "project": "api-server",
+                      "state": "success",
+                      "kind": "branch",
+                      "ref_name": "main",
+                      "branch": "main",
+                      "sha": "0123456789abcdef0123456789abcdef01234567",
+                      "message": "Fix the thing",
+                      "author": "ann",
+                      "runner_id": 3,
+                      "runner": "build-01",
+                      "created_at": 1766400000,
+                      "started_at": 1766400005,
+                      "finished_at": 1766400065,
+                      "error": "",
+                      "waiting": null,
+                      "cancelling": false,
+                      "can_cancel": false
+                    }
+                  ],
+                  "next": "41",
+                  "counts": {
+                    "queued": 0,
+                    "awaiting_approval": 0,
+                    "running": 0,
+                    "success": 1,
+                    "failure": 0,
+                    "timed_out": 0,
+                    "cancelled": 0,
+                    "lost": 0,
+                    "skipped": 0
+                  },
+                  "search_capped": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}": {
+      "get": {
+        "operationId": "getRun",
+        "summary": "Read a run",
+        "description": "State of the run and of each step, and log text. `offsets` is where each step's log was read up to, comma separated: pass it back as `offsets` to get only what is new. A step's `log` is capped (the newest part is sent, `skipped` says how much was left out): `GET /api/v1/runs/{id}/steps/{idx}/log` has the whole of it.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/Offsets"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                },
+                "example": {
+                  "id": 42,
+                  "number": 7,
+                  "trigger": "started by hand",
+                  "commit": "",
+                  "author": "",
+                  "message": "",
+                  "project_id": 1,
+                  "project": "api-service",
+                  "state": "running",
+                  "note": "",
+                  "live": true,
+                  "cancelling": false,
+                  "steps": [
+                    {
+                      "idx": 0,
+                      "name": "checkout",
+                      "state": "success",
+                      "exit_code": 0,
+                      "log": "Cloning into 'workspace'...\n",
+                      "skipped": 0
+                    },
+                    {
+                      "idx": 1,
+                      "name": "test",
+                      "state": "running",
+                      "exit_code": null,
+                      "log": "",
+                      "skipped": 0
+                    }
+                  ],
+                  "signature": "running0.success.running",
+                  "offsets": "27,0",
+                  "role": "operator"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/steps/{idx}/log": {
+      "get": {
+        "operationId": "getStepLog",
+        "summary": "Download the whole log of a step",
+        "description": "The run's own answer holds at most the newest 256 KiB of each step's log, and its steps share 2 MiB. This is all of one step's log, as plain text, up to the 10 MiB the server keeps. An empty body is a step that has written nothing yet.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/StepIdx"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelRun",
+        "summary": "Cancel a run",
+        "description": "Needs the operator role and a token of write scope. A run that is queued ends at once, a running one when its runner next checks in.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled, or already over"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "mgt_<12 hex>_<64 hex>",
+        "description": "A personal API token, made under Account, API tokens. The scopes named in a requirement are the token scope the operation needs: `read` (any token) or `write`."
+      }
+    },
+    "headers": {
+      "XRequestId": {
+        "description": "An id for this request. Quote it when you report a problem.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "XRateLimitLimit": {
+        "description": "Requests a minute this token may send, after a burst of 20.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "XRateLimitRemaining": {
+        "description": "Requests left in the burst.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "XRateLimitReset": {
+        "description": "Seconds until the burst is full again.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "RetryAfter": {
+        "description": "Seconds to wait.",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "XNextCursor": {
+        "description": "Pass as `cursor` to get the next page. Absent on the last page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Link": {
+        "description": "`rel=\"next\"` names the next page, as a relative reference.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The project's id",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "RunId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "The run's id",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Page size, 1 to 200",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "From `X-Next-Cursor` of the previous page",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Offsets": {
+        "name": "offsets",
+        "in": "query",
+        "required": false,
+        "description": "Per step, where the log was read up to, comma separated. From the `offsets` of the previous answer. Absent: from the start.",
+        "schema": {
+          "type": "string",
+          "examples": [
+            "27,0"
+          ]
+        }
+      },
+      "StepIdx": {
+        "name": "idx",
+        "in": "path",
+        "required": true,
+        "description": "The step's index, 0 is the checkout",
+        "schema": {
+          "type": "integer"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "A parameter is wrong",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "invalid_limit",
+                "message": "limit: a number from 1 to 200"
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The token is missing, malformed, unknown, expired or revoked, or its user is disabled. The answer is the same for all of these.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "invalid_token",
+                "message": "The API token is missing, malformed, unknown, expired or revoked."
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The token's scope, or its user's role, is not enough",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "insufficient_scope",
+                "message": "This API token has read scope. The request needs write scope."
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such thing, or not one this token may see. The answer is the same for both.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "not_found",
+                "message": "not found"
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests from this token, or too many failed attempts from this address",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "rate_limited",
+                "message": "This token is sending too many requests. Slow down."
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "A stable name to act on"
+              },
+              "message": {
+                "type": "string",
+                "description": "For people"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "username": {
+                "type": "string"
+              },
+              "admin": {
+                "type": "boolean",
+                "description": "The user's own flag. A token never acts above operator."
+              }
+            },
+            "required": [
+              "id",
+              "username",
+              "admin"
+            ],
+            "additionalProperties": false
+          },
+          "credential": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "session"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "api_token"
+                  },
+                  "public_id": {
+                    "type": "string",
+                    "description": "What the UI shows after `mgt_`"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "write"
+                    ]
+                  },
+                  "max_role": {
+                    "type": "string",
+                    "enum": [
+                      "viewer",
+                      "operator"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "description": "Unix seconds. Null: never"
+                  },
+                  "projects": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "$ref": "#/components/schemas/ProjectRef"
+                    },
+                    "description": "Null: every project the user can reach"
+                  }
+                },
+                "required": [
+                  "type",
+                  "public_id",
+                  "name",
+                  "scope",
+                  "max_role",
+                  "expires_at",
+                  "projects"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "user",
+          "credential"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo_url": {
+            "type": "string"
+          },
+          "last_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "State of the newest run, or null"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "operator",
+              "maintainer",
+              "admin"
+            ],
+            "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          },
+          "labels": {
+            "type": "string",
+            "description": "Runner labels, comma separated"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "repo_url",
+          "last_state",
+          "role",
+          "labels"
+        ],
+        "additionalProperties": false
+      },
+      "RunRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "number": {
+            "type": "integer",
+            "description": "Per project, from 1"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "running",
+              "success",
+              "failure",
+              "timed_out",
+              "cancelled",
+              "lost",
+              "skipped"
+            ],
+            "description": "queued and running are not final. success, failure, timed_out, cancelled, lost and skipped are."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "In words"
+          },
+          "message": {
+            "type": "string",
+            "description": "The commit message, or empty"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "trigger",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "Project": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo_url": {
+            "type": "string"
+          },
+          "pipeline": {
+            "type": "string",
+            "description": "The `.millgate.yml` text a run starts from. Empty for a GitHub project"
+          },
+          "pipeline_sha256": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "string",
+            "description": "Runner labels, comma separated"
+          },
+          "github": {
+            "type": "boolean"
+          },
+          "forge": {
+            "type": "string",
+            "enum": [
+              "",
+              "github",
+              "bitbucket"
+            ],
+            "description": "Which forge the project follows. Empty for one added by URL"
+          },
+          "hook": {
+            "type": "string",
+            "enum": [
+              "none",
+              "waiting",
+              "active"
+            ],
+            "description": "The state of the forge's webhook for the project: none, registered and nothing received yet, or working"
+          },
+          "hook_error": {
+            "type": "string",
+            "description": "Why the last webhook registration failed"
+          },
+          "clone_warning": {
+            "type": "string",
+            "description": "A warning about how runners clone the repository"
+          },
+          "baselined": {
+            "type": "boolean"
+          },
+          "poll_error": {
+            "type": "string"
+          },
+          "paused": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunRow"
+            },
+            "description": "The newest 50"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "operator",
+              "maintainer",
+              "admin"
+            ],
+            "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "repo_url",
+          "pipeline",
+          "pipeline_sha256",
+          "labels",
+          "github",
+          "forge",
+          "hook",
+          "hook_error",
+          "clone_warning",
+          "baselined",
+          "poll_error",
+          "paused",
+          "runs",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "Step": {
+        "type": "object",
+        "properties": {
+          "idx": {
+            "type": "integer",
+            "description": "0 is the checkout"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "running",
+              "success",
+              "failure",
+              "timed_out",
+              "cancelled",
+              "lost",
+              "skipped"
+            ],
+            "description": "queued and running are not final. success, failure, timed_out, cancelled, lost and skipped are."
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "log": {
+            "type": "string",
+            "description": "Text after the offset asked for. Plain text, never markup. At most the newest 256 KiB, and the steps of a run share 2 MiB"
+          },
+          "skipped": {
+            "type": "integer",
+            "description": "Bytes of the log, from the offset asked for, that `log` leaves out because more than the cap was waiting. 0 when nothing was left out. The whole log is at `/api/v1/runs/{id}/steps/{idx}/log`."
+          }
+        },
+        "required": [
+          "idx",
+          "name",
+          "state",
+          "exit_code",
+          "log",
+          "skipped"
+        ],
+        "additionalProperties": false
+      },
+      "Run": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "running",
+              "success",
+              "failure",
+              "timed_out",
+              "cancelled",
+              "lost",
+              "skipped"
+            ],
+            "description": "queued and running are not final. success, failure, timed_out, cancelled, lost and skipped are."
+          },
+          "note": {
+            "type": "string",
+            "description": "Why it waits or failed, if there is something to say"
+          },
+          "live": {
+            "type": "boolean",
+            "description": "True while queued or running"
+          },
+          "cancelling": {
+            "type": "boolean"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            }
+          },
+          "signature": {
+            "type": "string"
+          },
+          "offsets": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "operator",
+              "maintainer",
+              "admin"
+            ],
+            "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "trigger",
+          "commit",
+          "author",
+          "message",
+          "project_id",
+          "project",
+          "state",
+          "note",
+          "live",
+          "cancelling",
+          "steps",
+          "signature",
+          "offsets",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "RunStarted": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The new run"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "RunListItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "number": {
+            "type": "integer",
+            "description": "Per project, from 1"
+          },
+          "project_id": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "queued",
+              "running",
+              "success",
+              "failure",
+              "timed_out",
+              "cancelled",
+              "lost",
+              "skipped",
+              "awaiting_approval"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "description": "What started it: branch, tag, pr or manual"
+          },
+          "ref_name": {
+            "type": "string",
+            "description": "The branch, the tag, or the pull request number"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "First line of the commit message, cut short"
+          },
+          "author": {
+            "type": "string"
+          },
+          "runner_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The runner that took it, if any"
+          },
+          "runner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix seconds"
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix seconds, once a runner took it"
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix seconds, once it ended"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why it did not succeed, cut short"
+          },
+          "waiting": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why a queued run has not started"
+          },
+          "cancelling": {
+            "type": "boolean"
+          },
+          "can_cancel": {
+            "type": "boolean",
+            "description": "Whether this token may cancel it now"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "project_id",
+          "project",
+          "state",
+          "kind",
+          "ref_name",
+          "branch",
+          "sha",
+          "message",
+          "author",
+          "runner_id",
+          "runner",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "error",
+          "waiting",
+          "cancelling",
+          "can_cancel"
+        ],
+        "additionalProperties": false
+      },
+      "RunList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunListItem"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for the next page. Absent on the last one"
+          },
+          "counts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Runs per state, over what the token sees. Only on the first page",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "search_capped": {
+            "type": "boolean",
+            "description": "A search looked at the newest runs only"
+          }
+        },
+        "required": [
+          "items",
+          "next",
+          "counts",
+          "search_capped"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,118 @@
+/* The ambient background: one quiet scene behind every page, in both portals and on the sign-in and setup pages.
+
+   The design: the mill at dusk. A lit window glows in the top corner (a warm glow), the river throws a cool light
+   up from the bottom corner (a blue glow), and ten specks of flour dust rise through the room and fade. Nothing
+   here is a picture: only two large radial gradients and ten tiny dots, so it is soft by construction and costs
+   no file.
+
+   Why this and not light shafts or a grid: soft glows have no edges for the eye to follow, so they can move for
+   a minute and a half without drawing attention, and the dust is the one thing that tells you the page is alive.
+   It echoes the watermill on the sign-in page without competing with it.
+
+   The beat: every animation here moves in whole steps, one step a second (`steps()` with the count in --tn,
+   --n and --f). That is invisible: the glows are hundreds of pixels wide and drift a couple of pixels a second,
+   the dust rises about a pixel and a half a second, and a fade of 0.06 opacity is only 15 levels of 8-bit colour.
+   And it is the cost: Chrome draws a frame only when a value changes, so the page is composited once a second, not
+   sixty times. Smooth, the same layers cost 35 percent of a core in the GPU process alone with software rendering
+   (no GPU); on the beat they cost about 2.5 percent in all, and nothing while at rest (docs/TECH_STACK.md). Every
+   duration and every delay is a whole number of seconds, so all the steps land on the same beat:
+   web/test/ambient-css.test.mjs fails if one does not. Put the beat on the element, not in a keyframe: a `var()`
+   in a keyframe's own timing function is ignored.
+
+   Rules it keeps (web/test/ambient-css.test.mjs checks them):
+   - Only `transform` and `opacity` are animated, so the compositor does all the work: no layout, no paint, and
+     almost nothing on the main thread. No blur, no box-shadow, no background-position, no scale (a changing
+     scale makes Chrome raster the gradient again).
+   - Normal blending, not `mix-blend-mode`: a blend mode needs an extra render surface. The colours are chosen per
+     scheme and are deep and saturated, so that the tint is clear while the light they add (dark scheme) or take
+     away (light scheme) stays small: that is what the contrast budget measures.
+   - No inline style and no image: the per-element values live in the rules below.
+   - The brightest any glow gets is --max (0.09 dark, 0.06 light), and a speck is --mote-max. The contrast
+     budget is in docs/TECH_STACK.md. Cards and panels are opaque, so content never sits on the moving light.
+   - It rests when the tab is hidden (`html.ambient-paused`, from /assets/ambient.js), when the page rests
+     (`html[data-still]`, from main.tsx, as docs/CODING_STANDARDS.md asks of scenery), under reduced motion (a
+     still glow stays), and is gone when the user turns it off (`html[data-ambient="off"]`), in print and in
+     forced colours.
+
+   The admin portal sets `data-portal="admin"` on <html> or <body>: the same scene, cooler. Without it, nothing
+   changes. Anything that wraps the page must stay transparent, or it hides this layer (it sits at z-index -1). */
+
+.ambient {
+  --max: 0.09; --mote-max: 0.06;
+  --warm: var(--amb-warm); --cool: var(--amb-cool); --dust: var(--amb-dust);
+  position: fixed; inset: 0; z-index: -1; overflow: hidden; contain: strict; pointer-events: none;
+}
+:root[data-theme="light"] .ambient {
+  --max: 0.06; --mote-max: 0.07;
+}
+/* The admin portal: the same light, cooler. (<html> or <body> carries the attribute.) */
+[data-portal="admin"] .ambient { --warm: var(--amb-admin-warm); --cool: var(--amb-admin-cool); }
+
+/* A glow: a big gradient circle centred on (--x, --y), at most --max * --k opaque. */
+.amb-glow {
+  --w: min(var(--size), 1000px);
+  position: absolute; left: var(--x); top: var(--y); width: var(--w); aspect-ratio: 1;
+  margin: calc(var(--w) / -2) 0 0 calc(var(--w) / -2);
+  background: radial-gradient(closest-side, var(--c), color-mix(in srgb, var(--c) 93%, transparent) 20%,
+    color-mix(in srgb, var(--c) 72%, transparent) 40%, color-mix(in srgb, var(--c) 42%, transparent) 60%,
+    color-mix(in srgb, var(--c) 14%, transparent) 80%, transparent);
+  opacity: calc(var(--max) * var(--k)); will-change: transform, opacity;
+  animation: amb-drift var(--t) steps(var(--tn)) infinite alternate; animation-delay: var(--td);
+}
+.amb-a { --c: var(--warm); --x: 88%; --y: 0%; --size: 72vmax; --dx: -14vw; --dy: 16vh; --t: 90s; --tn: 90; --td: -31s; --k: 1; }
+.amb-b { --c: var(--cool); --x: 4%; --y: 100%; --size: 78vmax; --dx: 14vw; --dy: -14vh; --t: 112s; --tn: 112; --td: -67s; --k: 0.85; }
+@keyframes amb-drift {
+  from { opacity: calc(var(--max) * var(--k) * 0.5); }
+  to { transform: translate3d(var(--dx), var(--dy), 0); }
+}
+
+/* Flour dust: a speck rises --rise and sways --sway over --d, fading in during the first fifth and out during the
+   last. --n and --f are its step counts (see the beat, above), --dl starts it part-way. */
+.amb-mote {
+  position: absolute; left: var(--l); top: var(--t); width: var(--s); aspect-ratio: 1; opacity: 0;
+  background: radial-gradient(closest-side, var(--dust) 45%, transparent);
+  animation: amb-rise var(--d) steps(var(--n)) infinite, amb-fade var(--d) steps(var(--f)) infinite; animation-delay: var(--dl);
+}
+.amb-mote:nth-child(1) { --l: 10%; --t: 62%; --s: 6px; --d: 75s; --n: 75; --f: 15; --dl: -9s; --rise: 14vh; --sway: 1vw; }
+.amb-mote:nth-child(2) { --l: 17%; --t: 44%; --s: 9px; --d: 95s; --n: 95; --f: 19; --dl: -52s; --rise: 12vh; --sway: -1.5vw; }
+.amb-mote:nth-child(3) { --l: 27%; --t: 80%; --s: 7px; --d: 80s; --n: 80; --f: 16; --dl: -63s; --rise: 16vh; --sway: 1vw; }
+.amb-mote:nth-child(4) { --l: 34%; --t: 60%; --s: 12px; --d: 110s; --n: 110; --f: 22; --dl: -37s; --rise: 14vh; --sway: 1.5vw; }
+.amb-mote:nth-child(5) { --l: 43%; --t: 88%; --s: 6px; --d: 70s; --n: 70; --f: 14; --dl: -61s; --rise: 15vh; --sway: -1vw; }
+.amb-mote:nth-child(6) { --l: 50%; --t: 46%; --s: 10px; --d: 105s; --n: 105; --f: 21; --dl: -21s; --rise: 12vh; --sway: 1.5vw; }
+.amb-mote:nth-child(7) { --l: 58%; --t: 72%; --s: 7px; --d: 90s; --n: 90; --f: 18; --dl: -60s; --rise: 16vh; --sway: -1.5vw; }
+.amb-mote:nth-child(8) { --l: 66%; --t: 90%; --s: 14px; --d: 120s; --n: 120; --f: 24; --dl: -54s; --rise: 18vh; --sway: 1vw; }
+.amb-mote:nth-child(9) { --l: 73%; --t: 56%; --s: 8px; --d: 80s; --n: 80; --f: 16; --dl: -4s; --rise: 13vh; --sway: -1vw; }
+.amb-mote:nth-child(10) { --l: 80%; --t: 80%; --s: 11px; --d: 95s; --n: 95; --f: 19; --dl: -68s; --rise: 15vh; --sway: 1.5vw; }
+@keyframes amb-rise { to { transform: translate3d(var(--sway), calc(var(--rise) * -1), 0); } }
+@keyframes amb-fade { 0%, 100% { opacity: 0; } 20%, 80% { opacity: var(--mote-max); } }
+
+/* Rest: the tab is hidden, or the page rests. The animations keep their place and carry on from it. */
+.ambient-paused .ambient *, [data-still] .ambient * { animation-play-state: paused; }
+/* Off: the user's choice. Nothing is drawn. */
+[data-ambient="off"] .ambient { display: none; }
+/* Reduced motion: the glows stay, still. The dust goes. */
+@media (prefers-reduced-motion: reduce) {
+  .amb-glow { animation: none; will-change: auto; }
+  .amb-mote { display: none; }
+}
+@media print, (forced-colors: active) { .ambient { display: none; } }
+
+/* The switch on Account > Preferences (AmbientToggle). The checkbox is the switch: the track is the input, the knob is its ::after. */
+.ambient-toggle { display: flex; align-items: flex-start; gap: var(--space-4); margin: 0; cursor: pointer; }
+.ambient-toggle > input[type="checkbox"] {
+  appearance: none; display: block; flex: none; position: relative; box-sizing: border-box; width: 2.5rem; height: 1.5rem; min-height: 0; margin: var(--space-0) 0 0; padding: 0;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--raised); cursor: pointer; transition: background-color 0.16s, border-color 0.16s;
+}
+.ambient-toggle > input[type="checkbox"]::before { content: none; }
+.ambient-toggle > input[type="checkbox"]::after {
+  content: ""; position: absolute; top: 50%; left: 0.2rem; width: 1rem; height: 1rem; margin: 0; border: 0; border-radius: var(--radius-pill);
+  background: var(--muted); opacity: 1; transform: translate(0, -50%); transition: transform 0.16s, background-color 0.16s;
+}
+.ambient-toggle > input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+.ambient-toggle > input[type="checkbox"]:checked::before { content: none; }
+.ambient-toggle > input[type="checkbox"]:checked::after { background: var(--on-accent); transform: translate(1rem, -50%); }
+.ambient-toggle > input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ambient-toggle > input[type="checkbox"]:focus-visible::before { outline: none; }
+.ambient-toggle > span { display: grid; gap: var(--space-1); min-width: 0; }
+.ambient-toggle strong { font: 500 0.9375rem/1.3 var(--sans); color: var(--ink); }
+.ambient-toggle small { font: 400 0.8125rem/1.4 var(--sans); color: var(--muted); max-width: 60ch; }

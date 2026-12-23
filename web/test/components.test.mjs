@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { components, draw, React, shim } from "./render.mjs";
+
+const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs } = components;
+const h = React.createElement;
+
+test("Select: a field, a filter, a multiple choice, the form, and its states", () => {
+  const options = [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }];
+  let html = draw(h(Select, { label: "Role", options, value: "b" }));
+  assert.match(html, /aria-haspopup="listbox"/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /<span class="select-label">Role: <\/span><span class="select-value">Beta<\/span>/);
+  assert.match(draw(h(Select, { options, placeholder: "Choose a role" })), /select-value placeholder">Choose a role/);
+  // A filter is only its name, "Role", until something is chosen (a screen reader still hears "All"), and is marked when something is.
+  html = draw(h(FilterSelect, { label: "Role", options, value: "" }));
+  assert.match(html, /<span class="select-label">Role<\/span><span class="select-value sr">All/);
+  assert.doesNotMatch(html, /data-active/);
+  assert.match(draw(h(FilterSelect, { label: "Role", options, value: "a" })), /data-active=""/);
+  assert.match(draw(h(FilterSelect, { label: "Role", options, value: "a" })), /Role: <\/span><span class="select-value">Alpha/);
+  // A multiple choice says how many.
+  assert.match(draw(h(Select, { multiple: true, label: "Labels", options, value: ["a", "b"] })), /2 selected/);
+  assert.match(draw(h(Select, { multiple: true, label: "Labels", options, value: ["a"] })), /Alpha/);
+  // A plain form works: one hidden input for each value.
+  assert.match(draw(h(Select, { name: "role", options, value: "a" })), /<input type="hidden" name="role" value="a"\/>/);
+  assert.equal((draw(h(Select, { name: "tag", multiple: true, options, value: ["a", "b"] })).match(/name="tag"/g) ?? []).length, 2);
+  // Errors, and size.
+  html = draw(h(Select, { options, invalid: "Choose one.", size: "sm" }));
+  assert.match(html, /aria-invalid="true"/);
+  assert.match(html, /select-error">Choose one\./);
+  assert.match(html, /class="select field sm/);
+  assert.match(draw(h(Select, { options, disabled: true })), /disabled=""/);
+  // Closed, there is no list: it is drawn when it opens.
+  assert.doesNotMatch(draw(h(Select, { options })), /role="listbox"/);
+});
+
+test("Dialog: the title, the footer, the error, and what busy does", () => {
+  const footer = h("button", { type: "button" }, "Save");
+  let html = draw(h(Dialog, { open: true, onClose() {}, title: "Add user", footer, error: "that name is taken" }, h("p", null, "Body")));
+  assert.match(html, /<dialog[^>]*aria-labelledby=/);
+  assert.match(html, /<h2[^>]*>Add user<\/h2>/);
+  assert.match(html, /aria-label="Close"/);
+  assert.match(html, /class="alert dialog-error" role="alert">that name is taken/);
+  assert.match(html, /<footer class="dialog-foot"><button type="button">Save<\/button><\/footer>/);
+  assert.match(html, /closedby="any"/);
+  html = draw(h(Dialog, { open: true, onClose() {}, title: "Working", busy: true }, "x"));
+  assert.match(html, /closedby="none"/);
+  assert.match(html, /aria-label="Close" disabled=""/);
+  // A drawer is the same dialog on the side.
+  assert.match(draw(h(Dialog, { open: true, onClose() {}, title: "D", drawer: true, size: "lg" }, "x")), /class="dialog lg drawer"/);
+  // Shut, nothing of it is drawn but the shell, so that a form inside starts empty next time.
+  assert.doesNotMatch(draw(h(Dialog, { open: false, onClose() {}, title: "Gone" }, h("p", null, "Body"))), /Body|Gone/);
+});
+
+test("ConfirmDialog: a danger button, and a name to type", () => {
+  let html = draw(h(ConfirmDialog, { open: true, onClose() {}, onConfirm() {}, title: "Revoke runner", tone: "danger", confirm: "Revoke" }, h("p", null, "Sure?")));
+  assert.match(html, /class="danger solid"[^>]*>Revoke/);
+  assert.match(html, /Cancel/);
+  assert.doesNotMatch(html, /<input/);
+  html = draw(h(ConfirmDialog, { open: true, onClose() {}, onConfirm() {}, title: "Revoke", requireText: "builder-1", confirm: "Revoke", tone: "danger" }, "x"));
+  assert.match(html, /Type <strong>builder-1<\/strong> to confirm/);
+  assert.match(html, /<input data-autofocus/);
+  // Nothing typed yet: the button waits.
+  assert.match(html, /class="danger solid" disabled=""/);
+});
+
+const people = Array.from({ length: 25 }, (_, i) => ({ id: String(i + 1), name: `person${String(i + 1).padStart(2, "0")}`, role: i % 2 ? "admin" : "member" }));
+const columns = [
+  { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true },
+  { id: "role", header: "Role", accessor: (r) => r.role, sortable: true, filter: { type: "select", label: "Role", options: [{ value: "admin", label: "Admin" }, { value: "member", label: "Member" }] } },
+];
+const table = (props = {}) => h(DataTable, { tableKey: "t", rows: people, rowId: (r) => r.id, rowLabel: (r) => r.name, columns, noun: ["person", "people"], ...props });
+
+test("DataTable: the table, the pages, the sort, the filters and the selection", () => {
+  shim("?size=10");
+  let html = draw(table({ bulkActions: [{ id: "x", label: "Do", run() {} }] }));
+  assert.match(html, /<table class="dt comfortable"/);
+  assert.match(html, /<th scope="col"[^>]*aria-sort="none"/);
+  assert.match(html, /Showing 1 to 10 of 25/);
+  assert.match(html, /Page 1 of 3/);
+  assert.equal((html.match(/<tr id="row-t-/g) ?? []).length, 10);
+  assert.match(html, /aria-label="Select person01"/);
+  assert.match(html, /aria-label="Select this page"/);
+  assert.match(html, /disabled=""[^>]*>Previous|Previous<\/button>/);
+  // A sort in the address is applied, and said.
+  shim("?size=10&sort=-name");
+  html = draw(table());
+  assert.match(html, /aria-sort="descending"/);
+  assert.ok(html.indexOf("person25") < html.indexOf("person16") && !html.includes("person15<"), "the last come first");
+  // A filter in the address is applied, counted, and can be cleared.
+  shim("?f.role=admin");
+  html = draw(table());
+  assert.match(html, /12 of 25 people match · 1 filter active/);
+  assert.match(html, /Clear filters/);
+  assert.match(html, /Showing 1 to 12 of 12/);
+  assert.match(html, /data-active=""/);
+  // Search.
+  shim("?q=person07");
+  assert.match(draw(table()), /1 of 25 people match/);
+  // Nothing matches: a state of its own, with the way out.
+  shim("?q=zzz");
+  html = draw(table());
+  assert.match(html, /No people match/);
+  assert.match(html, /Clear filters/);
+  // A page past the end is the last page.
+  shim("?size=10&page=99");
+  assert.match(draw(table()), /Page 3 of 3/);
+  // Garbage in the address is ignored.
+  shim("?size=7&sort=-nope&f.role=root&page=x");
+  assert.match(draw(table()), /Showing 1 to 25 of 25/);
+  shim("");
+});
+
+test("DataTable: loading, empty, error", () => {
+  shim("");
+  const loading = draw(table({ rows: undefined }));
+  assert.match(loading, /aria-busy="true"/);
+  assert.equal((loading.match(/class="skeleton"/g) ?? []).length, 6);
+  const empty = draw(table({ rows: [], emptyText: "Add one.", emptyAction: h("button", { type: "button" }, "Add the first") }));
+  assert.match(empty, /No people yet/);
+  assert.match(empty, /<div class="empty-action"><button type="button">Add the first<\/button><\/div>/);
+  assert.doesNotMatch(empty, /<p><button/);
+  const failed = draw(table({ rows: undefined, error: "not found", onRetry() {} }));
+  assert.match(failed, /role="alert">not found/);
+  assert.match(failed, /Try again/);
+});
+
+test("DataTable: a row is a real link when it has a page", () => {
+  shim("");
+  const html = draw(table({ rowHref: (r) => `/people/${r.id}` }));
+  assert.match(html, /<a href="\/people\/1" class="row-open">person01<\/a>/);
+  assert.match(html, /class="click"/);
+});
+
+test("Empty: an icon, a title, a line, and an action under a gap of its own", () => {
+  const html = draw(h(Empty, { title: "No runners yet", action: h("button", { type: "button" }, "Create") }, "Create a token."));
+  assert.match(html, /<div class="empty"><svg[^>]*class="void"/);
+  assert.match(html, /<h3>No runners yet<\/h3><p>Create a token\.<\/p><div class="empty-action">/);
+  assert.doesNotMatch(draw(h(Empty, { title: "T" })), /<p>/);
+});
+
+test("Tabs: one tab in the tab order, each tied to its panel", () => {
+  const html = draw(h(Tabs, { prefix: "u", label: "About", tabs: [{ id: "a", label: "A" }, { id: "b", label: "B" }], value: "b", onChange() {} }));
+  assert.match(html, /role="tablist" aria-label="About"/);
+  assert.match(html, /id="u-tab-a" aria-controls="u-panel-a" aria-selected="false" tabindex="-1"/);
+  assert.match(html, /id="u-tab-b" aria-controls="u-panel-b" aria-selected="true" tabindex="0"/);
+});

@@ -1,0 +1,15 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>sample</description>
+  <keepDependencies>false</keepDependencies>
+  <properties></properties>
+  <scm class="hudson.scm.SubversionSCM" plugin="subversion@2.17"><locations/></scm>
+  <assignedNode></assignedNode>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <triggers></triggers>
+  <builders><hudson.tasks.Shell><command>make
+</command><configuredLocalRules/></hudson.tasks.Shell></builders>
+  <publishers></publishers>
+  <buildWrappers></buildWrappers>
+</project>

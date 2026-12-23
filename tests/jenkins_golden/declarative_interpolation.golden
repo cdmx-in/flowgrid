@@ -1,0 +1,25 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  blocker scm_missing: 
+  warn groovy_interpolation line 4: 
+  warn jenkins_variable: BRANCH_NAME (closest: MILLGATE_BRANCH)
+facts:
+  Type: Declarative pipeline
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_interpolation".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Go"
+    image: "alpine:3"
+    run: |-
+      echo build ${env.BUILD_NUMBER} for $BRANCH_NAME and $HOME

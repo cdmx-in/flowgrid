@@ -1,0 +1,85 @@
+// The activity pages: what happened in the system. The admin sees all of it; a member sees
+// their own project's, under its Activity tab. Same table as the audit log, fewer filters.
+import { type ReactNode, useEffect } from "react";
+import { type Me, type Project } from "./api";
+import { Pill, sentence } from "./art";
+import { AuditLog } from "./auditlog";
+import { type LogRoute } from "./auditlib";
+import { Chip, EntityHeader, Meta, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
+import { Icon } from "./icons";
+import { LogTable } from "./logtable";
+import { TabLabel } from "./tabs";
+import { Empty, labelList, Link, Loading, Title, go, useData } from "./ui";
+
+const ADMIN = { facets: true, actor: true, via: false, errorKind: false, action: true, project: true, outcome: false, from: true, views: true };
+// A member filters by what the route gives them: search, category and time. Nothing that names
+// a person or another project.
+const MEMBER = { facets: false, actor: false, via: false, errorKind: false, action: false, project: false, outcome: false, from: false, views: false };
+
+export function Activity({ me, id }: { me: Me; id?: number }) {
+  return (
+    <>
+      <Title aside={<Link to="/mgmt/audit" className="al-aside">Who changed what <Icon name="chevron_right" /></Link>}>Activity</Title>
+      <p className="meta al-lead">What happened in the system: runs, runners, polling and sign-ins. Kept for a limited time; the audit log is the permanent record.</p>
+      <LogTable kind="events" noun="Activity" path="/events" base="/mgmt/activity" detail={(n) => `/events/${n}`} me={me}
+        openId={id} features={ADMIN} facetsPath="/audit/facets?log=events" />
+    </>
+  );
+}
+
+/** Runs and Activity, the two tabs of a project. They are links (two pages), drawn like the tabs of tabs.tsx. A project's runs are the newest 50. */
+export function ProjectTabs({ id, at, runs }: { id: string; at: "runs" | "activity"; runs?: number }) {
+  const current = (name: string) => (at === name ? "page" : undefined);
+  return (
+    <nav className="tabs" aria-label="Project">
+      <Link to={`/projects/${id}`} aria-current={current("runs")}><TabLabel tab={{ label: "Runs", icon: "rocket", count: runs === undefined ? undefined : runs >= 50 ? "50+" : runs }} /></Link>
+      <Link to={`/projects/${id}/activity`} aria-current={current("activity")}><TabLabel tab={{ label: "Activity", icon: "history" }} /></Link>
+    </nav>
+  );
+}
+
+/** What a project is, at the head of each of its pages: its name, role, where it comes from, how it runs, and its two tabs. */
+export function ProjectHeader({ p, at, actions }: { p: Project; at: "runs" | "activity"; actions?: ReactNode }) {
+  const last = p.runs[0]?.state;
+  const tone = stateTone(last);
+  return (
+    <EntityHeader tone={tone === "muted" ? "accent" : tone} tile={<Icon name="folder" />} title={p.name}
+      chips={<>
+        <Chip tone={ROLE_TONE[p.role]} icon={ROLE_ICON[p.role]}>{sentence(p.role)}</Chip>
+        {p.forge && <Chip icon={p.forge === "github" ? "github" : "link"}>{sentence(p.forge)}</Chip>}
+      </>}
+      summary={<>
+        <Meta icon="link"><span className="wrap">{p.repo_url}</span></Meta>
+        <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
+        {p.github && <Meta icon="file_code">Steps from <code>.millgate.yml</code></Meta>}
+        {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}
+        {p.labels && <Meta icon="tag">Labels <code>{labelList(p.labels)}</code></Meta>}
+      </>}
+      actions={actions} tabs={<ProjectTabs id={String(p.id)} at={at} runs={p.runs.length} />} />
+  );
+}
+
+export function ProjectActivity({ me, id, eventId }: { me: Me; id: string; eventId?: number }) {
+  const { data: p, error } = useData<Project>(`/projects/${id}`);
+  if (!p) return <Loading error={error} />;
+  return (
+    <>
+      <ProjectHeader p={p} at="activity" />
+      <p className="meta al-lead">What happened in this project: runs created, started and finished, and polling.</p>
+      <LogTable kind="events" noun="Activity" path={`/projects/${id}/events`} base={`/projects/${id}/activity`}
+        detail={(n) => `/projects/${id}/events/${n}`} me={me} openId={eventId} features={MEMBER} />
+    </>
+  );
+}
+
+/** Which of the log pages the address names. See `logRoute` for who gets which. */
+export function LogPage({ route, me }: { route: LogRoute; me: Me }) {
+  useEffect(() => { if (route.page === "redirect") go(route.to + location.search, true); }, [route]);
+  switch (route.page) {
+    case "audit": return <AuditLog key="audit" me={me} id={route.id} />;
+    case "activity": return <Activity key="activity" me={me} id={route.id} />;
+    case "project-activity": return <ProjectActivity key={route.project} me={me} id={route.project} eventId={route.id} />;
+    case "redirect": return null;
+    default: return <Empty title="No such page"><Link to="/">Back to your projects</Link></Empty>;
+  }
+}

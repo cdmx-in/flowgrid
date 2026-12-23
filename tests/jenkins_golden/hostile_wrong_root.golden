@@ -1,0 +1,14 @@
+kind: other
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: 
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal unsupported_job_type:html: 
+facts:
+  Type: Other
+--- no draft

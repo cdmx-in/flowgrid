@@ -1,0 +1,43 @@
+# gitleaks configuration. It keeps every default rule and adds three narrow exceptions, each for
+# text that looks like a secret on purpose. Nothing here silences a rule everywhere or a
+# directory. A new exception needs a reason on its entry, as with any scanner suppression
+# (docs/CODING_STANDARDS.md), and is re-read at every audit. See docs/CI.md.
+title = "MillGate"
+
+[extend]
+useDefault = true
+
+# Placeholders in tests: a made-up credential for a fixture. A real key of random characters does
+# not contain this run of digits, so a real key in the same file is still found.
+[[allowlists]]
+description = "Placeholder credentials in tests (0123456789...)"
+condition = "AND"
+paths = ['''^web/test/''', '''^src/server/shipper/tests_setup\.rs$''']
+regexes = ['''0123456789ab''']
+targetRules = ["generic-api-key"]
+
+# The alphabet that the password generator draws from (letters and digits without look-alikes).
+[[allowlists]]
+description = "The password generator's alphabet in web/src/userlogic.ts"
+condition = "AND"
+paths = ['''^web/src/userlogic\.ts$''']
+regexes = ['''ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789''']
+targetRules = ["generic-api-key"]
+
+# The Jenkins importer reads a job's script and reports the secrets it finds in it, so its tests
+# and golden files have to hold text shaped like secrets: a JWT, a Stripe key, "curl -u user:pass".
+# Only the rules that fire on those vectors are listed, only for these files.
+[[allowlists]]
+description = "Secret-shaped test vectors of the Jenkins importer and its golden files"
+paths = [
+  '''^src/jenkins/scan\.rs$''',
+  '''^tests/jenkins_golden/(declarative_secrets|freestyle_secrets_in_script)\.(xml|golden)$''',
+]
+targetRules = [
+  "curl-auth-header",
+  "curl-auth-user",
+  "gcp-api-key",
+  "generic-api-key",
+  "jwt",
+  "stripe-access-token",
+]

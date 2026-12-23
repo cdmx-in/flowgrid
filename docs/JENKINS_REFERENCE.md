@@ -318,3 +318,54 @@ where the source disagreed.
 verdicts into v0.1: polling, agents that run steps on their host, artifacts, and approval
 before a deploy. OIDC login and webhooks moved to v0.2 to make room. The plan and its
 milestones are in [PLAN.md](PLAN.md#3-scope).
+
+## 17. What the importer covers
+
+The importer (`millgate migrate jenkins` and Admin > Integrations > Jenkins import) reads a Jenkins' JSON API and
+each job's `config.xml`. It was written after the inventory above, and **against a fake
+Jenkins written from Jenkins' documentation and from sample configuration files, and once,
+read-only, against a real Jenkins (225 jobs, with the first, less strict version of the rules:
+they were made stricter afterwards and not run there again). The fake can share the same
+misreadings, and the real run was one server.** The
+verdicts above are unchanged: the importer helps with moving, it does not make a feature exist.
+How it is used: [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md).
+
+| Jenkins feature | Section | Importer behaviour | Finding code |
+|---|---|---|---|
+| Freestyle project, shell step | 1 | A step per shell step, script byte for byte | none |
+| Freestyle `BatchFile`, `PowerShell`, `bat`, `powershell` | 3 | Manual | `windows_batch` |
+| Freestyle Maven, Gradle, Ant and other builders | 1 | Manual | `unsupported_builder` |
+| Pipeline job typed into the job, declarative | 2 | Read as data. `sh` steps become steps | see below |
+| Pipeline job typed into the job, scripted | 1 | Manual. The labels of `node('...')` are listed | `groovy_scripted` |
+| Pipeline job loaded from SCM, multibranch project | 1 | A skeleton project: repository and a failing step | `jenkinsfile_in_repository`, `multibranch_discovery` |
+| Folders | 1 | Flattened into the job's name. Not listed as jobs | none |
+| Matrix | 1 | Manual | `matrix_job` |
+| `agent` any, none, label | 2 | Labels become suggested runner labels. Expressions with `or` or `not` are not mapped (warning) | `node_label`, `node_label_expression` |
+| `agent { docker }` image | 2 | The image of the step. A stage's own agent overrides it | `docker_agent_args`, `docker_agent_dockerfile`, `image_not_valid` |
+| `environment`, `credentials()` | 2, 8 | Plain strings become `export` lines. Credentials are never exported (blocker) | `credentials_binding`, `environment_interpolated`, `env_name_invalid` |
+| `options { timeout }`, `timeout` step, build timeout | 2, 3 | `timeout:` on the steps, up to one hour, with a warning: Jenkins limited the whole job | `timeout_mapped`, `timeout_exceeds_limit` |
+| `options` others, job properties | 2 | Warning for anything not on a short list of harmless ones (build discarder, timestamps, colour, quiet period, durability hint); blocker for `lock` | `options_unmapped` |
+| `parameters` | 5 | Listed. String, text, boolean and choice defaults are exported | `parameters_not_supported_yet` |
+| `triggers`: `pollSCM`, `githubPush`, `cron`, `upstream` | 4 | A project made by URL is never polled, so poll and push are warnings. A schedule and an upstream trigger are blockers | `scm_poll_builtin`, `github_webhook_trigger`, `cron_trigger_not_supported_yet`, `upstream_trigger`, `unsupported_trigger` |
+| `tools` | 2 | Listed | `tools_block` |
+| `libraries`, `@Library` | 2 | Manual | `shared_library` |
+| `when` | 2 | The stage is kept and runs every time: a blocker | `when_condition` |
+| `post` | 2, 15 | Not converted. Blocker, unless every step in it only notifies, reports, archives or tidies. Freestyle publishers MillGate does not know are blockers too | `post_actions` |
+| `parallel` stages | 2 | Steps one after another | `parallel_stages` |
+| `input` | 2 | Not converted | `input_step` |
+| `sh` | 3 | A step. A step whose result is used is Groovy. Reading a Jenkins variable, an interpreter line and Groovy placeholders are flagged | `groovy_code`, `groovy_interpolation`, `shebang_ignored`, `jenkins_variable` |
+| `dir`, `withEnv`, `retry`, `script { sh }`, `timestamps { }`, `ansiColor { }` | 3 | `cd`, `export`, noted, read as steps | `retry_not_supported_yet`, `env_name_invalid` |
+| `withCredentials`, credentials wrapper | 3, 8 | Listed by kind, variable and credential id. Values are not available | `credentials_binding` |
+| `archiveArtifacts`, `junit` and report steps | 3 | Not converted | `artifacts_not_supported_yet`, `test_reports_not_supported` |
+| `mail`, `slackSend` and other notifications | 3 | Not converted | `notification_step` |
+| `checkout`, `git` | 3 | The first `git` or `checkout scm` is noted; a `git url:` gives the project its source. A second checkout, or one inside `dir`, is a blocker. Another `checkout` is a warning: its options are not read | `checkout_step`, `scm_multiple`, `scm_credentials` |
+| `echo`, `cleanWs`, `stash`, `sleep`, `milestone` and similar | 3 | Dropped. `sleep`, `milestone` and `step` are warnings | `dropped_step` |
+| `build`, other steps | 3 | `build` is a downstream trigger. Anything unknown is manual | `downstream_trigger`, `unsupported_step` |
+| Git SCM: address, branch, options | 10 | https address without credentials becomes the source. Others: no source. A branch other than `main`, `master` or `HEAD` is a warning. An inline declarative pipeline that never names a repository has no source (blocker) | `scm_not_https`, `scm_missing`, `scm_multiple`, `scm_branch`, `scm_extension`, `scm_credentials`, `scm_unsupported` |
+| Plugins | 6 | Every plugin the job files name, minus the plain ones, is listed | `unsupported_plugin` |
+| Secrets typed into scripts | 8 | Found by a scanner (blocker). The text is taken out of the draft when it is made, and a draft with a secret in it is refused when saved. Importing is refused unless agreed | `possible_secret` |
+| Disabled job | 1 | Imported like any other, with a note | `disabled_job` |
+| Build history, artifacts, credentials' values | 11 | Not read | none |
+
+Not read at all: users, views, global configuration, node monitors, the plugin manager's
+update centre, and anything that is not a job.

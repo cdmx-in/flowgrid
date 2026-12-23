@@ -5,9 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>MillGate</title>
+    <script src="/assets/theme.js"></script>
+    <script src="/assets/ambient.js"></script>
     <link rel="icon" href="/assets/logo.svg" type="image/svg+xml" />
   </head>
   <body>
+    <!-- The ambient background (ambient.css): decoration only, and drawn before the app boots. -->
+    <div class="ambient" aria-hidden="true">
+      <span class="amb-glow amb-a"></span><span class="amb-glow amb-b"></span>
+      <div class="amb-dust">
+        <span class="amb-mote"></span><span class="amb-mote"></span><span class="amb-mote"></span><span class="amb-mote"></span><span class="amb-mote"></span>
+        <span class="amb-mote"></span><span class="amb-mote"></span><span class="amb-mote"></span><span class="amb-mote"></span><span class="amb-mote"></span>
+      </div>
+    </div>
     <div id="root"></div>
     <noscript>MillGate's web interface needs JavaScript.</noscript>
     <script type="module" src="/src/main.tsx"></script>

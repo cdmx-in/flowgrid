@@ -3,6 +3,7 @@
 mod clone;
 mod docker;
 
+use crate::net::is_loopback;
 use crate::protocol::{self, Heartbeat, HeartbeatReply, Job, Register, Registered};
 use anyhow::{Context, bail};
 use reqwest::{Certificate, Client, StatusCode};
@@ -112,16 +113,6 @@ fn check_server(url: &str) -> anyhow::Result<()> {
     } else {
         bail!("--server must use https (http is accepted only for the loopback address)")
     }
-}
-
-fn is_loopback(url: &reqwest::Url) -> bool {
-    url.host_str().is_some_and(|host| {
-        host == "localhost"
-            || host
-                .trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    })
 }
 
 /// Honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, except for a server on loopback:

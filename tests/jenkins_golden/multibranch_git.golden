@@ -1,0 +1,29 @@
+kind: multibranch
+class: partial
+repository: https://git.example.invalid/team/mono.git
+labels: 
+runner labels: 
+plugins: branch-api, git, workflow-multibranch
+placeholder image: true
+credentials: false
+disabled: false
+findings:
+  blocker jenkinsfile_in_repository: Jenkinsfile
+  warn image_required: 
+  info multibranch_discovery: Their pipeline file is read from each one
+facts:
+  Type: Multibranch
+  Repository: https://git.example.invalid/team/mono.git
+  Pipeline file: Jenkinsfile
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "multibranch_git".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Write the pipeline"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |
+      echo 'Replace this step with the steps of your Jenkinsfile.' >&2
+      exit 1

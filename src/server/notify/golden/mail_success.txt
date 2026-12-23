@@ -1,0 +1,18 @@
+Subject: [MillGate] billing-api: run 17 succeeded
+
+✓ Succeeded
+Run 17 succeeded
+
+Every step passed.
+
+Project: billing-api
+Branch: main
+Commit: 3f9c2ab
+  Fix rounding in invoice totals
+Duration: 3m 12s
+Runner: runner-eu-1
+
+Open run: https://ci.example/runs/42
+
+--
+Sent by MillGate. A maintainer or an admin chooses who gets these messages, in the project's notification settings.

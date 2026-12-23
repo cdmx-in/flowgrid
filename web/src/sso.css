@@ -1,0 +1,40 @@
+/* Single sign-on: the sign-in buttons, and the addresses and options of a provider. Colours, radii and space come from style.css. */
+
+/* The sign-in page: one button for each provider, then a line that says "or". */
+.sso-list { list-style: none; margin: var(--space-5) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.sso-button {
+  display: flex; align-items: center; justify-content: center; gap: var(--space-3); min-height: 2.75rem; padding: var(--space-2) var(--space-4);
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-1); text-decoration: none; font-weight: 600; text-align: center;
+  transition: border-color 0.2s, background 0.2s, transform 0.12s;
+}
+.sso-button:hover { border-color: var(--accent); background: var(--raised); }
+.sso-button:active { transform: translateY(1px); }
+.sso-button svg { width: 1.25rem; height: 1.25rem; flex: none; }
+.sso-button span { min-width: 0; overflow-wrap: anywhere; }
+.or { display: flex; align-items: center; gap: var(--space-4); margin: var(--space-5) 0 0; color: var(--muted); }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.or + form { margin-top: var(--space-5); }
+
+/* The provider form, in a dialog: the addresses to register, and the options. */
+.option { display: grid; gap: var(--space-1); }
+.option label.check { margin: 0; min-height: 2rem; }
+.option p { margin: 0 0 0 var(--space-5); max-width: 66ch; color: var(--muted); }
+.option .caution { color: var(--ink); border-left: 3px solid var(--accent); padding-left: var(--space-3); }
+.uris { display: grid; gap: var(--space-4); }
+.uri { display: grid; gap: var(--space-1); min-width: 0; }
+.uri-box {
+  display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-md);
+}
+.uri-box code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sso-mark { display: inline-flex; width: 1.4rem; height: 1.4rem; }
+.sso-mark svg { width: 100%; height: 100%; }
+.sso-signins { display: grid; gap: var(--space-2); border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.sso-signins h3 { margin: 0; }
+.sso-signins p { margin: 0; }
+.inline input[type="email"] { width: auto; flex: 1 1 14rem; max-width: 22rem; }
+@media (max-width: 30rem) {
+  .uri-box { flex-wrap: wrap; }
+  .option p, .option .caution { margin-left: 0; }
+}

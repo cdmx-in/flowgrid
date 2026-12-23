@@ -1,0 +1,24 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  blocker scm_missing: 
+  blocker unsupported_directive:weirdDirective: 
+facts:
+  Type: Declarative pipeline
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_unknown_directive".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Go"
+    image: "alpine:3"
+    run: |-
+      make

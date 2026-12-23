@@ -367,10 +367,11 @@ export function mill(canvas: HTMLCanvasElement): () => void {
       c.height = h * density;
     }
     if (!w || !h) return;
-    // Cover the panel: keep the foot of the picture and the wheel in view.
-    scale = Math.max(w / W, h / H);
-    left = Math.min(0, Math.max(w - W * scale, w / 2 - 450 * scale));
-    top = h - H * scale;
+    // A wide, short banner: the wheel and the river, 460 world units tall, with the sky, the ridges and
+    // the water running on to both sides (they are drawn from x = -1000 to 2000, so never wider than 3000).
+    scale = Math.max(h / 460, w / 3000);
+    left = w / 2 - 450 * scale;
+    top = h - 700 * scale;
     const s = sky.getContext("2d")!, b = built.getContext("2d")!;
     world(s);
     backdrop(s);

@@ -1,0 +1,76 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: linux, docker
+runner labels: docker, linux
+plugins: workflow-cps, workflow-job
+placeholder image: true
+credentials: true
+disabled: false
+findings:
+  blocker credentials_binding:secret_text: variable TOKEN from the credential tok
+  blocker credentials_binding:username_password: variable U from the credential reg
+  blocker cron_trigger_not_supported_yet: H 4 * * *
+  blocker docker_agent_args: -v /var/run/docker.sock:/var/run/docker.sock
+  blocker input_step: Ship it?
+  blocker parameters_not_supported_yet: TARGET (string), DRY_RUN (boolean), REGION (choice), PW (password)
+  blocker post_actions: always: sh; failure: mail
+  blocker scm_missing: 
+  blocker when_condition line 30: branch main
+  warn artifacts_not_supported_yet: out/**
+  warn image_required: 
+  warn notification_step: mail
+  warn options_unmapped:disableConcurrentBuilds: 
+  warn parallel_stages: Unit, Lint
+  warn retry_not_supported_yet: the whole pipeline
+  warn scm_poll_builtin: H/5 * * * *
+  warn test_reports_not_supported: junit
+  warn timeout_exceeds_limit: 120 minutes
+  warn tools_block: maven
+  info node_label:docker: docker
+  info node_label:linux: linux
+facts:
+  Type: Declarative pipeline
+  Parameters: TARGET, DRY_RUN, REGION, PW
+  Jenkins labels: linux, docker
+  Steps: 4
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_everything".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Build"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |-
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export TARGET='staging'
+      export DRY_RUN='true'
+      export REGION='eu'
+      make
+  - name: "Parallel checks / Unit"
+    image: "python:3.12"
+    run: |-
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export TARGET='staging'
+      export DRY_RUN='true'
+      export REGION='eu'
+      pytest
+  - name: "Parallel checks / Lint"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |-
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export TARGET='staging'
+      export DRY_RUN='true'
+      export REGION='eu'
+      ruff check .
+  - name: "Deploy"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |-
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export TARGET='staging'
+      export DRY_RUN='true'
+      export REGION='eu'
+      ./deploy.sh

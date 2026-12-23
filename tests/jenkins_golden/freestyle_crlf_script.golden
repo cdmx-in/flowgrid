@@ -1,0 +1,28 @@
+kind: freestyle
+class: ready_with_notes
+repository: https://git.example.invalid/team/app.git
+labels: 
+runner labels: 
+plugins: git
+placeholder image: true
+credentials: false
+disabled: false
+findings:
+  warn image_required: 
+  info scm_branch: the branch main
+facts:
+  Type: Freestyle
+  Repository: https://git.example.invalid/team/app.git
+  Branch: main
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "freestyle_crlf_script".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Build"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |
+      echo one
+      echo two

@@ -1,0 +1,29 @@
+kind: declarative_pipeline
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: true
+credentials: false
+disabled: false
+findings:
+  blocker env_name_invalid:BAD-NAME: 
+  blocker scm_missing: 
+  warn image_not_valid: -v /:/host
+  warn image_required: 
+facts:
+  Type: Declarative pipeline
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_bad_names".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Go"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |-
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export GOOD='y'
+      make

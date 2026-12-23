@@ -23,7 +23,7 @@ export function Scene() {
   return <canvas ref={ref} className="scene" role="img" aria-label="A watermill at night, water falling onto its turning wheel" />;
 }
 
-const glyphs: Record<State, string> = {
+export const glyphs: Record<State, string> = {
   pending: "M3 8h10",
   queued: "M4 3v10M8 3v10M12 3v10",
   running: "M8 2a6 6 0 1 1-6 6",

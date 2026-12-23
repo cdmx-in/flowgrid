@@ -9,6 +9,7 @@ export default defineConfig({
     cssCodeSplit: false,
   },
   server: {
-    proxy: { "/api": "http://127.0.0.1:8080" },
+    // /install is the runner packages and install script, which the Runners page reads.
+    proxy: { "/api": "http://127.0.0.1:8080", "/install": "http://127.0.0.1:8080" },
   },
 });

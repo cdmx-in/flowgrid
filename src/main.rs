@@ -1,6 +1,11 @@
 #![forbid(unsafe_code)]
 
 mod forge;
+mod hash;
+mod healthcheck;
+mod jenkins;
+mod net;
+mod oidc;
 mod pipeline;
 mod protocol;
 mod runner;
@@ -25,6 +30,8 @@ enum Command {
     /// Manage a runner on this host
     #[command(subcommand)]
     Runner(runner::Command),
+    /// Ask this host's server whether it is ready: for a container's HEALTHCHECK. Exits 0 or 1
+    Healthcheck(healthcheck::Options),
     /// Check a pipeline file
     Lint {
         #[arg(default_value = pipeline::FILE)]
@@ -33,6 +40,9 @@ enum Command {
         #[arg(long, default_value_t = pipeline::DEFAULT_MAX_TIMEOUT)]
         max_step_timeout: u64,
     },
+    /// Move from another CI server
+    #[command(subcommand)]
+    Migrate(jenkins::cli::Command),
     /// Back up the data directory (not implemented yet)
     Backup,
 }
@@ -42,8 +52,18 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     tracing_subscriber::fmt().json().with_target(false).init();
     let result = match cli.command {
+        Command::Migrate(jenkins::cli::Command::Jenkins(options)) => {
+            return match jenkins::cli::run(options).await {
+                Ok(code) => ExitCode::from(code),
+                Err(error) => {
+                    eprintln!("millgate: {error:#}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         Command::Server(options) => server::run(options).await,
         Command::Runner(command) => runner::run(command).await,
+        Command::Healthcheck(options) => healthcheck::run(options).await,
         Command::Lint {
             file,
             max_step_timeout,

@@ -1,0 +1,18 @@
+kind: declarative_pipeline
+class: manual
+repository: 
+labels: windows
+runner labels: windows
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal windows_batch:bat line 3: 
+  fatal windows_batch:powershell line 3: 
+  blocker scm_missing: 
+  info node_label:windows: windows
+facts:
+  Type: Declarative pipeline
+  Jenkins labels: windows
+--- no draft

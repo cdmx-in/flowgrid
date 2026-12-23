@@ -1,0 +1,108 @@
+{
+  "cardsV2": [
+    {
+      "card": {
+        "header": {
+          "subtitle": "billing-api",
+          "title": "✓ Run 17 succeeded"
+        },
+        "sections": [
+          {
+            "widgets": [
+              {
+                "decoratedText": {
+                  "bottomLabel": "Every step passed.",
+                  "text": "<b><font color=\"#1e8e3e\">✓ Succeeded</font></b>",
+                  "topLabel": "Status",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "header": "Details",
+            "widgets": [
+              {
+                "decoratedText": {
+                  "startIcon": {
+                    "knownIcon": "BOOKMARK"
+                  },
+                  "text": "billing-api",
+                  "topLabel": "Project",
+                  "wrapText": true
+                }
+              },
+              {
+                "decoratedText": {
+                  "startIcon": {
+                    "knownIcon": "MAP_PIN"
+                  },
+                  "text": "main",
+                  "topLabel": "Branch",
+                  "wrapText": true
+                }
+              },
+              {
+                "decoratedText": {
+                  "bottomLabel": "Fix rounding in invoice totals",
+                  "startIcon": {
+                    "knownIcon": "DESCRIPTION"
+                  },
+                  "text": "3f9c2ab",
+                  "topLabel": "Commit",
+                  "wrapText": true
+                }
+              },
+              {
+                "decoratedText": {
+                  "startIcon": {
+                    "knownIcon": "CLOCK"
+                  },
+                  "text": "3m 12s",
+                  "topLabel": "Duration",
+                  "wrapText": true
+                }
+              },
+              {
+                "decoratedText": {
+                  "startIcon": {
+                    "knownIcon": "TRAIN"
+                  },
+                  "text": "runner-eu-1",
+                  "topLabel": "Runner",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "widgets": [
+              {
+                "buttonList": {
+                  "buttons": [
+                    {
+                      "altText": "Opens run 17 in MillGate",
+                      "color": {
+                        "blue": 0.0,
+                        "green": 0.3529,
+                        "red": 0.5412
+                      },
+                      "onClick": {
+                        "openLink": {
+                          "url": "https://ci.example/runs/42"
+                        }
+                      },
+                      "text": "Open run"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "cardId": "millgate-run-42"
+    }
+  ],
+  "fallbackText": "MillGate: run 17 of billing-api succeeded."
+}

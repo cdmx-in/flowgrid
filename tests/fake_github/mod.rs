@@ -47,6 +47,16 @@ pub struct Data {
     pub tokens: Vec<Value>,
     /// What a token request answers. Empty lets the end-to-end test clone anonymously.
     pub token: String,
+    /// Repository and body of each webhook created.
+    pub hooks: Vec<(String, Value)>,
+    /// Repository and number of each webhook removed.
+    pub removed: Vec<(String, String)>,
+    /// Answer creating a hook with 422, as for an app that was not given the permission.
+    pub no_hooks: bool,
+    /// Repository, number and address of every webhook that exists now.
+    pub live: Vec<(String, String, String)>,
+    /// Creating a hook takes this long, in milliseconds.
+    pub hook_delay_ms: u64,
 }
 
 #[derive(Clone)]
@@ -115,6 +125,10 @@ async fn answer(
     body: Bytes,
 ) -> Response {
     let path = uri.path().to_owned();
+    if method == Method::POST && path.ends_with("/hooks") {
+        let delay = fake.data.lock().map_or(0, |d| d.hook_delay_ms);
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+    }
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -200,6 +214,29 @@ async fn answer(
         }
         ("GET", ["repos", _, _, "git", "commits", sha]) => {
             json!({"sha": sha, "message": "a <b>commit</b>\nmore", "author": {"name": "Ada"}})
+        }
+        ("POST", ["repos", owner, name, "hooks"]) => {
+            if data.no_hooks {
+                return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+            }
+            let hook: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let address = hook["config"]["url"].as_str().unwrap_or_default().to_owned();
+            data.hooks.push((format!("{owner}/{name}"), hook));
+            let id = data.hooks.len();
+            data.live.push((format!("{owner}/{name}"), id.to_string(), address));
+            return (StatusCode::CREATED, axum::Json(json!({"id": id}))).into_response();
+        }
+        ("GET", ["repos", owner, name, "hooks"]) => data
+            .live
+            .iter()
+            .filter(|h| h.0 == format!("{owner}/{name}"))
+            .map(|(_, id, url)| json!({"id": id.parse::<u64>().unwrap_or(0), "config": {"url": url}}))
+            .collect(),
+        ("DELETE", ["repos", owner, name, "hooks", id]) => {
+            data.removed
+                .push((format!("{owner}/{name}"), (*id).to_owned()));
+            data.live.retain(|h| h.1 != *id);
+            return StatusCode::NO_CONTENT.into_response();
         }
         ("POST", ["repos", _, _, "statuses", sha]) => {
             let status: Value = serde_json::from_slice(&body).unwrap_or_default();

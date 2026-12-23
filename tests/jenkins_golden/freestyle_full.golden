@@ -1,0 +1,60 @@
+kind: freestyle
+class: partial
+repository: https://git.example.invalid/team/app.git
+labels: linux, docker
+runner labels: docker, linux
+plugins: credentials-binding, git, github, jira, junit, mailer, ssh-agent
+placeholder image: true
+credentials: true
+disabled: false
+findings:
+  blocker credentials_binding:secret_text: variable TOKEN from the credential deploy-token
+  blocker credentials_binding:username_password: variable REG_USER from the credential registry-login
+  blocker cron_trigger_not_supported_yet: H 2 * * *
+  blocker downstream_trigger: downstream-job
+  blocker parameters_not_supported_yet: TARGET (string), DEPLOY (boolean), REGION (choice), API_PASS (password)
+  blocker post_actions: JiraIssueUpdater
+  blocker unsupported_wrapper:SSHAgentBuildWrapper: 
+  warn artifacts_not_supported_yet: dist/**
+  warn github_webhook_trigger: 
+  warn image_required: 
+  warn notification_step: Mailer
+  warn options_unmapped:customWorkspace: 
+  warn scm_poll_builtin: * * * * *
+  warn test_reports_not_supported: JUnitResultArchiver
+  warn unsupported_plugin:jira: 
+  warn unsupported_plugin:ssh-agent: 
+  info node_label:docker: docker
+  info node_label:linux: linux
+  info scm_branch: the branch main
+facts:
+  Type: Freestyle
+  Parameters: TARGET (string), DEPLOY (boolean), REGION (choice), API_PASS (password)
+  Repository: https://git.example.invalid/team/app.git
+  Branch: main
+  Schedule: H 2 * * *
+  Jenkins labels: linux, docker
+  Steps: 2
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "freestyle_full".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Build 1"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export TARGET='release'
+      export DEPLOY='false'
+      export REGION='eu'
+      ./build.sh "$TARGET"
+  - name: "Build 2"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |
+      # From the Jenkins environment. Move secrets to MillGate secrets.
+      export TARGET='release'
+      export DEPLOY='false'
+      export REGION='eu'
+      ./package.sh

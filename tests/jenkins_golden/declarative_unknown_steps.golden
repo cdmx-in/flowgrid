@@ -1,0 +1,18 @@
+kind: declarative_pipeline
+class: manual
+repository: 
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal unsupported_step:deployToProduction line 4: 
+  blocker scm_missing: 
+  warn notification_step: slackSend
+  info dropped_step:cleanWs: 
+  info dropped_step:echo: 
+facts:
+  Type: Declarative pipeline
+--- no draft

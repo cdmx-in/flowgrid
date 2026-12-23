@@ -1,0 +1,25 @@
+kind: declarative_pipeline
+class: ready
+repository: https://git.example.invalid/team/web.git
+labels: 
+runner labels: 
+plugins: workflow-cps, workflow-job
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  info checkout_step: git step
+  info scm_branch: the branch main
+facts:
+  Type: Declarative pipeline
+  Repository: https://git.example.invalid/team/web.git
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "declarative_clean".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 0 }
+steps:
+  - name: "Test"
+    image: "node:20-alpine"
+    run: |-
+      npm ci && npm test

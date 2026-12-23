@@ -1,0 +1,25 @@
+kind: freestyle
+class: partial
+repository: 
+labels: 
+runner labels: 
+plugins: 
+placeholder image: true
+credentials: false
+disabled: false
+findings:
+  blocker scm_missing: 
+  warn image_required: 
+facts:
+  Type: Freestyle
+  Steps: 1
+--- draft
+# Draft made by millgate migrate jenkins from the Jenkins job "freestyle_no_repository".
+# Read it, choose what is marked, then run it. Nothing in it was run or guessed.
+clone: { depth: 1 }
+steps:
+  - name: "Build"
+    # Choose the image: it needs the tools this script uses.
+    image: "replace-with-your-build-image"
+    run: |
+      echo no repo

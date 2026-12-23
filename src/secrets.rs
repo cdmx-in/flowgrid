@@ -28,6 +28,24 @@ impl Key {
         ))
     }
 
+    /// Stops the start of a data directory that has a database but no master key. `load` would
+    /// make a new key without a word, and every sealed secret in the database (webhook secrets,
+    /// SSO and Jenkins credentials, the GitHub App key) could never be opened again. Whoever
+    /// restored a database without its key is told, instead of finding out one feature at a time.
+    pub fn check_not_lost(data_dir: &Path, file: Option<&Path>) -> anyhow::Result<()> {
+        // ponytail: the database file name is also in `db::Db::open`.
+        ensure!(
+            file.is_some()
+                || data_dir.join("master.key").exists()
+                || !data_dir.join("millgate.db").exists(),
+            "{} has a database but no master.key: the secrets sealed in it cannot be opened without \
+             the key. Restore master.key from the backup, or point MILLGATE_MASTER_KEY_FILE at it. \
+             To start with new secrets on purpose, make a key first: `openssl rand -hex 32 > master.key`, mode 0600",
+            data_dir.display()
+        );
+        Ok(())
+    }
+
     /// From `file`, or from `master.key` in the data directory, created on first use.
     pub fn load(data_dir: &Path, file: Option<&Path>) -> anyhow::Result<Self> {
         let path = file.map_or_else(|| data_dir.join("master.key"), Path::to_path_buf);
@@ -77,6 +95,28 @@ impl Key {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_database_without_its_key_is_not_started_with_a_new_one() -> anyhow::Result<()> {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-data")
+            .join(format!("key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let check = |file: Option<&std::path::Path>| super::Key::check_not_lost(&dir, file);
+        // A first start: nothing yet, and the key is made.
+        check(None)?;
+        // A database and no key: a restore that forgot it.
+        std::fs::write(dir.join("millgate.db"), b"")?;
+        let error = check(None).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(error.contains("no master.key"), "{error}");
+        // The key named on purpose is read, or its absence is the error of `load`.
+        check(Some(&dir.join("elsewhere.key")))?;
+        // The key is there: an ordinary restart.
+        std::fs::write(dir.join("master.key"), b"")?;
+        check(None)?;
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn sealed_values_open_only_with_their_key_and_purpose() -> anyhow::Result<()> {
         let key = super::Key::new(&[1; 32])?;

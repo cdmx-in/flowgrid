@@ -1,0 +1,17 @@
+kind: freestyle
+class: manual
+repository: https://git.example.invalid/team/app.git
+labels: 
+runner labels: 
+plugins: git
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+  fatal no_steps: 
+  info scm_branch: the branch main
+facts:
+  Type: Freestyle
+  Repository: https://git.example.invalid/team/app.git
+  Branch: main
+--- no draft

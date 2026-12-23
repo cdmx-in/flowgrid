@@ -1,0 +1,23 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: millgate
+Upstream-Contact: https://github.com/cdmx-in/millgate
+Source: https://github.com/cdmx-in/millgate
+
+Files: *
+Copyright: 2026 Codemax IT Solutions Pvt. Ltd.
+License: Apache-2.0
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ use this software except in compliance with the License. Unless required by
+ applicable law or agreed to in writing, software distributed under the
+ License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS
+ OF ANY KIND, either express or implied.
+ .
+ On Debian systems, the full text of the Apache License 2.0 can be found in
+ /usr/share/common-licenses/Apache-2.0. The same text is in LICENSE, in this
+ directory.
+Comment:
+ The program also contains Rust libraries under their own licences, which are
+ MIT, Apache-2.0, ISC, BSD-3-Clause, Unicode-3.0 and Zlib. The list is
+ Cargo.lock in the source, checked by cargo-deny on every change.

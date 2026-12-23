@@ -1,0 +1,13 @@
+kind: folder
+class: ready
+repository: 
+labels: 
+runner labels: 
+plugins: cloudbees-folder
+placeholder image: false
+credentials: false
+disabled: false
+findings:
+facts:
+  Type: Folder
+--- no draft

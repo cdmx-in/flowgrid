@@ -2,8 +2,10 @@
 //! repositories.
 
 use super::api::{Id, bad, paused_note};
+use super::audit::{self, Actor, Changes, Entry, Subject, types::TargetKind};
 use super::auth::{self, Caller};
-use super::{App, Fail, audit, now, poll};
+use super::db::{self, Access};
+use super::{App, Fail, hooks, now, poll};
 use crate::protocol;
 use axum::Extension;
 use axum::extract::{Json, Query, State};
@@ -31,17 +33,14 @@ pub struct Github {
 }
 
 /// The repositories the app is installed on and no project has yet.
-async fn available(app: &App) -> anyhow::Result<Vec<Available>> {
+async fn available(app: &App, access: &Access) -> anyhow::Result<Vec<Available>> {
     let jwt = poll::jwt(app).await?;
     let mut out = Vec::new();
     for installation in app.github.installations(&jwt).await? {
         let metadata = json!({"metadata": "read"});
         let token = app.github.mint(&jwt, installation, None, metadata).await?;
         for repo in app.github.repositories(&token).await? {
-            let taken = sqlx::query!("SELECT id FROM projects WHERE github_repo_id = ?", repo.id)
-                .fetch_optional(&app.db)
-                .await?;
-            if taken.is_none() {
+            if !db::github::repo_taken(&app.store, access, repo.id).await? {
                 out.push(Available {
                     installation,
                     id: repo.id,
@@ -53,19 +52,21 @@ async fn available(app: &App) -> anyhow::Result<Vec<Available>> {
     Ok(out)
 }
 
-pub async fn show(State(app): State<App>) -> Result<Json<Github>, Fail> {
-    let row = sqlx::query!("SELECT slug FROM github_app")
-        .fetch_optional(&app.db)
-        .await?;
+pub async fn show(
+    State(app): State<App>,
+    Extension(user): Extension<Caller>,
+) -> Result<Json<Github>, Fail> {
+    let access = Access::of(&user);
+    let slug = db::github::slug(&app.store, &access).await?;
     let (mut repos, mut note) = (Vec::new(), String::new());
-    if row.is_some() {
-        match available(&app).await {
+    if slug.is_some() {
+        match available(&app, &access).await {
             Ok(found) => repos = found,
             Err(error) => note = format!("Cannot list repositories: {error:#}"),
         }
     }
     Ok(Json(Github {
-        slug: row.map(|r| r.slug).unwrap_or_default(),
+        slug: slug.unwrap_or_default(),
         repos,
         paused: paused_note(&app),
         note,
@@ -88,6 +89,7 @@ pub struct Manifest {
 
 pub async fn connect(
     State(app): State<App>,
+    Extension(by): Extension<Caller>,
     Json(form): Json<Connect>,
 ) -> Result<Json<Manifest>, Fail> {
     let Some(url) = &app.external_url else {
@@ -103,7 +105,10 @@ pub async fn connect(
     if let Ok(mut pending) = app.manifest_state.lock() {
         *pending = Some((state.clone(), now() + FLOW_SECS));
     }
-    // No `hook_attributes` and no events: the app has no webhook.
+    let entry = Entry::new("github.connect_started", Actor::user(&by));
+    audit::change(&app.store, entry).await?;
+    // No `hook_attributes` and no events: the app has no webhook of its own. It may manage
+    // one per connected repository, with a secret made for that repository.
     let manifest = json!({
         "name": format!("MillGate-{}", &state[state.len() - 8..]),
         "url": url,
@@ -113,6 +118,7 @@ pub async fn connect(
             "contents": "read",
             "metadata": "read",
             "pull_requests": "read",
+            "repository_hooks": "write",
             "statuses": "write",
         },
         "default_events": [],
@@ -138,6 +144,7 @@ pub struct Created {
 /// is one: the single-use `state` is what stops a forged visit.
 pub async fn created(
     State(app): State<App>,
+    Extension(by): Extension<Caller>,
     Query(query): Query<Created>,
 ) -> Result<Redirect, Fail> {
     let expected = app.manifest_state.lock().ok().and_then(|mut pending| {
@@ -163,22 +170,34 @@ pub async fn created(
     let created = app.github.convert(&code).await?;
     // Sealed before it touches the disk.
     let sealed = app.key.seal(poll::KEY_PURPOSE, created.pem.as_bytes())?;
-    let done = sqlx::query!(
-        "INSERT OR IGNORE INTO github_app (id, app_id, slug, client_id, private_key)
-         VALUES (1, ?, ?, ?, ?)",
+    let tx = app.store.begin().await?;
+    let done = db::github::connect(
+        &tx,
+        &Access::of(&by),
         created.id,
-        created.slug,
-        created.client_id,
-        sealed
+        &created.slug,
+        &created.client_id,
+        &sealed,
     )
-    .execute(&app.db)
     .await?;
-    if done.rows_affected() == 0 {
+    if !done {
         return Err(Fail::Status(
             StatusCode::CONFLICT,
             "GitHub is already connected",
         ));
     }
+    // The app's name, never its key.
+    let mut changes = Changes::default();
+    changes.text("slug", None, Some(&created.slug));
+    let target = Subject::new(TargetKind::GithubApp, Some(created.id), &created.slug);
+    audit::change(
+        &tx,
+        Entry::new("github.app_connected", Actor::user(&by))
+            .target(target)
+            .changes(changes),
+    )
+    .await?;
+    tx.commit().await?;
     tracing::info!(app_id = created.id, "GitHub app registered");
     Ok(Redirect::to("/github"))
 }
@@ -215,29 +234,33 @@ pub async fn add_project(
         .find(|r| r.id == form.repo)
         .ok_or_else(|| bad("the app cannot see that repository"))?;
     let url = format!("https://github.com/{}", repo.full_name);
-    let mut tx = app.db.begin().await?;
-    let row = sqlx::query!(
-        r#"INSERT INTO projects
-             (name, repo_url, labels, full_name, github_repo_id, github_installation)
-           VALUES (?1, ?2, ?3, ?1, ?4, ?5) RETURNING id AS "id!""#,
-        repo.full_name,
-        url,
-        labels,
+    let access = Access::of(&user);
+    let tx = app.store.begin().await?;
+    // The project and its source row, or neither. The database makes the poll row.
+    let id = db::forge::add_github(
+        &tx,
+        &access,
+        form.installation,
         repo.id,
-        form.installation
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let target = audit::project(row.id);
-    audit::record(
-        &mut tx,
-        audit::by(&user),
-        "project_added",
-        target,
         &repo.full_name,
+        &labels,
     )
     .await?;
+    let mut changes = Changes::default();
+    changes.text("name", None, Some(&repo.full_name));
+    changes.text("repo_url", None, Some(&url));
+    if !labels.is_empty() {
+        changes.csv("labels", None, Some(&labels));
+    }
+    let entry = Entry::new("project.github_connected", Actor::user(&user))
+        .target(Subject::project(id, &repo.full_name))
+        .project(id, &repo.full_name)
+        .changes(changes);
+    audit::change(&tx, entry).await?;
     tx.commit().await?;
+    if let Some(p) = poll::load(&app, &access, Some(id)).await?.pop() {
+        hooks::register(&app, &access, &p).await?;
+    }
     app.poll_now.notify_one();
-    Ok(Json(Id { id: row.id }))
+    Ok(Json(Id { id }))
 }

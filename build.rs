@@ -14,6 +14,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(std::env::var("OUT_DIR")?);
     let dist = root.join("web/dist");
     println!("cargo::rerun-if-env-changed=MILLGATE_REQUIRE_UI");
+    // `sqlx::migrate!` embeds the directory, and only a build script makes it notice a new file.
+    println!("cargo::rerun-if-changed=migrations");
     // A path that does not exist would make cargo run this every time.
     let watch = ["web/dist", "web", "."]
         .iter()

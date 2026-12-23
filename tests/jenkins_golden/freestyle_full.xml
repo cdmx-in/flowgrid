@@ -1,0 +1,30 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <description>sample</description>
+  <keepDependencies>false</keepDependencies>
+  <properties><hudson.model.ParametersDefinitionProperty><parameterDefinitions>
+<hudson.model.StringParameterDefinition><name>TARGET</name><defaultValue>release</defaultValue></hudson.model.StringParameterDefinition>
+<hudson.model.BooleanParameterDefinition><name>DEPLOY</name><defaultValue>false</defaultValue></hudson.model.BooleanParameterDefinition>
+<hudson.model.ChoiceParameterDefinition><name>REGION</name><choices class="java.util.Arrays$ArrayList"><a class="string-array"><string>eu</string><string>us</string></a></choices></hudson.model.ChoiceParameterDefinition>
+<hudson.model.PasswordParameterDefinition><name>API_PASS</name><defaultValue>x</defaultValue></hudson.model.PasswordParameterDefinition>
+</parameterDefinitions></hudson.model.ParametersDefinitionProperty><jenkins.model.BuildDiscarderProperty><strategy class="hudson.tasks.LogRotator"><daysToKeep>30</daysToKeep></strategy></jenkins.model.BuildDiscarderProperty></properties>
+  <scm class="hudson.plugins.git.GitSCM" plugin="git@5.2.0">
+    <configVersion>2</configVersion>
+    <userRemoteConfigs><hudson.plugins.git.UserRemoteConfig><url>https://git.example.invalid/team/app.git</url></hudson.plugins.git.UserRemoteConfig></userRemoteConfigs>
+    <branches><hudson.plugins.git.BranchSpec><name>*/main</name></hudson.plugins.git.BranchSpec></branches>
+    <extensions></extensions>
+  </scm>
+  <assignedNode>linux &amp;&amp; docker</assignedNode>
+  <canRoam>false</canRoam>
+  <disabled>false</disabled>
+  <triggers><hudson.triggers.TimerTrigger><spec>H 2 * * *</spec></hudson.triggers.TimerTrigger><hudson.triggers.SCMTrigger><spec>* * * * *</spec></hudson.triggers.SCMTrigger><com.cloudbees.jenkins.GitHubPushTrigger plugin="github@1.37"><spec/></com.cloudbees.jenkins.GitHubPushTrigger></triggers>
+  <customWorkspace>/var/ws/app</customWorkspace>
+  <builders><hudson.tasks.Shell><command>./build.sh "$TARGET"
+</command><configuredLocalRules/></hudson.tasks.Shell><hudson.tasks.Shell><command>./package.sh
+</command><configuredLocalRules/></hudson.tasks.Shell></builders>
+  <publishers><hudson.tasks.ArtifactArchiver><artifacts>dist/**</artifacts></hudson.tasks.ArtifactArchiver><hudson.tasks.junit.JUnitResultArchiver plugin="junit@1.50"><testResults>reports/*.xml</testResults></hudson.tasks.junit.JUnitResultArchiver><hudson.tasks.Mailer plugin="mailer@1.34"><recipients>team@example.invalid</recipients></hudson.tasks.Mailer><hudson.tasks.BuildTrigger><childProjects>downstream-job</childProjects></hudson.tasks.BuildTrigger><hudson.plugins.jira.JiraIssueUpdater plugin="jira@3.0"/></publishers>
+  <buildWrappers><org.jenkinsci.plugins.credentialsbinding.impl.SecretBuildWrapper plugin="credentials-binding@1.27"><bindings>
+<org.jenkinsci.plugins.credentialsbinding.impl.StringBinding><credentialsId>deploy-token</credentialsId><variable>TOKEN</variable></org.jenkinsci.plugins.credentialsbinding.impl.StringBinding>
+<org.jenkinsci.plugins.credentialsbinding.impl.UsernamePasswordMultiBinding><credentialsId>registry-login</credentialsId><usernameVariable>REG_USER</usernameVariable><passwordVariable>REG_PASS</passwordVariable></org.jenkinsci.plugins.credentialsbinding.impl.UsernamePasswordMultiBinding>
+</bindings></org.jenkinsci.plugins.credentialsbinding.impl.SecretBuildWrapper><com.cloudbees.jenkins.plugins.sshagent.SSHAgentBuildWrapper plugin="ssh-agent@1.23"><credentialIds><string>deploy-key</string></credentialIds></com.cloudbees.jenkins.plugins.sshagent.SSHAgentBuildWrapper></buildWrappers>
+</project>

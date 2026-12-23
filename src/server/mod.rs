@@ -3,10 +3,35 @@
 #[cfg(test)]
 mod access_tests;
 mod api;
-mod audit;
+pub mod audit;
 mod auth;
+mod bitbucket_ui;
+mod db;
+mod edge;
+#[cfg(test)]
+mod edge_tests;
+#[cfg(test)]
+mod fixtures;
 mod github_ui;
+mod health;
+#[cfg(test)]
+mod health_tests;
+mod home;
+#[cfg(test)]
+mod hook_tests;
+mod hooks;
+mod install;
+#[cfg(test)]
+mod install_tests;
+mod jenkins;
+#[cfg(test)]
+mod jenkins_tests;
 mod logs;
+mod metrics;
+#[cfg(test)]
+mod metrics_tests;
+mod notify;
+mod page;
 mod poll;
 #[cfg(test)]
 mod poll_tests;
@@ -14,13 +39,28 @@ mod projects;
 #[cfg(test)]
 mod projects_tests;
 mod queue;
+mod repo;
 mod runner_api;
+mod runs_list;
+#[cfg(test)]
+mod runs_list_tests;
+#[cfg(test)]
+mod schema_tests;
 #[cfg(test)]
 mod security_tests;
+mod sessions_list;
+mod shipper;
+mod sso;
+mod sso_admin;
+#[cfg(test)]
+mod sso_tests;
+mod tokens;
+#[cfg(test)]
+mod userpages_tests;
 mod users;
 mod web;
 
-use crate::forge::github;
+use crate::forge::{bitbucket, github};
 use crate::secrets::Key;
 use anyhow::Context;
 use auth::{Need, Role};
@@ -31,8 +71,6 @@ use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
-use sqlx::SqlitePool;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -58,8 +96,28 @@ pub struct Options {
     #[arg(long, env = "MILLGATE_INSECURE_HTTP")]
     insecure_http: bool,
     /// The URL users open, such as `https://millgate.example.internal`. Used by the origin check
+    /// and put into the runner install script, so it is only `http(s)://host[:port]`
     #[arg(long, env = "MILLGATE_EXTERNAL_URL")]
     external_url: Option<String>,
+    /// A reverse proxy in front of this server, as an address or a network (`10.0.0.0/8`);
+    /// repeat it or separate with commas. A request from one of them is attributed to the
+    /// right-most `X-Forwarded-For` address that is not a proxy. Without this the header is
+    /// never read, and behind a proxy every client is the proxy, so one client's failed
+    /// logins lock out everyone
+    #[arg(long, env = "MILLGATE_TRUSTED_PROXY", value_delimiter = ',')]
+    trusted_proxy: Vec<edge::Cidr>,
+    /// Bearer token that `/metrics` asks for, at least 32 characters. Without one `/metrics`
+    /// answers 404. Prefer the environment or a file: a flag shows in the process list
+    #[arg(long, env = "MILLGATE_METRICS_TOKEN", hide_env_values = true)]
+    metrics_token: Option<String>,
+    /// File holding the metrics token
+    #[arg(long, env = "MILLGATE_METRICS_TOKEN_FILE")]
+    metrics_token_file: Option<PathBuf>,
+    /// Directory with the runner packages that `/install/` serves: `.deb`, `.rpm` and
+    /// `millgate-linux-<arch>.tar.gz` files. May be empty or missing. Mount more
+    /// architectures here
+    #[arg(long, env = "MILLGATE_PACKAGE_DIR", default_value = install::DEFAULT_DIR)]
+    package_dir: PathBuf,
     /// A run whose runner is silent for this long is `lost`
     #[arg(long, env = "MILLGATE_LEASE_SECS", default_value_t = 60,
           value_parser = clap::value_parser!(u64).range(3..=3600))]
@@ -68,29 +126,47 @@ pub struct Options {
     /// directory, created on first start
     #[arg(long, env = "MILLGATE_MASTER_KEY_FILE")]
     master_key_file: Option<PathBuf>,
-    /// Seconds between two polls of the connected repositories
+    /// Seconds between two polls of a connected repository. A repository whose webhook has
+    /// delivered is polled much less often (15 minutes on GitHub, an hour on Bitbucket), and
+    /// Bitbucket ones never faster than its limit of requests allows
     #[arg(long, env = "MILLGATE_POLL_SECS", default_value_t = 30,
           value_parser = clap::value_parser!(u64).range(1..=3600))]
     poll_secs: u64,
     /// Longest `timeout:` a pipeline file may set, in seconds
     #[arg(long, env = "MILLGATE_MAX_STEP_TIMEOUT", default_value_t = crate::pipeline::DEFAULT_MAX_TIMEOUT)]
     max_step_timeout: u64,
+    /// Requests a minute each API token may send, after a burst of 20
+    #[arg(long, env = "MILLGATE_API_RATE_LIMIT", default_value_t = 60,
+          value_parser = clap::value_parser!(u32).range(1..=6000))]
+    api_rate_limit: u32,
     /// For tests: another GitHub API. Only `http` on loopback is accepted
     #[arg(long, env = "MILLGATE_GITHUB_API_URL", default_value = github::API, hide = true)]
     github_api_url: String,
+    /// For tests: another Bitbucket API. Only `http` on loopback is accepted
+    #[arg(long, env = "MILLGATE_BITBUCKET_API_URL", default_value = bitbucket::API, hide = true)]
+    bitbucket_api_url: String,
 }
 
 pub struct Inner {
-    db: SqlitePool,
+    /// The data layer. Everything that reads or writes the database goes through it.
+    store: db::Db,
+    /// Tests seed and inspect rows with plain SQL, through the same one connection.
+    #[cfg(test)]
+    db: sqlx::SqlitePool,
     data_dir: PathBuf,
     lease_secs: u64,
     /// Without a trailing slash. Links are built from this, never from a request.
     external_url: Option<String>,
     key: Key,
     github: github::Client,
+    bitbucket: bitbucket::Client,
     max_step_timeout: u64,
+    /// Runner packages and the install script, for hosts that do not have MillGate yet.
+    install: install::Install,
     /// Repositories whose last status failed, and when to try them again.
     status_retry: Mutex<std::collections::HashMap<i64, i64>>,
+    /// When each repository was polled, and which ones a webhook asked for.
+    clock: Mutex<poll::Clock>,
     /// Wakes the poller, after a repository is connected.
     poll_now: tokio::sync::Notify,
     /// The last project polled. The next cycle starts after it.
@@ -99,23 +175,49 @@ pub struct Inner {
     manifest_state: Mutex<Option<(String, i64)>>,
     /// Hash of the one-time setup token. `None` once an admin exists.
     setup_token: Mutex<Option<String>>,
+    /// The Jenkins scans that are running, and the flag that stops each.
+    jenkins_scans: Mutex<std::collections::HashMap<i64, Arc<std::sync::atomic::AtomicBool>>>,
     /// Argon2 takes memory and time by design, so only a few run at once.
     hashing: Arc<Semaphore>,
     /// Verified against when the user does not exist.
     decoy_hash: OnceCell<String>,
     limiter: auth::Limiter,
+    /// The limits and counters of API tokens, in memory.
+    tokens: tokens::State,
+    /// Counters, the readiness check and the metrics page.
+    metrics: metrics::Metrics,
+    notify: notify::Notifier,
+    sso: sso::State,
+    shipping: shipper::Shipping,
+    /// One check or prune of the audit log at a time: a prune moves where the chain starts.
+    log_lock: tokio::sync::Mutex<()>,
+    /// The reverse proxies whose `X-Forwarded-For` is believed.
+    trusted_proxies: Vec<edge::Cidr>,
+    /// How long a request body may take, and how many requests and streams are served at once.
+    limits: edge::Limits,
+    /// Tell browsers to use https only (`Strict-Transport-Security`): this server serves TLS
+    /// itself, or the URL people open is `https://`.
+    hsts: bool,
 }
 
+/// How long a client has to send the head of a request, and a new connection its first one. A
+/// client that is slower holds a socket and a task for nothing. The body has its own deadline
+/// (`edge::Limits`), and a log stream is a response, which this does not touch.
+const HEADERS: Duration = Duration::from_secs(30);
+
+/// Password hashes computed at once.
+const HASHING_PERMITS: usize = 4;
+
 impl Inner {
-    fn status_paused(&self, repo: i64) -> bool {
+    fn status_paused(&self, project: i64) -> bool {
         self.status_retry
             .lock()
-            .is_ok_and(|m| m.get(&repo).is_some_and(|&until| until > now()))
+            .is_ok_and(|m| m.get(&project).is_some_and(|&until| until > now()))
     }
 
-    fn pause_status(&self, repo: i64) {
+    fn pause_status(&self, project: i64) {
         if let Ok(mut m) = self.status_retry.lock() {
-            m.insert(repo, now() + 30);
+            m.insert(project, now() + 30);
         }
     }
 }
@@ -125,6 +227,10 @@ pub type App = Arc<Inner>;
 /// An error that reaches the client. Internal details go to the log only.
 pub enum Fail {
     Status(StatusCode, &'static str),
+    /// With a code of its own, for clients that act on it: status, code, message.
+    Coded(StatusCode, &'static str, &'static str),
+    /// A 429 with `Retry-After`.
+    Limited(tokens::Limited),
     Internal(anyhow::Error),
 }
 
@@ -134,26 +240,72 @@ impl<E: Into<anyhow::Error>> From<E> for Fail {
     }
 }
 
+/// The one error shape: `{"error": {"code": "...", "message": "..."}}`.
+pub fn error_response(status: StatusCode, code: &str, message: &str) -> Response {
+    let body = serde_json::json!({ "error": { "code": code, "message": message } });
+    (status, Json(body)).into_response()
+}
+
+/// The code of an error that has none of its own.
+fn code_of(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::BAD_REQUEST => "bad_request",
+        StatusCode::UNAUTHORIZED => "unauthorized",
+        StatusCode::FORBIDDEN => "forbidden",
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::CONFLICT => "conflict",
+        StatusCode::REQUEST_TIMEOUT => "request_timeout",
+        StatusCode::PAYLOAD_TOO_LARGE => "payload_too_large",
+        StatusCode::UNPROCESSABLE_ENTITY => "unprocessable",
+        StatusCode::UPGRADE_REQUIRED => "upgrade_required",
+        StatusCode::TOO_MANY_REQUESTS => "rate_limited",
+        _ => "error",
+    }
+}
+
 impl IntoResponse for Fail {
     fn into_response(self) -> Response {
-        // One error shape: `{"error": "..."}`.
-        let error = |code: StatusCode, message| {
-            (code, Json(serde_json::json!({ "error": message }))).into_response()
-        };
         match self {
-            Fail::Status(code, message) => error(code, message),
+            Fail::Status(status, message) => error_response(status, code_of(status), message),
+            Fail::Coded(status, code, message) => error_response(status, code, message),
+            Fail::Limited(limited) => limited.into_response(),
             Fail::Internal(cause) => {
-                tracing::error!(error = format!("{cause:#}"), "request failed");
-                error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+                tracing::error!(
+                    error = format!("{cause:#}"),
+                    request_id = audit::current().id,
+                    "request failed"
+                );
+                error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "internal error",
+                )
             }
         }
     }
 }
 
 pub fn now() -> i64 {
+    #[cfg(test)]
+    if let Some(pinned) = TEST_CLOCK.with(std::cell::Cell::get) {
+        return pinned;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs().cast_signed())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own clock, for the tests that count windows of ten minutes. A test runs on one
+    /// thread, so it is its own and no other test sees it.
+    static TEST_CLOCK: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Pins the clock of this test: `None` lets it run again.
+#[cfg(test)]
+pub fn pin_clock(at: Option<i64>) {
+    TEST_CLOCK.with(|c| c.set(at));
 }
 
 type Route = (Method, &'static str, Need, MethodRouter<App>);
@@ -179,19 +331,128 @@ fn routes() -> Vec<Route> {
         g("/settings", Public, get(web::shell)),
         g("/settings/users", Public, get(web::shell)),
         g("/settings/audit", Public, get(web::shell)),
-        g("/github", Public, get(web::github_shell)),
+        g("/health", Public, get(web::shell)),
+        g("/projects/{id}/activity", Public, get(web::shell)),
+        g("/projects/{id}/activity/{event}", Public, get(web::shell)),
+        g("/github", Public, get(web::shell)),
+        g("/github/handoff", Public, get(web::github_shell)),
+        // The user portal and the admin portal (`/mgmt`). The page holds no data and the API is
+        // the gate, so these are Public like the rest; the script sends the wrong role away.
+        g("/projects", Public, get(web::shell)),
+        g("/jobs", Public, get(web::shell)),
+        g("/account", Public, get(web::shell)),
+        g("/account/{*page}", Public, get(web::shell)),
+        g("/help", Public, get(web::shell)),
+        g("/help/{*page}", Public, get(web::shell)),
+        g("/mgmt", Public, get(web::shell)),
+        g("/mgmt/integrations/github", Public, get(web::shell)),
+        g("/mgmt/{*page}", Public, get(web::shell)),
         g("/assets/{file}", Public, get(web::asset)),
+        g("/install/manifest.json", Public, get(install::manifest)),
+        g("/install/SHA256SUMS", Public, get(install::sums)),
+        g("/install/packages/{file}", Public, get(install::package)),
+        g("/install/runner.sh", Public, get(install::script)),
+        // For a load balancer or a container: no session, no database for `healthz`.
+        g("/healthz", Public, get(health::healthz)),
+        g("/readyz", Public, get(health::readyz)),
+        // Its own gate: the metrics token, an admin's session, and 404 while off.
+        g("/metrics", Need::Metrics, get(metrics::scrape)),
         g("/github/created", Admin, get(github_ui::created)),
         g("/api/v1/session", Public, get(api::session)),
         p("/api/v1/login", Public, post(api::login)),
         p("/api/v1/logout", User, post(api::logout)),
         p("/api/v1/setup", Public, post(api::setup)),
+        // Single sign-on. The browser takes these two before it has a session.
+        g("/api/auth/oidc/{id}/start", Public, get(sso::start)),
+        g("/api/auth/oidc/{id}/callback", Public, get(sso::callback)),
+        g("/api/v1/sso/providers", Admin, get(sso_admin::list)),
+        p("/api/v1/sso/providers", Admin, post(sso_admin::add)),
+        p("/api/v1/sso/providers/{id}", Admin, post(sso_admin::change)),
+        p(
+            "/api/v1/sso/providers/{id}/delete",
+            Admin,
+            post(sso_admin::delete),
+        ),
+        p(
+            "/api/v1/sso/providers/{id}/check",
+            Admin,
+            post(sso_admin::check),
+        ),
+        g("/api/v1/sso/identities", Admin, get(sso_admin::identities)),
+        p(
+            "/api/v1/sso/identities/{id}/unlink",
+            Admin,
+            post(sso_admin::unlink),
+        ),
+        p(
+            "/api/v1/sso/users/{id}/email",
+            Admin,
+            post(sso_admin::set_email),
+        ),
         p("/api/v1/password", User, post(users::password)),
+        g("/api/v1/home", User, get(home::get)),
+        g("/api/v1/account/sessions", User, get(sessions_list::list)),
+        g(
+            "/api/v1/account/sign-ins",
+            User,
+            get(sessions_list::sign_ins),
+        ),
+        p(
+            "/api/v1/account/sessions/revoke_others",
+            User,
+            post(sessions_list::revoke_others),
+        ),
+        p(
+            "/api/v1/account/sessions/{id}/revoke",
+            User,
+            post(sessions_list::revoke),
+        ),
         g("/api/v1/users", Admin, get(users::list)),
         p("/api/v1/users", Admin, post(users::add)),
         p("/api/v1/users/{id}", Admin, post(users::change)),
         p("/api/v1/users/{id}/access", Admin, post(users::set_access)),
-        g("/api/v1/audit", Admin, get(users::audit_log)),
+        g("/api/v1/audit", Admin, get(audit::api::list)),
+        g("/api/v1/audit/integrity", Admin, get(audit::api::integrity)),
+        g("/api/v1/audit/facets", Admin, get(audit::api::facets)),
+        p("/api/v1/audit/verify", Admin, post(audit::api::verify)),
+        p("/api/v1/audit/export", Admin, post(audit::api::export)),
+        g("/api/v1/audit/{id}", Admin, get(audit::api::entry)),
+        g("/api/v1/events", Admin, get(audit::api::events)),
+        g("/api/v1/events/{id}", Admin, get(audit::api::event)),
+        g(
+            "/api/v1/projects/{id}/events",
+            project(Viewer),
+            get(audit::api::project_events),
+        ),
+        g(
+            "/api/v1/projects/{id}/events/{event}",
+            project(Viewer),
+            get(audit::api::project_event),
+        ),
+        g("/api/v1/settings/logs", Admin, get(audit::api::integrity)),
+        p(
+            "/api/v1/settings/logs",
+            Admin,
+            post(audit::api::set_settings),
+        ),
+        g("/api/v1/me", User, get(tokens::me)),
+        g("/api/v1/openapi.json", Public, get(tokens::openapi::serve)),
+        g("/api/v1/tokens", User, get(tokens::list)),
+        p("/api/v1/tokens", User, post(tokens::create)),
+        p("/api/v1/tokens/{id}/revoke", User, post(tokens::revoke)),
+        p("/api/v1/tokens/revoke-all", User, post(tokens::revoke_all)),
+        g("/api/v1/admin/tokens", Admin, get(tokens::admin_list)),
+        p(
+            "/api/v1/admin/tokens/{id}/revoke",
+            Admin,
+            post(tokens::admin_revoke),
+        ),
+        p(
+            "/api/v1/admin/api-settings",
+            Admin,
+            post(tokens::set_settings),
+        ),
+        g("/api/v1/health/stats", Admin, get(health::stats)),
         g("/api/v1/projects", User, get(api::projects)),
         p("/api/v1/projects", Admin, post(projects::add)),
         p(
@@ -211,13 +472,26 @@ fn routes() -> Vec<Route> {
             post(projects::validate),
         ),
         g("/api/v1/projects/{id}", project(Viewer), get(api::project)),
+        g(
+            "/api/v1/projects/{id}/runs",
+            project(Viewer),
+            get(api::runs),
+        ),
         p(
             "/api/v1/projects/{id}/runs",
             project(Operator),
             post(api::start_run),
         ),
+        // Session only, as every route that is not a runner's. Needs a "read" declaration
+        // when user-level API tokens declare theirs per route.
+        g("/api/v1/runs", User, get(runs_list::list)),
         g("/api/v1/runs/{id}", run(Viewer), get(api::run)),
         g("/api/v1/runs/{id}/events", run(Viewer), get(api::events)),
+        g(
+            "/api/v1/runs/{id}/steps/{idx}/log",
+            run(Viewer),
+            get(api::step_log),
+        ),
         p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
         g("/api/v1/runners", Admin, get(api::runners)),
         p(
@@ -233,12 +507,124 @@ fn routes() -> Vec<Route> {
             Admin,
             post(api::runner_scope),
         ),
+        g(
+            "/api/v1/jenkins/connections",
+            Admin,
+            get(jenkins::connections),
+        ),
+        // A pasted CA certificate can be longer than the usual 64 KiB body.
+        p(
+            "/api/v1/jenkins/connections",
+            Admin,
+            post(jenkins::save).layer(DefaultBodyLimit::max(256 * 1024)),
+        ),
+        p(
+            "/api/v1/jenkins/test",
+            Admin,
+            post(jenkins::test).layer(DefaultBodyLimit::max(256 * 1024)),
+        ),
+        p(
+            "/api/v1/jenkins/connections/{id}/remove",
+            Admin,
+            post(jenkins::remove),
+        ),
+        p(
+            "/api/v1/jenkins/connections/{id}/scan/cancel",
+            Admin,
+            post(jenkins::cancel_scan),
+        ),
+        p(
+            "/api/v1/jenkins/connections/{id}/scan",
+            Admin,
+            post(jenkins::start_scan),
+        ),
+        g(
+            "/api/v1/jenkins/connections/{id}/scan",
+            Admin,
+            get(jenkins::scan_state),
+        ),
+        g(
+            "/api/v1/jenkins/connections/{id}/jobs",
+            Admin,
+            get(jenkins::jobs),
+        ),
+        p(
+            "/api/v1/jenkins/connections/{id}/import",
+            Admin,
+            post(jenkins::import).layer(DefaultBodyLimit::max(256 * 1024)),
+        ),
+        g(
+            "/api/v1/jenkins/connections/{id}/report",
+            Admin,
+            get(jenkins::report),
+        ),
+        g("/api/v1/jenkins/jobs/{id}", Admin, get(jenkins::job)),
+        p(
+            "/api/v1/jenkins/jobs/{id}/draft",
+            Admin,
+            post(jenkins::save_draft),
+        ),
         g("/api/v1/github", Admin, get(github_ui::show)),
         p("/api/v1/github/connect", Admin, post(github_ui::connect)),
         p(
             "/api/v1/github/projects",
             Admin,
             post(github_ui::add_project),
+        ),
+        g("/api/v1/channels", Admin, get(notify::routes::list)),
+        p("/api/v1/channels", Admin, post(notify::routes::add)),
+        p("/api/v1/channels/{id}", Admin, post(notify::routes::change)),
+        p(
+            "/api/v1/channels/{id}/delete",
+            Admin,
+            post(notify::routes::remove),
+        ),
+        p(
+            "/api/v1/channels/{id}/test",
+            Admin,
+            post(notify::routes::test),
+        ),
+        g(
+            "/api/v1/projects/{id}/notifications",
+            project(Maintainer),
+            get(notify::routes::project_get),
+        ),
+        p(
+            "/api/v1/projects/{id}/notifications",
+            project(Maintainer),
+            post(notify::routes::project_set),
+        ),
+        g("/api/v1/bitbucket", Admin, get(bitbucket_ui::show)),
+        p(
+            "/api/v1/bitbucket/connect",
+            Admin,
+            post(bitbucket_ui::connect),
+        ),
+        p(
+            "/api/v1/bitbucket/projects",
+            Admin,
+            post(bitbucket_ui::add_project),
+        ),
+        p(
+            "/api/v1/bitbucket/clone-token",
+            Admin,
+            post(bitbucket_ui::clone_token),
+        ),
+        p(
+            "/api/v1/bitbucket/clone-fallback",
+            Admin,
+            post(bitbucket_ui::clone_fallback),
+        ),
+        p(
+            "/api/v1/projects/{id}/disconnect",
+            Admin,
+            post(hooks::disconnect),
+        ),
+        // Public, and proven by the signature instead: see `hooks::receive`.
+        p(
+            "/api/v1/hooks/{key}",
+            Public,
+            post(hooks::receive).layer(DefaultBodyLimit::max(hooks::MAX_BODY)),
         ),
         p(
             "/api/v1/runner/register",
@@ -267,13 +653,18 @@ fn routes() -> Vec<Route> {
             post(runner_api::finish),
         ),
     ]
+    .into_iter()
+    .chain(shipper::routes())
+    .collect()
 }
 
 fn router(app: App) -> Router {
     routes()
         .into_iter()
-        .fold(Router::new(), |router, (_, path, need, method)| {
-            let gate = middleware::from_fn_with_state((app.clone(), need), auth::authorize);
+        .fold(Router::new(), |router, (verb, path, need, method)| {
+            // What an API token may do here: closed unless tokens::declared says otherwise.
+            let usage = tokens::declared(&verb, path);
+            let gate = middleware::from_fn_with_state((app.clone(), need, usage), auth::authorize);
             router.route(path, method.layer(gate))
         })
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -281,17 +672,80 @@ fn router(app: App) -> Router {
         .with_state(app)
 }
 
-/// CSRF check on the way in, security headers on the way out.
-async fn guard(State(app): State<App>, request: Request, next: Next) -> Response {
+/// CSRF check on the way in, security headers on the way out, and the request id and origin
+/// that every entry of the audit and event logs written under it carries. It is also where a
+/// request meets the limits: a deadline for its body, and room for it among the others.
+async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Response {
+    use tracing::Instrument;
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);
-    // The runner API takes a bearer credential and no cookie, so there is nothing to forge.
-    let runner = request.uri().path().starts_with("/api/v1/runner/");
-    let mut response = if safe || runner || same_origin(&app, &request) {
-        next.run(request).await
-    } else {
-        (StatusCode::FORBIDDEN, "cross-origin request refused").into_response()
+    // The runner API takes a bearer credential and no cookie, and a webhook a signature, so
+    // there is nothing to forge: the forge's servers send no `Origin` of ours.
+    let path = request.uri().path().to_owned();
+    let outside = path.starts_with("/api/v1/runner/") || path.starts_with("/api/v1/hooks/");
+    // So does a request with an API token: a browser never adds `Authorization: Bearer mgt_…`
+    // by itself, and a page of another site cannot add it. The gate never reads the session
+    // cookie of such a request, so the two kinds cannot be mixed up.
+    let token = tokens::bearer(request.headers()).is_some();
+    // Who the client is, once, for everything below: the limiter, the audit log, the single
+    // sign-on cap. Behind a trusted proxy that is the address it forwarded, not its own; the
+    // peer's port stays, as nothing reads the port of a client.
+    if let Some(peer) = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
+    {
+        let client = edge::client_address(peer.ip(), &app.trusted_proxies, request.headers());
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(SocketAddr::new(
+                client,
+                peer.port(),
+            )));
+    }
+    let info = audit::Req {
+        id: audit::new_request_id(),
+        address: request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<SocketAddr>>()
+            .map(|c| c.0.ip().to_string()),
+        user_agent: request
+            .headers()
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_owned(),
     };
+    let id = info.id.clone();
+    let span = tracing::info_span!("request", request_id = %id);
+    let work = async {
+        // Liveness and readiness touch nothing and must answer when the rest is busy.
+        let probe = path == "/healthz" || path == "/readyz";
+        let Ok(_room) = app.limits.in_flight.clone().try_acquire_owned() else {
+            if !probe {
+                return busy();
+            }
+            return next.run(request).instrument(span).await;
+        };
+        if !safe {
+            // The body arrives at the client's pace. All of it, on every route, has a deadline.
+            request = request.map(|body| edge::bounded(body, app.limits.body));
+        }
+        if safe || outside || token || same_origin(&app, &request) {
+            next.run(request).instrument(span).await
+        } else {
+            error_response(
+                StatusCode::FORBIDDEN,
+                "cross_origin",
+                "cross-origin request refused",
+            )
+        }
+    };
+    let mut response = audit::scoped(info, work).await;
+    app.metrics.answered(&path, response.status());
     let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        headers.insert("x-request-id", value);
+    }
     for (name, value) in [
         (
             header::CONTENT_SECURITY_POLICY,
@@ -307,6 +761,27 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
             .entry(name)
             .or_insert(HeaderValue::from_static(value));
     }
+    if app.hsts {
+        // A year, for this host only: a subdomain may still be plain http.
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
+    response
+}
+
+/// Over the number of requests served at once: answered at once, not queued, so that a flood
+/// costs the server nothing but this.
+fn busy() -> Response {
+    let mut response = error_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "overloaded",
+        "The server is busy. Try again in a moment.",
+    );
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
     response
 }
 
@@ -325,19 +800,11 @@ fn same_origin(app: &Inner, request: &Request) -> bool {
     }
 }
 
-async fn open_db(data_dir: &std::path::Path) -> anyhow::Result<SqlitePool> {
-    let options = SqliteConnectOptions::new()
-        .filename(data_dir.join("millgate.db"))
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
-        .foreign_keys(true);
-    // ponytail: one connection serialises every query. Add a read pool if list pages get slow.
-    let db = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(options)
-        .await?;
-    sqlx::migrate!().run(&db).await?;
-    Ok(db)
+/// Browsers are told to use https only when it is what this instance is reached by: it serves TLS
+/// itself, or the URL people open is `https://` (a proxy terminates it). A plain-http trial on
+/// loopback must not pin the browser to https for a year.
+fn wants_hsts(tls: bool, external_url: Option<&str>) -> bool {
+    tls || external_url.is_some_and(|u| u.starts_with("https://"))
 }
 
 /// Passwords and runner credentials cross a plain connection in the clear.
@@ -355,19 +822,34 @@ fn check_transport(listen: SocketAddr, tls: bool, insecure_http: bool) -> anyhow
 
 pub async fn run(options: Options) -> anyhow::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
+    // Before anything is created, and without the value in the error.
+    let token = metrics::load_token(options.metrics_token, options.metrics_token_file.as_deref())?;
+    let metrics = metrics::Metrics::new(token.as_deref())?;
+    // It ends up in a shell script, so a value with anything unusual in it stops the start.
+    let external_url = options
+        .external_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(install::validate_external_url)
+        .transpose()?;
     check_transport(
         options.listen,
         options.tls_cert.is_some(),
         options.insecure_http,
     )?;
+    let hsts = wants_hsts(options.tls_cert.is_some(), external_url.as_deref());
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(options.data_dir.join("logs"))
         .with_context(|| format!("cannot create {}", options.data_dir.display()))?;
-    let db = open_db(&options.data_dir).await?;
+    // Before the database is opened: a missing key must not be made up for a database that has one.
+    Key::check_not_lost(&options.data_dir, options.master_key_file.as_deref())?;
+    let store = db::Db::open(&options.data_dir).await?;
+    jenkins::fail_interrupted(&store).await?;
 
-    let setup_token = if auth::has_users(&db).await? {
+    let setup_token = if auth::has_users(&store).await? {
         None
     } else {
         let token = auth::random_token("mgsetup")?;
@@ -376,25 +858,40 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     };
     let key = Key::load(&options.data_dir, options.master_key_file.as_deref())?;
     let github = github::Client::new(&options.github_api_url)?;
+    let bitbucket = bitbucket::Client::new(&options.bitbucket_api_url)?;
     let app: App = Arc::new(Inner {
-        db,
+        #[cfg(test)]
+        db: store.pool().clone(),
+        store,
         key,
         github,
+        bitbucket,
+        clock: Mutex::default(),
         max_step_timeout: options.max_step_timeout,
+        install: install::Install::new(options.package_dir),
         poll_now: tokio::sync::Notify::new(),
         poll_cursor: Default::default(),
         manifest_state: Mutex::new(None),
         status_retry: Mutex::default(),
         data_dir: options.data_dir,
         lease_secs: options.lease_secs,
-        external_url: options
-            .external_url
-            .map(|u| u.trim_end_matches('/').to_owned()),
+        external_url,
         setup_token: Mutex::new(setup_token),
-        hashing: Arc::new(Semaphore::new(4)),
+        hashing: Arc::new(Semaphore::new(HASHING_PERMITS)),
         decoy_hash: OnceCell::new(),
         limiter: Default::default(),
+        tokens: tokens::State::new(options.api_rate_limit),
+        metrics,
+        notify: notify::Notifier::new()?,
+        sso: sso::State::new()?,
+        jenkins_scans: Mutex::default(),
+        shipping: Default::default(),
+        log_lock: tokio::sync::Mutex::new(()),
+        trusted_proxies: options.trusted_proxy,
+        limits: edge::Limits::default(),
+        hsts,
     });
+    app.metrics.measure(&app);
 
     // Time the server was down does not count against a lease.
     queue::renew_all(&app).await?;
@@ -409,6 +906,20 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     });
 
     poll::start(app.clone(), Duration::from_secs(options.poll_secs));
+    notify::start(app.clone());
+    shipper::start(app.clone());
+    audit::events::start(app.clone());
+    audit::events::emit(
+        &app,
+        audit::events::Event::new("system.started")
+            .target(audit::Subject::new(
+                audit::types::TargetKind::System,
+                None,
+                "MillGate",
+            ))
+            .value(env!("CARGO_PKG_VERSION")),
+    )
+    .await;
 
     let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
     let listen = options.listen;
@@ -419,11 +930,15 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
                     .await
                     .context("cannot load the TLS certificate or key")?;
                 tracing::info!(%listen, "serving https");
-                axum_server::bind_rustls(listen, tls).serve(service).await?;
+                let mut server = axum_server::bind_rustls(listen, tls);
+                server.http_builder().http1().header_read_timeout(HEADERS);
+                server.first_request_timeout(HEADERS).serve(service).await?;
             }
             _ => {
                 tracing::info!(%listen, "serving http");
-                axum_server::bind(listen).serve(service).await?;
+                let mut server = axum_server::bind(listen);
+                server.http_builder().http1().header_read_timeout(HEADERS);
+                server.first_request_timeout(HEADERS).serve(service).await?;
             }
         }
         anyhow::Ok(())
@@ -468,8 +983,37 @@ mod tests {
         ("GET", "/settings"),
         ("GET", "/settings/users"),
         ("GET", "/settings/audit"),
+        ("GET", "/health"),
+        ("GET", "/projects/{id}/activity"),
+        ("GET", "/projects/{id}/activity/{event}"),
         ("GET", "/github"),
+        ("GET", "/github/handoff"),
+        // The user portal and the admin portal: the page holds no data, the API is the gate.
+        ("GET", "/projects"),
+        ("GET", "/jobs"),
+        ("GET", "/account"),
+        ("GET", "/account/{*page}"),
+        ("GET", "/help"),
+        ("GET", "/help/{*page}"),
+        ("GET", "/mgmt"),
+        ("GET", "/mgmt/integrations/github"),
+        ("GET", "/mgmt/{*page}"),
         ("GET", "/assets/{file}"),
+        // The API's own description. It holds no secret and no data of this instance.
+        ("GET", "/api/v1/openapi.json"),
+        // Liveness and readiness: a fixed word, or the name of the check that fails.
+        ("GET", "/healthz"),
+        ("GET", "/readyz"),
+        // Authenticated by the signature of the forge, which only the project's own hook has.
+        ("POST", "/api/v1/hooks/{key}"),
+        // Single sign-on: the person has no session yet. What makes these safe is in sso.rs.
+        ("GET", "/api/auth/oidc/{id}/start"),
+        ("GET", "/api/auth/oidc/{id}/callback"),
+        // Packages, checksums and the install script: files, not data, and no secret in them.
+        ("GET", "/install/manifest.json"),
+        ("GET", "/install/SHA256SUMS"),
+        ("GET", "/install/packages/{file}"),
+        ("GET", "/install/runner.sh"),
         // Says only whether this request is logged in and whether an admin exists.
         ("GET", "/api/v1/session"),
         ("POST", "/api/v1/login"),
@@ -477,33 +1021,110 @@ mod tests {
         ("POST", "/api/v1/runner/register"),
     ];
 
+    /// Every log line of every test of this binary, kept in memory.
+    #[derive(Clone, Default)]
+    pub struct Logs(pub Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Logs {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
+        type Writer = Logs;
+
+        fn make_writer(&'a self) -> Logs {
+            self.clone()
+        }
+    }
+
+    /// One subscriber for the process, for the tests that look for secrets in the log: a scoped
+    /// one would miss the events of callsites that another thread registered first.
+    pub fn captured_logs() -> Logs {
+        static LOGS: std::sync::OnceLock<Logs> = std::sync::OnceLock::new();
+        LOGS.get_or_init(|| {
+            let logs = Logs::default();
+            let _ = tracing::subscriber::set_global_default(
+                tracing_subscriber::fmt()
+                    .json()
+                    .with_max_level(tracing::Level::TRACE)
+                    .with_writer(logs.clone())
+                    .finish(),
+            );
+            logs
+        })
+        .clone()
+    }
+
     pub async fn test_app() -> anyhow::Result<(App, PathBuf)> {
         test_app_at(github::API).await
     }
 
     pub async fn test_app_at(api: &str) -> anyhow::Result<(App, PathBuf)> {
+        test_app_with(api, bitbucket::API).await
+    }
+
+    pub async fn test_app_with(api: &str, bitbucket_api: &str) -> anyhow::Result<(App, PathBuf)> {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/test-data")
             .join(auth::random_token("d")?);
         std::fs::create_dir_all(dir.join("logs"))?;
-        let app = Arc::new(Inner {
-            db: open_db(&dir).await?,
-            data_dir: dir.clone(),
+        Ok((test_app_in_with(&dir, api, bitbucket_api).await?, dir))
+    }
+
+    /// The server over the data in `dir`: a second one is a restart.
+    pub async fn test_app_in(dir: &std::path::Path, api: &str) -> anyhow::Result<App> {
+        test_app_in_with(dir, api, bitbucket::API).await
+    }
+
+    pub async fn test_app_in_with(
+        dir: &std::path::Path,
+        api: &str,
+        bitbucket_api: &str,
+    ) -> anyhow::Result<App> {
+        let store = db::Db::open(dir).await?;
+        Ok(Arc::new(Inner {
+            db: store.pool().clone(),
+            store,
+            data_dir: dir.to_path_buf(),
             lease_secs: 60,
             external_url: Some("https://ci.example".into()),
-            key: Key::load(&dir, None)?,
+            key: Key::load(dir, None)?,
             github: github::Client::new(api)?,
+            bitbucket: bitbucket::Client::new(bitbucket_api)?,
+            clock: Mutex::default(),
             max_step_timeout: 3600,
+            // A listing that is never old, so that a test sees the files it has just put there.
+            install: install::Install::tuned(
+                dir.join("packages"),
+                Duration::ZERO,
+                Duration::from_secs(600),
+            ),
             poll_now: tokio::sync::Notify::new(),
             poll_cursor: Default::default(),
             manifest_state: Mutex::new(None),
             status_retry: Mutex::default(),
             setup_token: Mutex::new(Some(auth::hash_token("t"))),
-            hashing: Arc::new(Semaphore::new(4)),
+            hashing: Arc::new(Semaphore::new(HASHING_PERMITS)),
             decoy_hash: OnceCell::new(),
             limiter: Default::default(),
-        });
-        Ok((app, dir))
+            tokens: Default::default(),
+            metrics: metrics::Metrics::new(None)?,
+            notify: notify::Notifier::new()?,
+            sso: sso::State::new()?,
+            jenkins_scans: Mutex::default(),
+            shipping: Default::default(),
+            log_lock: tokio::sync::Mutex::new(()),
+            trusted_proxies: Vec::new(),
+            limits: edge::Limits::default(),
+            hsts: false,
+        }))
     }
 
     async fn status(app: &App, request: Request) -> anyhow::Result<StatusCode> {
@@ -512,12 +1133,19 @@ mod tests {
 
     #[tokio::test]
     async fn every_non_public_route_refuses_anonymous_requests() -> anyhow::Result<()> {
-        let (app, dir) = test_app().await?;
+        let (mut app, dir) = test_app().await?;
+        // `/metrics` is 404 while it is off, which is a refusal of its own kind.
+        Arc::get_mut(&mut app).context("shared")?.metrics =
+            metrics::Metrics::new(Some(&"t".repeat(32)))?;
         for (method, path, _, _) in routes() {
             if PUBLIC.contains(&(method.as_str(), path)) {
                 continue;
             }
-            let uri = path.replace("{id}", "1").replace("{idx}", "1") + "?offset=0";
+            let uri = path
+                .replace("{id}", "1")
+                .replace("{idx}", "1")
+                .replace("{event}", "1")
+                + "?offset=0";
             // With the right origin, so that a 403 here is not the CSRF check hiding a gap.
             for credential in ["", "Bearer mgr_wrong"] {
                 let request = Request::builder()
@@ -563,12 +1191,16 @@ mod tests {
         }
         // Every other state change too, the ones without a body included.
         for (method, path, _, _) in routes() {
-            if method == Method::GET || path.starts_with("/api/v1/runner/") {
+            // The runner API and the webhook route are outside this check, and have their own.
+            if method == Method::GET
+                || path.starts_with("/api/v1/runner/")
+                || path.starts_with("/api/v1/hooks/")
+            {
                 continue;
             }
             let request = Request::builder()
                 .method(method)
-                .uri(path.replace("{id}", "1"))
+                .uri(path.replace("{id}", "1").replace("{event}", "1"))
                 .header("sec-fetch-site", "cross-site")
                 .body(Body::empty())?;
             assert_eq!(
@@ -656,10 +1288,9 @@ mod tests {
     async fn a_log_stream_ends_with_the_session() -> anyhow::Result<()> {
         let (app, dir) = test_app().await?;
         let cookie = log_in(&app, "").await?;
-        sqlx::raw_sql(
-            "INSERT INTO projects (id, name, repo_url, labels)
-               VALUES (1, 'p', 'https://h/r', '');
-             INSERT INTO runs (id, project_id, state, created_at) VALUES (1, 1, 'queued', 0);",
+        fixtures::project_with_id(&app.db, 1, "p", "https://h/r", "", "").await?;
+        sqlx::query(
+            "INSERT INTO runs (id, project_id, state, created_at) VALUES (1, 1, 'queued', 0)",
         )
         .execute(&app.db)
         .await?;
