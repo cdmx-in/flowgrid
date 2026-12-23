@@ -1224,8 +1224,9 @@ async fn an_image_only_this_host_has_is_refused_by_default() -> anyhow::Result<(
     Ok(())
 }
 
-/// gVisor and Kata are not installed where this runs. The daemon's second name for runc
-/// stands in: it shows the flag reaches the container, not what a sandbox does.
+/// Where gVisor or Kata is installed, CI's `sandbox` job names it in FLOWGRID_RUNTIME. Elsewhere
+/// the daemon's second name for runc stands in: it shows the flag reaches the container, not what
+/// a sandbox does.
 #[tokio::test]
 async fn a_runner_uses_the_runtime_asked_for_or_does_not_start() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
@@ -1243,8 +1244,9 @@ async fn a_runner_uses_the_runtime_asked_for_or_does_not_start() -> anyhow::Resu
     })
     .await?;
 
-    let runtime = "io.containerd.runc.v2";
-    let _runner = h.start_runner_with("r", &["--runtime", runtime])?;
+    let runtime =
+        std::env::var("FLOWGRID_RUNTIME").unwrap_or_else(|_| "io.containerd.runc.v2".to_owned());
+    let _runner = h.start_runner_with("r", &["--runtime", &runtime])?;
     let run = h.run(&project).await?;
     let filter = format!("label=flowgrid.runner={}", h.owners[0]);
     let used = until("the step container", 90, async || {
