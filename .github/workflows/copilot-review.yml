@@ -1,0 +1,79 @@
+name: copilot-review
+
+# Asks for a Copilot code review when a pull request is opened, reopened or marked ready, and on
+# demand. It never checks out or runs pull request code: it makes one REST call and nothing else.
+# The review itself is Copilot's (docs/CI.md). A refusal is a warning, never a red check, because
+# this is advice and must not block a merge. A manual run does fail, so that a setup problem shows.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: number
+
+permissions: {}
+
+concurrency:
+  group: copilot-review-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  request:
+    name: Request a Copilot review
+    # Not forks (their token is read-only and their code is not ours), not Dependabot, not drafts
+    # (ready_for_review fires when a draft is opened up). A manual run is checked in the script.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]' &&
+       github.event.pull_request.draft == false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Request a Copilot code review
+        env:
+          # A token that may request reviews can be kept in this secret. Without it, the job tries
+          # the workflow's own token, which GitHub's documentation does not promise (docs/CI.md).
+          GH_TOKEN: ${{ secrets.COPILOT_REVIEW_TOKEN || github.token }}
+          TOKEN_NAME: ${{ secrets.COPILOT_REVIEW_TOKEN != '' && 'COPILOT_REVIEW_TOKEN' || 'GITHUB_TOKEN' }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          case "$PR" in '' | *[!0-9]*) echo "::error::the pull request number is not a number"; exit 1 ;; esac
+
+          skip() { echo "::notice title=Copilot review skipped::#$PR: $1"; exit 0; }
+          # A refusal is a warning on a pull request event, and a failure on a manual run.
+          refuse() {
+            echo "::warning title=Copilot review not requested::#$PR: $1"
+            if [ "$EVENT" = workflow_dispatch ]; then exit 1; fi
+            exit 0
+          }
+
+          # The same rules for a manual run as for an event, read from the API.
+          read -r state draft head author < <(gh api "repos/$REPO/pulls/$PR" \
+            --jq '"\(.state) \(.draft) \(.head.repo.full_name // "-") \(.user.login)"') ||
+            refuse "could not read the pull request with $TOKEN_NAME"
+          [ "$state" = open ] || skip "it is $state"
+          [ "$draft" = false ] || skip "it is a draft"
+          [ "$head" = "$REPO" ] || skip "it comes from a fork"
+          [ "$author" != 'dependabot[bot]' ] || skip "it is from Dependabot"
+
+          if out=$(gh api --method POST --silent \
+            -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$REPO/pulls/$PR/copilot-code-review" 2>&1); then
+            echo "::notice title=Copilot review requested::#$PR, with $TOKEN_NAME"
+            exit 0
+          fi
+
+          # The answer is GitHub's own error text. Workflow commands in it are defused anyway.
+          detail=$(printf '%s' "$out" | tr '\r\n' '  ' | sed 's/::/: :/g' | head -c 400)
+          case "$out" in
+            *'HTTP 409'*) skip "a Copilot review is already pending" ;;
+          esac
+          refuse "GitHub answered: $detail. Is Copilot code review enabled for this repository, and may $TOKEN_NAME request it? See docs/CI.md."
