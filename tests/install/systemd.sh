@@ -18,7 +18,8 @@ login='{"email":"admin@example.com","password":"correct horse battery"}'
 work=$(mktemp -d)
 auth=()
 
-"$bin" server --data-dir "$work/data" --listen 127.0.0.1:18091 --package-dir "$packages" >"$work/server.log" 2>&1 &
+"$bin" server --data-dir "$work/data" --listen 127.0.0.1:18091 --external-url "$url" --package-dir "$packages" \
+  >"$work/server.log" 2>&1 &
 server=$!
 finish() {
   rc=$?

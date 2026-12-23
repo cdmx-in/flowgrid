@@ -75,7 +75,9 @@ jobs:
           echo "$GVISOR_SHA256  gvisor.tar.zstd" | sha256sum -c -
           sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin
           rm gvisor.tar.zstd
-          sudo /usr/local/bin/runsc install
+          # Each run has its own Docker network, and gVisor's own network stack cannot reach Docker's
+          # DNS there (gVisor FAQ, "docker-bridge"; docs/GETTING_STARTED.md says what this costs).
+          sudo /usr/local/bin/runsc install -- --network=host
           sudo systemctl restart docker
       - name: Install Kata Containers
         if: matrix.runtime == 'kata'
@@ -84,7 +86,10 @@ jobs:
           echo "$KATA_SHA256  kata.tar.zst" | sha256sum -c -
           sudo tar --zstd -xf kata.tar.zst -C /
           rm kata.tar.zst
-          sudo ln -s /opt/kata/bin/containerd-shim-kata-v2 /usr/local/bin/
+          # Where the shim is differs between releases.
+          shim=$(find /opt/kata -name containerd-shim-kata-v2 -type f | sort | head -1)
+          echo "shim: $shim"
+          sudo ln -s "$shim" /usr/local/bin/containerd-shim-kata-v2
           config=$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
           jq '.runtimes.kata = {runtimeType: "io.containerd.kata.v2"}' <<<"$config" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
