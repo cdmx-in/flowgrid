@@ -1067,7 +1067,6 @@ kbd { font-family: var(--mono); font-size: 0.85em; padding: 0 var(--space-1); ba
 @media (min-width: 56.01rem) {
   [data-ambient="on"] .side { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, transparent), transparent 10rem), color-mix(in srgb, var(--surface) 62%, transparent); }
   [data-ambient="on"] .side.admin { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent) 4%, transparent) 10rem), color-mix(in srgb, var(--surface) 62%, transparent); }
-  [data-ambient="on"] .side-foot { background: color-mix(in srgb, var(--surface) 82%, transparent); }
   :root[data-theme="light"][data-ambient="on"] .side { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, transparent), transparent 10rem), color-mix(in srgb, var(--surface) 75%, transparent); }
   :root[data-theme="light"][data-ambient="on"] .side.admin { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent) 4%, transparent) 10rem), color-mix(in srgb, var(--surface) 75%, transparent); }
 }

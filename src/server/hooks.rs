@@ -57,6 +57,8 @@ fn tag(value: &str) -> Option<Vec<u8>> {
 /// makes them. Anything else cannot be one of ours, and costs no query.
 fn key_shaped(key: &str) -> bool {
     key.strip_prefix("fghook_")
+        // Registered at the forge under the old name, and not registered again.
+        .or_else(|| key.strip_prefix("mghook_"))
         .is_some_and(|rest| rest.len() == 64 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
@@ -315,6 +317,7 @@ mod tests {
     #[test]
     fn only_a_key_we_made_is_looked_up() {
         assert!(super::key_shaped(&format!("fghook_{}", "0f".repeat(32))));
+        assert!(super::key_shaped(&format!("mghook_{}", "0f".repeat(32))));
         for bad in ["", "fghook_", "fghook_zz", "short"] {
             assert!(!super::key_shaped(bad), "{bad}");
         }

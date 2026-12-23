@@ -710,7 +710,7 @@ not trusted for anything, so the logic above stays the single path. Details:
   delivery seen before, byte for byte, within an hour is accepted and dropped, so a captured
   delivery cannot be used again. Distinct deliveries need the secret.
 - **Cost.** The route is open to the internet: a bad signature costs a database lookup (none, for a
-  key that is not 71 characters of `fghook_` and hex) and, for a known key, one HMAC over at most
+  key that is not 71 characters of `fghook_` (or the older `mghook_`) and hex) and, for a known key, one HMAC over at most
   1 MiB. There is no rate limit of its own; set one on that path in the proxy.
 ## 8. Fork and pull-request trust
 

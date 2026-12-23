@@ -20,8 +20,9 @@ function SignInPanel() {
     <section className="panel signin-setting" aria-label="Sign-in">
       <h2>Sign-in</h2>
       <label className="ambient-toggle">
-        <input type="checkbox" role="switch" checked={on} disabled={!!locked || action.busy} aria-labelledby={name} aria-describedby={hint}
+        <input type="checkbox" role="switch" checked={on} disabled={!!locked} aria-busy={action.busy} aria-labelledby={name} aria-describedby={hint}
           onChange={(e) => {
+            if (action.busy) return; // not `disabled` while saving: that drops keyboard focus
             const password_login = e.target.checked;
             action.run(async () => { try { await api("/settings/signin", { password_login }); } finally { await reload(); } });
           }} />
