@@ -43,7 +43,7 @@ pub async fn register(
         return Err(bad("capacity: 1 to 64"));
     }
     let token = auth::hash_token(&body.token);
-    let credential = auth::random_token("mgr")?;
+    let credential = auth::random_token("fgr")?;
     let hash = auth::hash_token(&credential);
     let tx = app.store.begin().await?;
     let registration = fleet::Registration {

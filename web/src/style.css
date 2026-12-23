@@ -8,6 +8,7 @@
   --teal: #62c6c6; --sand: #d9a85c; --rose: #e49ab5;
   /* The light of the background scene (ambient.css), and the cooler one of the admin portal. */
   --amb-warm: #e0902a; --amb-cool: #3f8fe0; --amb-dust: #f3e3c4; --amb-admin-warm: #8e9de0; --amb-admin-cool: #2fb0a6;
+  --amb-mid: #b2609a; --amb-admin-mid: #4f8fd0;
   --grid: rgba(255, 255, 255, 0.025);
   --sky-a: #0a0d14; --sky-b: #11151f;
   --log-bg: #08090c;
@@ -38,6 +39,7 @@
   --warn: #235ba0; --ok: #146a3b; --bad: #a82c36; --queued: #6a4aa8;
   --teal: #0f6a69; --sand: #7a5714; --rose: #9c3059;
   --amb-warm: #f0a030; --amb-cool: #4a9be8; --amb-dust: #9a7a45; --amb-admin-warm: #7f90e0; --amb-admin-cool: #2fb0a6;
+  --amb-mid: #c56aa8; --amb-admin-mid: #4f8fd0;
   --grid: rgba(0, 0, 0, 0.035);
   --sky-a: #f5f4ee; --sky-b: #efe6d0;
   --log-bg: #f7f6f0;
@@ -135,7 +137,7 @@ input[type="checkbox"] { margin: 0; }
 .brand { flex: 1; min-width: 0; overflow: hidden; min-height: var(--tap); color: var(--bright); text-decoration: none; white-space: nowrap; }
 .brand small { display: block; font-size: 0.75rem; font-weight: 400; color: var(--muted); }
 .logo { border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
-.portal-chip { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font: 600 0.75rem/1.6 var(--sans); }
+.portal-chip { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); font: 600 0.75rem/1.6 var(--sans); }
 .side nav { display: grid; gap: var(--space-0); min-width: 0; }
 .side nav.switch { display: flex; gap: var(--space-1); padding: var(--space-1); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .side nav.switch a { flex: 1; justify-content: center; min-height: 2rem; padding: 0 var(--space-2); font-size: 0.8125rem; }
@@ -315,11 +317,11 @@ summary::-webkit-details-marker { display: none; }
 .cursor { display: block; width: 0.5rem; height: 1.1em; margin: var(--space-1) 0 0 var(--gutter); background: var(--muted); border-radius: var(--radius-sm); }
 
 /* Empty and loading */
-.empty { display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-7) var(--space-4); text-align: center; border: 1px dashed var(--line); border-radius: var(--radius-lg); overflow-wrap: anywhere; }
+.empty { position: relative; isolation: isolate; overflow: hidden; display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-7) var(--space-4); text-align: center; border: 1px dashed var(--line); border-radius: var(--radius-lg); overflow-wrap: anywhere; }
 .empty > * { margin: 0; }
 .empty p { max-width: 46ch; color: var(--muted); text-wrap: pretty; }
 .empty-action { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-3); }
-.void { width: 2.2rem; height: 2.2rem; fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: round; }
+.void { box-sizing: content-box; width: 1.75rem; height: 1.75rem; padding: var(--space-3); fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linejoin: round; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-2); }
 .loading { display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-8) var(--space-4); color: var(--muted); animation: fade 0.2s 0.15s backwards; }
 .ring { width: 2rem; height: 2rem; border-radius: var(--radius-pill); border: 2px solid var(--line); border-top-color: var(--muted); animation: spin 0.8s linear infinite; }
 
@@ -328,11 +330,11 @@ summary::-webkit-details-marker { display: none; }
 .welcome-art { position: relative; width: 100%; max-width: 64rem; height: clamp(88px, 12vw, 150px); flex: none; overflow: hidden; }
 .scene {
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.85; filter: saturate(0.55) brightness(0.8);
-  -webkit-mask-image: linear-gradient(to right, transparent, var(--ink) 16%, var(--ink) 84%, transparent), linear-gradient(to bottom, transparent, var(--ink) 35%, var(--ink) 55%, transparent);
-  mask-image: linear-gradient(to right, transparent, var(--ink) 16%, var(--ink) 84%, transparent), linear-gradient(to bottom, transparent, var(--ink) 35%, var(--ink) 55%, transparent);
-  -webkit-mask-composite: source-in; mask-composite: intersect;
+  -webkit-mask-image: radial-gradient(closest-side, var(--ink) 50%, transparent);
+  mask-image: radial-gradient(closest-side, var(--ink) 50%, transparent);
 }
-:root[data-theme="light"] .scene { opacity: 0.55; filter: saturate(0.4) brightness(1.15); }
+/* By day scene.ts paints a pale drawing with no sky of its own: here it is only lifted a little. */
+:root[data-theme="light"] .scene { opacity: 0.95; filter: saturate(0.75) brightness(1.2); }
 .welcome-form { width: 100%; max-width: 26rem; margin-top: var(--space-2); padding: var(--space-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-2); }
 .welcome-form h1 { margin-bottom: var(--space-2); }
 .welcome-form form { margin-top: var(--space-5); }
@@ -884,7 +886,7 @@ kbd { font-family: var(--mono); font-size: 0.85em; padding: 0 var(--space-1); ba
 
 /* Wide: one line each, under a header of column names. */
 @container jb (min-width: 68rem) {
-  .jb-head, .jb-row { grid-template-columns: 11rem 12rem minmax(0, 1fr) 8rem 6.5rem 7rem 5.5rem; }
+  .jb-head, .jb-row { grid-template-columns: 11rem 12rem minmax(0, 1fr) 8rem 6.5rem 9rem 5.5rem; }
   .jb-head { display: grid; gap: 0 var(--space-3); padding: 0 var(--space-4) var(--space-1) var(--space-4); color: var(--muted); font-size: 0.8rem; margin-top: var(--space-2); }
   .jb-row { grid-template-areas: "state run what runner when dur act" "state run note note note note act"; }
   .jb-msg { flex-basis: 8rem; }
@@ -1059,3 +1061,38 @@ kbd { font-family: var(--mono); font-size: 0.85em; padding: 0 var(--space-1); ba
   .row.notify { grid-template-columns: minmax(0, 1fr); }
   .row.notify > * { grid-column: 1; grid-row: auto; }
 }
+
+/* ==== Depth and light, in every page. Last in the file, so that it adds to the cards defined above. ==== */
+/* The frame lets the background's light through. Only where the sidebar is beside the page: as a drawer it is over it. */
+@media (min-width: 56.01rem) {
+  [data-ambient="on"] .side { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, transparent), transparent 10rem), color-mix(in srgb, var(--surface) 62%, transparent); }
+  [data-ambient="on"] .side.admin { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent) 4%, transparent) 10rem), color-mix(in srgb, var(--surface) 62%, transparent); }
+  [data-ambient="on"] .side-foot { background: color-mix(in srgb, var(--surface) 82%, transparent); }
+  :root[data-theme="light"][data-ambient="on"] .side { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 6%, transparent), transparent 10rem), color-mix(in srgb, var(--surface) 75%, transparent); }
+  :root[data-theme="light"][data-ambient="on"] .side.admin { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent) 4%, transparent) 10rem), color-mix(in srgb, var(--surface) 75%, transparent); }
+}
+/* The page one is on: a light that fades along the row. */
+.side nav:not(.switch) a[aria-current] { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 4%, transparent)); }
+/* By day the accent has less contrast to spare: a weaker fill, and a sidebar that lets less through. */
+:root[data-theme="light"] .side nav:not(.switch) a[aria-current] { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent) 2%, transparent)); }
+.side nav a .icon { transition: transform var(--ease); }
+.side nav a:hover .icon { transform: translateX(2px); }
+/* A light from above on a card. */
+:root:not([data-theme="light"]) :is(.panel, .ucard, .card, .h-card, .dt-wrap, .flow li, .race li, .jb-row, .row) {
+  background-image: linear-gradient(180deg, color-mix(in srgb, var(--ink) 3%, transparent), transparent 4rem);
+}
+/* A number: a tint in its corner, red where the number is bad. */
+.tile, .h-tile { --tint: var(--accent); background-image: radial-gradient(130% 110% at 100% 0%, color-mix(in srgb, var(--tint) 11%, transparent), transparent 62%); }
+.tile.tile-bad, .h-tile.tone-bad { --tint: var(--bad); }
+/* What can be opened lifts, and shows an accent along its top edge. */
+a.row, .pcard { position: relative; transition: transform var(--ease), border-color var(--ease), background-color var(--ease), box-shadow var(--ease); }
+a.row::after, .pcard::after { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: 0; pointer-events: none; transition: opacity var(--ease); }
+a.row:hover, .pcard:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
+a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focus-within::after { opacity: 1; }
+/* What is running has a light that travels along its top edge: motion that shows a state. */
+.jb-row[data-state="running"], .race li.s-running, .step.s-running { position: relative; }
+.jb-row[data-state="running"]::after, .race li.s-running::after, .step.s-running::after {
+  content: ""; position: absolute; top: 0; left: 10%; width: 30%; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--warn), transparent); animation: sweep 2.6s ease-in-out infinite alternate;
+}
+@keyframes sweep { from { transform: translateX(-30%); opacity: 0.4; } to { transform: translateX(170%); opacity: 1; } }

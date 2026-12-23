@@ -23,6 +23,8 @@ services:
       # Passed on only when set (shell or .env): an empty value would count as a URL.
       FLOWGRID_EXTERNAL_URL:
       FLOWGRID_METRICS_TOKEN:
+      # Break-glass: "true" brings password sign-in back when single sign-on does not work.
+      FLOWGRID_FORCE_PASSWORD_LOGIN:
     volumes:
       # Database, logs and master.key. Back up the whole volume: without master.key the stored
       # secrets cannot be read.

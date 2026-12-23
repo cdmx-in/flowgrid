@@ -5,7 +5,7 @@ use base64::engine::general_purpose::STANDARD;
 
 /// git in a container of its own, pinned by digest.
 pub const IMAGE: &str =
-    "alpine/git@sha256:c0280cf9572316299b08544065d3bf35db65043d5e3963982ec50647d2746e26";
+    "alpine/git@sha256:9715cfe170c5ace9f686bf65e325bca30296b8ad7ba20a910e4db2df17a224d5";
 
 /// The URL, commit and depth arrive as `$1` to `$3`, never as part of the script. The
 /// `chmod` lets a step image that runs as another user write to the workspace and caches.

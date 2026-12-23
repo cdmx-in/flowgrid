@@ -31,21 +31,17 @@ function KeyMark() {
 
 export const Mark = ({ kind }: { kind: Kind }) => (kind === "google" ? <GoogleMark /> : <KeyMark />);
 
-/** One button for each enabled provider, then a line that says "or". Real links, so they work
- *  from the keyboard and without a script. */
+/** One button for each enabled provider. Real links, so they work from the keyboard and without a script. */
 export function SignInButtons({ providers, next }: { providers: Button[]; next: string }) {
   if (providers.length === 0) return null;
   return (
-    <>
-      <ul className="sso-list" aria-label="Single sign-on">
-        {providers.map((p) => (
-          <li key={p.id}>
-            <a className="sso-button" href={startUrl(p.id, next)}><Mark kind={p.kind} /><span>Continue with {p.name}</span></a>
-          </li>
-        ))}
-      </ul>
-      <p className="or" role="separator"><span>or</span></p>
-    </>
+    <ul className="sso-list" aria-label="Single sign-on">
+      {providers.map((p) => (
+        <li key={p.id}>
+          <a className="sso-button" href={startUrl(p.id, next)}><Mark kind={p.kind} /><span>Continue with {p.name}</span></a>
+        </li>
+      ))}
+    </ul>
   );
 }
 

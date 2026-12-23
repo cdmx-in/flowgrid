@@ -136,6 +136,7 @@ const F_SCOPE: &[Field] = &[
 const F_PAUSED: &[Field] = &[f("paused", "Paused", V::Bool)];
 const F_REVOKED: &[Field] = &[f("revoked", "Revoked", V::Bool)];
 const F_TOKEN: &[Field] = &[f("scope", "Scope", V::Text)];
+const F_SIGNIN: &[Field] = &[f("local_signin", "Password sign-in", V::Bool)];
 const F_RETENTION: &[Field] = &[
     f("event_retention_days", "Event retention (days)", V::Number),
     f("event_max_rows", "Most events kept", V::Number),
@@ -498,6 +499,18 @@ pub static DEFS: &[Def] = &[
         "{actor} changed the log retention settings",
     )
     .fields(F_RETENTION)
+    .needs_changes(),
+    d(
+        Audit,
+        "settings.signin_changed",
+        "Changed how people sign in",
+        Settings,
+        Warning,
+        I::Key,
+        Some(T::Setting),
+        "{actor} changed how people sign in",
+    )
+    .fields(F_SIGNIN)
     .needs_changes(),
     d(
         Audit,

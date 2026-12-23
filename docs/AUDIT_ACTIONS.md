@@ -37,6 +37,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `github.connect_started` | integrations | info | github | Priya started connecting GitHub |
 | `github.app_connected` | integrations | success | github | Priya connected the GitHub app flowgrid-ci |
 | `settings.log_retention_changed` | settings | info | settings | Priya changed the log retention settings |
+| `settings.signin_changed` | settings | warning | key | Priya changed how people sign in |
 | `access.denied` | security | warning | shield_alert | Priya tried to change api-server without permission |
 | `access.denials_suppressed` | security | warning | shield_alert | Priya was refused again and again: the rest of this hour is counted in the event log |
 | `audit.exported` | security | info | download | Priya exported the audit log as csv |

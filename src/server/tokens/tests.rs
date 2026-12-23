@@ -62,7 +62,7 @@ async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String
         .bind(name)
         .fetch_one(&app.db)
         .await?;
-    let session = auth::random_token("mgs")?;
+    let session = auth::random_token("fgs")?;
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(auth::hash_token(&session))
         .bind(id)
@@ -1834,7 +1834,7 @@ async fn with_password(app: &App, name: &str, admin: bool) -> anyhow::Result<(i6
 
 /// A session that began `age` seconds ago.
 async fn session_aged(app: &App, user: i64, age: i64) -> anyhow::Result<String> {
-    let session = auth::random_token("mgs")?;
+    let session = auth::random_token("fgs")?;
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
     )

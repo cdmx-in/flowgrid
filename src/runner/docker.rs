@@ -662,7 +662,7 @@ mod tests {
             "a script step mounts its caches"
         );
         assert_eq!(
-            step_caches(&["MG_KEY=x".to_owned()], &volumes),
+            step_caches(&["FG_KEY=x".to_owned()], &volumes),
             [],
             "a step with its own env (zscan, qa-sephire) mounts none, \
              so a symlink in a cache cannot shadow a program it runs"

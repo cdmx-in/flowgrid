@@ -101,7 +101,7 @@ pub async fn connect(
     if org.len() > 39 || !org.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(bad("organization: its GitHub name"));
     }
-    let state = auth::random_token("mgstate")?;
+    let state = auth::random_token("fgstate")?;
     if let Ok(mut pending) = app.manifest_state.lock() {
         *pending = Some((state.clone(), now() + FLOW_SECS));
     }

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Inside an Alpine container, as root, against fake-server.py. Argument: PHASE, one of
-# good, badsum, dup, slash, refuse, redirect_sums, redirect_package. MG_URL is the server's address, MG_LOG a file the host reads afterwards.
+# good, badsum, dup, slash, refuse, redirect_sums, redirect_package. FG_URL is the server's address, FG_LOG a file the host reads afterwards.
 set -u
 PHASE=$1
-URL=${MG_URL:?}
+URL=${FG_URL:?}
 PASSED=0
 FAILED=0
 ok() { PASSED=$((PASSED + 1)); printf 'ok   %s\n' "$1"; }

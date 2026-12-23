@@ -54,7 +54,7 @@ pub(super) async fn admin(app: &App) -> String {
         .fetch_one(&app.db)
         .await
         .unwrap();
-    let token = auth::random_token("mgs").unwrap();
+    let token = auth::random_token("fgs").unwrap();
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(auth::hash_token(&token))
         .bind(id)
@@ -231,7 +231,7 @@ pub(super) fn log(app: &App, run: i64, idx: i64, content: &[u8]) {
 }
 
 pub(super) async fn audit_at(app: &App, at: i64, action: &str) -> i64 {
-    sqlx::query_scalar(
+    let id = sqlx::query_scalar(
         "INSERT INTO audit_entries (created_at, actor_kind, actor_id, actor_name, action, category, project_id, note)
          VALUES (?, 'user', 1, 'alice', ?, 'system', 1, 'detail') RETURNING id",
     )
@@ -239,7 +239,14 @@ pub(super) async fn audit_at(app: &App, at: i64, action: &str) -> i64 {
     .bind(action)
     .fetch_one(&app.db)
     .await
-    .unwrap()
+    .unwrap();
+    // The next entry the server writes takes the chain's head + 1, so the head moves too.
+    sqlx::query("UPDATE audit_chain SET head_id = ? WHERE id = 1")
+        .bind(id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    id
 }
 
 /// Runs passes until one has nothing to do.

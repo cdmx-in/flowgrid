@@ -490,7 +490,7 @@ indices **created after it**, through `ism_template`: make it before the first i
   "@timestamp": "2026-12-22T16:54:02.000Z",
   "event_type": "step_log",
   "read_at": "2026-12-22T16:55:20.114Z",
-  "instance": "mg-3fa91c0e",
+  "instance": "fg-3fa91c0e",
   "run_id": 42,
   "run_number": 7,
   "step_index": 2,
@@ -523,7 +523,7 @@ Verified on OpenSearch 2.19.9 (see [STATUS.md](STATUS.md#log-shipping-what-was-v
 ```
 PUT _plugins/_security/api/roles/flowgrid_log_writer
 {
-  "cluster_permissions": ["cluster_monitor"],
+  "cluster_permissions": ["cluster_monitor", "indices:data/write/bulk"],
   "index_permissions": [{
     "index_patterns": ["flowgrid-2*"],
     "allowed_actions": ["create_index", "index"]
@@ -534,9 +534,9 @@ PUT _plugins/_security/api/internalusers/flowgrid_logs
 { "password": "<choose a long password>", "opendistro_security_roles": ["flowgrid_log_writer"] }
 ```
 
-`index` already contains `indices:data/write/bulk*`, and `bulk` is not an action group: the
-cluster permission `indices:data/write/bulk` and the `write` group were tried and are not needed.
-`cluster_monitor` is for the test connection. Replace `flowgrid-` with your prefix. The role has no
+OpenSearch 3 refuses a bulk write without the cluster permission `indices:data/write/bulk`
+(`403`, seen on 3.10.1); 2.19.9 did without it. `index` holds the same action for the index itself,
+and the `write` group is not needed. `cluster_monitor` is for the test connection. Replace `flowgrid-` with your prefix. The role has no
 template, policy, read or delete rights on purpose. **`index` cannot be limited to creating
 documents**: it also lets the account overwrite one that has the same `_id`, so a leaked
 password can add documents, and can replace those of these indices, but cannot read, search or
@@ -553,7 +553,7 @@ test event is written and reported *sent, not verified*.
 `<prefix>-*` reads the logs of every project, private repositories included. Give the readers of the
 index the same standing as the people who may read every repository.
 
-**The name of the server** (`instance`) is made up when shipping is first set up (`mg-` and eight
+**The name of the server** (`instance`) is made up when shipping is first set up (`fg-` and eight
 hexadecimal digits), so that two servers never share one by default. The wizard shows it and asks
 for a confirmation, and it stays as it is. It is in every document and `_id`.
 

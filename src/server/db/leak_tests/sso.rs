@@ -77,6 +77,14 @@ pub fn entries() -> Vec<Entry> {
             "sso::link_identity",
             "a first sign-in links its subject, before anyone is signed in",
         ),
+        Entry::open(
+            "sso::password_login",
+            "the sign-in page asks before anyone is signed in",
+        ),
+        Entry::open(
+            "sso::set_password_login",
+            "admin-only: require_admin (a test below)",
+        ),
     ]
 }
 
@@ -93,6 +101,8 @@ async fn only_an_admin_configures_providers_or_sees_who_is_linked() -> anyhow::R
         enabled: false,
         scopes: "openid",
         domains: "",
+        allowed_groups: &[],
+        admin_groups: &[],
     };
     for who in EVERYONE {
         let a = f.access(who);
@@ -105,8 +115,9 @@ async fn only_an_admin_configures_providers_or_sees_who_is_linked() -> anyhow::R
             sso::overview(&f.db, &a).await.is_err(),
             sso::unlink(&f.db, &a, 9999).await.is_err(),
             sso::linked_names(&f.db, &a).await.is_err(),
+            sso::set_password_login(&f.db, &a, true).await.is_err(),
         ];
-        assert_eq!(refused, [!super::administers(who); 8], "{who:?}");
+        assert_eq!(refused, [!super::administers(who); 9], "{who:?}");
     }
     Ok(())
 }

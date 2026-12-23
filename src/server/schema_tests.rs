@@ -390,6 +390,7 @@ async fn every_state_kind_role_and_outcome_has_a_check_and_every_flag_is_a_zero_
         "disabled",
         "create_users",
         "link_by_email",
+        "password_login",
         "enabled",
         "paused",
         "revoked",
@@ -710,6 +711,7 @@ async fn deleting_follows_the_policy_of_each_foreign_key() -> anyhow::Result<()>
     for table in [
         "sso_provider_scopes",
         "sso_provider_domains",
+        "sso_provider_groups",
         "user_identities",
     ] {
         let n: i64 =

@@ -136,11 +136,16 @@ function App() {
   const [error, setError] = useState("");
   const logout = useAction();
   const check = useCallback(() => api<Session>("/session").then(setSession, (e) => setError(e.message)), []);
+  // Signed out: ask again, since only that answer names the ways to sign in. No answer is still signed out.
+  // Several calls can fail together: the first answer wins, so the redirect below runs once.
+  const signedOut = useCallback(() => api<Session>("/session")
+    .catch((): Session => ({ authenticated: false, needs_setup: false }))
+    .then((s) => setSession((old) => (old?.authenticated === false ? old : s))), []);
   useEffect(() => {
-    whenSignedOut(() => { forgetRemembered(localStorage); setSession({ authenticated: false, needs_setup: false }); });
+    whenSignedOut(() => { forgetRemembered(localStorage); signedOut(); });
     whenRefused(check);
     check();
-  }, [check]);
+  }, [check, signedOut]);
 
   const gate = !session ? "" : session.needs_setup ? "/setup" : session.authenticated ? "" : "/login";
   const me = session?.user ?? null;
@@ -157,7 +162,7 @@ function App() {
 
   if (!session) return error ? <main><Alert>{error}</Alert></main> : <Spinner />;
   if (gate === "/setup") return <Setup done={check} />;
-  if (gate === "/login") return <Login signedIn={check} providers={session.sso ?? []} />;
+  if (gate === "/login") return <Login signedIn={check} providers={session.sso ?? []} password={session.password !== false} />;
   if (!me || to) return <Spinner />;
 
   return (
@@ -168,7 +173,7 @@ function App() {
       // A session made by a provider that has a logout of its own ends there too.
       const there = logoutTarget(ended?.redirect);
       if (there) location.assign(there);
-      else setSession({ authenticated: false, needs_setup: false });
+      else await signedOut();
     })}>
       <main id="main" tabIndex={-1}><Alert>{logout.error && `Still logged in: ${logout.error}`}</Alert><Page path={path} me={me} /></main>
     </Shell>

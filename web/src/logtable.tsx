@@ -52,12 +52,12 @@ function rangeOf(f: Filters): { from?: number; to?: number } {
 function useColumns(kind: string, features: Features) {
   const all: Col[] = useMemo(() => ["time", "actor", "action", "target", ...(features.outcome ? (["outcome"] as Col[]) : []), ...(features.project ? (["project"] as Col[]) : []), ...(features.from ? (["from"] as Col[]) : [])], [features]);
   // On a screen too narrow for every column, the project and the address start hidden.
-  const [hidden, setHidden] = useState<Col[]>(() => store.read<Col[]>(`mg-log-hidden-${kind}`, innerWidth < 1500 ? ["project", "from"] : []));
+  const [hidden, setHidden] = useState<Col[]>(() => store.read<Col[]>(`fg-log-hidden-${kind}`, innerWidth < 1500 ? ["project", "from"] : []));
   const shown = all.filter((c) => !hidden.includes(c));
   const toggle = (c: Col) => {
     const next = hidden.includes(c) ? hidden.filter((h) => h !== c) : [...hidden, c];
     setHidden(next);
-    store.write(`mg-log-hidden-${kind}`, next);
+    store.write(`fg-log-hidden-${kind}`, next);
   };
   return { all, shown, toggle };
 }
@@ -73,7 +73,7 @@ export function LogTable(props: LogTableProps) {
   const [facets, setFacets] = useState<Facets | null>(null);
   const [fresh, setFresh] = useState(0);
   const [tick, setTick] = useState(0);
-  const [density, setDensity] = useState<"comfortable" | "compact">(() => store.read("mg-log-density", "comfortable"));
+  const [density, setDensity] = useState<"comfortable" | "compact">(() => store.read("fg-log-density", "comfortable"));
   const cols = useColumns(kind, features);
   const top = useRef<HTMLDivElement>(null);
   const pending = useRef<"first" | "last" | null>(null);
@@ -182,7 +182,7 @@ export function LogTable(props: LogTableProps) {
             <p className="al-menu-title">Row height</p>
             {(["comfortable", "compact"] as const).map((d) => (
               <label key={d} className="al-check">
-                <input type="radio" name={`density-${kind}`} checked={density === d} onChange={() => { setDensity(d); store.write("mg-log-density", d); }} />
+                <input type="radio" name={`density-${kind}`} checked={density === d} onChange={() => { setDensity(d); store.write("fg-log-density", d); }} />
                 {d === "compact" ? "Compact" : "Comfortable"}
               </label>
             ))}

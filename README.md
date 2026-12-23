@@ -24,7 +24,7 @@
 </div>
 
 > [!WARNING]
-> **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against a real OpenSearch 2.19.9 container, and the Jenkins importer once, read-only, against a real Jenkins.
+> **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against real OpenSearch 2.19.9 and 3.10.1 containers, and the Jenkins importer once, read-only, against a real Jenkins.
 > **Not yet tried:** a real GitHub App, Bitbucket Cloud, Google or AuthBridge sign-in, a real Chat space or mail server, the runner under systemd, gVisor or Kata. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
 
 ## Why Flowgrid

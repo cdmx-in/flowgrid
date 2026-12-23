@@ -34,7 +34,7 @@ pub(super) async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(
 }
 
 pub(super) async fn session(app: &App, user: i64) -> anyhow::Result<String> {
-    let token = auth::random_token("mgs")?;
+    let token = auth::random_token("fgs")?;
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(auth::hash_token(&token))
         .bind(user)
@@ -123,6 +123,8 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/sso/providers/{id}/check", Admin),
         ("GET", "/api/v1/sso/identities", Admin),
         ("POST", "/api/v1/sso/identities/{id}/unlink", Admin),
+        ("GET", "/api/v1/settings/signin", Admin),
+        ("POST", "/api/v1/settings/signin", Admin),
         ("POST", "/api/v1/password", User),
         ("GET", "/api/v1/home", User),
         ("GET", "/api/v1/account/sessions", User),

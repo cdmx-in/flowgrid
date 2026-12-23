@@ -40,7 +40,7 @@ pub async fn seed(f: &Fixture) -> anyhow::Result<()> {
 }
 
 fn hook_key(index: usize) -> String {
-    format!("mghook_seed{index}")
+    format!("fghook_seed{index}")
 }
 
 /// A GitHub project that stands for project `index` (3: for none, the id that is not there).
@@ -223,7 +223,7 @@ pub fn entries() -> Vec<Entry> {
                 let id = twin(&f, i).await?;
                 let tx = f.db.begin().await?;
                 let done =
-                    forge::hook_start(&tx, &a, id, &(900 + i).to_string(), "mghook_new", b"sealed")
+                    forge::hook_start(&tx, &a, id, &(900 + i).to_string(), "fghook_new", b"sealed")
                         .await?;
                 tx.commit().await?;
                 Ok(done)

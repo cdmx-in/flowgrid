@@ -251,6 +251,26 @@ These take a session, **not a token**, and are listed for completeness. The UI i
 | `POST /api/v1/admin/tokens/{id}/revoke` | Admin |
 | `POST /api/v1/admin/api-settings` | Admin: `{allow_no_expiry}` |
 
+## Signing in
+
+For the UI, and for whoever scripts an admin's session. **None of these takes a token.**
+
+| Route | What |
+|---|---|
+| `GET /api/v1/session` | Public. `password` says whether password sign-in is offered now |
+| `POST /api/v1/login` | `{email, password}`. `403` "Password sign-in is turned off." while it is off; the password is not looked at |
+| `GET /api/v1/settings/signin` | Admin: `{password_login, forced_on, sso_available, can_turn_off}`. `password_login` is the stored choice, `forced_on` the server's `--force-password-login`, `sso_available` whether a provider can be used now, `can_turn_off` whether this session was made by single sign-on |
+| `POST /api/v1/settings/signin` | Admin: `{password_login}`, answered `204`. Turning it off from a session that was not made by single sign-on is `409`. Audited as `settings.signin_changed` |
+
+Password sign-in is offered when the server was started with `--force-password-login`
+(`FLOWGRID_FORCE_PASSWORD_LOGIN`), **or** the stored choice is on, **or** no provider can be used
+(none enabled, or no `https` external URL). So disabling or deleting the last provider brings it back.
+
+A provider (`POST /api/v1/sso/providers`, `.../{id}`, and the list) has `allowed_groups` and
+`admin_groups`: names separated by commas or new lines (a name may contain spaces), at most 20 of at
+most 128 characters each, returned joined with `", "`. Both are required in the body (`""`: no
+rule), and both must be empty for kind `google`. What they do: [SECURITY.md](SECURITY.md#single-sign-on-openid-connect).
+
 ## Recipes
 
 Start a run and wait for the result:

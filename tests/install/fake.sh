@@ -47,7 +47,7 @@ run_phase() {
   for _ in $(seq 50); do curl -fs "http://127.0.0.1:$PORT/install/runner.sh" >/dev/null 2>&1 && break; sleep 0.1; done
   echo "=== $phase (the server claims $claimed)"
   if docker run --rm --network host --name "flowgrid-installtest-fake-$phase" -v "$HERE/fake-scenarios.sh:/t/fake-scenarios.sh:ro" \
-    -e MG_URL="http://127.0.0.1:$PORT" "$ALPINE" sh /t/fake-scenarios.sh "$phase"; then :; else failed=1; fi
+    -e FG_URL="http://127.0.0.1:$PORT" "$ALPINE" sh /t/fake-scenarios.sh "$phase"; then :; else failed=1; fi
   kill "$PID" 2>/dev/null || true
   wait "$PID" 2>/dev/null || true
   PID=""

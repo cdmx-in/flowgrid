@@ -5,7 +5,6 @@ import { ConfirmDialog } from "./dialog";
 import { useRemember } from "./entities";
 import { Section } from "./entity-ui";
 import { Icon } from "./icons";
-import { copyText } from "./logbits";
 import { ProjectNotifications } from "./notify";
 import { nextOf, signInFailure, type Button } from "./sso";
 import { SignInButtons } from "./sso-parts";
@@ -14,11 +13,11 @@ import { ProjectPipeline } from "./pipeline-ui";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
 import { EMAIL_MAX, emailProblem } from "./userlogic";
 
-function Welcome({ title, lead, children }: { title: string; lead: string; children: React.ReactNode }) {
+function Welcome({ title, lead, wide, children }: { title: string; lead: string; wide?: boolean; children: React.ReactNode }) {
   return (
     <main className="welcome" id="main">
       <div className="welcome-art"><Scene /></div>
-      <div className="welcome-form">
+      <div className={wide ? "welcome-form wide" : "welcome-form"}>
         <p className="wordmark"><Logo />Flowgrid</p>
         <h1>{title}</h1>
         <p className="muted">{lead}</p>
@@ -28,39 +27,30 @@ function Welcome({ title, lead, children }: { title: string; lead: string; child
   );
 }
 
-/** A provider sign-in that failed: what happened and what to do (sso.ts). A reference is shown only when an administrator needs it. */
-function SignInFailed({ title, text, reference }: { title: string; text: string; reference: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="alert signin-failed" role="alert">
-      <strong>{title}</strong>
-      <p>{text}</p>
-      {reference && (
-        <p className="signin-ref">
-          <code>{reference}</code>
-          <button type="button" onClick={() => void copyText(reference).then(setCopied)}>{copied ? "Copied" : "Copy"}</button>
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function Login({ signedIn, providers }: { signedIn: () => void; providers: Button[] }) {
+/** The form on the left and the providers on the right, or whichever one of them there is. */
+export function Login({ signedIn, providers, password }: { signedIn: () => void; providers: Button[]; password: boolean }) {
   const { busy, error, run } = useAction();
-  const failed = signInFailure(location.search);
+  // With no provider there is no other way in, so the form stays whatever the server said.
+  const form = password || providers.length === 0;
+  const both = form && providers.length > 0;
   return (
-    <Welcome title="Log in" lead="Log in to run and watch your builds.">
-      {failed && <SignInFailed {...failed} />}
-      <SignInButtons providers={providers} next={nextOf(location.search)} />
-      <form onSubmit={(e) => {
-        const form = fields(e);
-        run(async () => { await api("/login", form); signedIn(); });
-      }}>
-        <Alert>{error}</Alert>
-        <label>Email<input name="email" type="email" required autoComplete="username" autoFocus /></label>
-        <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
-        <button type="submit" className="primary" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
-      </form>
+    <Welcome title="Log in" lead="Log in to run and watch your builds." wide={both}>
+      <Alert>{signInFailure(location.search)}</Alert>
+      <div className={both ? "signin split" : "signin"}>
+        {form && (
+          <form onSubmit={(e) => {
+            const typed = fields(e);
+            run(async () => { await api("/login", typed); signedIn(); });
+          }}>
+            <Alert>{error}</Alert>
+            <label>Email<input name="email" type="email" required autoComplete="username" autoFocus /></label>
+            <label>Password<input name="password" type="password" required autoComplete="current-password" /></label>
+            <button type="submit" className="primary" disabled={busy}>{busy ? "Logging in…" : "Log in"}</button>
+          </form>
+        )}
+        {both && <p className="or" role="separator"><span>or</span></p>}
+        <SignInButtons providers={providers} next={nextOf(location.search)} />
+      </div>
     </Welcome>
   );
 }

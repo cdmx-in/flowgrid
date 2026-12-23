@@ -20,6 +20,9 @@ pub struct Provider {
     /// Separated by spaces, in the order typed.
     pub scopes: String,
     pub domains: String,
+    /// Separated by ", ", in the order typed. Empty: no rule.
+    pub allowed_groups: String,
+    pub admin_groups: String,
     pub create_users: bool,
     pub link_by_email: bool,
     pub enabled: bool,
@@ -34,6 +37,10 @@ pub async fn provider(c: &impl Conn, id: i64) -> Result<Option<Provider>> {
                           FROM sso_provider_scopes WHERE sso_provider_id = p.id), '') AS scopes,
                 COALESCE((SELECT group_concat(domain, ' ' ORDER BY position)
                           FROM sso_provider_domains WHERE sso_provider_id = p.id), '') AS domains,
+                COALESCE((SELECT group_concat(name, ', ' ORDER BY position) FROM sso_provider_groups
+                          WHERE sso_provider_id = p.id AND role = 'allowed'), '') AS allowed_groups,
+                COALESCE((SELECT group_concat(name, ', ' ORDER BY position) FROM sso_provider_groups
+                          WHERE sso_provider_id = p.id AND role = 'admin'), '') AS admin_groups,
                 p.create_users AS create_users, p.link_by_email AS link_by_email,
                 p.enabled AS enabled
          FROM sso_providers p WHERE p.id = ",
@@ -84,6 +91,8 @@ pub struct Listed {
     pub has_secret: bool,
     pub scopes: String,
     pub domains: String,
+    pub allowed_groups: String,
+    pub admin_groups: String,
     pub create_users: bool,
     pub link_by_email: bool,
     pub enabled: bool,
@@ -106,6 +115,10 @@ pub async fn admin_list(c: &impl Conn, access: &Access) -> Result<Providers> {
                           FROM sso_provider_scopes WHERE sso_provider_id = p.id), '') AS scopes,
                 COALESCE((SELECT group_concat(domain, ' ' ORDER BY position)
                           FROM sso_provider_domains WHERE sso_provider_id = p.id), '') AS domains,
+                COALESCE((SELECT group_concat(name, ', ' ORDER BY position) FROM sso_provider_groups
+                          WHERE sso_provider_id = p.id AND role = 'allowed'), '') AS allowed_groups,
+                COALESCE((SELECT group_concat(name, ', ' ORDER BY position) FROM sso_provider_groups
+                          WHERE sso_provider_id = p.id AND role = 'admin'), '') AS admin_groups,
                 p.create_users AS create_users, p.link_by_email AS link_by_email,
                 p.enabled AS enabled,
                 (SELECT COUNT(*) FROM user_identities WHERE sso_provider_id = p.id) AS identities
@@ -121,7 +134,7 @@ pub async fn admin_list(c: &impl Conn, access: &Access) -> Result<Providers> {
 }
 
 /// What a provider is made or changed to. `scopes` and `domains` are words separated by spaces,
-/// once each.
+/// once each. The group lists are names, once each.
 pub struct Form<'a> {
     pub name: &'a str,
     pub kind: &'a str,
@@ -132,6 +145,8 @@ pub struct Form<'a> {
     pub enabled: bool,
     pub scopes: &'a str,
     pub domains: &'a str,
+    pub allowed_groups: &'a [String],
+    pub admin_groups: &'a [String],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -148,10 +163,10 @@ struct Id {
     id: i64,
 }
 
-/// Replaces the scopes and the domains of a provider with the typed ones, in that order. Both
-/// are words separated by spaces, already cleaned: once each, and short enough for the tables'
-/// CHECKs. Runs in the transaction that writes the provider's row.
-async fn set_lists(c: &impl Conn, id: i64, scopes: &str, domains: &str) -> Result<()> {
+/// Replaces the scopes, domains and groups of a provider with the typed ones, in that order. All
+/// are already cleaned: once each, and short enough for the tables' CHECKs. Runs in the
+/// transaction that writes the provider's row.
+async fn set_lists(c: &impl Conn, id: i64, form: &Form<'_>) -> Result<()> {
     Sql::new("DELETE FROM sso_provider_scopes WHERE sso_provider_id = ")
         .bind(id)
         .exec(c)
@@ -160,7 +175,11 @@ async fn set_lists(c: &impl Conn, id: i64, scopes: &str, domains: &str) -> Resul
         .bind(id)
         .exec(c)
         .await?;
-    for (position, scope) in (0_i64..).zip(scopes.split_whitespace()) {
+    Sql::new("DELETE FROM sso_provider_groups WHERE sso_provider_id = ")
+        .bind(id)
+        .exec(c)
+        .await?;
+    for (position, scope) in (0_i64..).zip(form.scopes.split_whitespace()) {
         Sql::new("INSERT INTO sso_provider_scopes (sso_provider_id, position, scope) VALUES (")
             .bind(id)
             .text(", ")
@@ -171,7 +190,7 @@ async fn set_lists(c: &impl Conn, id: i64, scopes: &str, domains: &str) -> Resul
             .exec(c)
             .await?;
     }
-    for (position, domain) in (0_i64..).zip(domains.split_whitespace()) {
+    for (position, domain) in (0_i64..).zip(form.domains.split_whitespace()) {
         Sql::new("INSERT INTO sso_provider_domains (sso_provider_id, position, domain) VALUES (")
             .bind(id)
             .text(", ")
@@ -181,6 +200,26 @@ async fn set_lists(c: &impl Conn, id: i64, scopes: &str, domains: &str) -> Resul
             .text(")")
             .exec(c)
             .await?;
+    }
+    for (role, names) in [
+        ("allowed", form.allowed_groups),
+        ("admin", form.admin_groups),
+    ] {
+        for (position, name) in (0_i64..).zip(names) {
+            Sql::new(
+                "INSERT INTO sso_provider_groups (sso_provider_id, role, position, name) VALUES (",
+            )
+            .bind(id)
+            .text(", ")
+            .bind(role)
+            .text(", ")
+            .bind(position)
+            .text(", ")
+            .bind(name.as_str())
+            .text(")")
+            .exec(c)
+            .await?;
+        }
     }
     Ok(())
 }
@@ -226,7 +265,7 @@ pub async fn add(
     let Some(made) = made else {
         return Ok(Added::Taken);
     };
-    set_lists(c, made.id, form.scopes, form.domains).await?;
+    set_lists(c, made.id, form).await?;
     Ok(Added::Made(made.id))
 }
 
@@ -260,7 +299,7 @@ pub async fn update(c: &impl Conn, access: &Access, id: i64, form: &Form<'_>) ->
     if done == 0 {
         return Ok(false);
     }
-    set_lists(c, id, form.scopes, form.domains).await?;
+    set_lists(c, id, form).await?;
     Ok(true)
 }
 
@@ -512,5 +551,30 @@ pub async fn link_identity(c: &impl Conn, new: &NewIdentity<'_>) -> Result<()> {
     .text(")")
     .exec(c)
     .await?;
+    Ok(())
+}
+
+#[derive(FromQueryResult)]
+struct Switch {
+    password_login: bool,
+}
+
+/// Whether an admin left password sign-in on. Only the stored choice: `sso::password_login` says
+/// what is offered. Read before anyone is signed in: no access.
+pub async fn password_login(c: &impl Conn) -> Result<bool> {
+    let row: Option<Switch> = Sql::new("SELECT password_login FROM signin_settings WHERE id = 1")
+        .one(c)
+        .await?;
+    Ok(row.is_none_or(|r| r.password_login))
+}
+
+pub async fn set_password_login(c: &impl Conn, access: &Access, on: bool) -> Result<()> {
+    access.require_admin()?;
+    // An upsert: with the row missing, an UPDATE would report success and store nothing.
+    Sql::new("INSERT INTO signin_settings (id, password_login) VALUES (1, ")
+        .bind(on)
+        .text(") ON CONFLICT (id) DO UPDATE SET password_login = excluded.password_login")
+        .exec(c)
+        .await?;
     Ok(())
 }

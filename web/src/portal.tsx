@@ -1,9 +1,39 @@
 // The admin's Settings index, and the "no such page" page.
+import { useId, useState } from "react";
+import { api } from "./api";
 import { portalOf } from "./routes";
 import type { Integrity } from "./auditlog";
 import { Retention } from "./retention";
-import { Empty, Link, Loading, Title, useData } from "./ui";
-import { useState } from "react";
+import { type SignInSetting, switchLocked } from "./sso";
+import { Alert, Empty, Link, Loading, Title, useAction, useData } from "./ui";
+import "./sso.css";
+
+/** Whether a password gets anyone in. The server says when it may be turned off, and refuses otherwise. */
+function SignInPanel() {
+  const { data, error, reload } = useData<SignInSetting>("/settings/signin");
+  const action = useAction();
+  const name = useId(), hint = useId();
+  if (!data) return <Alert>{error}</Alert>;
+  const locked = switchLocked(data);
+  const on = data.password_login || data.forced_on || !data.sso_available;
+  return (
+    <section className="panel signin-setting" aria-label="Sign-in">
+      <h2>Sign-in</h2>
+      <label className="ambient-toggle">
+        <input type="checkbox" role="switch" checked={on} disabled={!!locked || action.busy} aria-labelledby={name} aria-describedby={hint}
+          onChange={(e) => {
+            const password_login = e.target.checked;
+            action.run(async () => { try { await api("/settings/signin", { password_login }); } finally { await reload(); } });
+          }} />
+        <span>
+          <strong id={name}>Password sign-in</strong>
+          <small id={hint}>{locked || (on ? "People can sign in with an email address and password." : "Off. People sign in through single sign-on only.")}</small>
+        </span>
+      </label>
+      <Alert>{action.error}</Alert>
+    </section>
+  );
+}
 
 /** The admin's Settings: how long the logs are kept, and where each other setting lives (on the page of the thing it changes). */
 export function SettingsIndex() {
@@ -19,6 +49,7 @@ export function SettingsIndex() {
   return (
     <>
       <Title>Settings</Title>
+      <SignInPanel />
       {integ ? <Retention integ={integ} reload={reload} again={() => setAgain((n) => n + 1)} /> : <Loading error={error} />}
       <h2>More settings</h2>
       <p className="muted lead">The rest are on the page of the thing they change.</p>

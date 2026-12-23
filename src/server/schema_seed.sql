@@ -11,6 +11,7 @@ INSERT INTO sso_providers (id, name, kind, issuer_url, client_id, client_secret,
   VALUES (1, 'Company', 'generic', 'https://sso.example.invalid', 'client-placeholder', x'00', 1, 1, 1, 1700000000);
 INSERT INTO sso_provider_scopes (sso_provider_id, position, scope) VALUES (1, 0, 'openid'), (1, 1, 'email');
 INSERT INTO sso_provider_domains (sso_provider_id, position, domain) VALUES (1, 0, 'example.invalid');
+INSERT INTO sso_provider_groups (sso_provider_id, role, position, name) VALUES (1, 'allowed', 0, 'Engineering'), (1, 'admin', 0, 'CI admins');
 INSERT INTO user_identities (id, user_id, sso_provider_id, issuer_url, sub, email, created_at, last_login_at)
   VALUES (1, 2, 1, 'https://sso.example.invalid', 'subject-1', 'dev@example.invalid', 1700000000, 1700000100);
 INSERT INTO sessions (token_hash, user_id, expires_at, user_agent, client_address) VALUES

@@ -3,7 +3,8 @@
 //! in sealed and never comes out.
 
 use super::api::{Id, bad};
-use super::auth::Caller;
+use super::audit::types::TargetKind;
+use super::auth::{self, Caller};
 use super::db;
 use super::sso::{self, secret_purpose};
 use super::{App, Fail, audit, now};
@@ -26,6 +27,9 @@ pub struct View {
     has_secret: bool,
     scopes: String,
     domains: String,
+    /// Separated by ", ". Empty: no rule.
+    allowed_groups: String,
+    admin_groups: String,
     create_users: bool,
     link_by_email: bool,
     enabled: bool,
@@ -62,6 +66,8 @@ pub async fn list(
             has_secret: r.has_secret,
             scopes: r.scopes,
             domains: r.domains,
+            allowed_groups: r.allowed_groups,
+            admin_groups: r.admin_groups,
             create_users: r.create_users,
             link_by_email: r.link_by_email,
             enabled: r.enabled,
@@ -88,6 +94,10 @@ pub struct Form {
     client_secret: Option<String>,
     scopes: String,
     domains: String,
+    /// Group names, separated by commas or new lines. Never left out: a change that forgot a
+    /// list would open the door it shut.
+    allowed_groups: String,
+    admin_groups: String,
     create_users: bool,
     link_by_email: bool,
     enabled: bool,
@@ -98,10 +108,34 @@ struct Clean {
     issuer: String,
     scopes: String,
     domains: String,
+    allowed_groups: Vec<String>,
+    admin_groups: Vec<String>,
 }
 
 fn plain(text: &str) -> bool {
     !text.chars().any(char::is_control)
+}
+
+/// Group names, one a line or separated by commas, so that a name may have spaces: trimmed, and
+/// once each.
+fn groups(typed: &str) -> Result<Vec<String>, Fail> {
+    let mut names: Vec<String> = Vec::new();
+    for name in typed
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
+        if names.iter().any(|n| n == name) {
+            continue;
+        }
+        if names.len() == 20 || name.chars().count() > 128 || !plain(name) {
+            return Err(bad(
+                "Groups: up to 20 names of at most 128 characters, separated by commas or lines.",
+            ));
+        }
+        names.push(name.to_owned());
+    }
+    Ok(names)
 }
 
 fn clean(form: &Form) -> Result<Clean, Fail> {
@@ -166,11 +200,18 @@ fn clean(form: &Form) -> Result<Clean, Fail> {
             "Domains: up to 20 names such as example.com, separated by spaces.",
         ));
     }
+    let allowed_groups = groups(&form.allowed_groups)?;
+    let admin_groups = groups(&form.admin_groups)?;
+    if form.kind == "google" && !(allowed_groups.is_empty() && admin_groups.is_empty()) {
+        return Err(bad("Groups: Google sends none. Leave both lists empty."));
+    }
     Ok(Clean {
         name: name.to_owned(),
         issuer: issuer.to_owned(),
         scopes: scopes.join(" "),
         domains: domains.join(" "),
+        allowed_groups,
+        admin_groups,
     })
 }
 
@@ -190,6 +231,8 @@ fn stored<'a>(form: &'a Form, c: &'a Clean, client_id: &'a str) -> db::sso::Form
         enabled: form.enabled,
         scopes: &c.scopes,
         domains: &c.domains,
+        allowed_groups: &c.allowed_groups,
+        admin_groups: &c.admin_groups,
     }
 }
 
@@ -201,6 +244,11 @@ pub async fn add(
     let c = clean(&form)?;
     let access = db::Access::of(&by);
     let tx = app.store.begin().await?;
+    // "Passwords off" was chosen on the strength of a provider that somebody signed in through.
+    // With none left, a new one has proved nothing yet, so the choice goes back to on.
+    if db::sso::buttons(&tx).await?.is_empty() && !db::sso::password_login(&tx).await? {
+        store_password_login(&tx, &by, &access, true).await?;
+    }
     let stored = stored(&form, &c, form.client_id.trim());
     let id = match db::sso::add(&tx, &access, &stored, MAX_PROVIDERS, now()).await? {
         db::sso::Added::Full => {
@@ -265,6 +313,14 @@ pub async fn change(
     note(old.client_id == client_id, "client id");
     note(old.scopes == c.scopes, "scopes");
     note(old.domains == c.domains, "domains");
+    note(
+        old.allowed_groups == c.allowed_groups.join(", "),
+        "allowed groups",
+    );
+    note(
+        old.admin_groups == c.admin_groups.join(", "),
+        "admin groups",
+    );
     note(old.create_users == form.create_users, "create users");
     note(old.link_by_email == form.link_by_email, "link by email");
     note(old.enabled == form.enabled, "enabled");
@@ -445,4 +501,73 @@ pub async fn unlink(
     .await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+pub struct SignIn {
+    /// The admin's choice, as stored. `sso::password_login` says what is offered.
+    password_login: bool,
+    /// The server was started with `--force-password-login`.
+    forced_on: bool,
+    sso_available: bool,
+    /// This session was made by single sign-on, so its owner has another way back in.
+    can_turn_off: bool,
+}
+
+pub async fn signin(
+    State(app): State<App>,
+    Extension(by): Extension<Caller>,
+) -> Result<Json<SignIn>, Fail> {
+    Ok(Json(SignIn {
+        password_login: db::sso::password_login(&app.store).await?,
+        forced_on: app.force_password_login,
+        sso_available: !sso::buttons(&app).await?.is_empty(),
+        can_turn_off: by.sso_provider.is_some(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignInForm {
+    password_login: bool,
+}
+
+pub async fn set_signin(
+    State(app): State<App>,
+    Extension(by): Extension<Caller>,
+    Json(form): Json<SignInForm>,
+) -> Result<StatusCode, Fail> {
+    // Only somebody who got in without a password may take passwords away: that shows that
+    // single sign-on works, for them at least.
+    if !form.password_login && by.sso_provider.is_none() {
+        return Err(Fail::Status(
+            StatusCode::CONFLICT,
+            "Sign in through single sign-on first, then turn password sign-in off.",
+        ));
+    }
+    let access = db::Access::of(&by);
+    let tx = app.store.begin().await?;
+    auth::still_admin(&tx, &by).await?;
+    store_password_login(&tx, &by, &access, form.password_login).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stores the choice and records what it was and what it is.
+async fn store_password_login(
+    tx: &db::Tx,
+    by: &Caller,
+    access: &db::Access,
+    on: bool,
+) -> Result<(), Fail> {
+    let old = db::sso::password_login(tx).await?;
+    db::sso::set_password_login(tx, access, on).await?;
+    // Not named after the password: the log would take the value for a secret and drop it.
+    let mut changes = audit::Changes::default();
+    changes.bool("local_signin", Some(old), Some(on));
+    let entry = audit::Entry::new("settings.signin_changed", audit::Actor::user(by))
+        .target(audit::Subject::new(TargetKind::Setting, None, "Sign-in"))
+        .changes(changes);
+    audit::change(tx, entry).await?;
+    Ok(())
 }

@@ -45,6 +45,7 @@ erDiagram
   sso_providers ||--o{ sessions : "ended with"
   sso_providers ||--o{ sso_provider_scopes : asks
   sso_providers ||--o{ sso_provider_domains : admits
+  sso_providers ||--o{ sso_provider_groups : "lets in"
 
   projects ||--o{ members : has
   projects ||--o{ project_labels : "needs labels"
@@ -137,6 +138,8 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `sso_providers` | An OpenID Connect provider; the client secret is sealed | |
 | `sso_provider_scopes` | The scopes asked of it, in the typed order (`position`) | CASCADE |
 | `sso_provider_domains` | The email domains admitted; no rows means any | CASCADE |
+| `sso_provider_groups` | The names in the provider's `groups` claim that may sign in (`role` `allowed`) or make an admin (`admin`), in the typed order; no rows of a role means no rule of that kind | CASCADE |
+| `signin_settings` | One row: whether an admin left password sign-in on (`password_login`). What is offered also depends on the server's `--force-password-login` and on whether a provider can be used | |
 | `user_identities` | Who a provider's `sub` is here (never keyed by email) | CASCADE from user and provider |
 | `sessions` | A sign-in: token hash, random `public_id`, times, client, and for SSO the provider and the sealed ID token. Defaults make the id and the times | CASCADE from user and provider |
 

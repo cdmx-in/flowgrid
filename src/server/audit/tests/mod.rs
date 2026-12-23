@@ -72,7 +72,7 @@ pub async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, St
 }
 
 pub async fn session(app: &App, user: i64) -> anyhow::Result<String> {
-    let token = auth::random_token("mgs")?;
+    let token = auth::random_token("fgs")?;
     sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(auth::hash_token(&token))
         .bind(user)

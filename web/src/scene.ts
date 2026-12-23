@@ -1,4 +1,4 @@
-// The watermill at night, drawn on a canvas. Still things are painted once per size; water, wheel
+// The watermill, at night in the dark theme and by day in the light one, drawn on a canvas. Still things are painted once per size; water, wheel
 // and smoke are painted every frame. All coordinates are in a 1000 x 800 world.
 type G = CanvasRenderingContext2D;
 
@@ -6,6 +6,18 @@ const W = 1000, H = 800, WATER = 640;
 const HUB = { x: 645, y: 545, r: 158 };
 const LIP = { x: 622, y: 372 };
 const TURN = 0.32; // radians a second, clockwise
+
+/** What differs by the theme. By day the page is the sky (none is painted) and the land and water are pale,
+ *  so that the picture fades into a light page as it does into a dark one. */
+const NIGHT = {
+  ridges: ["#27354d", "#18243a", "#0e1829"], pines: ["#08111c", "#0c1726"], river: ["#1d2b44", "#0c1526", "#050a14"],
+  streak: "150,180,230", bank: "#0a1019", pool: "rgba(9,17,31,0.95)",
+};
+const DAY: typeof NIGHT = {
+  ridges: ["rgba(126,148,180,0.24)", "rgba(104,128,162,0.30)", "rgba(88,112,146,0.38)"], pines: ["#8a9f99", "#9dafa9"],
+  river: ["rgba(140,170,204,0.75)", "rgba(180,200,222,0.45)", "rgba(210,222,236,0)"],
+  streak: "255,255,255", bank: "#93a292", pool: "rgba(165,187,212,0.75)",
+};
 
 /** The same "random" number for the same index, so the mill looks alike on every visit. */
 const rnd = (i: number) => {
@@ -63,6 +75,7 @@ function pine(g: G, x: number, base: number, h: number, colour: string) {
 }
 
 function stars(g: G, t: number) {
+  // Night only: see mill().
   for (let i = 0; i < 110; i++) {
     g.globalAlpha = (0.25 + rnd(i + 2) * 0.6) * (0.75 + 0.25 * Math.sin(t * (0.6 + rnd(i)) + i));
     g.fillStyle = "#dbe6ff";
@@ -72,7 +85,25 @@ function stars(g: G, t: number) {
 }
 
 /** Sky, moon and the far land. */
-function backdrop(g: G) {
+function backdrop(g: G, day: boolean) {
+  if (!day) night(g);
+  const tone = day ? DAY : NIGHT;
+  // Ridges fade into the haze the farther they are.
+  [[430, 46], [500, 34], [560, 26]].forEach(([y, a], k) => {
+    const p = [-1000, WATER, -1000, y!];
+    for (let x = -200; x <= 1200; x += 20) {
+      p.push(x, y! - Math.sin(x * 0.006 + k * 2) * a! - rnd(x + k) * 7);
+    }
+    p.push(2000, y!, 2000, WATER);
+    fill(g, tone.ridges[k]!, p);
+  });
+  for (let i = 0; i < 46; i++) {
+    const x = i < 20 ? rnd(i) * 130 - 60 : 700 + rnd(i) * 420;
+    pine(g, x, 600 + rnd(i + 3) * 44, 70 + rnd(i + 8) * 120, tone.pines[i % 3 ? 0 : 1]!);
+  }
+}
+
+function night(g: G) {
   g.fillStyle = shade(g, 0, -200, 0, WATER, ["#03060d", "#0a1224", "#1c2a42", "#34415a"]);
   g.fillRect(-1000, -1000, 3000, 1000 + H);
   glow(g, 800, 130, 260, "rgba(170,195,235,0.22)");
@@ -88,19 +119,6 @@ function backdrop(g: G) {
     g.beginPath();
     g.arc(766 + rnd(i + 1) * 68, 96 + rnd(i + 5) * 68, 2 + rnd(i + 9) * 7, 0, 7);
     g.fill();
-  }
-  // Ridges fade into the haze the farther they are.
-  [["#27354d", 430, 46], ["#18243a", 500, 34], ["#0e1829", 560, 26]].forEach(([colour, y, a], k) => {
-    const p = [-1000, WATER, -1000, y as number];
-    for (let x = -200; x <= 1200; x += 20) {
-      p.push(x, (y as number) - Math.sin(x * 0.006 + k * 2) * (a as number) - rnd(x + k) * 7);
-    }
-    p.push(2000, y as number, 2000, WATER);
-    fill(g, colour as string, p);
-  });
-  for (let i = 0; i < 46; i++) {
-    const x = i < 20 ? rnd(i) * 130 - 60 : 700 + rnd(i) * 420;
-    pine(g, x, 600 + rnd(i + 3) * 44, 70 + rnd(i + 8) * 120, i % 3 ? "#08111c" : "#0c1726");
   }
 }
 
@@ -286,8 +304,8 @@ function water(g: G, t: number) {
   for (let i = 200; i < 320; i++) fall(i, 778 + rnd(i + 1) * 20, 500 + rnd(i + 2) * 90, 6 + rnd(i + 3) * 24, 30 + rnd(i + 4) * 60, 0.5, 1 + rnd(i) * 1.4, 0.55);
 }
 
-function river(g: G, t: number) {
-  g.fillStyle = shade(g, 0, WATER, 0, H, ["#1d2b44", "#0c1526", "#050a14"]);
+function river(g: G, t: number, tone: typeof NIGHT) {
+  g.fillStyle = shade(g, 0, WATER, 0, H, tone.river);
   g.fillRect(-1000, WATER, 3000, 1000);
   // Broken reflections of the moon and the lit windows.
   for (const [x, colour, width, n] of [[800, "200,215,245", 66, 46], [176, "255,178,84", 46, 20], [288, "255,178,84", 46, 20]] as const) {
@@ -301,7 +319,7 @@ function river(g: G, t: number) {
   for (let i = 0; i < 150; i++) {
     const y = WATER + 4 + rnd(i + 1) ** 1.5 * 156;
     const x = ((rnd(i) * 1400 + t * (8 + (y - WATER) * 0.25)) % 1400) - 200;
-    g.fillStyle = `rgba(150,180,230,${0.06 + rnd(i + 2) * 0.13})`;
+    g.fillStyle = `rgba(${tone.streak},${0.06 + rnd(i + 2) * 0.13})`;
     g.fillRect(x, y, 14 + rnd(i + 3) * 40, 1.3);
   }
   // Foam where the wheel meets the river.
@@ -333,18 +351,20 @@ export function mill(canvas: HTMLCanvasElement): () => void {
   const g = canvas.getContext("2d")!;
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const sky = document.createElement("canvas"), built = document.createElement("canvas");
-  let scale = 1, left = 0, top = 0, density = 1, frame = 0, clock = 4000, last = performance.now();
+  let scale = 1, left = 0, top = 0, density = 1, frame = 0, clock = 4000, last = performance.now(), day = false;
 
   const world = (c: G) => c.setTransform(density * scale, 0, 0, density * scale, density * left, density * top);
 
   const draw = (t: number) => {
     // A frame can land after React has removed the canvas and before the effect is cleaned up.
     if (!canvas.isConnected || !canvas.width) return;
+    const tone = day ? DAY : NIGHT;
     g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, canvas.width, canvas.height); // by day the sky is see-through
     g.drawImage(sky, 0, 0);
     world(g);
-    stars(g, t);
-    river(g, t);
+    if (!day) stars(g, t);
+    river(g, t, tone);
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.drawImage(built, 0, 0);
     world(g);
@@ -353,13 +373,14 @@ export function mill(canvas: HTMLCanvasElement): () => void {
     g.save();
     g.translate(HUB.x, HUB.y + HUB.r);
     g.scale(1, 0.34);
-    for (let i = 0; i < 2; i++) glow(g, 0, -20, 215, "rgba(9,17,31,0.95)");
+    for (let i = 0; i < 2; i++) glow(g, 0, -20, 215, tone.pool);
     g.restore();
     water(g, t);
     air(g, t);
   };
 
   const paint = () => {
+    day = document.documentElement.dataset.theme === "light";
     const w = canvas.clientWidth, h = canvas.clientHeight;
     density = Math.min(devicePixelRatio, 2);
     for (const c of [canvas, sky, built]) {
@@ -374,11 +395,11 @@ export function mill(canvas: HTMLCanvasElement): () => void {
     top = h - 700 * scale;
     const s = sky.getContext("2d")!, b = built.getContext("2d")!;
     world(s);
-    backdrop(s);
+    backdrop(s, day);
     world(b);
     house(b);
     // Bank under the mill.
-    fill(b, "#0a1019", [-200, WATER - 6, 468, WATER - 4, 500, WATER + 22, 420, WATER + 40, -200, WATER + 52]);
+    fill(b, (day ? DAY : NIGHT).bank, [-200, WATER - 6, 468, WATER - 4, 500, WATER + 22, 420, WATER + 40, -200, WATER + 52]);
     draw(clock / 1000);
   };
 
@@ -393,9 +414,12 @@ export function mill(canvas: HTMLCanvasElement): () => void {
   };
   const size = new ResizeObserver(paint);
   size.observe(canvas);
+  const theme = new MutationObserver(paint);
+  theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
   if (!still) frame = requestAnimationFrame(tick);
   return () => {
     cancelAnimationFrame(frame);
     size.disconnect();
+    theme.disconnect();
   };
 }

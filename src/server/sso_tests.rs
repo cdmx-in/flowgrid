@@ -50,6 +50,7 @@ impl Env {
             "name": format!("{kind} sso"), "kind": kind, "issuer": self.fake.url,
             "client_id": CLIENT_ID, "client_secret": SECRET, "scopes": "openid email profile",
             "domains": "", "create_users": true, "link_by_email": false, "enabled": true,
+            "allowed_groups": "", "admin_groups": "",
         })
     }
 
@@ -2156,7 +2157,7 @@ async fn an_address_the_provider_made_up_is_never_what_links_someone_else() -> a
     assert!(
         reasons(&env)
             .await?
-            .contains("admins are never linked by email")
+            .contains("linked by email only from an admin group")
     );
     assert_eq!(
         env.n("SELECT COUNT(*) FROM user_identities WHERE user_id = 1")
@@ -3167,6 +3168,409 @@ async fn an_admin_sets_and_clears_a_name_and_the_log_has_it() -> anyhow::Result<
         .n("SELECT COUNT(*) FROM audit_changes WHERE field = 'name'")
         .await?;
     assert_eq!(changes, 4);
+    env.done();
+    Ok(())
+}
+
+// --- Group rules -----------------------------------------------------------------------------
+
+/// The person at the provider, with this `groups` claim in the ID token (`null`: no claim).
+fn person(env: &Env, sub: &str, email: &str, groups: Value) {
+    env.fake.edit(|d| {
+        d.user = User::new(sub, email);
+        if !groups.is_null() {
+            d.user.extra.insert("groups".into(), groups);
+        }
+    });
+}
+
+async fn is_admin(env: &Env, email: &str) -> anyhow::Result<i64> {
+    env.n(&format!(
+        "SELECT is_admin FROM users WHERE email = '{email}'"
+    ))
+    .await
+}
+
+/// Whether a new browser gets in. A refusal here is always one about the person.
+async fn gets_in(env: &Env, provider: i64) -> anyhow::Result<bool> {
+    env.register(provider);
+    let mut browser = Browser::at("198.51.100.60");
+    let end = browser.sign_in(&env.app, provider).await?;
+    if !browser.signed_in() {
+        assert_eq!(why(&end), "access", "{}", reasons(env).await?);
+    }
+    Ok(browser.signed_in())
+}
+
+#[tokio::test]
+async fn group_lists_are_cleaned_bounded_and_refused_for_google() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env
+        .provider("generic", |b| {
+            b["allowed_groups"] = json!("Engineering, CI admins\r\n CI admins ,,\n\n");
+            b["admin_groups"] = json!("Platform Admins");
+        })
+        .await?;
+    let (_, text) = env.admin("/api/v1/sso/providers", Value::Null).await?;
+    let listed = &serde_json::from_str::<Value>(&text)?["providers"][0];
+    assert_eq!(listed["allowed_groups"], "Engineering, CI admins");
+    assert_eq!(listed["admin_groups"], "Platform Admins");
+
+    // At most 20 names of 128 characters, with no control character.
+    let many = |n: usize| {
+        (0..n)
+            .map(|i| format!("g{i}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut n = 0;
+    for field in ["allowed_groups", "admin_groups"] {
+        for (value, code) in [
+            (many(20), StatusCode::OK),
+            ("é".repeat(128), StatusCode::OK),
+            (many(21), StatusCode::BAD_REQUEST),
+            ("x".repeat(129), StatusCode::BAD_REQUEST),
+            ("a\u{1}b".into(), StatusCode::BAD_REQUEST),
+            ("a\tb".into(), StatusCode::BAD_REQUEST),
+        ] {
+            n += 1;
+            let mut body = env.body("generic");
+            body["name"] = json!(format!("bounds {n}"));
+            body[field] = json!(value);
+            let (got, text) = env.admin("/api/v1/sso/providers", body).await?;
+            assert_eq!(got, code, "{field} {value:?} {text}");
+        }
+        // Google sends no groups, so a rule there would shut everybody out, or do nothing.
+        let mut body = env.body("google");
+        body[field] = json!("staff");
+        let (got, _) = env.admin("/api/v1/sso/providers", body).await?;
+        assert_eq!(got, StatusCode::BAD_REQUEST, "google {field}");
+        // A change that leaves a list out is refused, not read as "no rule".
+        let mut body = env.body("generic");
+        body.as_object_mut().map(|o| o.remove(field));
+        let (got, _) = env
+            .admin(&format!("/api/v1/sso/providers/{id}"), body)
+            .await?;
+        assert_eq!(got, StatusCode::UNPROCESSABLE_ENTITY, "{field} left out");
+    }
+    let mut body = env.body("generic");
+    body["allowed_groups"] = json!("Engineering");
+    let (got, _) = env
+        .admin(&format!("/api/v1/sso/providers/{id}"), body)
+        .await?;
+    assert_eq!(got, StatusCode::NO_CONTENT);
+    let changed = env.audited("sso.provider_updated").await?.join("\n");
+    assert!(
+        changed.contains("allowed groups") && changed.contains("admin groups"),
+        "{changed}"
+    );
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_allowed_group_is_needed_at_every_sign_in() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env
+        .provider("generic", |b| {
+            b["allowed_groups"] = json!("Engineering, Ops Team");
+            b["admin_groups"] = json!("CI admins");
+        })
+        .await?;
+    // Nobody is made for a person who is in none of them, or whose claim cannot be read.
+    for groups in [
+        json!(null),
+        json!([]),
+        json!(["Sales"]),
+        json!("engineering"),
+        json!(["Engineering", 7]),
+        json!({"Engineering": true}),
+        json!(true),
+    ] {
+        person(&env, "p-1", "one@example.com", groups.clone());
+        assert!(!gets_in(&env, id).await?, "{groups}");
+    }
+    assert_eq!(env.n("SELECT COUNT(*) FROM users").await?, 1);
+    assert!(
+        reasons(&env)
+            .await?
+            .contains("not in a group that may sign in")
+    );
+    // One name, a list, a name with a space, and an admin group by itself.
+    for (sub, groups) in [
+        ("p-1", json!("Engineering")),
+        ("p-2", json!(["Sales", "Ops Team"])),
+        ("p-3", json!(["CI admins"])),
+    ] {
+        person(&env, sub, &format!("{sub}@example.com"), groups.clone());
+        assert!(gets_in(&env, id).await?, "{groups}");
+    }
+    // A known identity is asked again every time.
+    person(&env, "p-1", "p-1@example.com", json!(["Sales"]));
+    assert!(!gets_in(&env, id).await?);
+    // An admin who has left every group is refused, and is no longer an admin.
+    assert_eq!(is_admin(&env, "p-3@example.com").await?, 1);
+    person(&env, "p-3", "p-3@example.com", json!(["Sales"]));
+    assert!(!gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "p-3@example.com").await?, 0);
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn groups_come_from_userinfo_when_the_id_token_has_no_claim() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let id = env
+        .provider("generic", |b| b["admin_groups"] = json!("CI admins"))
+        .await?;
+    let says = |sub: &str, groups: Value| {
+        env.fake
+            .edit(|d| d.userinfo = Some(json!({"sub": sub, "groups": groups})));
+    };
+    person(&env, "p-1", "one@example.com", json!(null));
+    says("p-1", json!(["CI admins"]));
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "one@example.com").await?, 1);
+
+    // A claim in the token is the answer, whatever userinfo says.
+    person(&env, "p-2", "two@example.com", json!(["Sales"]));
+    says("p-2", json!(["CI admins"]));
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "two@example.com").await?, 0);
+
+    // A userinfo that cannot be believed ends the sign-in and takes nothing from anybody.
+    person(&env, "p-1", "one@example.com", json!(null));
+    says("somebody-else", json!([]));
+    env.register(id);
+    let mut browser = Browser::at("198.51.100.61");
+    assert!(failed(&browser.sign_in(&env.app, id).await?).is_some() && !browser.signed_in());
+    assert_eq!(is_admin(&env, "one@example.com").await?, 1);
+    assert!(
+        reasons(&env)
+            .await?
+            .contains("userinfo is about another subject")
+    );
+
+    // No userinfo endpoint at all: no group.
+    env.fake.edit(|d| d.userinfo = None);
+    env.app.sso.forget(id);
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "one@example.com").await?, 0);
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_admin_role_follows_the_admin_groups_of_accounts_with_no_password() -> anyhow::Result<()>
+{
+    let env = Env::new().await?;
+    bob(&env, "bob@example.com").await?;
+    let id = env
+        .provider("generic", |b| {
+            b["admin_groups"] = json!("CI admins");
+            b["link_by_email"] = json!(true);
+        })
+        .await?;
+    let dana = |groups: Value| person(&env, "p-dana", "dana@example.com", groups);
+
+    dana(json!(["CI admins"]));
+    assert!(gets_in(&env, id).await?);
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "dana@example.com").await?, 1);
+    let granted = env.audited("user.admin_granted").await?;
+    assert_eq!(
+        granted,
+        ["user.admin_granted by the admin groups of generic sso"]
+    );
+
+    dana(json!(["Sales"]));
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "dana@example.com").await?, 0);
+    assert_eq!(env.audited("user.admin_revoked").await?.len(), 1);
+
+    // An account with a password is an admin, or not, as an admin of Flowgrid said.
+    person(&env, "p-bob", "bob@example.com", json!(["CI admins"]));
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "bob@example.com").await?, 0);
+    sqlx::query("UPDATE users SET is_admin = 1 WHERE email = 'bob@example.com'")
+        .execute(&env.app.db)
+        .await?;
+    person(&env, "p-bob", "bob@example.com", json!([]));
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "bob@example.com").await?, 1);
+
+    // The last enabled admin stays one.
+    dana(json!(["CI admins"]));
+    assert!(gets_in(&env, id).await?);
+    sqlx::query("UPDATE users SET disabled = 1 WHERE email != 'dana@example.com'")
+        .execute(&env.app.db)
+        .await?;
+    dana(json!([]));
+    assert!(gets_in(&env, id).await?);
+    assert_eq!(is_admin(&env, "dana@example.com").await?, 1);
+    assert_eq!(env.audited("user.admin_revoked").await?.len(), 1);
+    env.done();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_is_linked_by_email_only_from_an_admin_group() -> anyhow::Result<()> {
+    let env = Env::new().await?;
+    let provider = async |name: &str, link: bool, admin_groups: &str| {
+        env.provider("generic", |b| {
+            b["name"] = json!(name);
+            b["create_users"] = json!(false);
+            b["link_by_email"] = json!(link);
+            b["admin_groups"] = json!(admin_groups);
+        })
+        .await
+    };
+    let links = provider("links", true, "CI admins").await?;
+    let no_rule = provider("no rule", true, "").await?;
+    let no_link = provider("no link", false, "CI admins").await?;
+    let identities = "SELECT COUNT(*) FROM user_identities";
+
+    let admins = json!(["CI admins"]);
+    for (id, groups) in [
+        (links, json!(["Engineering"])),
+        (no_rule, admins.clone()),
+        (no_link, admins.clone()),
+    ] {
+        person(&env, "p-root", "admin@example.com", groups);
+        assert!(!gets_in(&env, id).await?, "provider {id}");
+    }
+    assert_eq!(env.n(identities).await?, 0);
+    assert!(
+        reasons(&env)
+            .await?
+            .contains("linked by email only from an admin group")
+    );
+
+    person(&env, "p-root", "admin@example.com", admins.clone());
+    assert!(gets_in(&env, links).await?);
+    assert_eq!(env.n(identities).await?, 1);
+    assert_eq!(is_admin(&env, "admin@example.com").await?, 1);
+    // Another subject with the address is not let in beside the first.
+    person(&env, "p-other", "admin@example.com", admins);
+    assert!(!gets_in(&env, links).await?);
+    assert_eq!(env.n(identities).await?, 1);
+    env.done();
+    Ok(())
+}
+
+// --- Turning password sign-in off ----------------------------------------------------------
+
+#[tokio::test]
+async fn password_sign_in_goes_off_only_from_sso_and_comes_back_without_a_provider()
+-> anyhow::Result<()> {
+    let mut env = Env::new().await?;
+    const SETTING: &str = "/api/v1/settings/signin";
+    let off = json!({"password_login": false});
+    let on = json!({"password_login": true});
+    async fn setting(env: &Env, cookie: &str) -> anyhow::Result<Value> {
+        let (code, text) = reply(&env.app, page(SETTING, cookie)?).await?;
+        anyhow::ensure!(code == StatusCode::OK, "{code} {text}");
+        Ok(serde_json::from_str(&text)?)
+    }
+    async fn offered(env: &Env) -> anyhow::Result<Value> {
+        let (_, text) = reply(&env.app, page("/api/v1/session", "")?).await?;
+        Ok(serde_json::from_str::<Value>(&text)?["password"].clone())
+    }
+    async fn log_in_by_password(env: &Env) -> anyhow::Result<(StatusCode, String)> {
+        let body = r#"{"email":"admin@example.com","password":"correct horse battery"}"#;
+        reply(&env.app, form("/api/v1/login", "", body)?).await
+    }
+
+    assert_eq!(offered(&env).await?, true);
+    assert_eq!(
+        setting(&env, &env.admin).await?,
+        json!({"password_login": true, "forced_on": false,
+               "sso_available": false, "can_turn_off": false})
+    );
+    let id = env
+        .provider("generic", |b| b["admin_groups"] = json!("CI admins"))
+        .await?;
+    // A session made by a password cannot take passwords away.
+    let (code, text) = env.admin(SETTING, off.clone()).await?;
+    assert_eq!(code, StatusCode::CONFLICT, "{text}");
+    assert!(text.contains("single sign-on first"), "{text}");
+    assert_eq!(offered(&env).await?, true);
+
+    person(&env, "p-root", "root@example.com", json!(["CI admins"]));
+    let mut root = Browser::at("198.51.100.62");
+    assert_eq!(root.sign_in(&env.app, id).await?.location, "/");
+    let seen = setting(&env, &root.cookie()).await?;
+    assert_eq!(seen["can_turn_off"], true);
+    assert_eq!(seen["sso_available"], true);
+    for _ in 0..2 {
+        let request = form(SETTING, &root.cookie(), off.to_string())?;
+        assert_eq!(reply(&env.app, request).await?.0, StatusCode::NO_CONTENT);
+    }
+    // Once, with what was and what is. The second request changed nothing.
+    assert_eq!(env.audited("settings.signin_changed").await?.len(), 1);
+    let changed: (String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT c.field, c.before_value, c.after_value FROM audit_changes c
+           JOIN audit_entries e ON e.id = c.audit_entry_id
+         WHERE e.action = 'settings.signin_changed'",
+    )
+    .fetch_one(&env.app.db)
+    .await?;
+    let expected = ("local_signin", Some("true"), Some("false"));
+    assert_eq!(
+        (
+            changed.0.as_str(),
+            changed.1.as_deref(),
+            changed.2.as_deref()
+        ),
+        expected
+    );
+
+    // Off: refused without a look at the password, right or wrong.
+    assert_eq!(offered(&env).await?, false);
+    auth::VERIFIED.with(|v| v.borrow_mut().clear());
+    let (code, text) = log_in_by_password(&env).await?;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert!(text.contains("Password sign-in is turned off."), "{text}");
+    assert_eq!(auth::VERIFIED.with(|v| v.borrow().len()), 0);
+
+    // The server's option brings it back, whatever is stored.
+    Arc::get_mut(&mut env.app)
+        .context("shared")?
+        .force_password_login = true;
+    assert_eq!(offered(&env).await?, true);
+    assert_eq!(log_in_by_password(&env).await?.0, StatusCode::NO_CONTENT);
+    let seen = setting(&env, &env.admin).await?;
+    assert_eq!(seen["forced_on"], true);
+    assert_eq!(seen["password_login"], false);
+    Arc::get_mut(&mut env.app)
+        .context("shared")?
+        .force_password_login = false;
+    assert_eq!(offered(&env).await?, false);
+
+    // So does disabling the last provider, and deleting it. The stored choice stays.
+    let provider = format!("/api/v1/sso/providers/{id}");
+    for (enabled, password) in [(false, true), (true, false)] {
+        let mut body = env.body("generic");
+        body["enabled"] = json!(enabled);
+        assert_eq!(env.admin(&provider, body).await?.0, StatusCode::NO_CONTENT);
+        assert_eq!(offered(&env).await?, password, "enabled: {enabled}");
+    }
+    let (code, _) = env.admin(&format!("{provider}/delete"), json!({})).await?;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    assert_eq!(offered(&env).await?, true);
+    assert_eq!(log_in_by_password(&env).await?.0, StatusCode::NO_CONTENT);
+
+    // A provider added after the last one went has proved nothing: the stored choice is on again.
+    env.provider("generic", |_| {}).await?;
+    assert_eq!(offered(&env).await?, true);
+    assert_eq!(setting(&env, &env.admin).await?["password_login"], true);
+    assert_eq!(env.audited("settings.signin_changed").await?.len(), 2);
+
+    // Anyone who is an admin may turn it on again, and a missing row is made rather than ignored.
+    sqlx::query("DELETE FROM signin_settings")
+        .execute(&env.app.db)
+        .await?;
+    assert_eq!(env.admin(SETTING, on).await?.0, StatusCode::NO_CONTENT);
     env.done();
     Ok(())
 }

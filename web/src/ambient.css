@@ -1,8 +1,9 @@
 /* The ambient background: one quiet scene behind every page, in both portals and on the sign-in and setup pages.
 
    The design: the mill at dusk. A lit window glows in the top corner (a warm glow), the river throws a cool light
-   up from the bottom corner (a blue glow), and ten specks of flour dust rise through the room and fade. Nothing
-   here is a picture: only two large radial gradients and ten tiny dots, so it is soft by construction and costs
+   up from the bottom corner (a blue glow), a faint third one wanders the middle so that no part of a wide screen
+   is dead, and sixteen specks of flour dust rise through the room and fade. Nothing
+   here is a picture: only three large radial gradients and sixteen small dots, so it is soft by construction and costs
    no file.
 
    Why this and not light shafts or a grid: soft glows have no edges for the eye to follow, so they can move for
@@ -38,15 +39,15 @@
    changes. Anything that wraps the page must stay transparent, or it hides this layer (it sits at z-index -1). */
 
 .ambient {
-  --max: 0.09; --mote-max: 0.06;
-  --warm: var(--amb-warm); --cool: var(--amb-cool); --dust: var(--amb-dust);
+  --max: 0.09; --mote-max: 0.055;
+  --warm: var(--amb-warm); --cool: var(--amb-cool); --mid: var(--amb-mid); --dust: var(--amb-dust);
   position: fixed; inset: 0; z-index: -1; overflow: hidden; contain: strict; pointer-events: none;
 }
 :root[data-theme="light"] .ambient {
   --max: 0.06; --mote-max: 0.07;
 }
 /* The admin portal: the same light, cooler. (<html> or <body> carries the attribute.) */
-[data-portal="admin"] .ambient { --warm: var(--amb-admin-warm); --cool: var(--amb-admin-cool); }
+[data-portal="admin"] .ambient { --warm: var(--amb-admin-warm); --cool: var(--amb-admin-cool); --mid: var(--amb-admin-mid); }
 
 /* A glow: a big gradient circle centred on (--x, --y), at most --max * --k opaque. */
 .amb-glow {
@@ -59,8 +60,9 @@
   opacity: calc(var(--max) * var(--k)); will-change: transform, opacity;
   animation: amb-drift var(--t) steps(var(--tn)) infinite alternate; animation-delay: var(--td);
 }
-.amb-a { --c: var(--warm); --x: 88%; --y: 0%; --size: 72vmax; --dx: -14vw; --dy: 16vh; --t: 90s; --tn: 90; --td: -31s; --k: 1; }
+.amb-a { --c: var(--warm); --x: 88%; --y: 8%; --size: 72vmax; --dx: -14vw; --dy: 16vh; --t: 90s; --tn: 90; --td: -31s; --k: 1; }
 .amb-b { --c: var(--cool); --x: 4%; --y: 100%; --size: 78vmax; --dx: 14vw; --dy: -14vh; --t: 112s; --tn: 112; --td: -67s; --k: 0.85; }
+.amb-c { --c: var(--mid); --x: 66%; --y: 72%; --size: 56vmax; --dx: -22vw; --dy: -22vh; --t: 74s; --tn: 74; --td: -29s; --k: 0.55; }
 @keyframes amb-drift {
   from { opacity: calc(var(--max) * var(--k) * 0.5); }
   to { transform: translate3d(var(--dx), var(--dy), 0); }
@@ -73,29 +75,45 @@
   background: radial-gradient(closest-side, var(--dust) 45%, transparent);
   animation: amb-rise var(--d) steps(var(--n)) infinite, amb-fade var(--d) steps(var(--f)) infinite; animation-delay: var(--dl);
 }
-.amb-mote:nth-child(1) { --l: 10%; --t: 62%; --s: 6px; --d: 75s; --n: 75; --f: 15; --dl: -9s; --rise: 14vh; --sway: 1vw; }
-.amb-mote:nth-child(2) { --l: 17%; --t: 44%; --s: 9px; --d: 95s; --n: 95; --f: 19; --dl: -52s; --rise: 12vh; --sway: -1.5vw; }
-.amb-mote:nth-child(3) { --l: 27%; --t: 80%; --s: 7px; --d: 80s; --n: 80; --f: 16; --dl: -63s; --rise: 16vh; --sway: 1vw; }
-.amb-mote:nth-child(4) { --l: 34%; --t: 60%; --s: 12px; --d: 110s; --n: 110; --f: 22; --dl: -37s; --rise: 14vh; --sway: 1.5vw; }
-.amb-mote:nth-child(5) { --l: 43%; --t: 88%; --s: 6px; --d: 70s; --n: 70; --f: 14; --dl: -61s; --rise: 15vh; --sway: -1vw; }
-.amb-mote:nth-child(6) { --l: 50%; --t: 46%; --s: 10px; --d: 105s; --n: 105; --f: 21; --dl: -21s; --rise: 12vh; --sway: 1.5vw; }
-.amb-mote:nth-child(7) { --l: 58%; --t: 72%; --s: 7px; --d: 90s; --n: 90; --f: 18; --dl: -60s; --rise: 16vh; --sway: -1.5vw; }
-.amb-mote:nth-child(8) { --l: 66%; --t: 90%; --s: 14px; --d: 120s; --n: 120; --f: 24; --dl: -54s; --rise: 18vh; --sway: 1vw; }
-.amb-mote:nth-child(9) { --l: 73%; --t: 56%; --s: 8px; --d: 80s; --n: 80; --f: 16; --dl: -4s; --rise: 13vh; --sway: -1vw; }
-.amb-mote:nth-child(10) { --l: 80%; --t: 80%; --s: 11px; --d: 95s; --n: 95; --f: 19; --dl: -68s; --rise: 15vh; --sway: 1.5vw; }
+.amb-mote:nth-child(1) { --l: 10%; --t: 62%; --s: 8px; --d: 75s; --n: 75; --f: 15; --dl: -9s; --rise: 14vh; --sway: 1vw; }
+.amb-mote:nth-child(2) { --l: 17%; --t: 44%; --s: 16px; --d: 95s; --n: 95; --f: 19; --dl: -52s; --rise: 12vh; --sway: -1.5vw; }
+.amb-mote:nth-child(3) { --l: 27%; --t: 80%; --s: 10px; --d: 80s; --n: 80; --f: 16; --dl: -63s; --rise: 16vh; --sway: 1vw; }
+.amb-mote:nth-child(4) { --l: 34%; --t: 60%; --s: 22px; --d: 110s; --n: 110; --f: 22; --dl: -37s; --rise: 14vh; --sway: 1.5vw; }
+.amb-mote:nth-child(5) { --l: 43%; --t: 88%; --s: 8px; --d: 70s; --n: 70; --f: 14; --dl: -61s; --rise: 15vh; --sway: -1vw; }
+.amb-mote:nth-child(6) { --l: 50%; --t: 46%; --s: 18px; --d: 105s; --n: 105; --f: 21; --dl: -21s; --rise: 12vh; --sway: 1.5vw; }
+.amb-mote:nth-child(7) { --l: 58%; --t: 72%; --s: 10px; --d: 90s; --n: 90; --f: 18; --dl: -60s; --rise: 16vh; --sway: -1.5vw; }
+.amb-mote:nth-child(8) { --l: 66%; --t: 90%; --s: 26px; --d: 120s; --n: 120; --f: 24; --dl: -54s; --rise: 18vh; --sway: 1vw; }
+.amb-mote:nth-child(9) { --l: 73%; --t: 56%; --s: 12px; --d: 80s; --n: 80; --f: 16; --dl: -4s; --rise: 13vh; --sway: -1vw; }
+.amb-mote:nth-child(10) { --l: 80%; --t: 80%; --s: 20px; --d: 95s; --n: 95; --f: 19; --dl: -68s; --rise: 15vh; --sway: 1.5vw; }
+.amb-mote:nth-child(11) { --l: 22%; --t: 26%; --s: 12px; --d: 85s; --n: 85; --f: 17; --dl: -44s; --rise: 12vh; --sway: 1vw; }
+.amb-mote:nth-child(12) { --l: 90%; --t: 42%; --s: 28px; --d: 125s; --n: 125; --f: 25; --dl: -83s; --rise: 14vh; --sway: -1.5vw; }
+.amb-mote:nth-child(13) { --l: 62%; --t: 24%; --s: 8px; --d: 70s; --n: 70; --f: 14; --dl: -33s; --rise: 11vh; --sway: 1vw; }
+.amb-mote:nth-child(14) { --l: 5%; --t: 92%; --s: 24px; --d: 115s; --n: 115; --f: 23; --dl: -19s; --rise: 18vh; --sway: 1.5vw; }
+.amb-mote:nth-child(15) { --l: 94%; --t: 74%; --s: 10px; --d: 90s; --n: 90; --f: 18; --dl: -71s; --rise: 15vh; --sway: -1vw; }
+.amb-mote:nth-child(16) { --l: 46%; --t: 18%; --s: 14px; --d: 100s; --n: 100; --f: 20; --dl: -57s; --rise: 10vh; --sway: -1vw; }
 @keyframes amb-rise { to { transform: translate3d(var(--sway), calc(var(--rise) * -1), 0); } }
 @keyframes amb-fade { 0%, 100% { opacity: 0; } 20%, 80% { opacity: var(--mote-max); } }
 
+/* Scenery outside the fixed layer: the halo of light behind an empty state (.empty in style.css). The same rules
+   as the layer: the beat, transform and opacity only, and it rests, stands still and goes away with it. */
+.empty::before {
+  --n: 14; content: ""; position: absolute; z-index: -1; left: calc(50% - 12rem); top: -10rem; width: 24rem; aspect-ratio: 1; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 13%, transparent), color-mix(in srgb, var(--accent) 5%, transparent) 55%, transparent);
+  animation: amb-halo 14s steps(var(--n)) infinite alternate;
+}
+@keyframes amb-halo { from { transform: translate3d(-2rem, 0, 0); opacity: 0.55; } to { transform: translate3d(2rem, 1rem, 0); opacity: 1; } }
+
 /* Rest: the tab is hidden, or the page rests. The animations keep their place and carry on from it. */
-.ambient-paused .ambient *, [data-still] .ambient * { animation-play-state: paused; }
+.ambient-paused .ambient *, [data-still] .ambient *, .ambient-paused .empty::before, [data-still] .empty::before { animation-play-state: paused; }
 /* Off: the user's choice. Nothing is drawn. */
-[data-ambient="off"] .ambient { display: none; }
+[data-ambient="off"] .ambient, [data-ambient="off"] .empty::before { display: none; }
 /* Reduced motion: the glows stay, still. The dust goes. */
 @media (prefers-reduced-motion: reduce) {
   .amb-glow { animation: none; will-change: auto; }
   .amb-mote { display: none; }
+  .empty::before { animation: none; }
 }
-@media print, (forced-colors: active) { .ambient { display: none; } }
+@media print, (forced-colors: active) { .ambient, .empty::before { display: none; } }
 
 /* The switch on Account > Preferences (AmbientToggle). The checkbox is the switch: the track is the input, the knob is its ::after. */
 .ambient-toggle { display: flex; align-items: flex-start; gap: var(--space-4); margin: 0; cursor: pointer; }

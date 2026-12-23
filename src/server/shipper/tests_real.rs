@@ -1,5 +1,5 @@
 //! Against a real OpenSearch. Ignored: it needs a cluster, and it creates and deletes indices,
-//! a template and a policy whose names start with `mgreal`, so only point it at a throwaway one.
+//! a template and a policy whose names start with `fgreal`, so only point it at a throwaway one.
 //!
 //! FLOWGRID_REAL_URL=https://127.0.0.1:9201 FLOWGRID_REAL_ADMIN=admin:password \
 //!   FLOWGRID_REAL_CA=root-ca.pem cargo test --bin flowgrid real_opensearch -- --ignored --nocapture
@@ -19,7 +19,7 @@ impl Real {
     /// Removes everything this test makes: indices, templates, policies, the user and the role.
     async fn clean(&self) {
         for rotation in ["daily", "monthly", "yearly"] {
-            let prefix = format!("mgreal-{rotation}");
+            let prefix = format!("fgreal-{rotation}");
             self.call(reqwest::Method::DELETE, &format!("/{prefix}-*"), None)
                 .await;
             self.call(
@@ -116,7 +116,7 @@ async fn real_opensearch() {
     let mut project_id = 0;
     let mut writer_ready = false;
     for rotation in [Rotation::Daily, Rotation::Monthly, Rotation::Yearly] {
-        let prefix = format!("mgreal-{}", rotation.as_str());
+        let prefix = format!("fgreal-{}", rotation.as_str());
         let (code, _) = post(&h, "/api/v1/shipping/settings", json!({"index_prefix": prefix, "rotation": rotation.as_str(), "retention_days": 30, "index_replicas": 0, "ship_step_logs": true, "ship_audit_events": true, "ship_run_events": true, "ship_existing": true})).await;
         assert_eq!(code, 200);
 
@@ -242,7 +242,7 @@ async fn real_opensearch() {
 
         // A least-privilege writer: the role the wizard shows, and what it can and cannot do.
         if !writer_ready {
-            let role = json!({"cluster_permissions": ["cluster_monitor"], "index_permissions": [{"index_patterns": ["mgreal-*-2*"], "allowed_actions": ["create_index", "index"]}]});
+            let role = json!({"cluster_permissions": ["cluster_monitor", "indices:data/write/bulk"], "index_permissions": [{"index_patterns": ["fgreal-*-2*"], "allowed_actions": ["create_index", "index"]}]});
             let (code, _) = real
                 .call(
                     reqwest::Method::PUT,

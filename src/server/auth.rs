@@ -140,7 +140,7 @@ pub async fn new_session_with(
     client: &Client,
     sso: Option<(i64, &str)>,
 ) -> Result<Option<String>, Fail> {
-    let token = random_token("mgs")?;
+    let token = random_token("fgs")?;
     let hash = hash_token(&token);
     let time = now();
     let expires = time + SESSION_SECS;
