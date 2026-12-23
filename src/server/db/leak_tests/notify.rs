@@ -200,7 +200,7 @@ async fn the_admin_and_worker_functions_refuse_everyone_else() -> anyhow::Result
         let db = &f.db;
         let config = Config::Whatsapp {
             phone_number_id: "109876543210987".into(),
-            template: "millgate_run_finished".into(),
+            template: "flowgrid_run_finished".into(),
             language: "en_US".into(),
             to: vec!["+14155552671".into()],
         };

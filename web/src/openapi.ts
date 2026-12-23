@@ -61,8 +61,8 @@ export function samplePath(op: Operation): string {
   return path;
 }
 
-/** The command for an operation, with the token as `$MILLGATE_TOKEN` and the address as `$MILLGATE`. */
+/** The command for an operation, with the token as `$FLOWGRID_TOKEN` and the address as `$FLOWGRID`. */
 export function curlFor(op: Operation): string {
   const post = op.method === "POST" ? " -X POST" : "";
-  return `curl -sS${post} -H "Authorization: Bearer $MILLGATE_TOKEN" "$MILLGATE${samplePath(op)}"`;
+  return `curl -sS${post} -H "Authorization: Bearer $FLOWGRID_TOKEN" "$FLOWGRID${samplePath(op)}"`;
 }

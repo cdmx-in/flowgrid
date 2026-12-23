@@ -437,7 +437,7 @@ impl Notifier {
 /// from the environment, as for every other outbound call.
 fn client(no_proxy: bool) -> anyhow::Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
-        .user_agent(concat!("millgate/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("flowgrid/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none());
     if no_proxy {

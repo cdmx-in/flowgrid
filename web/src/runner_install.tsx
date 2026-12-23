@@ -1,4 +1,4 @@
-// How to get MillGate onto a host that does not have it, as three steps with the commands filled
+// How to get Flowgrid onto a host that does not have it, as three steps with the commands filled
 // in: install, register, run as a service. One component for two places: the dialog that shows a
 // new registration token (`token` given), and the panel that is always on the Runners page (no
 // token yet, so the commands say where it goes). The commands come from runner_commands.ts,
@@ -133,8 +133,8 @@ function Blocks({ steps, say, prefix }: { steps: Step[]; say: Say; prefix: strin
 
 const WAYS_OUT = (
   <ol>
-    <li>Put a TLS proxy in front of the server and set <code>MILLGATE_EXTERNAL_URL</code> to its https address, such as <code>https://millgate.example.internal</code>. Then restart the server.</li>
-    <li>Start the server with <code>--tls-cert</code> and <code>--tls-key</code>, and set <code>MILLGATE_EXTERNAL_URL</code> to the https address that reaches it.</li>
+    <li>Put a TLS proxy in front of the server and set <code>FLOWGRID_EXTERNAL_URL</code> to its https address, such as <code>https://flowgrid.example.internal</code>. Then restart the server.</li>
+    <li>Start the server with <code>--tls-cert</code> and <code>--tls-key</code>, and set <code>FLOWGRID_EXTERNAL_URL</code> to the https address that reaches it.</li>
     <li>Use a private certificate authority: keep https, and pass the runner its certificate with <code>--ca-file</code>. The options below have a field for the file.</li>
   </ol>
 );
@@ -145,7 +145,7 @@ function Warning({ safety, url, id }: { safety: Safety; url: string; id: string 
     <div className="ri-notice is-bad" role="alert" id={id}>
       <h4>{safety === "unset" ? "This server does not know its own address" : "Runners refuse this address"}</h4>
       {safety === "unset" ? (
-        <p><code>MILLGATE_EXTERNAL_URL</code> is not set, so these commands use the address of your browser, <code>{url}</code>. The server will not hand out its install script until it knows the address that runners should use. Runners also refuse plain http on any host but their own loopback address.</p>
+        <p><code>FLOWGRID_EXTERNAL_URL</code> is not set, so these commands use the address of your browser, <code>{url}</code>. The server will not hand out its install script until it knows the address that runners should use. Runners also refuse plain http on any host but their own loopback address.</p>
       ) : (
         <p>The server is at <code>{url}</code>, which is plain http. A runner sends its credential to the server, so it refuses plain http on any host but its own loopback address. These commands would fail on another machine.</p>
       )}
@@ -261,7 +261,7 @@ function Flow({ manifest, server, token, say }: { manifest: Manifest; server?: s
           <input {...bind("capacity")} inputMode="numeric" autoComplete="off" />
         </Field>
         <Field label="CA file on the host" hint="Only for a private CA: an absolute path" error={problems.caFile}>
-          <input {...bind("caFile")} autoComplete="off" spellCheck={false} placeholder="/etc/ssl/millgate-ca.pem" />
+          <input {...bind("caFile")} autoComplete="off" spellCheck={false} placeholder="/etc/ssl/flowgrid-ca.pem" />
         </Field>
       </fieldset>
       {!go && <p className="ri-notready"><strong>Not ready to run.</strong> Fix the address above first: the commands below are shown dimmed.</p>}
@@ -320,7 +320,7 @@ function Flow({ manifest, server, token, say }: { manifest: Manifest; server?: s
       </ol>
       <details className="ri-more">
         <summary>Upgrade a runner</summary>
-        <p className="muted">Install the new version over the old one. The credential in <code>/var/lib/millgate-runner</code> stays, and a running service restarts when its current runs have finished. Upgrade the server first: it accepts the current and the previous runner version only.</p>
+        <p className="muted">Install the new version over the old one. The credential in <code>/var/lib/flowgrid-runner</code> stays, and a running service restarts when its current runs have finished. Upgrade the server first: it accepts the current and the previous runner version only.</p>
         <h5>With the script</h5>
         <Code code={scriptCommand(url, options, safety)} label="the upgrade command" say={say} />
         {current && file && (<><h5>By hand</h5><Blocks steps={upgradeSteps(current.id, file, url, safety, options)} say={say} prefix="Upgrade" /></>)}
@@ -347,13 +347,13 @@ function Bare({ loaded, server, token, say }: { loaded: Exclude<Loaded, { state:
     <>
       <div className="ri-notice is-warn">
         <h4>{loaded.state === "failed" ? "Could not read the package list" : "This server has no runner packages"}</h4>
-        {loaded.state === "failed" ? <p>{loaded.message}. You can still register a host that already has the <code>millgate</code> binary.</p> : (
-          <p>The server image carries the packages for its own CPU architecture, and a build from source carries none. Put the <code>.deb</code>, <code>.rpm</code> and <code>millgate-linux-&lt;arch&gt;.tar.gz</code> files in the directory named by <code>MILLGATE_PACKAGE_DIR</code> (default <code>/usr/share/millgate/packages</code>), or install the <code>millgate</code> binary on the runner host yourself and register it:</p>
+        {loaded.state === "failed" ? <p>{loaded.message}. You can still register a host that already has the <code>flowgrid</code> binary.</p> : (
+          <p>The server image carries the packages for its own CPU architecture, and a build from source carries none. Put the <code>.deb</code>, <code>.rpm</code> and <code>flowgrid-linux-&lt;arch&gt;.tar.gz</code> files in the directory named by <code>FLOWGRID_PACKAGE_DIR</code> (default <code>/usr/share/flowgrid/packages</code>), or install the <code>flowgrid</code> binary on the runner host yourself and register it:</p>
         )}
       </div>
       <Warning safety={safety} url={url} id={id} />
       <div className={ready(safety) ? undefined : "ri-dim"}>
-        <Code code={registerCommand(url, token, NO_OPTIONS, "millgate")} label="the register command" say={say} />
+        <Code code={registerCommand(url, token, NO_OPTIONS, "flowgrid")} label="the register command" say={say} />
         {!token && <p className="muted">Create a registration token first: the placeholder <code>{TOKEN_HERE}</code> is where it goes.</p>}
       </div>
     </>
@@ -362,7 +362,7 @@ function Bare({ loaded, server, token, say }: { loaded: Exclude<Loaded, { state:
 
 /**
  * The whole way to a working runner. `server` is the address to use when the server has not been
- * told its own (MILLGATE_EXTERNAL_URL): the browser's, by default. A configured address always
+ * told its own (FLOWGRID_EXTERNAL_URL): the browser's, by default. A configured address always
  * wins, and an unset one is said to be a problem. `token` is the one-time registration token, once
  * there is one: it appears only in the commands that are meant to be copied.
  */

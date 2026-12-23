@@ -258,7 +258,7 @@ pub async fn disconnect(
         if let Err(error) = removed {
             tracing::warn!(project_id = id, %error, "webhook not removed");
             note = format!(
-                "The webhook could not be removed ({error}). MillGate ignores it from now on: \
+                "The webhook could not be removed ({error}). Flowgrid ignores it from now on: \
                  delete it in the repository's settings."
             );
         }

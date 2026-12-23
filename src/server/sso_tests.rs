@@ -244,7 +244,7 @@ impl Browser {
     }
 
     fn signed_in(&self) -> bool {
-        self.jar.contains_key("millgate_session")
+        self.jar.contains_key("flowgrid_session")
     }
 }
 
@@ -1541,7 +1541,7 @@ async fn secrets_and_tokens_are_in_no_response_no_log_no_audit_row_and_not_in_th
             code.unwrap_or_default(),
         )
     });
-    let session = browser.jar["millgate_session"].clone();
+    let session = browser.jar["flowgrid_session"].clone();
     let verifier = env.fake.last_token_request().form["code_verifier"].clone();
     let secrets = [
         SECRET,
@@ -1579,7 +1579,7 @@ async fn secrets_and_tokens_are_in_no_response_no_log_no_audit_row_and_not_in_th
     sqlx::query("PRAGMA wal_checkpoint(FULL)")
         .execute(&env.app.db)
         .await?;
-    for name in ["millgate.db", "millgate.db-wal"] {
+    for name in ["flowgrid.db", "flowgrid.db-wal"] {
         let bytes = std::fs::read(env.dir.join(name)).unwrap_or_default();
         for secret in secrets.iter().chain([&session.as_str()]) {
             assert!(
@@ -1625,7 +1625,7 @@ async fn two_callbacks_with_one_state_make_one_session() -> anyhow::Result<()> {
         async move {
             one.get(&app, &path)
                 .await
-                .map(|r| (r.location, one.jar.contains_key("millgate_session")))
+                .map(|r| (r.location, one.jar.contains_key("flowgrid_session")))
         }
     };
     let (a, b) = tokio::join!(go(), go());
@@ -1653,8 +1653,8 @@ async fn signing_in_replaces_the_session_the_browser_had() -> anyhow::Result<()>
     let id = env.provider("generic", |_| {}).await?;
     let mut browser = Browser::at("198.51.100.26");
     browser.jar.insert(
-        "millgate_session".into(),
-        env.admin.trim_start_matches("millgate_session=").into(),
+        "flowgrid_session".into(),
+        env.admin.trim_start_matches("flowgrid_session=").into(),
     );
     let (code, _) = reply(&env.app, page("/api/v1/projects", &browser.cookie())?).await?;
     assert_eq!(code, StatusCode::OK);
@@ -2248,7 +2248,7 @@ async fn several_tabs_can_sign_in_at_once_and_a_stray_callback_leaves_the_cookie
         assert_eq!(browser.back(&env.app, url).await?.location, "/");
     }
     assert!(
-        !browser.jar.contains_key("millgate_sso"),
+        !browser.jar.contains_key("flowgrid_sso"),
         "spent secrets are still in the cookie"
     );
 
@@ -2763,7 +2763,7 @@ async fn the_id_token_kept_for_logout_is_bound_to_its_session_and_the_token_type
 /// For looking at the pages by hand, not a test: a provider on loopback that signs anyone in,
 /// registered for provider 1 behind `--external-url http://localhost:5177`. It prints its
 /// address and runs until it is stopped.
-/// `cargo test --bin millgate preview_provider -- --ignored --nocapture`
+/// `cargo test --bin flowgrid preview_provider -- --ignored --nocapture`
 #[tokio::test]
 #[ignore = "runs until it is killed"]
 async fn preview_provider() -> anyhow::Result<()> {

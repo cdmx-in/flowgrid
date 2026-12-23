@@ -10,13 +10,13 @@ import "./tokens.css";
 
 const recipes = {
   wait: `#!/bin/sh
-# Start a run and wait for it. MILLGATE is the address of the server, PROJECT the project's id.
+# Start a run and wait for it. FLOWGRID is the address of the server, PROJECT the project's id.
 set -eu
-AUTH="Authorization: Bearer $MILLGATE_TOKEN"
-run=$(curl -fsS -X POST -H "$AUTH" "$MILLGATE/api/v1/projects/$PROJECT/runs" | jq -r .id)
+AUTH="Authorization: Bearer $FLOWGRID_TOKEN"
+run=$(curl -fsS -X POST -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs" | jq -r .id)
 echo "started run $run"
 while :; do
-  state=$(curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run" | jq -r .state)
+  state=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r .state)
   case "$state" in
     queued|running) sleep 5 ;;   # 12 requests a minute, well inside the limit
     success) echo "passed"; exit 0 ;;
@@ -25,30 +25,30 @@ while :; do
 done`,
   log: `# The log of the newest run of a project: the newest part of each step.
 # "skipped" says how many bytes of a step were left out.
-AUTH="Authorization: Bearer $MILLGATE_TOKEN"
-run=$(curl -fsS -H "$AUTH" "$MILLGATE/api/v1/projects/$PROJECT/runs?limit=1" | jq -r '.[0].id')
-curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run" \\
+AUTH="Authorization: Bearer $FLOWGRID_TOKEN"
+run=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs?limit=1" | jq -r '.[0].id')
+curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" \\
   | jq -r '.steps[] | "=== \\(.name): \\(.state) (\\(.skipped) bytes not shown)\\n\\(.log)"'
 # All of step 1, as plain text:
-curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run/steps/1/log"`,
-  actions: `# .github/workflows/deploy.yml: a step that starts a MillGate run and fails if it fails.
+curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run/steps/1/log"`,
+  actions: `# .github/workflows/deploy.yml: a step that starts a Flowgrid run and fails if it fails.
 # Keep the token in a repository secret, never in the file.
-- name: Run the MillGate pipeline
+- name: Run the Flowgrid pipeline
   env:
-    MILLGATE: https://millgate.example.internal
-    MILLGATE_TOKEN: \${{ secrets.MILLGATE_TOKEN }}
+    FLOWGRID: https://flowgrid.example.internal
+    FLOWGRID_TOKEN: \${{ secrets.FLOWGRID_TOKEN }}
     PROJECT: "3"
   run: |
-    AUTH="Authorization: Bearer $MILLGATE_TOKEN"
-    run=$(curl -fsS -X POST -H "$AUTH" "$MILLGATE/api/v1/projects/$PROJECT/runs" | jq -r .id)
-    until state=$(curl -fsS -H "$AUTH" "$MILLGATE/api/v1/runs/$run" | jq -r .state); \\
+    AUTH="Authorization: Bearer $FLOWGRID_TOKEN"
+    run=$(curl -fsS -X POST -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs" | jq -r .id)
+    until state=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r .state); \\
           [ "$state" != queued ] && [ "$state" != running ]; do sleep 5; done
-    echo "MillGate run $run: $state"
+    echo "Flowgrid run $run: $state"
     [ "$state" = success ]`,
   scan: `# gitleaks rule, in .gitleaks.toml
 [[rules]]
-id = "millgate-api-token"
-description = "MillGate API token"
+id = "flowgrid-api-token"
+description = "Flowgrid API token"
 regex = '''${TOKEN_REGEX}'''`,
 };
 
@@ -133,23 +133,23 @@ export function ApiHelp({ me }: { me: Me }) {
       <Title>API</Title>
       <div className="tk-doc">
         <p className="tk-lead">
-          Call MillGate from a script or another system with a personal API token. Make one under <em>API tokens</em>.
+          Call Flowgrid from a script or another system with a personal API token. Make one under <em>API tokens</em>.
           Everything on this page comes from the document at <a href="/api/v1/openapi.json"><code>/api/v1/openapi.json</code></a>,
           which anyone can read.
         </p>
 
         <h2>Base URL</h2>
-        <Snippet label="Base URL" code={`export MILLGATE=${base}\nexport MILLGATE_TOKEN=mgt_…   # your token`} />
+        <Snippet label="Base URL" code={`export FLOWGRID=${base}\nexport FLOWGRID_TOKEN=fgt_…   # your token`} />
 
         <h2>Authentication</h2>
         <p>
           Send the token in the <code>Authorization</code> header, and nowhere else. A token in a URL, a body or a cookie is ignored,
           and URLs end up in logs.
         </p>
-        <Snippet label="Who am I" code={`curl -sS -H "Authorization: Bearer $MILLGATE_TOKEN" "$MILLGATE/api/v1/me"`} />
+        <Snippet label="Who am I" code={`curl -sS -H "Authorization: Bearer $FLOWGRID_TOKEN" "$FLOWGRID/api/v1/me"`} />
         <p>
           A request with a token is judged by the token alone: the session cookie is not looked at, so the browser's origin check does not
-          apply to it. Tokens have the form <code>mgt_&lt;12 hex&gt;_&lt;64 hex&gt;</code>. Only the first part, the public id, is kept
+          apply to it. Tokens have the form <code>fgt_&lt;12 hex&gt;_&lt;64 hex&gt;</code>. Only the first part, the public id, is kept
           by the server and shown in lists. The rest is shown once, when the token is made.
         </p>
 
@@ -209,7 +209,7 @@ export function ApiHelp({ me }: { me: Me }) {
         <h3>From GitHub Actions</h3>
         <Snippet label="GitHub Actions step" code={recipes.actions} />
         <h3>Find leaked tokens</h3>
-        <p>Add this expression to your secret scanner, and revoke any token it finds. The pattern is the same for every MillGate server.</p>
+        <p>Add this expression to your secret scanner, and revoke any token it finds. The pattern is the same for every Flowgrid server.</p>
         <Snippet label="Token pattern" code={TOKEN_REGEX} />
         <Snippet label="gitleaks rule" code={recipes.scan} />
       </div>

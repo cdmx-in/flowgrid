@@ -49,7 +49,7 @@ async fn five_lines(refuse: Option<(u16, &'static str)>) -> (H, Arc<AtomicBool>)
 
 #[tokio::test]
 async fn only_a_refusal_of_the_document_itself_is_skipped() {
-    // What the cluster says about one item, and whether MillGate may leave that document behind.
+    // What the cluster says about one item, and whether Flowgrid may leave that document behind.
     let cases: &[(u16, &str, bool)] = &[
         (400, "mapper_parsing_exception", true),
         (400, "document_parsing_exception", true),
@@ -406,7 +406,7 @@ async fn the_test_event_is_written_as_the_writer_and_looked_for_as_the_account_o
     let (_, sent) = post(&h, "/api/v1/shipping/test-event", admin.clone()).await;
     assert_eq!(sent["outcome"], "found", "{sent}");
     let bulk = h.fake.requests("POST", "/_bulk");
-    let search = h.fake.requests("POST", "/millgate-");
+    let search = h.fake.requests("POST", "/flowgrid-");
     use base64::Engine;
     let b64 = |u: &str, p: &str| {
         format!(
@@ -443,7 +443,7 @@ async fn a_new_server_makes_up_its_own_name_and_keeps_it() {
     );
     assert!(first.starts_with("mg-") && first.len() == 11, "{first}");
     assert!(check_instance(&first).is_ok());
-    assert_ne!(first, "millgate");
+    assert_ne!(first, "flowgrid");
     assert_ne!(first, second, "two servers got one name");
     // Kept: loading again, and saving other settings, leave it.
     assert_eq!(
@@ -729,17 +729,17 @@ async fn the_terminal_states_of_the_code_are_the_ones_of_the_schema() {
 }
 
 #[tokio::test]
-async fn existing_indices_named_like_the_pattern_but_not_by_millgate_are_listed() {
+async fn existing_indices_named_like_the_pattern_but_not_by_flowgrid_are_listed() {
     let h = harness().await;
     configure(&h, |_| {}).await;
     h.fake.with(|s| {
         for name in [
-            "millgate-2025.12.31",
-            "millgate-2026.12",
-            "millgate-2024",
-            "millgate-2-test",
-            "millgate-2x",
-            "millgate-backup",
+            "flowgrid-2025.12.31",
+            "flowgrid-2026.12",
+            "flowgrid-2024",
+            "flowgrid-2-test",
+            "flowgrid-2x",
+            "flowgrid-backup",
             "other-2025",
         ] {
             s.indices.insert(name.into(), Default::default());
@@ -747,17 +747,17 @@ async fn existing_indices_named_like_the_pattern_but_not_by_millgate_are_listed(
     });
     let (_, seen) = post(&h, "/api/v1/shipping/inspect", json!({})).await;
     assert_eq!(seen["strangers_known"], true);
-    // `millgate-backup` is outside the pattern, so the cluster does not list it at all.
-    assert_eq!(seen["strangers"], json!(["millgate-2-test", "millgate-2x"]));
-    assert!(super::setup::is_ours("millgate", "millgate-2026.12.22"));
+    // `flowgrid-backup` is outside the pattern, so the cluster does not list it at all.
+    assert_eq!(seen["strangers"], json!(["flowgrid-2-test", "flowgrid-2x"]));
+    assert!(super::setup::is_ours("flowgrid", "flowgrid-2026.12.22"));
     for no in [
-        "millgate-2026.12.22.1",
-        "millgate-26",
-        "millgate-2026-12",
-        "millgate2026",
-        "millgate-2026.1",
+        "flowgrid-2026.12.22.1",
+        "flowgrid-26",
+        "flowgrid-2026-12",
+        "flowgrid2026",
+        "flowgrid-2026.1",
     ] {
-        assert!(!super::setup::is_ours("millgate", no), "{no}");
+        assert!(!super::setup::is_ours("flowgrid", no), "{no}");
     }
     // A cluster that will not say: not known, and not "none".
     h.fake.with(|s| {

@@ -149,7 +149,7 @@ fn look(outcome: Outcome) -> Look {
 
 fn blurb(event: &Event) -> &'static str {
     if event.sample {
-        return "This is a test message from MillGate. The settings work.";
+        return "This is a test message from Flowgrid. The settings work.";
     }
     match event.outcome {
         Outcome::Success if event.recovered => "The first success after a failure.",
@@ -164,7 +164,7 @@ fn blurb(event: &Event) -> &'static str {
 fn subject(event: &Event) -> String {
     clean(
         &format!(
-            "{}[MillGate] {}: run {} {}",
+            "{}[Flowgrid] {}: run {} {}",
             if event.sample { "Test: " } else { "" },
             clean(&event.project, 60),
             event.number,
@@ -310,7 +310,7 @@ body,.page,.outer{{background-color:#08090b!important}}
 <table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f5f4ee;"><tr><td class="outer" align="center" style="padding:28px 12px;">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" class="box" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#fdfcf8;border:1px solid #dcd9cd;border-radius:10px;overflow:hidden;font-family:{SANS};">
-<tr><td class="pad ink" style="padding:22px 32px 18px 32px;font-family:{SANS};font-size:15px;line-height:20px;font-weight:600;color:#23242a;"><span class="mark" style="display:inline-block;width:10px;height:10px;background-color:#8a5a00;border-radius:3px;">&nbsp;</span>&nbsp; MillGate</td></tr>
+<tr><td class="pad ink" style="padding:22px 32px 18px 32px;font-family:{SANS};font-size:15px;line-height:20px;font-weight:600;color:#23242a;"><span class="mark" style="display:inline-block;width:10px;height:10px;background-color:#8a5a00;border-radius:3px;">&nbsp;</span>&nbsp; Flowgrid</td></tr>
 <tr><td class="pad {class}" style="padding:14px 32px;background-color:{light_bg};color:{light_fg};font-family:{SANS};font-size:16px;line-height:22px;font-weight:700;"><span aria-hidden="true">{glyph}</span> {word}</td></tr>
 <tr><td class="pad" style="padding:26px 32px 6px 32px;">
 <h1 class="ink" style="margin:0;font-family:{SANS};font-size:22px;line-height:28px;font-weight:700;color:#0c0d10;">{title_html}</h1>
@@ -321,7 +321,7 @@ body,.page,.outer{{background-color:#08090b!important}}
 <tr><td class="pad" style="padding:0 32px 10px 32px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-family:{SANS};">{rows}</table>
 </td></tr>
-<tr><td class="pad quiet" style="padding:18px 32px 26px 32px;font-family:{SANS};font-size:12px;line-height:18px;color:#5c5f6a;">Sent by MillGate. A maintainer or an admin chooses who gets these messages, in the project&#39;s notification settings.</td></tr>
+<tr><td class="pad quiet" style="padding:18px 32px 26px 32px;font-family:{SANS};font-size:12px;line-height:18px;color:#5c5f6a;">Sent by Flowgrid. A maintainer or an admin chooses who gets these messages, in the project&#39;s notification settings.</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
@@ -355,7 +355,7 @@ body,.page,.outer{{background-color:#08090b!important}}
     if let Some(url) = link {
         text.push_str(&format!("\nOpen run: {url}\n"));
     }
-    text.push_str("\n--\nSent by MillGate. A maintainer or an admin chooses who gets these messages, in the project's notification settings.\n");
+    text.push_str("\n--\nSent by Flowgrid. A maintainer or an admin chooses who gets these messages, in the project's notification settings.\n");
 
     Rendered {
         subject,
@@ -392,12 +392,12 @@ pub fn message(
         // Every test is a message of its own: a receiver drops a second one with the same ID.
         let random = crate::server::auth::random_token("t")
             .map_err(|_| Failure::refused("no randomness for a message ID"))?;
-        format!("millgate-test-{channel}-{random}@{}", sender.domain())
+        format!("flowgrid-test-{channel}-{random}@{}", sender.domain())
     } else {
-        format!("millgate-{}-{channel}@{}", event.run_id, sender.domain())
+        format!("flowgrid-{}-{channel}@{}", event.run_id, sender.domain())
     };
     let mut builder = MessageBuilder::new()
-        .from(("MillGate", from.as_str()))
+        .from(("Flowgrid", from.as_str()))
         .to(to.iter().map(String::as_str).collect::<Vec<_>>())
         .subject(rendered.subject)
         .message_id(id)

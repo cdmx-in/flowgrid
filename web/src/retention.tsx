@@ -15,7 +15,7 @@ export async function download(format: "csv" | "json", body: Record<string, unkn
     throw new Error(message);
   }
   const blob = await r.blob();
-  const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? `millgate-audit.${format}`;
+  const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? `flowgrid-audit.${format}`;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

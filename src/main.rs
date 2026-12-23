@@ -57,7 +57,7 @@ async fn main() -> ExitCode {
             return match jenkins::cli::run(options).await {
                 Ok(code) => ExitCode::from(code),
                 Err(error) => {
-                    eprintln!("millgate: {error:#}");
+                    eprintln!("flowgrid: {error:#}");
                     ExitCode::FAILURE
                 }
             };
@@ -75,7 +75,7 @@ async fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("millgate: {error:#}");
+            eprintln!("flowgrid: {error:#}");
             ExitCode::FAILURE
         }
     }

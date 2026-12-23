@@ -35,7 +35,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `runner.revoked` | runners | danger | ban | Priya revoked runner build-01 |
 | `runner.scope_changed` | runners | info | settings | Priya changed which projects runner build-01 serves |
 | `github.connect_started` | integrations | info | github | Priya started connecting GitHub |
-| `github.app_connected` | integrations | success | github | Priya connected the GitHub app millgate-ci |
+| `github.app_connected` | integrations | success | github | Priya connected the GitHub app flowgrid-ci |
 | `settings.log_retention_changed` | settings | info | settings | Priya changed the log retention settings |
 | `access.denied` | security | warning | shield_alert | Priya tried to change api-server without permission |
 | `access.denials_suppressed` | security | warning | shield_alert | Priya was refused again and again: the rest of this hour is counted in the event log |
@@ -120,7 +120,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `auth.unknown_user_attempts` | auth | warning | shield_alert | 3 sign-in attempts with unknown emails from 10.0.0.5 |
 | `auth.sessions_ended` | auth | info | log_out | 3 sessions of raj were ended: password reset |
 | `access.denied` | security | warning | shield_alert | Priya tried to open api-server without access |
-| `system.started` | system | info | activity | MillGate started (0.1.0) |
+| `system.started` | system | info | activity | Flowgrid started (0.1.0) |
 | `system.setup_completed` | system | success | shield_check | raj was set up as the first admin |
 | `system.events_pruned` | system | neutral | scissors | 3 old events were removed |
 | `audit.verified` | security | success | shield_check | The audit log was verified up to entry 1200 |

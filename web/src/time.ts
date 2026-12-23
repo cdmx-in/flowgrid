@@ -13,7 +13,7 @@ const MAX = 253_402_300_799;
 
 // ---- the preferences: one small store, so that a page that edits them updates every page at once
 
-const KEY = "millgate.prefs.time";
+const KEY = "flowgrid.prefs.time";
 const listeners = new Set<() => void>();
 let current: TimePrefs | undefined;
 

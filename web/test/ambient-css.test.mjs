@@ -85,7 +85,7 @@ test("index.html: static markup, no inline style, the script first", () => {
 });
 
 test("ambient.js sets data-ambient and pauses when hidden", () => {
-  assert.match(script, /millgate\.ambient/);
+  assert.match(script, /flowgrid\.ambient/);
   assert.match(script, /dataset\.ambient\s*=/);
   assert.match(script, /visibilitychange/);
   assert.match(script, /ambient-paused/);

@@ -18,10 +18,10 @@ const form = (fields) => {
   return data;
 };
 const whatsapp = (extra = {}) => ({
-  name: "Phones", phone_number_id: "109876543210987", template: "millgate_run_finished", language: "en_US", to: "+919876541234, +14155552671", ...extra,
+  name: "Phones", phone_number_id: "109876543210987", template: "flowgrid_run_finished", language: "en_US", to: "+919876541234, +14155552671", ...extra,
 });
 const existing = { id: 1, kind: "whatsapp", name: "Phones", enabled: true, pending: 0, failed: 0, last_error: "", projects: 0, all_projects: false, allowed: [], dropped: 0,
-  phone_number_id: "109876543210987", template: "millgate_run_finished", language: "en_US", to: ["+919876541234", "+14155552671"] };
+  phone_number_id: "109876543210987", template: "flowgrid_run_finished", language: "en_US", to: ["+919876541234", "+14155552671"] };
 
 test("the template the page shows is the one the server fills in, in the same order", () => {
   const rust = readFileSync(new URL("../../src/server/notify/whatsapp.rs", import.meta.url), "utf8");
@@ -65,7 +65,7 @@ test("a list of recipients: commas, semicolons, new lines, or a plus sign for ea
 
 test("the form: what each kind sends, and an empty secret is not sent", () => {
   assert.deepEqual(body("whatsapp", form(whatsapp({ access_token: "token-value", all_projects: "on", project: ["3", "4"] }))), {
-    name: "Phones", all_projects: true, projects: [3, 4], phone_number_id: "109876543210987", template: "millgate_run_finished", language: "en_US",
+    name: "Phones", all_projects: true, projects: [3, 4], phone_number_id: "109876543210987", template: "flowgrid_run_finished", language: "en_US",
     to: ["+919876541234", "+14155552671"], access_token: "token-value",
   });
   const kept = body("whatsapp", form(whatsapp({ access_token: "", language: "" })));
@@ -97,7 +97,7 @@ test("the WhatsApp form is checked before it is sent", () => {
   assert.equal(problem("whatsapp", form(whatsapp())), "", "editing: the token may stay empty");
   assert.match(problem("whatsapp", form(whatsapp({ phone_number_id: "+919876541234" }))), /phone number ID/);
   assert.match(problem("whatsapp", form(whatsapp({ phone_number_id: "1234" }))), /phone number ID/);
-  assert.match(problem("whatsapp", form(whatsapp({ template: "Millgate Run" }))), /template name/);
+  assert.match(problem("whatsapp", form(whatsapp({ template: "Flowgrid Run" }))), /template name/);
   assert.match(problem("whatsapp", form(whatsapp({ language: "english" }))), /language/);
   assert.match(problem("whatsapp", form(whatsapp({ access_token: "two words" }))), /token/);
   assert.match(problem("whatsapp", form(whatsapp({ to: "9876541234" }))), /Number 1/);
@@ -126,11 +126,11 @@ test("the WhatsApp fields: the sending number, the token that is stored and not 
   assert.match(html, /name="access_token"[^>]*required|required[^>]*name="access_token"/, "a new channel needs the token");
   assert.match(html, /Stored encrypted, not shown again/);
   assert.match(html, /international form/);
-  assert.match(html, /value="millgate_run_finished"/);
+  assert.match(html, /value="flowgrid_run_finished"/);
   assert.match(html, /value="en_US"/);
   // The template to copy is there, open for a new channel, with the four parameters named.
   assert.match(html, /<details class="template-help" open="">/);
-  assert.ok(html.includes("MillGate: run {{2}} of {{1}} {{3}}."), "the template text");
+  assert.ok(html.includes("Flowgrid: run {{2}} of {{1}} {{3}}."), "the template text");
   for (const [n] of TEMPLATE_PARAMETERS) assert.ok(html.includes(`<code>${n}</code>`), n);
   assert.doesNotMatch(html, /<select|style=/);
   // Editing: what is stored is filled in, the token is not asked for, and says that it is kept.

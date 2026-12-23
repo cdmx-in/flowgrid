@@ -835,7 +835,7 @@ pub static DEFS: &[Def] = &[
         Info,
         I::Activity,
         Some(T::System),
-        "MillGate started ({value})",
+        "Flowgrid started ({value})",
     ),
     d(
         Event,

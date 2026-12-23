@@ -70,7 +70,7 @@ async fn pinned(url: &Url) -> R<reqwest::Client> {
         return Err(Why::new("the picture's host is not on the public internet"));
     }
     reqwest::Client::builder()
-        .user_agent(concat!("millgate/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("flowgrid/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .resolve_to_addrs(host, &found)

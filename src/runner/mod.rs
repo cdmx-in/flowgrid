@@ -32,7 +32,7 @@ pub struct RegisterOptions {
     #[arg(long)]
     server: String,
     /// Single-use registration token from the Runners page
-    #[arg(long, env = "MILLGATE_TOKEN", hide_env_values = true)]
+    #[arg(long, env = "FLOWGRID_TOKEN", hide_env_values = true)]
     token: String,
     /// Shown in the UI. Defaults to the host name
     #[arg(long)]
@@ -48,8 +48,8 @@ pub struct RegisterOptions {
     ca_file: Option<PathBuf>,
     #[arg(
         long,
-        env = "MILLGATE_RUNNER_DIR",
-        default_value = "/var/lib/millgate-runner"
+        env = "FLOWGRID_RUNNER_DIR",
+        default_value = "/var/lib/flowgrid-runner"
     )]
     data_dir: PathBuf,
 }
@@ -58,8 +58,8 @@ pub struct RegisterOptions {
 pub struct RunOptions {
     #[arg(
         long,
-        env = "MILLGATE_RUNNER_DIR",
-        default_value = "/var/lib/millgate-runner"
+        env = "FLOWGRID_RUNNER_DIR",
+        default_value = "/var/lib/flowgrid-runner"
     )]
     data_dir: PathBuf,
     /// Seconds a cancelled step gets between the stop signal and being killed
@@ -76,16 +76,16 @@ pub struct RunOptions {
     cpus: u32,
     /// Let steps use an image this host already has without pulling it. Any pipeline that
     /// can name such an image can then run it
-    #[arg(long, env = "MILLGATE_ALLOW_LOCAL_IMAGES")]
+    #[arg(long, env = "FLOWGRID_ALLOW_LOCAL_IMAGES")]
     allow_local_images: bool,
     /// OCI runtime for step and clone containers, as the daemon registers it, such as
     /// `runsc` (gVisor) or `kata-runtime`. The runner does not start without it
-    #[arg(long, env = "MILLGATE_RUNTIME")]
+    #[arg(long, env = "FLOWGRID_RUNTIME")]
     runtime: Option<String>,
     /// IPv4 range that the network of each run is cut from, a /28 each, such as
     /// `10.250.200.0/24`. For a host whose Docker address pools are used up. It must not
     /// overlap anything the host reaches. Without it, Docker picks the addresses
-    #[arg(long, env = "MILLGATE_RUN_SUBNETS")]
+    #[arg(long, env = "FLOWGRID_RUN_SUBNETS")]
     run_subnets: Option<String>,
 }
 

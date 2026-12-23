@@ -1,6 +1,6 @@
 //! The entities are generated from the migrated schema, and a test fails when one drifts.
 //!
-//! `UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` writes `entity/` again from
+//! `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes `entity/` again from
 //! `migrations/0001_init.sql`. Without it the same tests compare what is on disk with what the
 //! schema says (names, types, nullability, keys), and compare the compiled entities with the
 //! schema through SeaORM's own description of them.
@@ -11,7 +11,7 @@ use sqlx::sqlite::SqlitePoolOptions;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-const HEADER: &str = "// Generated from migrations/0001_init.sql by `UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests`.\n// Do not edit by hand: a test fails when this file and the schema differ.\n";
+const HEADER: &str = "// Generated from migrations/0001_init.sql by `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`.\n// Do not edit by hand: a test fails when this file and the schema differ.\n";
 
 #[derive(Debug, Clone, PartialEq)]
 struct Col {
@@ -251,12 +251,12 @@ async fn the_entity_files_are_what_the_schema_generates() {
     assert_eq!(
         on_disk.keys().collect::<Vec<_>>(),
         wanted.keys().collect::<Vec<_>>(),
-        "a table has no entity, or an entity has no table: UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests"
+        "a table has no entity, or an entity has no table: UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests"
     );
     for (file, text) in &wanted {
         assert_eq!(
             &on_disk[file], text,
-            "entity/{file} drifted from the schema: UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests"
+            "entity/{file} drifted from the schema: UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests"
         );
     }
     assert_eq!(tables.len(), 54, "the schema has {} tables", tables.len());

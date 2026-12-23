@@ -1,5 +1,5 @@
-//! `millgate migrate jenkins`: read a Jenkins, write a report and one draft per job into a
-//! directory. It creates nothing in MillGate and writes nothing outside `--out`. The token
+//! `flowgrid migrate jenkins`: read a Jenkins, write a report and one draft per job into a
+//! directory. It creates nothing in Flowgrid and writes nothing outside `--out`. The token
 //! comes from an environment variable and is never printed or stored.
 
 use super::client::{Client, Config, Limits, Secret};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Read a Jenkins server and write a report and a draft .millgate.yml per job. Read-only
+    /// Read a Jenkins server and write a report and a draft .flowgrid.yml per job. Read-only
     Jenkins(Options),
 }
 
@@ -85,7 +85,7 @@ fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let temp = dir.join(format!(".millgate-{}-{nonce}.tmp", std::process::id()));
+    let temp = dir.join(format!(".flowgrid-{}-{nonce}.tmp", std::process::id()));
     let written = (|| -> anyhow::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -136,7 +136,7 @@ pub fn write_all(
         if std::fs::canonicalize(&dir)?.parent() != Some(root.as_path()) {
             bail!("{} would be outside the output directory", dir.display());
         }
-        write_private(&dir.join("millgate.yml"), draft)?;
+        write_private(&dir.join("flowgrid.yml"), draft)?;
         count += 1;
     }
     let (file, text) = match format {
@@ -203,7 +203,7 @@ pub async fn run(options: Options) -> anyhow::Result<u8> {
     };
     println!("{report}");
     eprintln!(
-        "dry run: {drafts} drafts and the report are in {}. Nothing was created in MillGate.",
+        "dry run: {drafts} drafts and the report are in {}. Nothing was created in Flowgrid.",
         options.out.display()
     );
     let open = overview

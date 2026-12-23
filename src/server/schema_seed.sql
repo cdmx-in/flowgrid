@@ -19,7 +19,7 @@ INSERT INTO sessions (token_hash, user_id, expires_at, sso_provider_id, id_token
   ('session-hash-2', 2, 1700043200, 1, x'00');
 
 INSERT INTO github_app (id, github_app_id, slug, github_client_id, private_key)
-  VALUES (1, 4242, 'millgate-test', 'client-placeholder', x'00');
+  VALUES (1, 4242, 'flowgrid-test', 'client-placeholder', x'00');
 INSERT INTO bitbucket_workspace (id, slug, token, clone_token, clone_fallback_at)
   VALUES (1, 'acme', x'00', x'00', 0);
 INSERT INTO bitbucket_clone_scopes (bitbucket_workspace_id, position, scope) VALUES (1, 0, 'repository');
@@ -70,7 +70,7 @@ INSERT INTO notify_channels (id, name, kind, secret, chat_hint) VALUES (1, 'team
 INSERT INTO notify_channels (id, name, kind, secret, mail_host, mail_port, mail_tls, mail_username, mail_from)
   VALUES (2, 'team mail', 'email', x'00', 'smtp.example.invalid', 587, 'starttls', 'ci', 'ci@example.invalid');
 INSERT INTO notify_channels (id, name, kind, secret, whatsapp_phone_number_id, whatsapp_template, whatsapp_language)
-  VALUES (3, 'team phone', 'whatsapp', x'00', '100000000000001', 'millgate_run_finished', 'en_US');
+  VALUES (3, 'team phone', 'whatsapp', x'00', '100000000000001', 'flowgrid_run_finished', 'en_US');
 INSERT INTO notify_channel_recipients (notify_channel_id, position, address) VALUES
   (2, 0, 'dev@example.invalid'), (2, 1, 'ops@example.invalid'), (3, 0, '+15555550100');
 INSERT INTO notify_channel_projects (notify_channel_id, project_id) VALUES (1, 1);

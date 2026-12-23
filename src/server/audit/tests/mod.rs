@@ -79,7 +79,7 @@ pub async fn session(app: &App, user: i64) -> anyhow::Result<String> {
         .bind(now() + 3600)
         .execute(&app.db)
         .await?;
-    Ok(format!("millgate_session={token}"))
+    Ok(format!("flowgrid_session={token}"))
 }
 
 pub const PIPELINE: &str = "steps:\n  - name: build\n    image: alpine\n    run: make\n";

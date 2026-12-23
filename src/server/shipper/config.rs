@@ -91,7 +91,7 @@ pub fn rfc3339(epoch_millis: i64) -> String {
     )
 }
 
-/// `millgate`, `acme-ci.prod`: lowercase letters, digits, `-`, `_` and `.`, 1 to 100 of them.
+/// `flowgrid`, `acme-ci.prod`: lowercase letters, digits, `-`, `_` and `.`, 1 to 100 of them.
 /// Never first `_`, `-`, `+` or `.` (a dot first is how OpenSearch names its own indices), and
 /// no `..`. What it must not contain is what is left out of the allowed set: `/ \ * ? # ,`,
 /// spaces, `+`, `:`, quotes and anything above ASCII.
@@ -128,7 +128,7 @@ pub fn check_prefix(prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The name of this MillGate server inside every document and `_id`.
+/// The name of this Flowgrid server inside every document and `_id`.
 pub fn check_instance(name: &str) -> Result<(), String> {
     let ok = (1..=64).contains(&name.len())
         && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -661,7 +661,7 @@ mod tests {
         ] {
             assert!(check_prefix(bad).is_err(), "{bad:?}");
         }
-        for good in ["millgate", "acme-ci.prod", "a", "9lives", "a_b-c.d"] {
+        for good in ["flowgrid", "acme-ci.prod", "a", "9lives", "a_b-c.d"] {
             assert!(check_prefix(good).is_ok(), "{good}");
         }
     }

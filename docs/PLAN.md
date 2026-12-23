@@ -66,7 +66,7 @@ What v0.1 contains when all four are done:
 | Deploy | Artifacts with SHA-256, environments mapped to runners on target hosts, allowed branches, approval, redeploy of an earlier run |
 | People | Local users, four fixed roles, API tokens, audit log (hash-chained, with before and after) and event log |
 | Secrets | Encrypted at rest, opt-in per step, per-environment secrets, log masking |
-| Operations | Web UI with live logs, re-run, cancel. Retention that keeps deployed artifacts. Backup and restore. Signed binary and image, SBOM. Built early: `/healthz`, `/readyz`, `millgate healthcheck`, the Health page and a token-guarded Prometheus `/metrics` ([INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics)) |
+| Operations | Web UI with live logs, re-run, cancel. Retention that keeps deployed artifacts. Backup and restore. Signed binary and image, SBOM. Built early: `/healthz`, `/readyz`, `flowgrid healthcheck`, the Health page and a token-guarded Prometheus `/metrics` ([INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics)) |
 | Operations | Web UI with live logs, re-run, cancel. Retention that keeps deployed artifacts. Backup and restore. Signed binary and image, SBOM |
 | Logs elsewhere | Optional shipping of step logs, audit events and run events to OpenSearch 2.x, checkpointed and off by default (built, see [INTEGRATIONS.md](INTEGRATIONS.md#log-shipping-to-opensearch)). Other destinations, and shipping the server's own process log, are not planned: Fluent Bit or Docker's logging driver does that |
 
@@ -178,7 +178,7 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 - [x] The run page shows the commit, its author and what triggered it. A PR run builds the
       PR's head commit and reports status on that commit.
 - [x] Pipeline with an unknown key, an anchor or an oversized file fails with file and line.
-      `millgate lint` gives the same error locally.
+      `flowgrid lint` gives the same error locally.
 - [x] The clone is shallow by default. `clone: { depth: 0 }` fetches full history.
 - [x] The second run of a sample project restores its dependency cache. Both durations recorded.
 - [x] Steps see the documented built-in variables (`CI`, commit, branch, PR number, run number,
@@ -231,7 +231,7 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
       refused, with a reference that is in the audit log.
 - [ ] **AuthBridge, for real.** Create an application with `redirect_uris` and, separately,
       `post_logout_redirect_uris` (the sign-out address `<external URL>/login`). Add the
-      provider, sign in, then *Log out*: you should land on the MillGate login page with the
+      provider, sign in, then *Log out*: you should land on the Flowgrid login page with the
       AuthBridge session gone. Check that `email_verified` is true in its ID tokens, before
       anyone turns on link-by-email.
 - [ ] A security review of this change (`/security-audit --diff --authz`).
@@ -416,19 +416,19 @@ What exists is a reader and converter, built for a subset and checked against a 
 Jenkins and once, read-only, against a real one, with the first and less strict version of its
 rules, which was not repeated after they were tightened (see
 [STATUS.md](STATUS.md#jenkins-importer-what-was-verified)). An admin connects
-MillGate to a Jenkins with a read-only API token (`GET` only). The importer lists every job,
+Flowgrid to a Jenkins with a read-only API token (`GET` only). The importer lists every job,
 analyses its `config.xml` as data (never running Groovy), and says for each job whether it is
-ready, ready with notes, partial or manual, with coded reasons and a suggested MillGate
-alternative for each. Where a faithful conversion exists it writes a draft `.millgate.yml`,
+ready, ready with notes, partial or manual, with coded reasons and a suggested Flowgrid
+alternative for each. Where a faithful conversion exists it writes a draft `.flowgrid.yml`,
 which the strict parser has read back identical. From the web page (Admin > Integrations > Jenkins import) an admin
 can then create projects from the jobs they pick, after a dry-run preview. The same engine is
-the command `millgate migrate jenkins`, which writes the report and the drafts into a
+the command `flowgrid migrate jenkins`, which writes the report and the drafts into a
 directory and creates nothing. How it works, what converts and what does not, and the
 checklist for the move: [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md).
 
-| Jenkins | MillGate | Moves how | The importer |
+| Jenkins | Flowgrid | Moves how | The importer |
 |---|---|---|---|
-| Pipeline job (Jenkinsfile) | `.millgate.yml` | Rewrite. Mostly `sh` steps become `run:` lines | Declarative pipelines typed into the job: `sh` steps become steps. A Jenkinsfile in the repository is not visible to the Jenkins API: the draft is a skeleton with the repository |
+| Pipeline job (Jenkinsfile) | `.flowgrid.yml` | Rewrite. Mostly `sh` steps become `run:` lines | Declarative pipelines typed into the job: `sh` steps become steps. A Jenkinsfile in the repository is not visible to the Jenkins API: the draft is a skeleton with the repository |
 | Freestyle job | A pipeline with steps | Copy the shell scripts | A step per shell step. Windows batch and plugin builders: manual |
 | Multibranch project | Nothing to create | Every branch, PR and tag of a connected repo runs | One project per job, with the repository and a skeleton step, and a note on discovery |
 | SCM polling | Built in, the default | Nothing to configure | A warning (`scm_poll_builtin`): a project made by URL is never polled, only a repository connected under Admin > Integrations > GitHub is |
@@ -456,7 +456,7 @@ variable aliases (v0.3), API tokens so that the command can import as well as re
 The full feature-by-feature comparison is in [JENKINS_REFERENCE.md](JENKINS_REFERENCE.md).
 ## 7. Open questions
 
-**Decided:** the name is MillGate. Build rather than adopt. Apache-2.0. The server is behind a
+**Decided:** the name is Flowgrid. Build rather than adopt. Apache-2.0. The server is behind a
 firewall, so polling is the main path (question 9), and the fallback for an optional signed
 webhook that the project owner asked for. Runners install natively. GitHub and
 Bitbucket Cloud in v0.1. Deployment to end systems in v0.1.

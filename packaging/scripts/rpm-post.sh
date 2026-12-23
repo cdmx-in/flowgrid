@@ -7,7 +7,7 @@ if [ -d /run/systemd/system ]; then
     # service gets the new binary once its current runs have finished (the unit drains on
     # stop), without making this command wait for them.
     if [ "${1:-1}" -ge 2 ]; then
-        systemctl try-restart --no-block millgate-runner.service || true
+        systemctl try-restart --no-block flowgrid-runner.service || true
     fi
 fi
 exit 0

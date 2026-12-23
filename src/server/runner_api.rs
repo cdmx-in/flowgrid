@@ -221,7 +221,7 @@ mod tests {
         name: &str,
         labels: &[&str],
     ) -> anyhow::Result<(StatusCode, serde_json::Value)> {
-        let token = auth::random_token("mgreg")?;
+        let token = auth::random_token("fgreg")?;
         sqlx::query("INSERT INTO registration_tokens (token_hash, expires_at) VALUES (?, ?)")
             .bind(auth::hash_token(&token))
             .bind(now() + 60)
@@ -232,7 +232,7 @@ mod tests {
         let request = Request::builder()
             .method("POST")
             .uri("/api/v1/runner/register")
-            .header("millgate-protocol", VERSION.to_string())
+            .header("flowgrid-protocol", VERSION.to_string())
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))?;
         let response = router(app.clone()).oneshot(request).await?;
@@ -289,7 +289,7 @@ mod tests {
                 let request = Request::builder()
                     .method("POST")
                     .uri("/api/v1/runner/heartbeat")
-                    .header("millgate-protocol", VERSION.to_string())
+                    .header("flowgrid-protocol", VERSION.to_string())
                     .header("authorization", format!("Bearer {credential}"))
                     .header("content-type", "application/json")
                     .body(Body::from(serde_json::json!({ "runs": runs }).to_string()))?;

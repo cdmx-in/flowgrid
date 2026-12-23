@@ -67,7 +67,7 @@ cooler tint, so people know which side they are on.
   but the page is composited once a second instead of sixty times. A test (`web/test/ambient-css.test.mjs`)
   fails if the layer animates anything else, loses the beat, or loses its off switches.
 - **How to turn it off.** The switch "Background animation" (`AmbientToggle`, `web/src/ambient-toggle.tsx`, for
-  Account > Preferences), or `localStorage["millgate.ambient"] = "off"`. `web/src/ambient.ts` has `get`, `set`
+  Account > Preferences), or `localStorage["flowgrid.ambient"] = "off"`. `web/src/ambient.ts` has `get`, `set`
   and `subscribe`. With no choice made, it is on, and off if the system asks for reduced motion. If a person
   who asked for reduced motion turns it on, they get the two glows, still. It also rests when the tab is
   hidden, and after twenty seconds without input (`data-still`, as for the mill on the sign-in page). Print and

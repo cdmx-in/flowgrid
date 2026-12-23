@@ -219,7 +219,7 @@ impl Client {
         secret: &str,
     ) -> Result<String, Error> {
         let body = serde_json::json!({
-            "description": "MillGate", "url": url, "active": true, "secret": secret,
+            "description": "Flowgrid", "url": url, "active": true, "secret": secret,
             "events": ["repo:push", "pullrequest:created", "pullrequest:updated"],
         });
         let path = format!("{}/hooks", repo_path(workspace, uuid));

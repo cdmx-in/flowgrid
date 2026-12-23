@@ -1,4 +1,4 @@
--- MillGate database schema. One file: before the first release it is edited in place, and from
+-- Flowgrid database schema. One file: before the first release it is edited in place, and from
 -- then on every change is a new numbered migration that only adds (see docs/DATABASE.md).
 --
 -- CONVENTIONS (a test in src/server/schema_tests.rs fails when one is broken)
@@ -51,7 +51,7 @@ CREATE TABLE user_avatars (
   hash TEXT NOT NULL                            -- SHA-256 of the bytes, in hex
 ) STRICT;
 
--- An OpenID Connect provider. MillGate is the relying party.
+-- An OpenID Connect provider. Flowgrid is the relying party.
 CREATE TABLE sso_providers (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL CHECK (length(name) > 0),
@@ -126,7 +126,7 @@ CREATE INDEX sessions_expires_at ON sessions (expires_at);
 -- 2. Forges: the GitHub App and the Bitbucket workspace (one of each, at most)
 -- ================================================================================================
 
--- The app MillGate registered on GitHub. One row. The key is sealed.
+-- The app Flowgrid registered on GitHub. One row. The key is sealed.
 CREATE TABLE github_app (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   github_app_id INTEGER NOT NULL,
@@ -180,7 +180,7 @@ CREATE TABLE project_labels (
 -- one at most. A `url` project always has its row (the trigger below makes it); a forge project's
 -- row is inserted in the transaction that makes the project, because it has no defaults.
 
--- By URL: the steps are the project's own text, in the `.millgate.yml` format.
+-- By URL: the steps are the project's own text, in the `.flowgrid.yml` format.
 -- ON DELETE CASCADE: a pure child.
 CREATE TABLE project_url_sources (
   project_id INTEGER NOT NULL,
@@ -629,7 +629,7 @@ CREATE TABLE jenkins_jobs (
   uses_credentials INTEGER NOT NULL DEFAULT 0 CHECK (uses_credentials IN (0, 1)),
   placeholder_image INTEGER NOT NULL DEFAULT 0 CHECK (placeholder_image IN (0, 1)),
   scm_url TEXT NOT NULL DEFAULT '',
-  draft TEXT,                                   -- the `.millgate.yml` to import. NULL: no faithful draft
+  draft TEXT,                                   -- the `.flowgrid.yml` to import. NULL: no faithful draft
   draft_edited INTEGER NOT NULL DEFAULT 0 CHECK (draft_edited IN (0, 1)),
   config_sha256 TEXT NOT NULL DEFAULT '',
   project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL,
@@ -725,7 +725,7 @@ CREATE TABLE log_shipping_destinations (
   sealed_secret BLOB,
   secret_hint TEXT NOT NULL DEFAULT '',
   ca_pem TEXT NOT NULL DEFAULT '',              -- a private CA. A certificate is not a secret
-  index_prefix TEXT NOT NULL DEFAULT 'millgate',
+  index_prefix TEXT NOT NULL DEFAULT 'flowgrid',
   -- The index name is <prefix>-<suffix>: YYYY.MM.DD, YYYY.MM or YYYY, from the event's own time.
   rotation TEXT NOT NULL DEFAULT 'daily' CHECK (rotation IN ('daily', 'monthly', 'yearly')),
   -- Put in every document and `_id`. Made up with the row and kept: two servers must not share a

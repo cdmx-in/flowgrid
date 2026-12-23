@@ -1,5 +1,5 @@
 //! One Jenkins job's `config.xml` in, an honest analysis out: what kind of job it is, coded
-//! findings, and a draft `.millgate.yml` where a faithful conversion exists. Nothing from
+//! findings, and a draft `.flowgrid.yml` where a faithful conversion exists. Nothing from
 //! Jenkins is ever run, and nothing is guessed: a part that cannot be read is a finding.
 
 use super::declarative::{self, Planned, Read, preamble, valid_env_name};
@@ -76,7 +76,7 @@ pub struct Analysis {
     pub scm_url: String,
     /// Jenkins node labels the job asks for.
     pub labels: Vec<String>,
-    /// Those as MillGate runner labels, which only allow `a-z 0-9 - _ .`.
+    /// Those as Flowgrid runner labels, which only allow `a-z 0-9 - _ .`.
     pub suggested_labels: Vec<String>,
     pub plugins: Vec<String>,
     pub disabled: bool,
@@ -144,7 +144,7 @@ fn short(class: &str) -> &str {
     class.rsplit(['.', '$']).next().unwrap_or(class)
 }
 
-/// A Jenkins label as a MillGate runner label, or `None` if it cannot be one.
+/// A Jenkins label as a Flowgrid runner label, or `None` if it cannot be one.
 pub fn runner_label(label: &str) -> Option<String> {
     let mapped: String = label
         .trim()
@@ -925,7 +925,7 @@ fn script_problems(w: &mut Work) {
     let mut shebangs = Vec::new();
     for script in &w.scripts {
         if let Some(line) = script.lines().next().filter(|l| l.starts_with("#!")) {
-            // Only these run the way MillGate runs a step: `sh -e`. A plain `#!/bin/sh` ran
+            // Only these run the way Flowgrid runs a step: `sh -e`. A plain `#!/bin/sh` ran
             // without -e in Jenkins, and goes on after a failing command.
             let plain = matches!(
                 line.trim_end(),
@@ -1005,7 +1005,7 @@ fn make_draft(w: &mut Work) -> Option<Drafted> {
     }
     let mut steps = Vec::new();
     let mut renamed = Vec::new();
-    // Variables Jenkins sets for every build and MillGate does not: name, the MillGate name
+    // Variables Jenkins sets for every build and Flowgrid does not: name, the Flowgrid name
     // that is closest, and whether any script decides something by it.
     let mut variables: std::collections::BTreeMap<&'static str, (&'static str, bool)> =
         Default::default();

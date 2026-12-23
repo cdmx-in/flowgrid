@@ -135,7 +135,7 @@ impl TestCa {
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, "millgate shipper test CA");
+            .push(rcgen::DnType::CommonName, "flowgrid shipper test CA");
         let ca = params.self_signed(&ca_key)?;
         let issuer = rcgen::Issuer::new(params, ca_key);
         let key = rcgen::KeyPair::generate()?;
@@ -485,7 +485,7 @@ fn route(
         })),
         ("GET", ["_cluster", "health"]) => deny(s, "health", "cluster:monitor/health")
             .unwrap_or_else(|| respond(200, &json!({"cluster_name": s.cluster_name, "status": "yellow", "number_of_nodes": 1}))),
-        ("GET", ["_plugins", "_security", "api", "account"]) if s.security_plugin => respond(200, &json!({"user_name": "writer", "roles": ["millgate_writer"], "backend_roles": []})),
+        ("GET", ["_plugins", "_security", "api", "account"]) if s.security_plugin => respond(200, &json!({"user_name": "writer", "roles": ["flowgrid_writer"], "backend_roles": []})),
         ("GET", ["_plugins", "_security", "api", "account"]) => error(400, "illegal_argument_exception", "no handler found for uri [/_plugins/_security/api/account] and method [GET]"),
         ("GET", ["_cat", "indices", pattern]) => {
             if let Some(d) = deny(s, "cat", "indices:monitor/settings/get") {

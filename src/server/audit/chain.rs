@@ -11,7 +11,7 @@
 //! its decimal digits. An optional item is one byte, `0` for none, or `1` followed by the item.
 //! The items, in this order:
 //!
-//! 1. the label `millgate.audit.v1` and `prev_hash` (empty for the first entry of the chain)
+//! 1. the label `flowgrid.audit.v1` and `prev_hash` (empty for the first entry of the chain)
 //! 2. `id`, `created_at`, `action`, `category`, `outcome`, `error_kind`
 //! 3. `actor_kind`, optional `actor_id`, `actor_name`, `actor_role`, `actor_is_admin` (0 or 1),
 //!    `via`, optional `credential_id`
@@ -25,7 +25,7 @@
 //! Changing the encoding means a new `schema_version` and a verifier that knows both.
 
 pub const SCHEMA_VERSION: i64 = 1;
-const LABEL: &str = "millgate.audit.v1";
+const LABEL: &str = "flowgrid.audit.v1";
 
 pub use crate::server::db::audit::{Stored, StoredChange};
 

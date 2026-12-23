@@ -45,7 +45,7 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked # includes tests against the Docker daemon of the runner
       # 600,000 rows seeded: alone, so that it does not starve the tests that depend on the clock
-      - run: cargo test --locked --bin millgate -- --ignored a_log_of_this_size
+      - run: cargo test --locked --bin flowgrid -- --ignored a_log_of_this_size
 
   web:
     runs-on: ubuntu-24.04
@@ -163,19 +163,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t millgate:ci .
+      - run: docker build -t flowgrid:ci .
       - name: Binary is static, image runs as non-root, sizes
         run: |
-          docker run --rm millgate:ci --version
-          test "$(docker image inspect -f '{{.Config.User}}' millgate:ci)" = 65532:65532
-          id=$(docker create millgate:ci)
-          docker cp "$id:/usr/local/bin/millgate" ./millgate
+          docker run --rm flowgrid:ci --version
+          test "$(docker image inspect -f '{{.Config.User}}' flowgrid:ci)" = 65532:65532
+          id=$(docker create flowgrid:ci)
+          docker cp "$id:/usr/local/bin/flowgrid" ./flowgrid
           docker rm "$id"
-          headers=$(readelf -l millgate)
+          headers=$(readelf -l flowgrid)
           # `! cmd` does not stop the step under `set -e`, so the check is spelled out.
           if grep -q INTERP <<<"$headers"; then echo "the binary asks for a dynamic loader"; exit 1; fi
-          echo "binary bytes: $(stat -c %s millgate), gzip: $(gzip -9c millgate | wc -c)"
-          echo "image tar gzip bytes: $(docker save millgate:ci | gzip -9 | wc -c)"
+          echo "binary bytes: $(stat -c %s flowgrid), gzip: $(gzip -9c flowgrid | wc -c)"
+          echo "image tar gzip bytes: $(docker save flowgrid:ci | gzip -9 | wc -c)"
 
   # The runner packages that the server serves, per architecture: made inside the image, checked,
   # installed in containers of four distributions by the install script, and kept as artifacts.
@@ -195,20 +195,20 @@ jobs:
       - name: Build the image, which makes the packages from its binary
         run: |
           docker build --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
-            --build-arg MILLGATE_BUILD="git$(git log -1 --format=%ct).$(git rev-parse --short=7 HEAD)" -t millgate:ci .
+            --build-arg FLOWGRID_BUILD="git$(git log -1 --format=%ct).$(git rev-parse --short=7 HEAD)" -t flowgrid:ci .
       - name: Take the packages and the binary out of the image
         run: |
-          id=$(docker create millgate:ci)
-          docker cp "$id:/usr/share/millgate/packages" packages
-          docker cp "$id:/usr/local/bin/millgate" millgate
+          id=$(docker create flowgrid:ci)
+          docker cp "$id:/usr/share/flowgrid/packages" packages
+          docker cp "$id:/usr/local/bin/flowgrid" flowgrid
           docker rm "$id"
           ls -l packages
           (cd packages && sha256sum -c SHA256SUMS)
       - name: The same binary gives the same bytes
         run: |
-          docker run --rm --entrypoint sh -v "$PWD:/src:ro" -v "$PWD/millgate:/in/millgate:ro" -v "$PWD/again:/out" \
-            -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" -e MILLGATE_BUILD="git$(git log -1 --format=%ct).$(git rev-parse --short=7 HEAD)" \
-            "$NFPM" -c 'cd /src && sh packaging/build.sh /in/millgate /out'
+          docker run --rm --entrypoint sh -v "$PWD:/src:ro" -v "$PWD/flowgrid:/in/flowgrid:ro" -v "$PWD/again:/out" \
+            -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" -e FLOWGRID_BUILD="git$(git log -1 --format=%ct).$(git rev-parse --short=7 HEAD)" \
+            "$NFPM" -c 'cd /src && sh packaging/build.sh /in/flowgrid /out'
           diff <(cd packages && sha256sum -- * | sort -k2) <(cd again && sha256sum -- * | sort -k2)
       - name: shellcheck on the install script, the packaging scripts and the tests
         run: |
@@ -221,11 +221,11 @@ jobs:
       - name: rpmlint on the .rpm. Errors fail, except the two that the filters explain
         run: |
           docker run --rm -v "$PWD/packages:/pk:ro" -v "$PWD/packaging:/p:ro" "$RPMLINT_BASE" sh -c \
-            'dnf install -y -q rpmlint >/dev/null && rpmlint -r /p/millgate-runner.rpmlintrc /pk/*.rpm'
-      - name: The install script against a fake server, with no MillGate
+            'dnf install -y -q rpmlint >/dev/null && rpmlint -r /p/flowgrid-runner.rpmlintrc /pk/*.rpm'
+      - name: The install script against a fake server, with no Flowgrid
         run: tests/install/fake.sh
       - name: The install script in Ubuntu, Debian, Rocky, Alma and Alpine, against this server
-        run: tests/install/run.sh ./millgate packages
+        run: tests/install/run.sh ./flowgrid packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runner-packages-${{ matrix.arch }}

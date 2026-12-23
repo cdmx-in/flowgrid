@@ -116,7 +116,7 @@ export function Runners() {
         <h3 id="add-runner">Add a runner</h3>
         <RunnerInstall server={location.origin} />
       </section>
-      <DataTable tableKey="runners" rows={list} rowId={(r) => String(r.id)} rowLabel={(r) => r.name} columns={columns} noun={["runner", "runners"]} csvName="millgate-runners"
+      <DataTable tableKey="runners" rows={list} rowId={(r) => String(r.id)} rowLabel={(r) => r.name} columns={columns} noun={["runner", "runners"]} csvName="flowgrid-runners"
         error={runners.error && !runners.data ? runners.error : undefined} onRetry={runners.reload} rowActions={actions} rowHref={(r) => `/mgmt/runners/${r.id}`}
         defaultSort={[{ id: "name", dir: "asc" }]}
         emptyText="Create a registration token, then run the command it shows on a machine that should build. Runners call this server; nothing connects to them."

@@ -1,4 +1,4 @@
-//! `.millgate.yml` into a typed [`Pipeline`]. The file is hostile input: strict schema, no
+//! `.flowgrid.yml` into a typed [`Pipeline`]. The file is hostile input: strict schema, no
 //! anchors, aliases, tags, merge keys or duplicate keys, size-capped, errors with a line.
 //!
 //! Self-contained (also compiled into the fuzz target).
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_saphyr::{MergeKeyPolicy, Spanned};
 use std::collections::BTreeMap;
 
-pub const FILE: &str = ".millgate.yml";
+pub const FILE: &str = ".flowgrid.yml";
 pub const MAX_BYTES: usize = 64 * 1024;
 /// The longest step a server allows unless configured otherwise.
 pub const DEFAULT_MAX_TIMEOUT: u64 = 3600;

@@ -50,8 +50,8 @@ const PREFIXES: [&str; 10] = [
     "xoxb-",
     "xoxp-",
     "xoxa-",
-    "mgr_",
-    "mgt_",
+    "fgr_",
+    "fgt_",
 ];
 
 fn word_end(c: char) -> bool {
@@ -358,8 +358,8 @@ mod tests {
             "glpat-xxxxxxxxxxxxxxxxxxxx",
             "AKIAIOSFODNN7EXAMPLE",
             "xoxb-1234-5678-abcd",
-            "mgr_0123abcd",
-            "mgt_0123abcd",
+            "fgr_0123abcd",
+            "fgt_0123abcd",
             "dGhpcyBpcyBhIHZlcnkgbG9uZyBiYXNlNjQgc2VjcmV0IHZhbHVl",
             "0123456789abcdef0123456789abcdef01234567",
         ] {

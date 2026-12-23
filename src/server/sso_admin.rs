@@ -349,7 +349,7 @@ pub async fn check(State(app): State<App>, Path(id): Path<i64>) -> Result<Json<C
                 format!("Reached the provider, issuer matches. {keys} signing key(s) found.");
             if !logout {
                 message.push_str(
-                    " It has no sign-out address, so Log out ends the MillGate session only.",
+                    " It has no sign-out address, so Log out ends the Flowgrid session only.",
                 );
             }
             if p.secret.is_some() && !auth {

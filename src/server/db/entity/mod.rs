@@ -1,4 +1,4 @@
-// Generated from migrations/0001_init.sql by `UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests`.
+// Generated from migrations/0001_init.sql by `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`.
 // Do not edit by hand: a test fails when this file and the schema differ.
 
 // Generated code: most of it is not used yet, and every table has its entity anyway.

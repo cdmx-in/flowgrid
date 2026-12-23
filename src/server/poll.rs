@@ -541,7 +541,7 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
         let status = status_of(&row.state);
         let update = Status {
             state: status,
-            context: format!("millgate/{}", row.kind),
+            context: format!("flowgrid/{}", row.kind),
             description: format!("run #{}: {}", row.number, row.state),
             url: app
                 .external_url

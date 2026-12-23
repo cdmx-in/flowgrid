@@ -15,7 +15,7 @@ facts:
   Repository: https://git.example.invalid/team/web.git
   Steps: 1
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "declarative_clean".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "declarative_clean".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 0 }
 steps:

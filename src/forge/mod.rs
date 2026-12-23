@@ -130,7 +130,7 @@ impl Http {
         let api = check_api(api, official)?;
         let origin = reqwest::Url::parse(&api)?.origin();
         let mut builder = reqwest::Client::builder()
-            .user_agent(concat!("millgate/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("flowgrid/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
             // A renamed repository redirects. The token never leaves the API's origin.
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {

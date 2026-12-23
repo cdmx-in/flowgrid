@@ -80,70 +80,70 @@ use tokio::sync::{OnceCell, Semaphore};
 #[derive(clap::Args)]
 pub struct Options {
     /// Directory for the database and logs
-    #[arg(long, env = "MILLGATE_DATA_DIR", default_value = "/var/lib/millgate")]
+    #[arg(long, env = "FLOWGRID_DATA_DIR", default_value = "/var/lib/flowgrid")]
     data_dir: PathBuf,
     /// Address to listen on
-    #[arg(long, env = "MILLGATE_LISTEN", default_value = "127.0.0.1:8080")]
+    #[arg(long, env = "FLOWGRID_LISTEN", default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
     /// Certificate chain, PEM. Without it the server speaks plain HTTP, for use behind a proxy
-    #[arg(long, env = "MILLGATE_TLS_CERT", requires = "tls_key")]
+    #[arg(long, env = "FLOWGRID_TLS_CERT", requires = "tls_key")]
     tls_cert: Option<PathBuf>,
     /// Private key of the certificate, PEM
-    #[arg(long, env = "MILLGATE_TLS_KEY", requires = "tls_cert")]
+    #[arg(long, env = "FLOWGRID_TLS_KEY", requires = "tls_cert")]
     tls_key: Option<PathBuf>,
     /// Serve plain HTTP on an address other than loopback: only behind a TLS proxy, or
     /// when the port is published on loopback only
-    #[arg(long, env = "MILLGATE_INSECURE_HTTP")]
+    #[arg(long, env = "FLOWGRID_INSECURE_HTTP")]
     insecure_http: bool,
-    /// The URL users open, such as `https://millgate.example.internal`. Used by the origin check
+    /// The URL users open, such as `https://flowgrid.example.internal`. Used by the origin check
     /// and put into the runner install script, so it is only `http(s)://host[:port]`
-    #[arg(long, env = "MILLGATE_EXTERNAL_URL")]
+    #[arg(long, env = "FLOWGRID_EXTERNAL_URL")]
     external_url: Option<String>,
     /// A reverse proxy in front of this server, as an address or a network (`10.0.0.0/8`);
     /// repeat it or separate with commas. A request from one of them is attributed to the
     /// right-most `X-Forwarded-For` address that is not a proxy. Without this the header is
     /// never read, and behind a proxy every client is the proxy, so one client's failed
     /// logins lock out everyone
-    #[arg(long, env = "MILLGATE_TRUSTED_PROXY", value_delimiter = ',')]
+    #[arg(long, env = "FLOWGRID_TRUSTED_PROXY", value_delimiter = ',')]
     trusted_proxy: Vec<edge::Cidr>,
     /// Bearer token that `/metrics` asks for, at least 32 characters. Without one `/metrics`
     /// answers 404. Prefer the environment or a file: a flag shows in the process list
-    #[arg(long, env = "MILLGATE_METRICS_TOKEN", hide_env_values = true)]
+    #[arg(long, env = "FLOWGRID_METRICS_TOKEN", hide_env_values = true)]
     metrics_token: Option<String>,
     /// File holding the metrics token
-    #[arg(long, env = "MILLGATE_METRICS_TOKEN_FILE")]
+    #[arg(long, env = "FLOWGRID_METRICS_TOKEN_FILE")]
     metrics_token_file: Option<PathBuf>,
     /// Directory with the runner packages that `/install/` serves: `.deb`, `.rpm` and
-    /// `millgate-linux-<arch>.tar.gz` files. May be empty or missing. Mount more
+    /// `flowgrid-linux-<arch>.tar.gz` files. May be empty or missing. Mount more
     /// architectures here
-    #[arg(long, env = "MILLGATE_PACKAGE_DIR", default_value = install::DEFAULT_DIR)]
+    #[arg(long, env = "FLOWGRID_PACKAGE_DIR", default_value = install::DEFAULT_DIR)]
     package_dir: PathBuf,
     /// A run whose runner is silent for this long is `lost`
-    #[arg(long, env = "MILLGATE_LEASE_SECS", default_value_t = 60,
+    #[arg(long, env = "FLOWGRID_LEASE_SECS", default_value_t = 60,
           value_parser = clap::value_parser!(u64).range(3..=3600))]
     lease_secs: u64,
     /// File with the master key, 64 hex characters. Default: `master.key` in the data
     /// directory, created on first start
-    #[arg(long, env = "MILLGATE_MASTER_KEY_FILE")]
+    #[arg(long, env = "FLOWGRID_MASTER_KEY_FILE")]
     master_key_file: Option<PathBuf>,
     /// Seconds between two polls of a connected repository. A repository whose webhook has
     /// delivered is polled much less often (15 minutes on GitHub, an hour on Bitbucket), and
     /// Bitbucket ones never faster than its limit of requests allows
-    #[arg(long, env = "MILLGATE_POLL_SECS", default_value_t = 30,
+    #[arg(long, env = "FLOWGRID_POLL_SECS", default_value_t = 30,
           value_parser = clap::value_parser!(u64).range(1..=3600))]
     poll_secs: u64,
     /// Longest `timeout:` a pipeline file may set, in seconds
-    #[arg(long, env = "MILLGATE_MAX_STEP_TIMEOUT", default_value_t = crate::pipeline::DEFAULT_MAX_TIMEOUT)]
+    #[arg(long, env = "FLOWGRID_MAX_STEP_TIMEOUT", default_value_t = crate::pipeline::DEFAULT_MAX_TIMEOUT)]
     max_step_timeout: u64,
     /// Requests a minute each API token may send, after a burst of 20
-    #[arg(long, env = "MILLGATE_API_RATE_LIMIT", default_value_t = 60,
+    #[arg(long, env = "FLOWGRID_API_RATE_LIMIT", default_value_t = 60,
           value_parser = clap::value_parser!(u32).range(1..=6000))]
     api_rate_limit: u32,
     /// For tests: another GitHub API. Only `http` on loopback is accepted
-    #[arg(long, env = "MILLGATE_GITHUB_API_URL", default_value = github::API, hide = true)]
+    #[arg(long, env = "FLOWGRID_GITHUB_API_URL", default_value = github::API, hide = true)]
     github_api_url: String,
     /// For tests: another Bitbucket API. Only `http` on loopback is accepted
-    #[arg(long, env = "MILLGATE_BITBUCKET_API_URL", default_value = bitbucket::API, hide = true)]
+    #[arg(long, env = "FLOWGRID_BITBUCKET_API_URL", default_value = bitbucket::API, hide = true)]
     bitbucket_api_url: String,
 }
 
@@ -161,7 +161,7 @@ pub struct Inner {
     github: github::Client,
     bitbucket: bitbucket::Client,
     max_step_timeout: u64,
-    /// Runner packages and the install script, for hosts that do not have MillGate yet.
+    /// Runner packages and the install script, for hosts that do not have Flowgrid yet.
     install: install::Install,
     /// Repositories whose last status failed, and when to try them again.
     status_retry: Mutex<std::collections::HashMap<i64, i64>>,
@@ -678,7 +678,7 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
     // there is nothing to forge: the forge's servers send no `Origin` of ours.
     let path = request.uri().path().to_owned();
     let outside = path.starts_with("/api/v1/runner/") || path.starts_with("/api/v1/hooks/");
-    // So does a request with an API token: a browser never adds `Authorization: Bearer mgt_…`
+    // So does a request with an API token: a browser never adds `Authorization: Bearer fgt_…`
     // by itself, and a page of another site cannot add it. The gate never reads the session
     // cookie of such a request, so the two kinds cannot be mixed up.
     let token = tokens::bearer(request.headers()).is_some();
@@ -809,7 +809,7 @@ fn check_transport(listen: SocketAddr, tls: bool, insecure_http: bool) -> anyhow
         anyhow::ensure!(
             insecure_http,
             "refusing to serve plain HTTP on {listen}: set --tls-cert and --tls-key, listen on \
-             loopback, or, behind a TLS proxy, set --insecure-http (MILLGATE_INSECURE_HTTP=true)"
+             loopback, or, behind a TLS proxy, set --insecure-http (FLOWGRID_INSECURE_HTTP=true)"
         );
         tracing::warn!(%listen, "serving plain HTTP beyond loopback, as configured");
     }
@@ -911,7 +911,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
             .target(audit::Subject::new(
                 audit::types::TargetKind::System,
                 None,
-                "MillGate",
+                "Flowgrid",
             ))
             .value(env!("CARGO_PKG_VERSION")),
     )
@@ -1143,13 +1143,13 @@ mod tests {
                 .replace("{event}", "1")
                 + "?offset=0";
             // With the right origin, so that a 403 here is not the CSRF check hiding a gap.
-            for credential in ["", "Bearer mgr_wrong"] {
+            for credential in ["", "Bearer fgr_wrong"] {
                 let request = Request::builder()
                     .method(method.clone())
                     .uri(&uri)
                     .header("origin", "https://ci.example")
                     .header("authorization", credential)
-                    .header("cookie", "millgate_session=wrong")
+                    .header("cookie", "flowgrid_session=wrong")
                     .header("content-type", "application/json")
                     .body(Body::from("{}"))?;
                 let code = status(&app, request).await?;

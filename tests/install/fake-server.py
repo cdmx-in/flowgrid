@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A stand-in for the install endpoints of a MillGate server, for testing runner.sh alone: no
-MillGate, no database. It renders the real template with the address it is told to claim, serves
+"""A stand-in for the install endpoints of a Flowgrid server, for testing runner.sh alone: no
+Flowgrid, no database. It renders the real template with the address it is told to claim, serves
 one archive and its checksum list (the wrong checksum in mode `badsum`), and writes each request
 it gets to a log, so that a test can see what the script did or did not ask for.
 
@@ -24,7 +24,7 @@ if MODE == "dup":
     listed = listed * 2
 if MODE == "slash":
     listed = f"{sha}  ../{NAME}\n"
-script = open(TEMPLATE).read().replace("@MILLGATE_SERVER@", CLAIMED)
+script = open(TEMPLATE).read().replace("@FLOWGRID_SERVER@", CLAIMED)
 
 
 class Fake(http.server.BaseHTTPRequestHandler):

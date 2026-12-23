@@ -21,7 +21,7 @@ fn request(
         .header("origin", origin)
         .header("cookie", cookie)
         .header("authorization", bearer)
-        .header("millgate-protocol", crate::protocol::VERSION.to_string())
+        .header("flowgrid-protocol", crate::protocol::VERSION.to_string())
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("request")

@@ -35,7 +35,7 @@ facts:
   Jenkins labels: linux, docker
   Steps: 4
 --- draft
-# Draft made by millgate migrate jenkins from the Jenkins job "declarative_everything".
+# Draft made by flowgrid migrate jenkins from the Jenkins job "declarative_everything".
 # Read it, choose what is marked, then run it. Nothing in it was run or guessed.
 clone: { depth: 1 }
 steps:
@@ -43,7 +43,7 @@ steps:
     # Choose the image: it needs the tools this script uses.
     image: "replace-with-your-build-image"
     run: |-
-      # From the Jenkins environment. Move secrets to MillGate secrets.
+      # From the Jenkins environment. Move secrets to Flowgrid secrets.
       export TARGET='staging'
       export DRY_RUN='true'
       export REGION='eu'
@@ -51,7 +51,7 @@ steps:
   - name: "Parallel checks / Unit"
     image: "python:3.12"
     run: |-
-      # From the Jenkins environment. Move secrets to MillGate secrets.
+      # From the Jenkins environment. Move secrets to Flowgrid secrets.
       export TARGET='staging'
       export DRY_RUN='true'
       export REGION='eu'
@@ -60,7 +60,7 @@ steps:
     # Choose the image: it needs the tools this script uses.
     image: "replace-with-your-build-image"
     run: |-
-      # From the Jenkins environment. Move secrets to MillGate secrets.
+      # From the Jenkins environment. Move secrets to Flowgrid secrets.
       export TARGET='staging'
       export DRY_RUN='true'
       export REGION='eu'
@@ -69,7 +69,7 @@ steps:
     # Choose the image: it needs the tools this script uses.
     image: "replace-with-your-build-image"
     run: |-
-      # From the Jenkins environment. Move secrets to MillGate secrets.
+      # From the Jenkins environment. Move secrets to Flowgrid secrets.
       export TARGET='staging'
       export DRY_RUN='true'
       export REGION='eu'

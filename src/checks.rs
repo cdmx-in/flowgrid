@@ -418,12 +418,12 @@ const KNOWN: &[&str] = &[
     "GIT_CONFIG_COUNT",
     "GIT_CONFIG_KEY_0",
     "GIT_CONFIG_VALUE_0",
-    "MILLGATE_RUN_NUMBER",
-    "MILLGATE_RUN_URL",
-    "MILLGATE_COMMIT",
-    "MILLGATE_BRANCH",
-    "MILLGATE_TAG",
-    "MILLGATE_PR_NUMBER",
+    "FLOWGRID_RUN_NUMBER",
+    "FLOWGRID_RUN_URL",
+    "FLOWGRID_COMMIT",
+    "FLOWGRID_BRANCH",
+    "FLOWGRID_TAG",
+    "FLOWGRID_PR_NUMBER",
     "_",
     "BASH",
     "BASH_REMATCH",
@@ -685,7 +685,7 @@ fn script_warnings(all: &mut Warnings, i: usize, f: &Found, run_line: u64) {
         if (*braced || !script.set.contains(prefix.as_str())) && seen.insert(name.as_str()) {
             let instead = if prefix == "params" {
                 format!(
-                    "MillGate has no job parameters: set {name} in the script and read ${name}."
+                    "Flowgrid has no job parameters: set {name} in the script and read ${name}."
                 )
             } else {
                 format!("Read ${name}, and see that something sets it.")
@@ -719,15 +719,15 @@ fn script_warnings(all: &mut Warnings, i: usize, f: &Found, run_line: u64) {
         if let Some((_, mapped)) = scan::JENKINS_VARIABLES.iter().find(|(j, _)| j == name) {
             let instead = match (*mapped, name.as_str()) {
                 ("", "WORKSPACE") => "A step starts in the workspace: use $PWD.".to_owned(),
-                ("", _) => "MillGate sets nothing in its place.".to_owned(),
+                ("", _) => "Flowgrid sets nothing in its place.".to_owned(),
                 (mapped, _) => format!("The closest here is {mapped}."),
             };
-            let message = format!("{name} is set by Jenkins, not by MillGate. {instead}");
+            let message = format!("{name} is set by Jenkins, not by Flowgrid. {instead}");
             all.add(i, "run", at(*n), "jenkins_variable", message);
         } else if !known(name) {
             let message = format!(
                 "{name} is read but nothing in this step sets it, and each step starts a new \
-                 shell. If it was a Jenkins job parameter, set it in the script: MillGate has \
+                 shell. If it was a Jenkins job parameter, set it in the script: Flowgrid has \
                  none."
             );
             all.add(i, "run", at(*n), "unset_variable", message);

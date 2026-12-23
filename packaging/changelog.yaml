@@ -5,4 +5,4 @@
   deb:
     urgency: low
   changes:
-    - note: The runner as a package, served by the MillGate server. Not released yet.
+    - note: The runner as a package, served by the Flowgrid server. Not released yet.

@@ -98,7 +98,7 @@ pub struct Http {
 impl Http {
     pub fn new() -> anyhow::Result<Self> {
         let mut builder = reqwest::Client::builder()
-            .user_agent(concat!("millgate/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("flowgrid/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5));
         if cfg!(test) {

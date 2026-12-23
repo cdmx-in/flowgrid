@@ -156,7 +156,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
           </>
         )}
         {at === 2 && (github ? (
-          <p className="notice">The steps come from <code>.millgate.yml</code> in the repository. Change them there.</p>
+          <p className="notice">The steps come from <code>.flowgrid.yml</code> in the repository. Change them there.</p>
         ) : (
           <div className="pl">
             <div className="pl-bar"><ViewSwitch view={view} onView={(v) => { setTarget(undefined); setView(v); }} /></div>
@@ -169,7 +169,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
             )}
             {view === "yaml" ? (
               <>
-                <CodeEditor name=".millgate.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
+                <CodeEditor name=".flowgrid.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
                   marks={fileMarks(issues)} invalid={!!bad} />
                 <p className="muted pl-hint">Escape, then Tab, leaves the editor.</p>
               </>
@@ -193,7 +193,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
               <dt>Repository</dt><dd>{now.repo_url}</dd>
               <dt>Runner labels</dt><dd>{now.labels ? labelList(now.labels) : "Any runner"}</dd>
               <dt>Pipeline</dt>
-              <dd>{github ? "From .millgate.yml" : checked && <Outline steps={checked.result.steps} />}</dd>
+              <dd>{github ? "From .flowgrid.yml" : checked && <Outline steps={checked.result.steps} />}</dd>
             </dl>
             {canScript && checked && issues.length > 0 && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
             {p && !dirty && <p className="muted">Nothing has changed.</p>}

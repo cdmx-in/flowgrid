@@ -69,7 +69,7 @@ async fn user(app: &App, name: &str, admin: bool) -> anyhow::Result<(i64, String
         .bind(now() + auth::SESSION_SECS)
         .execute(&app.db)
         .await?;
-    Ok((id, format!("millgate_session={session}")))
+    Ok((id, format!("flowgrid_session={session}")))
 }
 
 async fn member(app: &App, user: i64, project: i64, role: &str) -> anyhow::Result<()> {
@@ -196,11 +196,11 @@ async fn a_token_is_shown_once_and_only_its_hash_is_kept() -> anyhow::Result<()>
     let public = made["public_id"].as_str().context("no id")?.to_owned();
     // The format a secret scanner is told about.
     assert!(
-        regex_like(&full) && full == format!("mgt_{public}_{secret}"),
+        regex_like(&full) && full == format!("fgt_{public}_{secret}"),
         "{full}"
     );
     assert_eq!((public.len(), secret.len()), (12, 64));
-    assert_eq!(made["prefix"], format!("mgt_{public}"));
+    assert_eq!(made["prefix"], format!("fgt_{public}"));
 
     // Used: reads, a write, a refusal, a bad attempt.
     for request in [
@@ -211,7 +211,7 @@ async fn a_token_is_shown_once_and_only_its_hash_is_kept() -> anyhow::Result<()>
         api(
             "GET",
             "/api/v1/me",
-            &format!("mgt_{public}_{}", "0".repeat(64)),
+            &format!("fgt_{public}_{}", "0".repeat(64)),
             "",
         ),
     ] {
@@ -241,7 +241,7 @@ async fn a_token_is_shown_once_and_only_its_hash_is_kept() -> anyhow::Result<()>
     );
 
     // The database file, the way `strings` would read it, with its write-ahead log.
-    for file in ["millgate.db", "millgate.db-wal"] {
+    for file in ["flowgrid.db", "flowgrid.db-wal"] {
         let bytes = std::fs::read(dir.join(file)).unwrap_or_default();
         assert!(
             !contains(&bytes, secret.as_bytes()),
@@ -285,17 +285,17 @@ fn the_token_format_and_its_parts() -> anyhow::Result<()> {
     assert!(secret.bytes().all(|c| c.is_ascii_hexdigit()));
     for bad in [
         "",
-        "mgt_",
-        "mgt_x_y",
+        "fgt_",
+        "fgt_x_y",
         &a_token[..a_token.len() - 1],
         &format!("{a_token}0"),
         &a_token.to_uppercase(),
-        &a_token.replace("mgt_", "mgr_"),
+        &a_token.replace("fgt_", "fgr_"),
     ] {
         assert!(split(bad).is_none(), "{bad}");
     }
     assert!(looks_like_token(&format!("my {a_token} key")));
-    assert!(!looks_like_token("mgt_ is the prefix"));
+    assert!(!looks_like_token("fgt_ is the prefix"));
     // A token prints as nothing, so that no log line or error that shows one can leak it.
     assert_eq!(
         format!("{:?} {}", a.token, b.token),
@@ -314,26 +314,26 @@ fn only_a_bearer_credential_of_ours_is_a_token() {
         headers
     };
     let pick = |headers: &HeaderMap| bearer(headers).map(str::to_owned);
-    assert_eq!(pick(&with(&["Bearer mgt_a"])).as_deref(), Some("mgt_a"));
-    assert_eq!(pick(&with(&["bearer mgt_a"])).as_deref(), Some("mgt_a"));
+    assert_eq!(pick(&with(&["Bearer fgt_a"])).as_deref(), Some("fgt_a"));
+    assert_eq!(pick(&with(&["bearer fgt_a"])).as_deref(), Some("fgt_a"));
     // Not ours: a proxy's, a runner's, another scheme.
     for other in [
         "Bearer eyJhbGciOi",
-        "Bearer mgr_a",
+        "Bearer fgr_a",
         "Basic bWd0Xw==",
-        "mgt_a",
+        "fgt_a",
         "Bearer",
     ] {
         assert_eq!(pick(&with(&[other])), None, "{other}");
     }
     // Two of ours: ambiguous, and never valid.
     assert_eq!(
-        pick(&with(&["Bearer mgt_a", "Bearer mgt_b"])).as_deref(),
+        pick(&with(&["Bearer fgt_a", "Bearer fgt_b"])).as_deref(),
         Some("")
     );
     assert_eq!(
-        pick(&with(&["Bearer eyJ", "Bearer mgt_b"])).as_deref(),
-        Some("mgt_b")
+        pick(&with(&["Bearer eyJ", "Bearer fgt_b"])).as_deref(),
+        Some("fgt_b")
     );
 }
 
@@ -380,16 +380,16 @@ async fn every_kind_of_bad_token_gets_the_same_answer() -> anyhow::Result<()> {
         .bind(id_of(&revoked))
         .execute(&app.db)
         .await?;
-    let unknown = format!("mgt_{}_{}", "a".repeat(12), "b".repeat(64));
-    let wrong_secret = format!("mgt_{id}_{}", "c".repeat(64));
+    let unknown = format!("fgt_{}_{}", "a".repeat(12), "b".repeat(64));
+    let wrong_secret = format!("fgt_{id}_{}", "c".repeat(64));
     let cases = [
         ("unknown id", unknown),
         ("wrong secret", wrong_secret),
-        ("empty", "mgt_".to_owned()),
-        ("short", "mgt_abc".to_owned()),
+        ("empty", "fgt_".to_owned()),
+        ("short", "fgt_abc".to_owned()),
         (
             "not hex",
-            format!("mgt_{}_{}", "z".repeat(12), "y".repeat(64)),
+            format!("fgt_{}_{}", "z".repeat(12), "y".repeat(64)),
         ),
         ("too long", format!("{good}00")),
         ("expired", expired),
@@ -438,7 +438,7 @@ async fn a_token_in_the_url_the_body_or_a_cookie_is_never_accepted() -> anyhow::
         .header("content-type", "application/json")
         .header(
             "cookie",
-            format!("token={good}; millgate_token={good}; millgate_session={good}"),
+            format!("token={good}; flowgrid_token={good}; flowgrid_session={good}"),
         )
         .body(Body::from(
             json!({"token": good, "authorization": good}).to_string(),
@@ -476,8 +476,8 @@ async fn a_token_and_a_cookie_are_never_mixed_up() -> anyhow::Result<()> {
 
     // A bad token with a valid cookie is 401: no fallback to the cookie.
     for bad in [
-        format!("mgt_{}_{}", "a".repeat(12), "b".repeat(64)),
-        "mgt_nonsense".to_owned(),
+        format!("fgt_{}_{}", "a".repeat(12), "b".repeat(64)),
+        "fgt_nonsense".to_owned(),
     ] {
         let mut request = api("GET", "/api/v1/projects", &bad, "");
         request.headers_mut().insert("cookie", carol.parse()?);
@@ -1297,7 +1297,7 @@ async fn without_lookups(app: &App, on: bool) -> anyhow::Result<()> {
 }
 
 fn made_up(n: usize) -> String {
-    format!("mgt_{n:012x}_{}", "0".repeat(64))
+    format!("fgt_{n:012x}_{}", "0".repeat(64))
 }
 
 #[tokio::test]
@@ -1362,7 +1362,7 @@ async fn only_ids_that_do_not_exist_count_against_an_address() -> anyhow::Result
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(
-        ask("mgt_malformed", shared).await?.0,
+        ask("fgt_malformed", shared).await?.0,
         StatusCode::TOO_MANY_REQUESTS
     );
     without_lookups(&app, false).await?;
@@ -1400,7 +1400,7 @@ async fn spraying_a_known_public_id_locks_that_id_and_nothing_else() -> anyhow::
     };
     // The owner's script has used it, so the server has seen the right secret.
     assert_eq!(ask(&target, "192.0.2.50").await?.0, StatusCode::OK);
-    let guess = |id: &str, n: usize| format!("mgt_{id}_{n:064x}");
+    let guess = |id: &str, n: usize| format!("fgt_{id}_{n:064x}");
 
     // The public id is not secret: it is in the audit log and the list. Ten wrong secrets in a
     // minute lock it, with the answer every bad token gets.
@@ -1489,7 +1489,7 @@ async fn a_token_is_refused_on_a_public_route_that_changes_something() -> anyhow
         .collect();
     assert!(public.len() >= 3, "{public:?}");
     for (method, path) in public {
-        for (n, token) in [good.clone(), "mgt_malformed".to_owned(), made_up(5)]
+        for (n, token) in [good.clone(), "fgt_malformed".to_owned(), made_up(5)]
             .into_iter()
             .enumerate()
         {
@@ -1609,7 +1609,7 @@ async fn the_limit_of_twenty_holds_with_several_connections_and_many_at_once() -
     let (id, bob) = user(&app, "bob", false).await?;
     // The statement alone, on a pool of eight connections, forty at once.
     let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(dir.join("millgate.db"))
+        .filename(dir.join("flowgrid.db"))
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
         .foreign_keys(true);
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -1844,7 +1844,7 @@ async fn session_aged(app: &App, user: i64, age: i64) -> anyhow::Result<String> 
     .bind(now() - age)
     .execute(&app.db)
     .await?;
-    Ok(format!("millgate_session={session}"))
+    Ok(format!("flowgrid_session={session}"))
 }
 
 fn new_token(extra: Value) -> Value {
@@ -2380,7 +2380,7 @@ async fn use_of_an_expired_token_is_audited_in_aggregate() -> anyhow::Result<()>
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].contains(id_of(&t)) && !rows[0].contains(secret_of(&t)));
     // A wrong secret on the same id is just a failure, and is not recorded as one.
-    let wrong = format!("mgt_{}_{}", id_of(&t), "d".repeat(64));
+    let wrong = format!("fgt_{}_{}", id_of(&t), "d".repeat(64));
     call(&app, from(api("GET", "/api/v1/me", &wrong, ""), "10.4.0.1")).await?;
     assert_eq!(
         count(
@@ -2421,7 +2421,7 @@ async fn the_authorization_header_never_reaches_the_log() -> anyhow::Result<()> 
     member(&app, bob_id, 1, "operator").await?;
     let read = token(&app, &bob, "read", None).await?;
     let write = token(&app, &bob, "write", None).await?;
-    let unknown = format!("mgt_{}_{}", "e".repeat(12), "f".repeat(64));
+    let unknown = format!("fgt_{}_{}", "e".repeat(12), "f".repeat(64));
     for (n, request) in [
         api("GET", "/api/v1/me", &read, ""),
         api("POST", "/api/v1/projects/1/runs", &read, ""),
@@ -2429,7 +2429,7 @@ async fn the_authorization_header_never_reaches_the_log() -> anyhow::Result<()> 
         api("GET", "/api/v1/users", &write, ""),
         api("GET", "/api/v1/projects/9", &write, ""),
         api("GET", "/api/v1/me", &unknown, ""),
-        api("GET", "/api/v1/me", "mgt_x", ""),
+        api("GET", "/api/v1/me", "fgt_x", ""),
     ]
     .into_iter()
     .enumerate()
@@ -2484,7 +2484,7 @@ async fn errors_have_one_shape_and_every_response_has_a_request_id() -> anyhow::
             "token_not_allowed",
         ),
         (
-            api("GET", "/api/v1/me", "mgt_bad", ""),
+            api("GET", "/api/v1/me", "fgt_bad", ""),
             401,
             "invalid_token",
         ),
@@ -2506,7 +2506,7 @@ async fn errors_have_one_shape_and_every_response_has_a_request_id() -> anyhow::
         (page("/api/v1/projects", "")?, 401, "unauthorized"),
         (page("/api/v1/nothing-here", "")?, 404, ""),
         (
-            form("/api/v1/projects/1/runs", "millgate_session=x", "")?,
+            form("/api/v1/projects/1/runs", "flowgrid_session=x", "")?,
             401,
             "unauthorized",
         ),
@@ -2859,7 +2859,7 @@ async fn the_examples_in_the_document_match_real_responses() -> anyhow::Result<(
             "/api/v1/projects/{id}",
             "get",
             "401",
-            api("GET", "/api/v1/projects/1", "mgt_x", ""),
+            api("GET", "/api/v1/projects/1", "fgt_x", ""),
         ),
         (
             "/api/v1/projects/{id}/runs",

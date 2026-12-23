@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# The runner install flow for real: a throwaway MillGate server on the loopback address, and the
+# The runner install flow for real: a throwaway Flowgrid server on the loopback address, and the
 # install script run in throwaway containers of several distributions (docker run --network host,
 # so that no Docker network is created) against it, with real registration tokens.
 #
-#   [RUNNER_BINARY=...] tests/install/run.sh MILLGATE_BINARY PACKAGE_DIR [ubuntu debian rocky alma alpine]
+#   [RUNNER_BINARY=...] tests/install/run.sh FLOWGRID_BINARY PACKAGE_DIR [ubuntu debian rocky alma alpine]
 #
-# MILLGATE_BINARY is a built `millgate`, which runs the server. PACKAGE_DIR holds the packages made
-# from the binary that RUNNER_BINARY names (default: MILLGATE_BINARY, which must then be the static
+# FLOWGRID_BINARY is a built `flowgrid`, which runs the server. PACKAGE_DIR holds the packages made
+# from the binary that RUNNER_BINARY names (default: FLOWGRID_BINARY, which must then be the static
 # one). make-fixtures.sh makes the sets that an upgrade, a rebuild of the same version and a
 # rollback are tried with: the server's package directory is a live one that a container swaps,
 # and the server lists what is there. There is no systemd in the containers: the packages' scripts are watched calling a stand-in systemctl.
 # Needs docker, curl, python3. Ports: PORT (default 8199), and INNER_PORT (default 8204) for the corrupted-download test.
 set -euo pipefail
-BIN=$(readlink -f "${1:?usage: run.sh MILLGATE_BINARY PACKAGE_DIR [families]}")
-PKGS=$(readlink -f "${2:?usage: run.sh MILLGATE_BINARY PACKAGE_DIR [families]}")
+BIN=$(readlink -f "${1:?usage: run.sh FLOWGRID_BINARY PACKAGE_DIR [families]}")
+PKGS=$(readlink -f "${2:?usage: run.sh FLOWGRID_BINARY PACKAGE_DIR [families]}")
 RUNNER_BINARY=${RUNNER_BINARY:-$BIN}
 shift 2
 FAMILIES=${*:-ubuntu debian rocky alma alpine}
@@ -29,7 +29,7 @@ failed=0
 cleanup() {
   [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true
   [ -z "$PROXY_PID" ] || kill "$PROXY_PID" 2>/dev/null || true
-  docker ps -aq --filter 'name=millgate-installtest-' | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker ps -aq --filter 'name=flowgrid-installtest-' | xargs -r docker rm -f >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -71,13 +71,13 @@ start_server() {
     -d "{\"token\":\"$setup\",\"email\":\"admin@example.com\",\"password\":\"correct horse battery\"}" "$BASE/api/v1/setup" >/dev/null
   COOKIE=$(curl -fsS -i -H "Origin: $ORIGIN" -H 'content-type: application/json' \
     -d '{"email":"admin@example.com","password":"correct horse battery"}' "$BASE/api/v1/login" |
-    tr -d '\r' | sed -n 's/^set-cookie: \(millgate_session=[^;]*\).*/\1/Ip' | head -1)
+    tr -d '\r' | sed -n 's/^set-cookie: \(flowgrid_session=[^;]*\).*/\1/Ip' | head -1)
 }
 
 tokens() { # how many
   for _ in $(seq "$1"); do
     curl -fsS -H "Origin: $ORIGIN" -H "Cookie: $COOKIE" -H 'content-type: application/json' -d '{}' "$BASE/api/v1/runners/token" |
-      grep -o 'mgreg_[0-9a-f]*'
+      grep -o 'fgreg_[0-9a-f]*'
   done | tr '\n' ' '
 }
 
@@ -86,7 +86,7 @@ in_container() {
   local phase=$1 family=$2 server=$3 fetch=${4:-$3} name img
   img=$(image "$family")
   set_live v1
-  name=millgate-installtest-$phase-$family
+  name=flowgrid-installtest-$phase-$family
   echo "=== $phase on $family ($img)"
   if docker run --rm --network host --name "$name" \
     -v "$HERE/scenarios.sh:/t/scenarios.sh:ro" -v "$LIVE:/live" -v "$WORK/sets:/sets:ro" \

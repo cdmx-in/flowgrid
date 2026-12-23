@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: millgate
-Upstream-Contact: https://github.com/cdmx-in/millgate
-Source: https://github.com/cdmx-in/millgate
+Upstream-Name: flowgrid
+Upstream-Contact: https://github.com/cdmx-in/flowgrid
+Source: https://github.com/cdmx-in/flowgrid
 
 Files: *
 Copyright: 2026 Codemax IT Solutions Pvt. Ltd.

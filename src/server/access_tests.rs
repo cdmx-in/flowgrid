@@ -41,7 +41,7 @@ pub(super) async fn session(app: &App, user: i64) -> anyhow::Result<String> {
         .bind(now() + 3600)
         .execute(&app.db)
         .await?;
-    Ok(format!("millgate_session={token}"))
+    Ok(format!("flowgrid_session={token}"))
 }
 
 pub(super) async fn member(app: &App, user: i64, project: i64, role: &str) -> anyhow::Result<()> {
@@ -283,7 +283,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         .bind(disabled)
         .execute(&app.db)
         .await?;
-    fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("mgr_test")).await?;
+    fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("fgr_test")).await?;
 
     for &(method, path, need) in expected {
         if need == Public {
@@ -312,7 +312,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             assert_eq!(code, StatusCode::UNAUTHORIZED, "{gate}");
         }
         if need != Runner {
-            let (code, _) = call(&app, request("", "Bearer mgr_test")?).await?;
+            let (code, _) = call(&app, request("", "Bearer fgr_test")?).await?;
             assert_eq!(code, StatusCode::UNAUTHORIZED, "{gate} with a runner");
         }
         for &(who, id, role) in &people {

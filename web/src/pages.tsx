@@ -19,7 +19,7 @@ function Welcome({ title, lead, children }: { title: string; lead: string; child
     <main className="welcome" id="main">
       <div className="welcome-art"><Scene /></div>
       <div className="welcome-form">
-        <p className="wordmark"><Logo />MillGate</p>
+        <p className="wordmark"><Logo />Flowgrid</p>
         <h1>{title}</h1>
         <p className="muted">{lead}</p>
         {children}
@@ -152,11 +152,11 @@ export function ProjectPage({ id }: { id: string }) {
 }
 
 /**
- * Posts the app manifest from this browser to GitHub, the one request that leaves MillGate. The server gives only the page
+ * Posts the app manifest from this browser to GitHub, the one request that leaves Flowgrid. The server gives only the page
  * `/github/handoff` a policy that lets a form go to github.com, so the GitHub page keeps the manifest for it and moves there
  * with a full page load (see FULL_LOAD in routes.ts). The manifest lives in this tab's session storage until then.
  */
-const HANDOFF = "millgate.github.handoff";
+const HANDOFF = "flowgrid.github.handoff";
 function postToGithub({ action, manifest }: { action: string; manifest: string }) {
   if (!action.startsWith("https://github.com/")) throw new Error("unexpected address");
   sessionStorage.setItem(HANDOFF, JSON.stringify({ action, manifest }));
@@ -215,7 +215,7 @@ export function GithubPage({ me }: { me: Me }) {
           const form = fields(e);
           action.run(async () => postToGithub(await api("/github/connect", form)));
         }}>
-          <p>MillGate registers a GitHub App of its own through your browser. The app may read code and pull requests and set commit statuses. It has no webhook of its own. When MillGate has an https address, it adds one to each repository you connect, so that a push is noticed at once. Polling stays, as the fallback.</p>
+          <p>Flowgrid registers a GitHub App of its own through your browser. The app may read code and pull requests and set commit statuses. It has no webhook of its own. When Flowgrid has an https address, it adds one to each repository you connect, so that a push is noticed at once. Polling stays, as the fallback.</p>
           <label>Organization<input name="organization" maxLength={39} /><small>Leave empty for your own account.</small></label>
           <button type="submit" className="primary" disabled={action.busy}>Continue to GitHub</button>
         </form>
@@ -275,7 +275,7 @@ export function BitbucketPage({ me }: { me: Me }) {
         });
       }}>
         <p>
-          Paste a workspace access token (Bitbucket: Workspace settings, Access tokens). MillGate keeps it
+          Paste a workspace access token (Bitbucket: Workspace settings, Access tokens). Flowgrid keeps it
           encrypted and never shows it again. It needs to read repositories and pull requests and to manage
           webhooks, and no more: it is also what the runner clones with. Pasting another replaces it.
           {data.workspace ? <> Connected to <code>{data.workspace}</code>.</> : null}

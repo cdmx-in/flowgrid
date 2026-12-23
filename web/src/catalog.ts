@@ -37,7 +37,7 @@ export const TYPES: StepType[] = [
     { key: "directory", label: "Directory", placeholder: "." },
   ] },
   { uses: "qa-sephire", name: "QA Sephire test plan", stage: "QA", icon: "check_circle", about: "Runs a test plan in QA Sephire.",
-    note: "The address and API key are set on the runner host, not here: MILLGATE_QASEPHIRE_URL and MILLGATE_QASEPHIRE_KEY. The plan runs with its saved settings, so it needs a default agent there.", inputs: [
+    note: "The address and API key are set on the runner host, not here: FLOWGRID_QASEPHIRE_URL and FLOWGRID_QASEPHIRE_KEY. The plan runs with its saved settings, so it needs a default agent there.", inputs: [
       { key: "plan", label: "Test plan id", required: true, pattern: ID },
       WAIT,
     ] },
@@ -49,7 +49,7 @@ export const TYPES: StepType[] = [
     { key: "ruleset", label: "Ruleset", placeholder: "p/default", hint: "A registry ruleset (p/name) or a file in the repository." },
   ] },
   { uses: "zscan", name: "ZScan", stage: "Security", icon: "search", about: "Runs a scan profile in ZScan.",
-    note: "The address and API key are set on the runner host, not here: MILLGATE_ZSCAN_URL and MILLGATE_ZSCAN_KEY.", inputs: [
+    note: "The address and API key are set on the runner host, not here: FLOWGRID_ZSCAN_URL and FLOWGRID_ZSCAN_KEY.", inputs: [
       { key: "profile", label: "Scan profile id", required: true, pattern: ID },
       { key: "kind", label: "Kind of scan", placeholder: "Web app scan", options: [["web", "Web app scan"], ["code", "Code scan"]] },
       { key: "fail_on", label: "Fail the step at", placeholder: "High", options: [["critical", "Critical"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["none", "Never for findings"]] },

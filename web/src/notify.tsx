@@ -67,7 +67,7 @@ function TemplateHelp({ open }: { open: boolean }) {
     <details className="template-help" open={open}>
       <summary>The template to register in Meta</summary>
       <p className="muted">
-        A business may start a conversation only with an approved template, so MillGate always sends one. In WhatsApp Manager,
+        A business may start a conversation only with an approved template, so Flowgrid always sends one. In WhatsApp Manager,
         make a template in the Utility category with this body, and give an example for each of the four parameters.
       </p>
       <pre className="code"><code>{TEMPLATE_TEXT}</code></pre>
@@ -115,7 +115,7 @@ export function Fields({ kind, channel, projects, again }: {
           <div className="pair">
             <label>Template name
               <input name="template" required maxLength={512} pattern="[a-z0-9_]+" autoComplete="off"
-                defaultValue={whatsapp?.template ?? "millgate_run_finished"} />
+                defaultValue={whatsapp?.template ?? "flowgrid_run_finished"} />
               <small>The approved template to send. It takes the four parameters below.</small>
             </label>
             <label>Template language

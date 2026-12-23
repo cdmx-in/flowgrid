@@ -24,8 +24,8 @@ new=$(echo "$old" | awk -F. -v OFS=. '{ $NF = $NF + 1; print }')
 [ "${#old}" -eq "${#new}" ] || { echo "make-fixtures: $old and $new differ in length" >&2; exit 1; }
 
 # The package version of the real packages, and the build suffix it has, if any.
-for deb in "$IN"/millgate-runner_*_*.deb; do break; done
-v1=${deb##*/millgate-runner_}
+for deb in "$IN"/flowgrid-runner_*_*.deb; do break; done
+v1=${deb##*/flowgrid-runner_}
 v1=${v1%_*.deb}
 suffix=""
 case $v1 in *~*) suffix=${v1#*~} ;; esac
@@ -35,18 +35,18 @@ mkdir -p "$OUT/v1" "$OUT/v1x" "$OUT/v2" "$WORK/bin-x" "$WORK/bin-2"
 cp "$IN"/*.deb "$IN"/*.rpm "$IN"/*.tar.gz "$OUT/v1/"
 
 # Same version, other content.
-cp "$BIN" "$WORK/bin-x/millgate"
-printf '\0' >>"$WORK/bin-x/millgate"
-chmod 755 "$WORK/bin-x/millgate"
+cp "$BIN" "$WORK/bin-x/flowgrid"
+printf '\0' >>"$WORK/bin-x/flowgrid"
+chmod 755 "$WORK/bin-x/flowgrid"
 # A newer version.
-OLD=$old NEW=$new perl -pe 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$BIN" >"$WORK/bin-2/millgate"
-chmod 755 "$WORK/bin-2/millgate"
-[ "$("$WORK/bin-2/millgate" --version | cut -d' ' -f2)" = "$new" ] || { echo "make-fixtures: the patched binary does not say $new" >&2; exit 1; }
-[ "$("$WORK/bin-x/millgate" --version | cut -d' ' -f2)" = "$old" ] || { echo "make-fixtures: the changed binary does not say $old" >&2; exit 1; }
+OLD=$old NEW=$new perl -pe 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' "$BIN" >"$WORK/bin-2/flowgrid"
+chmod 755 "$WORK/bin-2/flowgrid"
+[ "$("$WORK/bin-2/flowgrid" --version | cut -d' ' -f2)" = "$new" ] || { echo "make-fixtures: the patched binary does not say $new" >&2; exit 1; }
+[ "$("$WORK/bin-x/flowgrid" --version | cut -d' ' -f2)" = "$old" ] || { echo "make-fixtures: the changed binary does not say $old" >&2; exit 1; }
 
 build() { # binary directory, build suffix, output directory
   docker run --rm --entrypoint sh -v "$ROOT:/src:ro" -v "$1:/bin-in:ro" -v "$3:/out" \
-    -e SOURCE_DATE_EPOCH="$epoch" -e MILLGATE_BUILD="$2" "$NFPM" -c 'cd /src && sh packaging/build.sh /bin-in/millgate /out' >/dev/null
+    -e SOURCE_DATE_EPOCH="$epoch" -e FLOWGRID_BUILD="$2" "$NFPM" -c 'cd /src && sh packaging/build.sh /bin-in/flowgrid /out' >/dev/null
   rm -f "$3/SHA256SUMS"
 }
 build "$WORK/bin-x" "$suffix" "$OUT/v1x"

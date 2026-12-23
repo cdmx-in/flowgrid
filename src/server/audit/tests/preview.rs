@@ -1,7 +1,7 @@
 //! Not a test: it fills a data directory with a log that has a past, to look at the pages.
 //!
 //! ```text
-//! PREVIEW_DIR=/tmp/preview cargo test --offline --bin millgate audit::tests::preview -- --ignored --nocapture
+//! PREVIEW_DIR=/tmp/preview cargo test --offline --bin flowgrid audit::tests::preview -- --ignored --nocapture
 //! ```
 //!
 //! The entries go through the real `audit` and `events` code, so the chain is real; only
@@ -582,7 +582,7 @@ async fn fill_a_data_directory_for_the_pages() -> anyhow::Result<()> {
     list.push(put(
         end - 14 * day,
         Event::new("system.started")
-            .target(Subject::new(TargetKind::System, None, "MillGate"))
+            .target(Subject::new(TargetKind::System, None, "Flowgrid"))
             .value("0.1.0"),
     ));
     list.push(put(
@@ -613,7 +613,7 @@ async fn fill_a_data_directory_for_the_pages() -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     std::fs::create_dir_all(target.join("logs"))?;
-    std::fs::copy(dir.join("millgate.db"), target.join("millgate.db"))?;
+    std::fs::copy(dir.join("flowgrid.db"), target.join("flowgrid.db"))?;
     eprintln!(
         "filled {} (admin priya, maintainer sam, password {PASSWORD}): {} entries, {} events",
         target.display(),
@@ -632,7 +632,7 @@ async fn change_an_entry_of_a_copy_behind_the_chains_back() -> anyhow::Result<()
     let target = PathBuf::from(std::env::var("PREVIEW_DIR")?);
     let db = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect_with(SqliteConnectOptions::new().filename(target.join("millgate.db")))
+        .connect_with(SqliteConnectOptions::new().filename(target.join("flowgrid.db")))
         .await?;
     sqlx::raw_sql(
         "DROP TRIGGER audit_entries_no_update;

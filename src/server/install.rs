@@ -1,4 +1,4 @@
-//! What a host needs before it has MillGate: the runner packages, their checksums, and the
+//! What a host needs before it has Flowgrid: the runner packages, their checksums, and the
 //! script that installs them. All of it is public and read-only, and holds no secret: the
 //! registration token never reaches the server through these routes.
 //!
@@ -26,14 +26,14 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinHandle;
 
-pub const DEFAULT_DIR: &str = "/usr/share/millgate/packages";
+pub const DEFAULT_DIR: &str = "/usr/share/flowgrid/packages";
 
 pub(super) const SCRIPT: &str = include_str!("install_runner.sh");
-pub(super) const PLACEHOLDER: &str = "@MILLGATE_SERVER@";
+pub(super) const PLACEHOLDER: &str = "@FLOWGRID_SERVER@";
 /// Served instead of the installer while the server does not know its own address.
 const NOT_CONFIGURED: &str = "#!/bin/sh\n\
-    echo 'error: this MillGate server does not know its own address, so it cannot give out an install script.' >&2\n\
-    echo 'An administrator must set MILLGATE_EXTERNAL_URL (or --external-url) to the https address that runners use, and restart the server.' >&2\n\
+    echo 'error: this Flowgrid server does not know its own address, so it cannot give out an install script.' >&2\n\
+    echo 'An administrator must set FLOWGRID_EXTERNAL_URL (or --external-url) to the https address that runners use, and restart the server.' >&2\n\
     exit 1\n";
 /// Downloads at once, for everyone, and from one address. A runner host needs one file, once.
 // ponytail: behind a proxy every client has the proxy's address and shares its two places.
@@ -386,17 +386,17 @@ fn classify(name: &str) -> Option<(Kind, &'static str, Option<&str>)> {
         "aarch64" => Some("arm64"),
         _ => None,
     };
-    if let Some(rest) = name.strip_prefix("millgate-runner_") {
+    if let Some(rest) = name.strip_prefix("flowgrid-runner_") {
         let (v, a) = rest.strip_suffix(".deb")?.split_once('_')?;
         return Some((Kind::Deb, go(a)?, Some(version(v)?)));
     }
-    if let Some(rest) = name.strip_prefix("millgate-runner-") {
+    if let Some(rest) = name.strip_prefix("flowgrid-runner-") {
         let (version_release, a) = rest.strip_suffix(".rpm")?.rsplit_once('.')?;
         let (v, release) = version_release.rsplit_once('-')?;
         return (!release.is_empty()).then_some((Kind::Rpm, rpm(a)?, Some(version(v)?)));
     }
     let a = name
-        .strip_prefix("millgate-linux-")?
+        .strip_prefix("flowgrid-linux-")?
         .strip_suffix(".tar.gz")?;
     Some((Kind::Tar, go(a)?, None))
 }
@@ -613,7 +613,7 @@ pub fn validate_external_url(url: &str) -> anyhow::Result<String> {
     let url = url.trim_end_matches('/');
     let bad = |why: &str| {
         anyhow::anyhow!(
-            "external URL {url:?}: {why}. It must look like https://millgate.example.internal or \
+            "external URL {url:?}: {why}. It must look like https://flowgrid.example.internal or \
              https://192.0.2.7:8443: a scheme, a host name or address, and optionally a port"
         )
     };

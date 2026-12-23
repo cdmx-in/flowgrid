@@ -333,7 +333,7 @@ export function nextSteps(labels: string[]): { id: string; text: string }[] {
     { id: "image", text: "Choose the image of every step that still has the placeholder, and give projects without a repository their source." },
     { id: "run", text: "Run the first build of each project." },
     { id: "compare", text: "Compare the result with the last Jenkins build of the same job." },
-    { id: "trigger", text: "Switch the SCM trigger: let MillGate poll the repository, and stop the Jenkins hook." },
+    { id: "trigger", text: "Switch the SCM trigger: let Flowgrid poll the repository, and stop the Jenkins hook." },
     { id: "disable", text: "Disable the Jenkins job. Keep it read-only for as long as its build history matters." },
   ];
 }

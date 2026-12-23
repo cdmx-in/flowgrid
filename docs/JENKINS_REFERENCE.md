@@ -1,10 +1,10 @@
 # Jenkins reference
 
 A feature inventory taken from Jenkins source, with a verdict for each feature. Its purpose is
-to stop MillGate from missing something Jenkins users rely on, and to make every "no" a
+to stop Flowgrid from missing something Jenkins users rely on, and to make every "no" a
 decision instead of an accident.
 
-Nothing was built or run, and no code was copied. MillGate still does not exist: every verdict
+Nothing was built or run, and no code was copied. Flowgrid still does not exist: every verdict
 is a plan.
 
 ## What was read, and what was not
@@ -100,7 +100,7 @@ pipeline graph and REST API plugins.
 | `matrix` with axes and excludes | `ast: ModelASTMatrix.java` | Later | |
 | `input`: message, button text, allowed submitters, parameters | `ast: ModelASTStageInput.java` | v0.1 for deploys | Approval on an environment, before the deploy starts, holding no runner. Approval for pipelines that do not deploy, and a pause inside a build: Later |
 | Restart from a stage | `decl: actions/RestartDeclarativePipelineAction.java` | Later | Needs a preserved workspace |
-| Linter, as CLI command and as a step | `decl: cli/DeclarativeLinterCommand.java` | v0.1 | `millgate lint` |
+| Linter, as CLI command and as a step | `decl: cli/DeclarativeLinterCommand.java` | v0.1 | `flowgrid lint` |
 | Directive and snippet generators | `decl: generator/`, `cps: Snippetizer.java` | v0.2 | A published JSON Schema gives editor completion |
 
 ## 3. Steps
@@ -266,7 +266,7 @@ deploys), `build` (Later), `lock` and
 | Jenkins feature | Source | Verdict | Note |
 |---|---|---|---|
 | More than 40 CLI commands: jobs, builds, nodes, views, plugins, Groovy | `core: hudson/cli/` | v0.1 `lint` / v0.2 | `run`, `logs`, `exec` in v0.2. Node, plugin and Groovy commands: No |
-| `build` that waits, follows the log and exits with the result | `core: hudson/cli/BuildCommand.java` | v0.2 | `millgate run --follow` |
+| `build` that waits, follows the log and exits with the result | `core: hudson/cli/BuildCommand.java` | v0.2 | `flowgrid run --follow` |
 | `@file` argument expansion, now off by default | `core: hudson/cli/CLICommand.java` | not needed | The CLI is an ordinary API client |
 | An API on every object, with `tree` and `depth` selectors | `core: hudson/model/Api.java` | v0.1 | A small designed API under `/api/v1` |
 | Create and update jobs by posting XML | `core: hudson/model/AbstractItem.java` | — | Pipelines are files in the repo |
@@ -284,9 +284,9 @@ deploys), `build` (Later), `lock` and
 
 ## 15. What Jenkins users would miss most
 
-Ranked by how often it comes up, with where MillGate lands.
+Ranked by how often it comes up, with where Flowgrid lands.
 
-| # | Convenience | MillGate |
+| # | Convenience | Flowgrid |
 |---|---|---|
 | 1 | Warm workspace, so the second build is fast | v0.1: dependency cache and shallow clone |
 | 2 | "Build with Parameters" form | v0.2 |
@@ -321,7 +321,7 @@ milestones are in [PLAN.md](PLAN.md#3-scope).
 
 ## 17. What the importer covers
 
-The importer (`millgate migrate jenkins` and Admin > Integrations > Jenkins import) reads a Jenkins' JSON API and
+The importer (`flowgrid migrate jenkins` and Admin > Integrations > Jenkins import) reads a Jenkins' JSON API and
 each job's `config.xml`. It was written after the inventory above, and **against a fake
 Jenkins written from Jenkins' documentation and from sample configuration files, and once,
 read-only, against a real Jenkins (225 jobs, with the first, less strict version of the rules:
@@ -350,7 +350,7 @@ How it is used: [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md).
 | `tools` | 2 | Listed | `tools_block` |
 | `libraries`, `@Library` | 2 | Manual | `shared_library` |
 | `when` | 2 | The stage is kept and runs every time: a blocker | `when_condition` |
-| `post` | 2, 15 | Not converted. Blocker, unless every step in it only notifies, reports, archives or tidies. Freestyle publishers MillGate does not know are blockers too | `post_actions` |
+| `post` | 2, 15 | Not converted. Blocker, unless every step in it only notifies, reports, archives or tidies. Freestyle publishers Flowgrid does not know are blockers too | `post_actions` |
 | `parallel` stages | 2 | Steps one after another | `parallel_stages` |
 | `input` | 2 | Not converted | `input_step` |
 | `sh` | 3 | A step. A step whose result is used is Groovy. Reading a Jenkins variable, an interpreter line and Groovy placeholders are flagged | `groovy_code`, `groovy_interpolation`, `shebang_ignored`, `jenkins_variable` |

@@ -1,7 +1,7 @@
 // Text of the help page that a test compares with the README, so that the two cannot drift.
 
 /** The pipeline file example of docs/GETTING_STARTED.md, word for word. */
-export const PIPELINE_EXAMPLE = `# .millgate.yml
+export const PIPELINE_EXAMPLE = `# .flowgrid.yml
 clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
 cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
 steps:                     # in order, each in its own container, stopping at the first failure

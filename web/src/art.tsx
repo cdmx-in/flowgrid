@@ -1,4 +1,4 @@
-// Artwork drawn for MillGate. Colours and motion are in style.css.
+// Artwork drawn for Flowgrid. Colours and motion are in style.css.
 import { useEffect, useRef } from "react";
 import type { State } from "./api";
 import { mill } from "./scene";

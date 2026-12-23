@@ -498,7 +498,7 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         .method("POST")
         .uri("/api/v1/runner/register")
         .header("content-type", "application/json")
-        .header("millgate-protocol", crate::protocol::VERSION.to_string())
+        .header("flowgrid-protocol", crate::protocol::VERSION.to_string())
         .body(Body::from(
             json!({"token": token, "name": "build-01", "labels": [], "capacity": 1}).to_string(),
         ))?;

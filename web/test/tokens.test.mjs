@@ -59,11 +59,11 @@ test("what a token's pill says", () => {
 });
 
 test("the visible prefix", () => {
-  assert.equal(tokenPrefix("a1b2c3d4e5f6"), "mgt_a1b2c3d4e5f6…");
+  assert.equal(tokenPrefix("a1b2c3d4e5f6"), "fgt_a1b2c3d4e5f6…");
 });
 
 test("curl example fills in the address and the token", () => {
-  const token = `mgt_${"a".repeat(12)}_${"b".repeat(64)}`;
+  const token = `fgt_${"a".repeat(12)}_${"b".repeat(64)}`;
   assert.equal(baseUrl("https://ci.example/", "http://x"), "https://ci.example");
   assert.equal(baseUrl(null, "http://localhost:5181"), "http://localhost:5181");
   assert.equal(
@@ -80,7 +80,7 @@ test("form validation", () => {
   assert.ok(validate({ ...good, name: "x".repeat(65) }, limits).name);
   assert.equal(validate({ ...good, name: "😀".repeat(64) }, limits).name, undefined);
   assert.ok(validate({ ...good, name: "two\nlines" }, limits).name);
-  const token = `mgt_${"a".repeat(12)}_${"b".repeat(64)}`;
+  const token = `fgt_${"a".repeat(12)}_${"b".repeat(64)}`;
   assert.ok(validate({ ...good, name: `my ${token}` }, limits).name);
   assert.ok(validate({ ...good, scope: "admin" }, limits).scope);
   for (const days of [0, 366, 1.5, -1, Number.NaN]) assert.ok(validate({ ...good, days }, limits).days, String(days));
@@ -140,6 +140,6 @@ test("curl for an operation", () => {
   const ops = operations(spec);
   const cancel = ops.find((o) => o.id === "cancelRun");
   assert.equal(samplePath(cancel), "/api/v1/runs/1/cancel");
-  assert.equal(curlFor(cancel), `curl -sS -X POST -H "Authorization: Bearer $MILLGATE_TOKEN" "$MILLGATE/api/v1/runs/1/cancel"`);
-  assert.equal(curlFor(ops.find((o) => o.id === "getMe")), `curl -sS -H "Authorization: Bearer $MILLGATE_TOKEN" "$MILLGATE/api/v1/me"`);
+  assert.equal(curlFor(cancel), `curl -sS -X POST -H "Authorization: Bearer $FLOWGRID_TOKEN" "$FLOWGRID/api/v1/runs/1/cancel"`);
+  assert.equal(curlFor(ops.find((o) => o.id === "getMe")), `curl -sS -H "Authorization: Bearer $FLOWGRID_TOKEN" "$FLOWGRID/api/v1/me"`);
 });

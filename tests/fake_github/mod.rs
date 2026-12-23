@@ -1,4 +1,4 @@
-//! A local stand-in for the parts of the GitHub API millgate calls. Shared by the server's
+//! A local stand-in for the parts of the GitHub API flowgrid calls. Shared by the server's
 //! polling tests and the end-to-end test.
 
 use aws_lc_rs::encoding::AsDer;
@@ -25,7 +25,7 @@ pub struct Data {
     pub tags: BTreeMap<String, String>,
     /// Number to (commit, head branch, title, fork).
     pub pulls: BTreeMap<u64, (String, String, String, bool)>,
-    /// Commit to `.millgate.yml`.
+    /// Commit to `.flowgrid.yml`.
     pub files: BTreeMap<String, String>,
     /// Repository ID to `owner/name`.
     pub repos: BTreeMap<i64, String>,
@@ -157,7 +157,7 @@ async fn answer(
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let out = match (method.as_str(), parts.as_slice()) {
         ("POST", ["app-manifests", "goodcode", "conversions"]) => json!({
-            "id": 7, "slug": "millgate-fake", "client_id": CLIENT_ID, "pem": fake.pem,
+            "id": 7, "slug": "flowgrid-fake", "client_id": CLIENT_ID, "pem": fake.pem,
             "client_secret": "not-kept", "webhook_secret": null,
         }),
         ("GET", ["app", "installations"]) if app => json!([{"id": INSTALLATION}]),
@@ -201,7 +201,7 @@ async fn answer(
                 })
             })
             .collect(),
-        ("GET", ["repos", _, _, "contents", ".millgate.yml"]) => {
+        ("GET", ["repos", _, _, "contents", ".flowgrid.yml"]) => {
             let sha = uri
                 .query()
                 .and_then(|q| q.strip_prefix("ref="))

@@ -72,7 +72,7 @@ fn nothing_listens() -> String {
 
 fn db_bytes(h: &H) -> Vec<u8> {
     let mut all = Vec::new();
-    for name in ["millgate.db", "millgate.db-wal"] {
+    for name in ["flowgrid.db", "flowgrid.db-wal"] {
         all.extend(std::fs::read(h.dir.join(name)).unwrap_or_default());
     }
     all
@@ -249,7 +249,7 @@ async fn a_slow_cluster_is_a_timeout_and_a_closed_port_is_a_refusal() {
 async fn a_name_that_does_not_exist_is_a_dns_failure() {
     let h = configured().await;
     configure(&h, |s| {
-        s.url = "https://millgate-no-such-host.invalid:9200".into()
+        s.url = "https://flowgrid-no-such-host.invalid:9200".into()
     })
     .await;
     let (_, report) = post(&h, "/api/v1/shipping/test", json!({})).await;
@@ -328,8 +328,8 @@ async fn proxy() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
 #[tokio::test]
 async fn the_proxy_variables_are_honoured_except_for_loopback() {
     // The child process: connect to the address it was given, with the proxy in its environment.
-    if let Ok(url) = std::env::var("MILLGATE_PROXY_CHILD") {
-        let ca = std::env::var("MILLGATE_PROXY_CA")
+    if let Ok(url) = std::env::var("FLOWGRID_PROXY_CHILD") {
+        let ca = std::env::var("FLOWGRID_PROXY_CA")
             .map(|p| std::fs::read_to_string(p).unwrap())
             .unwrap_or_default();
         let conn =
@@ -366,8 +366,8 @@ async fn the_proxy_variables_are_honoured_except_for_loopback() {
                 // nosemgrep: rust.lang.security.current-exe.current-exe -- a test runs its own binary again as the child; no security decision rests on the path
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "server::shipper::tests_setup::the_proxy_variables_are_honoured_except_for_loopback"])
-                    .env("MILLGATE_PROXY_CHILD", url)
-                    .env("MILLGATE_PROXY_CA", ca_path)
+                    .env("FLOWGRID_PROXY_CHILD", url)
+                    .env("FLOWGRID_PROXY_CA", ca_path)
                     .env("HTTPS_PROXY", &proxy_url)
                     .env("https_proxy", &proxy_url)
                     .env("NO_PROXY", "")
@@ -673,13 +673,13 @@ async fn the_previewed_template_is_the_one_that_is_sent_byte_for_byte() {
         .to_owned();
     let (_, done) = post(&h, "/api/v1/shipping/template", json!({})).await;
     assert_eq!(done["outcome"], "created");
-    let puts = h.fake.requests("PUT", "/_index_template/millgate");
+    let puts = h.fake.requests("PUT", "/_index_template/flowgrid");
     assert_eq!(puts.len(), 1);
     assert_eq!(puts[0].body, body.as_bytes());
     // What it says.
     let t: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(t["index_patterns"], json!(["millgate-2*"]));
-    assert_eq!(t["_meta"], json!({"managed_by": "millgate", "version": 1}));
+    assert_eq!(t["index_patterns"], json!(["flowgrid-2*"]));
+    assert_eq!(t["_meta"], json!({"managed_by": "flowgrid", "version": 1}));
     let p = &t["template"]["mappings"]["properties"];
     assert_eq!(p["@timestamp"]["type"], "date");
     for long in [
@@ -729,7 +729,7 @@ async fn creating_and_updating_the_template_is_idempotent_and_the_version_moves_
     let h = configured().await;
     h.fake.with(|s| {
         s.indices.insert(
-            "millgate-2020.01.01".into(),
+            "flowgrid-2020.01.01".into(),
             [("keep".to_owned(), json!({"a": 1}))].into(),
         );
     });
@@ -772,7 +772,7 @@ async fn creating_and_updating_the_template_is_idempotent_and_the_version_moves_
     let (_, e) = post(&h, "/api/v1/shipping/template", json!({"update": true})).await;
     assert_eq!(e["outcome"], "unchanged");
     assert_eq!(puts(), 2);
-    let stored = h.fake.with(|s| s.templates["millgate"].clone());
+    let stored = h.fake.with(|s| s.templates["flowgrid"].clone());
     assert_eq!(stored["_meta"]["version"], 2);
     assert_eq!(
         stored["template"]["settings"]["index"]["number_of_replicas"],
@@ -786,9 +786,9 @@ async fn creating_and_updating_the_template_is_idempotent_and_the_version_moves_
 #[tokio::test]
 async fn a_template_someone_else_made_is_reported_and_not_overwritten_without_update() {
     let h = configured().await;
-    let theirs = json!({"index_patterns": ["millgate-*"], "priority": 5, "template": {"settings": {"index": {"number_of_shards": "9"}}}, "composed_of": []});
+    let theirs = json!({"index_patterns": ["flowgrid-*"], "priority": 5, "template": {"settings": {"index": {"number_of_shards": "9"}}}, "composed_of": []});
     h.fake.with(|s| {
-        s.templates.insert("millgate".into(), theirs.clone());
+        s.templates.insert("flowgrid".into(), theirs.clone());
     });
     let (_, seen) = post(&h, "/api/v1/shipping/inspect", json!({})).await;
     assert_eq!(seen["template"]["state"], "foreign");
@@ -797,14 +797,14 @@ async fn a_template_someone_else_made_is_reported_and_not_overwritten_without_up
         (done["outcome"].as_str(), done["plan"]["foreign"].as_bool()),
         (Some("needs_update"), Some(true))
     );
-    assert_eq!(h.fake.with(|s| s.templates["millgate"].clone()), theirs);
+    assert_eq!(h.fake.with(|s| s.templates["flowgrid"].clone()), theirs);
     assert!(h.fake.requests("PUT", "/_index_template").is_empty());
     let (_, done) = post(&h, "/api/v1/shipping/template", json!({"update": true})).await;
     assert_eq!(done["outcome"], "updated");
     assert_eq!(
         h.fake
-            .with(|s| s.templates["millgate"]["_meta"]["managed_by"].clone()),
-        "millgate"
+            .with(|s| s.templates["flowgrid"]["_meta"]["managed_by"].clone()),
+        "flowgrid"
     );
 }
 
@@ -857,7 +857,7 @@ async fn the_retention_policy_needs_a_confirmation_and_counts_from_the_index_cre
         assert_eq!(done["outcome"], "created", "{done}");
         let puts = h
             .fake
-            .requests("PUT", "/_plugins/_ism/policies/millgate-retention");
+            .requests("PUT", "/_plugins/_ism/policies/flowgrid-retention");
         assert_eq!(puts.len(), 1);
         assert_eq!(
             puts[0].body,
@@ -876,7 +876,7 @@ async fn the_retention_policy_needs_a_confirmation_and_counts_from_the_index_cre
         );
         assert_eq!(
             body["policy"]["ism_template"][0]["index_patterns"],
-            json!(["millgate-2*"])
+            json!(["flowgrid-2*"])
         );
         assert!(
             body["policy"]["description"]
@@ -910,7 +910,7 @@ async fn the_retention_policy_needs_a_confirmation_and_counts_from_the_index_cre
         assert_eq!(updated["outcome"], "updated", "{updated}");
         let puts = h
             .fake
-            .requests("PUT", "/_plugins/_ism/policies/millgate-retention");
+            .requests("PUT", "/_plugins/_ism/policies/flowgrid-retention");
         assert!(
             puts[1].query.contains("if_seq_no=") && puts[1].query.contains("if_primary_term="),
             "{}",
@@ -964,7 +964,7 @@ async fn the_first_index_is_made_once_under_the_chosen_rotation() {
     for rotation in [Rotation::Daily, Rotation::Monthly, Rotation::Yearly] {
         let h = configured().await;
         configure(&h, |s| s.rotation = rotation).await;
-        let name = index_name("millgate", rotation, now());
+        let name = index_name("flowgrid", rotation, now());
         let (_, a) = post(&h, "/api/v1/shipping/index", json!({})).await;
         assert_eq!(
             (a["outcome"].as_str(), a["index"].as_str()),
@@ -991,7 +991,7 @@ async fn the_first_index_is_made_once_under_the_chosen_rotation() {
 #[tokio::test]
 async fn a_test_event_is_found_and_removing_it_deletes_only_that_document() {
     let h = configured().await;
-    let index = index_name("millgate", Rotation::Daily, now());
+    let index = index_name("flowgrid", Rotation::Daily, now());
     h.fake.with(|s| {
         s.indices
             .entry(index.clone())
@@ -1001,7 +1001,7 @@ async fn a_test_event_is_found_and_removing_it_deletes_only_that_document() {
     let (_, sent) = post(&h, "/api/v1/shipping/test-event", json!({})).await;
     assert_eq!(sent["outcome"], "found", "{sent}");
     let id = sent["id"].as_str().unwrap().to_owned();
-    assert!(id.starts_with("millgate-test-") && id.len() > 30);
+    assert!(id.starts_with("flowgrid-test-") && id.len() > 30);
     assert!(sent["found_after"].as_f64().unwrap() < 5.0);
     let doc = h.fake.with(|s| s.indices[&index][&id].clone());
     assert!(doc["line"].as_str().unwrap().contains("test event"));
@@ -1148,12 +1148,12 @@ async fn the_view_shows_progress_lag_and_a_sample_of_each_kind() {
     assert!(after["status"]["last_success_at"].is_i64());
     assert_eq!(
         after["status"]["current_index"],
-        index_name("millgate", Rotation::Daily, now())
+        index_name("flowgrid", Rotation::Daily, now())
     );
     for kind in ["step_log", "audit", "run_event"] {
         let sample = &after["samples"][kind];
         assert!(
-            sample["id"].as_str().unwrap().starts_with("millgate-"),
+            sample["id"].as_str().unwrap().starts_with("flowgrid-"),
             "{kind}"
         );
         assert!(sample["document"]["@timestamp"].is_string());

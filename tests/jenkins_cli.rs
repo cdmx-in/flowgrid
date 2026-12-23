@@ -1,4 +1,4 @@
-//! `millgate migrate jenkins` as a real process against the fake Jenkins: what it writes, where,
+//! `flowgrid migrate jenkins` as a real process against the fake Jenkins: what it writes, where,
 //! its exit codes, and that the token appears nowhere.
 
 mod fake_jenkins;
@@ -8,7 +8,7 @@ use fake_jenkins::Fake;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-const BIN: &str = env!("CARGO_BIN_EXE_millgate");
+const BIN: &str = env!("CARGO_BIN_EXE_flowgrid");
 const SENTINEL: &str = "tok-CLI-SENTINEL-77c1e2-never-print";
 
 /// A directory of one test's own, under `target/test-data`, removed when the test ends: by its
@@ -169,7 +169,7 @@ async fn a_dry_run_writes_drafts_and_a_report_only_under_out_and_never_the_token
         .map(|e| e.map(|e| e.file_name()))
         .collect::<Result<_, _>>()?;
     assert_eq!(siblings, vec![std::ffi::OsString::from("out")]);
-    // One directory per draft, each holding exactly millgate.yml, and `lint` agrees with each.
+    // One directory per draft, each holding exactly flowgrid.yml, and `lint` agrees with each.
     let mut drafts = 0;
     for entry in std::fs::read_dir(&out)? {
         let path = entry?.path();
@@ -181,13 +181,13 @@ async fn a_dry_run_writes_drafts_and_a_report_only_under_out_and_never_the_token
                 .collect::<Result<_, _>>()?;
             assert_eq!(
                 files,
-                vec![std::ffi::OsString::from("millgate.yml")],
+                vec![std::ffi::OsString::from("flowgrid.yml")],
                 "{name}"
             );
             let lint = run(
                 vec![
                     "lint".into(),
-                    path.join("millgate.yml").display().to_string(),
+                    path.join("flowgrid.yml").display().to_string(),
                 ],
                 vec![],
             )
@@ -335,7 +335,7 @@ async fn the_address_and_the_user_may_come_from_the_environment_like_the_token()
         String::from_utf8_lossy(&result.stderr)
     );
     // Neither the user name nor the token was on the command line, which `ps` shows.
-    assert!(out.join("a/millgate.yml").exists());
+    assert!(out.join("a/flowgrid.yml").exists());
     Ok(())
 }
 
@@ -355,9 +355,9 @@ async fn files_are_written_new_and_private_and_never_through_a_link() -> anyhow:
     let victim = parent.join("victim.txt");
     std::fs::write(&victim, "precious")?;
     std::os::unix::fs::symlink(&victim, out.join("report.csv"))?;
-    std::fs::write(out.join("a/millgate.yml"), "old")?;
+    std::fs::write(out.join("a/flowgrid.yml"), "old")?;
     std::fs::set_permissions(
-        out.join("a/millgate.yml"),
+        out.join("a/flowgrid.yml"),
         std::fs::Permissions::from_mode(0o644),
     )?;
     let result = run(
@@ -381,8 +381,8 @@ async fn files_are_written_new_and_private_and_never_through_a_link() -> anyhow:
             .file_type()
             .is_symlink()
     );
-    assert!(std::fs::read_to_string(out.join("a/millgate.yml"))?.contains("steps:"));
-    for file in ["a/millgate.yml", "report.csv", "report.txt"] {
+    assert!(std::fs::read_to_string(out.join("a/flowgrid.yml"))?.contains("steps:"));
+    for file in ["a/flowgrid.yml", "report.csv", "report.txt"] {
         let mode = std::fs::metadata(out.join(file))?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{file}");
     }

@@ -21,16 +21,16 @@ test("on by default", () => {
 });
 
 test("a stored choice wins", () => {
-  store.set("millgate.ambient", "off");
+  store.set("flowgrid.ambient", "off");
   assert.equal(get(), "off");
   reduced = true;
-  store.set("millgate.ambient", "on");
+  store.set("flowgrid.ambient", "on");
   assert.equal(get(), "on");
 });
 
 test("a stored value that is neither on nor off is ignored", () => {
   for (const bad of ["", "ON", "true", "0", "{}"]) {
-    store.set("millgate.ambient", bad);
+    store.set("flowgrid.ambient", bad);
     assert.equal(get(), "on", bad);
   }
   reduced = true;
@@ -52,7 +52,7 @@ test("storage that refuses is the default, and set still applies the choice", ()
 
 test("set stores the choice and writes it to <html>", () => {
   set("off");
-  assert.equal(store.get("millgate.ambient"), "off");
+  assert.equal(store.get("flowgrid.ambient"), "off");
   assert.equal(root.dataset.ambient, "off");
   assert.equal(get(), "off");
   set("on");

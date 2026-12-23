@@ -1,5 +1,5 @@
 // Help: what the words mean, what each role can do, the pipeline file, and the usual problems.
-// Written for a person who has just been given a login, not for the person who installed MillGate.
+// Written for a person who has just been given a login, not for the person who installed Flowgrid.
 import { useState } from "react";
 import { ACTIONS, allows, ROLES, roleName, summary } from "./roles";
 import { PIPELINE_EXAMPLE, WAITING } from "./helptext";
@@ -15,7 +15,7 @@ const toc = [
 function Diagram() {
   const parts = [
     ["Your repository", "holds the code and, for GitHub projects, the pipeline file"],
-    ["Project", "is how MillGate knows the repository"],
+    ["Project", "is how Flowgrid knows the repository"],
     ["Run", "is one build of one commit, or one you start by hand"],
     ["Runner", "is a machine that asks the server for work"],
     ["Steps", "run one after another, each in its own container"],
@@ -80,11 +80,11 @@ export function Help() {
       </nav>
 
       <Section id="started" title="Getting started">
-        <p>MillGate builds your code when it changes, and when you ask. Five words are enough to read every page:</p>
+        <p>Flowgrid builds your code when it changes, and when you ask. Five words are enough to read every page:</p>
         <Diagram />
         <dl className="kv ucard">
-          <dt>Project</dt><dd>A repository MillGate builds. It has a name, the runner labels it needs, and a pipeline. You see only the projects you were added to.</dd>
-          <dt>Pipeline</dt><dd>The list of steps to run, in a short file named <code>.millgate.yml</code>. A project connected through GitHub keeps it in the repository. A project added by a web address keeps it in MillGate, where a maintainer edits it.</dd>
+          <dt>Project</dt><dd>A repository Flowgrid builds. It has a name, the runner labels it needs, and a pipeline. You see only the projects you were added to.</dd>
+          <dt>Pipeline</dt><dd>The list of steps to run, in a short file named <code>.flowgrid.yml</code>. A project connected through GitHub keeps it in the repository. A project added by a web address keeps it in Flowgrid, where a maintainer edits it.</dd>
           <dt>Run</dt><dd>One execution of the pipeline for one commit. It is <b>queued</b> until a runner takes it, <b>running</b> while its steps run, and ends as passed, failed, timed out, cancelled or lost. A run of a pull request from a fork is <b>skipped</b>: nothing is executed.</dd>
           <dt>Runner</dt><dd>A machine, set up by an administrator, that fetches queued runs from the server and runs them. It needs the labels the project asks for.</dd>
           <dt>Step</dt><dd>One container with an image and a script. Steps run in order and stop at the first failure. Every run begins with a <code>checkout</code> step that fetches the code.</dd>
@@ -104,8 +104,8 @@ export function Help() {
           <li>Steps run in order, each in its own container, and the run stops at the first one that fails.</li>
           <li><code>image</code> needs <code>/bin/sh</code>. In real use, pin the image by digest.</li>
           <li><code>timeout</code> is optional, in <code>s</code>, <code>m</code> or <code>h</code>, and at most the server&rsquo;s limit (1 hour by default).</li>
-          <li>Unknown keys, anchors, aliases, tags and files over 64 KiB are refused, with the line. <code>millgate lint</code> says the same before you push.</li>
-          <li>Every step sees <code>CI=true</code>, <code>MILLGATE_COMMIT</code>, <code>MILLGATE_RUN_NUMBER</code>, <code>MILLGATE_RUN_URL</code>, and by trigger <code>MILLGATE_BRANCH</code> (branches and pull requests), <code>MILLGATE_TAG</code> or <code>MILLGATE_PR_NUMBER</code>. They are values, not text pasted into your script.</li>
+          <li>Unknown keys, anchors, aliases, tags and files over 64 KiB are refused, with the line. <code>flowgrid lint</code> says the same before you push.</li>
+          <li>Every step sees <code>CI=true</code>, <code>FLOWGRID_COMMIT</code>, <code>FLOWGRID_RUN_NUMBER</code>, <code>FLOWGRID_RUN_URL</code>, and by trigger <code>FLOWGRID_BRANCH</code> (branches and pull requests), <code>FLOWGRID_TAG</code> or <code>FLOWGRID_PR_NUMBER</code>. They are values, not text pasted into your script.</li>
         </ul>
       </Section>
 
@@ -138,7 +138,7 @@ export function Help() {
       </Section>
 
       <Section id="keys" title="Keyboard">
-        <p>MillGate has no keyboard shortcuts of its own. Everything works with <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd>, <kbd>Enter</kbd> and <kbd>Space</kbd>, and the first <kbd>Tab</kbd> on a page offers <b>Skip to content</b>. One place behaves differently:</p>
+        <p>Flowgrid has no keyboard shortcuts of its own. Everything works with <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd>, <kbd>Enter</kbd> and <kbd>Space</kbd>, and the first <kbd>Tab</kbd> on a page offers <b>Skip to content</b>. One place behaves differently:</p>
         <ul className="bullets">
           <li>In the pipeline editor, <kbd>Tab</kbd> types two spaces and <kbd>Enter</kbd> keeps the indentation of the line above. <kbd>Esc</kbd>, then <kbd>Tab</kbd>, leaves the editor.</li>
         </ul>

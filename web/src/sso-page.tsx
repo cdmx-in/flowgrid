@@ -108,7 +108,7 @@ function ProviderForm({ existing, listing }: { existing?: Provider; listing: Lis
             </div>
           </Step>
         )}
-        <Step title={`Register MillGate with ${f.kind === "generic" ? "the provider" : preset.label}`} text={preset.hint}>
+        <Step title={`Register Flowgrid with ${f.kind === "generic" ? "the provider" : preset.label}`} text={preset.hint}>
           <div className="uris">
             <Address label="Redirect address" value={existing ? existing.redirect_uri : listing.next_redirect_uri}
               note="Register this at the provider first, to the letter. It is where the provider sends people back." />
@@ -175,7 +175,7 @@ function CheckDialog({ provider, onClose }: { provider?: Provider; onClose: () =
       footer={<><button type="button" disabled={action.busy} onClick={close}>Close</button>
         <button type="button" className="primary" disabled={action.busy} onClick={() => { setResult(undefined); action.run(async () => setResult(await api(`/sso/providers/${provider!.id}/check`, {}))); }}>
           {action.busy ? "Checking…" : "Check the provider"}</button></>}>
-      <p>MillGate reads the provider's discovery document and its signing keys.</p>
+      <p>Flowgrid reads the provider's discovery document and its signing keys.</p>
       {result && <p className={result.ok ? "notice" : "alert"} role="status">{result.message}</p>}
     </Dialog>
   );

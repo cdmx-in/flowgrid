@@ -1,7 +1,7 @@
 //! WhatsApp: a template message through the WhatsApp Business Cloud API (Meta's Graph API).
 //!
 //! A message a business starts, outside the 24 hours after the person last wrote to it, may only
-//! be an approved template. So a channel names a template, and MillGate fills in its body
+//! be an approved template. So a channel names a template, and Flowgrid fills in its body
 //! parameters, always these four in this order (the admin registers a template with exactly
 //! this text, `TEMPLATE_TEXT`, in Meta Business Manager):
 //!
@@ -49,7 +49,7 @@ pub const PARAMETERS: [&str; 4] = [
 /// start or the end, which Meta does not allow, and the link stands on a line of its own. The page
 /// shows it (`web/src/notifylogic.ts`, kept equal to this by a web test); the server only fills it.
 #[cfg(test)]
-pub const TEMPLATE_TEXT: &str = "MillGate: run {{2}} of {{1}} {{3}}.\n\nOpen the run: {{4}}\n\nSent by MillGate, your CI server.";
+pub const TEMPLATE_TEXT: &str = "Flowgrid: run {{2}} of {{1}} {{3}}.\n\nOpen the run: {{4}}\n\nSent by Flowgrid, your CI server.";
 
 /// The number of the Cloud API's sending phone, as Meta shows it: digits only.
 pub fn phone_number_id_ok(text: &str) -> bool {
@@ -288,7 +288,7 @@ fn explain(status: u16, code: Option<i64>, who: &str) -> Verdict {
             false,
             true,
             format!(
-                "the template takes another number of parameters than MillGate sends (132000): it needs exactly four body parameters, {}",
+                "the template takes another number of parameters than Flowgrid sends (132000): it needs exactly four body parameters, {}",
                 PARAMETERS
                     .iter()
                     .enumerate()

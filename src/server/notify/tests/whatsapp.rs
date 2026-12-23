@@ -17,7 +17,7 @@ const NUMBERS: [&str; 3] = ["+919876541234", "+14155552671", "+447911123456"];
 fn wa_body(name: &str) -> Value {
     json!({
         "name": name, "kind": "whatsapp", "phone_number_id": WA_ID, "access_token": WA_TOKEN,
-        "template": "millgate_run_finished", "language": "en_US", "to": NUMBERS,
+        "template": "flowgrid_run_finished", "language": "en_US", "to": NUMBERS,
     })
 }
 
@@ -106,7 +106,7 @@ async fn a_message_is_the_template_with_four_parameters_for_each_number() -> any
             assert_eq!(body["messaging_product"], "whatsapp");
             assert_eq!(body["type"], "template");
             assert_eq!(body["to"], digits(number));
-            assert_eq!(body["template"]["name"], "millgate_run_finished");
+            assert_eq!(body["template"]["name"], "flowgrid_run_finished");
             assert_eq!(body["template"]["language"]["code"], "en_US");
             let component = &body["template"]["components"][0];
             assert_eq!(component["type"], "body");
@@ -198,7 +198,7 @@ async fn without_an_external_url_the_message_says_there_is_no_link() -> anyhow::
     let answer: Value = serde_json::from_str(&body)?;
     assert_eq!(answer["ok"], true, "{answer}");
     let note = answer["note"].as_str().unwrap();
-    assert!(note.contains("MILLGATE_EXTERNAL_URL"), "{note}");
+    assert!(note.contains("FLOWGRID_EXTERNAL_URL"), "{note}");
     let sent = fake.last().to_string();
     assert!(
         sent.contains("no link, the external URL is not set"),
@@ -267,7 +267,7 @@ fn the_template_text_has_the_four_parameters_inside_it_and_the_docs_show_it() {
     // Meta refuses a template that starts or ends with a parameter.
     assert!(!text.starts_with("{{") && !text.ends_with("}}"));
     assert!(text.ends_with('.'));
-    // The order of what MillGate sends is the order of the numbers.
+    // The order of what Flowgrid sends is the order of the numbers.
     assert_eq!(whatsapp::PARAMETERS.len(), 4);
     let docs = include_str!("../../../../docs/INTEGRATIONS.md");
     assert!(
@@ -313,12 +313,12 @@ fn what_a_number_a_template_and_a_token_may_be() {
     ] {
         assert!(!whatsapp::phone_number_id_ok(bad), "{bad:?}");
     }
-    for ok in ["millgate_run_finished", "a", "run_2"] {
+    for ok in ["flowgrid_run_finished", "a", "run_2"] {
         assert!(whatsapp::template_ok(ok), "{ok}");
     }
     for bad in [
         "",
-        "Millgate",
+        "Flowgrid",
         "run finished",
         "run-finished",
         "run\n",
@@ -702,7 +702,7 @@ async fn the_rule_of_a_project_decides_what_a_whatsapp_channel_hears() -> anyhow
     for hidden in [
         WA_ID,
         WA_TOKEN,
-        "millgate_run_finished",
+        "flowgrid_run_finished",
         "919876541234",
         "en_US",
     ] {
@@ -855,7 +855,7 @@ async fn a_whatsapp_channel_is_checked_when_it_is_made_and_when_it_is_changed() 
         ),
         (
             "upper case template",
-            edit(&|b| b["template"] = json!("Millgate")),
+            edit(&|b| b["template"] = json!("Flowgrid")),
         ),
         (
             "a template with a space",

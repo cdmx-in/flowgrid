@@ -103,7 +103,7 @@ fn labels_of(text: &str) -> anyhow::Result<BTreeMap<String, String>> {
 
 /// Every rule of the format that a scraper would hold against us, and the conventions on top:
 /// HELP then TYPE then samples, one family at a time, no series twice, `_total` on counters
-/// and on nothing else, histograms cumulative and complete, a `millgate_` prefix.
+/// and on nothing else, histograms cumulative and complete, a `flowgrid_` prefix.
 fn parse(text: &str) -> anyhow::Result<Vec<Sample>> {
     ensure!(
         text.ends_with('\n') && !text.contains("\n\n"),
@@ -118,7 +118,7 @@ fn parse(text: &str) -> anyhow::Result<Vec<Sample>> {
         if let Some(rest) = line.strip_prefix("# HELP ") {
             let (name, help) = rest.split_once(' ').context("HELP without text")?;
             ensure!(
-                valid_name(name, true) && name.starts_with("millgate_"),
+                valid_name(name, true) && name.starts_with("flowgrid_"),
                 "name {name}"
             );
             ensure!(!help.is_empty() && !help.contains('\n'), "HELP of {name}");
@@ -263,20 +263,20 @@ fn shape(samples: &[Sample]) -> BTreeSet<String> {
 #[test]
 fn the_strict_reader_rejects_what_a_scraper_would() {
     let good =
-        "# HELP millgate_a_total x\n# TYPE millgate_a_total counter\nmillgate_a_total{k=\"v\"} 1\n";
+        "# HELP flowgrid_a_total x\n# TYPE flowgrid_a_total counter\nflowgrid_a_total{k=\"v\"} 1\n";
     assert!(parse(good).is_ok());
     for bad in [
-        "millgate_a 1\n",                                               // no family
-        "# TYPE millgate_a gauge\n# HELP millgate_a x\nmillgate_a 1\n", // order
-        "# HELP millgate_a x\n# TYPE millgate_a gauge\nmillgate_a 1\nmillgate_a 2\n", // twice
-        "# HELP millgate_a_total x\n# TYPE millgate_a_total gauge\nmillgate_a_total 1\n", // name
-        "# HELP millgate_a x\n# TYPE millgate_a counter\nmillgate_a 1\n", // no _total
-        "# HELP millgate_a x\n# TYPE millgate_a gauge\nmillgate_a{k=\"a\\x\"} 1\n", // escape
-        "# HELP millgate_a x\n# TYPE millgate_a gauge\nmillgate_a{k=\"a\"} 1", // no newline
+        "flowgrid_a 1\n",                                               // no family
+        "# TYPE flowgrid_a gauge\n# HELP flowgrid_a x\nflowgrid_a 1\n", // order
+        "# HELP flowgrid_a x\n# TYPE flowgrid_a gauge\nflowgrid_a 1\nflowgrid_a 2\n", // twice
+        "# HELP flowgrid_a_total x\n# TYPE flowgrid_a_total gauge\nflowgrid_a_total 1\n", // name
+        "# HELP flowgrid_a x\n# TYPE flowgrid_a counter\nflowgrid_a 1\n", // no _total
+        "# HELP flowgrid_a x\n# TYPE flowgrid_a gauge\nflowgrid_a{k=\"a\\x\"} 1\n", // escape
+        "# HELP flowgrid_a x\n# TYPE flowgrid_a gauge\nflowgrid_a{k=\"a\"} 1", // no newline
         "# HELP a x\n# TYPE a gauge\na 1\n",                            // prefix
-        "# HELP millgate_h x\n# TYPE millgate_h histogram\nmillgate_h_bucket{le=\"1\"} 2\nmillgate_h_bucket{le=\"+Inf\"} 1\nmillgate_h_sum 1\nmillgate_h_count 1\n", // not cumulative
-        "# HELP millgate_h x\n# TYPE millgate_h histogram\nmillgate_h_bucket{le=\"1\"} 1\nmillgate_h_sum 1\nmillgate_h_count 1\n", // no +Inf
-        "# HELP millgate_h x\n# TYPE millgate_h histogram\nmillgate_h_bucket{le=\"1\"} 1\nmillgate_h_bucket{le=\"+Inf\"} 2\nmillgate_h_sum 1\nmillgate_h_count 1\n", // count
+        "# HELP flowgrid_h x\n# TYPE flowgrid_h histogram\nflowgrid_h_bucket{le=\"1\"} 2\nflowgrid_h_bucket{le=\"+Inf\"} 1\nflowgrid_h_sum 1\nflowgrid_h_count 1\n", // not cumulative
+        "# HELP flowgrid_h x\n# TYPE flowgrid_h histogram\nflowgrid_h_bucket{le=\"1\"} 1\nflowgrid_h_sum 1\nflowgrid_h_count 1\n", // no +Inf
+        "# HELP flowgrid_h x\n# TYPE flowgrid_h histogram\nflowgrid_h_bucket{le=\"1\"} 1\nflowgrid_h_bucket{le=\"+Inf\"} 2\nflowgrid_h_sum 1\nflowgrid_h_count 1\n", // count
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
@@ -285,8 +285,8 @@ fn the_strict_reader_rejects_what_a_scraper_would() {
 #[test]
 fn label_values_are_escaped() -> anyhow::Result<()> {
     let mut p = Page(String::new());
-    p.family("millgate_x", "gauge", "Help with a \\ and a\nnewline.");
-    p.sample("millgate_x", &[("k", "a\"b\\c\nd")], 1);
+    p.family("flowgrid_x", "gauge", "Help with a \\ and a\nnewline.");
+    p.sample("flowgrid_x", &[("k", "a\"b\\c\nd")], 1);
     let samples = parse(&p.0)?;
     assert_eq!(samples[0].labels["k"], "a\"b\\c\nd");
     assert!(p.0.contains(r#"k="a\"b\\c\nd""#));
@@ -303,7 +303,7 @@ async fn without_a_token_metrics_do_not_exist() -> anyhow::Result<()> {
     for (cookie, bearer) in [("", ""), ("", "Bearer anything"), (admin.as_str(), "")] {
         let (code, _, body) = send(&app, scrape_request(cookie, bearer)?).await?;
         assert_eq!(code, StatusCode::NOT_FOUND);
-        assert!(!body.contains("millgate_"));
+        assert!(!body.contains("flowgrid_"));
     }
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -342,7 +342,7 @@ async fn the_token_or_an_admin_opens_it_and_nobody_else() -> anyhow::Result<()> 
         (
             "a runner credential",
             "",
-            "Bearer mgr_test",
+            "Bearer fgr_test",
             StatusCode::UNAUTHORIZED,
         ),
         (
@@ -371,7 +371,7 @@ async fn the_token_or_an_admin_opens_it_and_nobody_else() -> anyhow::Result<()> 
         let (code, _, body) = send(&app, scrape_request(cookie, bearer)?).await?;
         assert_eq!(code, expected, "{who}");
         if expected != StatusCode::OK {
-            assert!(!body.contains("millgate_"), "{who}: {body}");
+            assert!(!body.contains("flowgrid_"), "{who}: {body}");
         }
         assert!(!body.contains(TOKEN));
     }
@@ -481,7 +481,7 @@ async fn only_final_answers_are_counted() -> anyhow::Result<()> {
     let ui = |class| {
         value(
             &m,
-            "millgate_http_requests_total",
+            "flowgrid_http_requests_total",
             &[("group", "ui"), ("class", class)],
         )
     };
@@ -523,10 +523,10 @@ async fn a_run_refused_for_no_address_has_no_steps_and_is_counted() -> anyhow::R
     // The run that can run has its checkout and both steps.
     assert_eq!(steps_of(queued).await?, 3);
     let m = parse(&scrape(&app).await?)?;
-    let finished = |state: &str| value(&m, "millgate_runs_finished_total", &[("state", state)]);
+    let finished = |state: &str| value(&m, "flowgrid_runs_finished_total", &[("state", state)]);
     assert_eq!((finished("failure"), finished("success")), (1.0, 0.0));
     assert_eq!(
-        value(&m, "millgate_runs", &[("state", "queued")]),
+        value(&m, "flowgrid_runs", &[("state", "queued")]),
         1.0,
         "only the run that can run waits"
     );
@@ -556,7 +556,7 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         )
         .bind(name)
         .bind(capacity)
-        .bind(auth::hash_token(&format!("mgr_{name}")))
+        .bind(auth::hash_token(&format!("fgr_{name}")))
         .bind(protocol)
         .bind(seen)
         .bind(paused)
@@ -581,8 +581,8 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         Request::builder()
             .method("POST")
             .uri(uri)
-            .header("authorization", "Bearer mgr_a")
-            .header("millgate-protocol", VERSION.to_string())
+            .header("authorization", "Bearer fgr_a")
+            .header("flowgrid-protocol", VERSION.to_string())
             .header("content-type", "application/json")
             .body(Body::from(body.to_owned()))
     };
@@ -633,7 +633,7 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
     let v = |name: &str, labels: &[(&str, &str)]| value(&m, name, labels);
     assert_eq!(
         v(
-            "millgate_build_info",
+            "flowgrid_build_info",
             &[("version", env!("CARGO_PKG_VERSION"))]
         ),
         1.0
@@ -643,9 +643,9 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         ("awaiting_approval", 0.0),
         ("running", 1.0),
     ] {
-        assert_eq!(v("millgate_runs", &[("state", state)]), n, "{state}");
+        assert_eq!(v("flowgrid_runs", &[("state", state)]), n, "{state}");
     }
-    let age = v("millgate_queue_oldest_age_seconds", &[]);
+    let age = v("flowgrid_queue_oldest_age_seconds", &[]);
     assert!((90.0..=93.0).contains(&age), "{age}");
     for (state, n) in [
         ("success", 1.0),
@@ -656,7 +656,7 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         ("skipped", 0.0),
     ] {
         assert_eq!(
-            v("millgate_runs_finished_total", &[("state", state)]),
+            v("flowgrid_runs_finished_total", &[("state", state)]),
             n,
             "{state}"
         );
@@ -670,14 +670,14 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         ("cancelled", 0.0),
     ] {
         assert_eq!(
-            v("millgate_steps_finished_total", &[("state", state)]),
+            v("flowgrid_steps_finished_total", &[("state", state)]),
             n,
             "step {state}"
         );
     }
     // 45 s and 400 s, from the claim to the end.
-    assert_eq!(v("millgate_run_duration_seconds_count", &[]), 2.0);
-    let sum = v("millgate_run_duration_seconds_sum", &[]);
+    assert_eq!(v("flowgrid_run_duration_seconds_count", &[]), 2.0);
+    let sum = v("flowgrid_run_duration_seconds_sum", &[]);
     assert!((445.0..=449.0).contains(&sum), "{sum}");
     for (le, n) in [
         ("30", 0.0),
@@ -687,7 +687,7 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         ("+Inf", 2.0),
     ] {
         assert_eq!(
-            v("millgate_run_duration_seconds_bucket", &[("le", le)]),
+            v("flowgrid_run_duration_seconds_bucket", &[("le", le)]),
             n,
             "le {le}"
         );
@@ -700,60 +700,60 @@ async fn the_page_follows_what_happened() -> anyhow::Result<()> {
         ("revoked", 1.0),
     ] {
         assert_eq!(
-            v("millgate_runners", &[("state", state)]),
+            v("flowgrid_runners", &[("state", state)]),
             n,
             "runner {state}"
         );
     }
     assert_eq!(
-        v("millgate_runner_capacity_slots", &[]),
+        v("flowgrid_runner_capacity_slots", &[]),
         2.0,
         "the online runner that is not paused"
     );
-    assert_eq!(v("millgate_runner_slots_in_use", &[]), 1.0);
+    assert_eq!(v("flowgrid_runner_slots_in_use", &[]), 1.0);
     // Not revoked: a (now), b (1000 s), c, e. The newest and the oldest.
-    assert!(v("millgate_runner_heartbeat_age_seconds", &[("stat", "min")]) <= 3.0);
-    let oldest = v("millgate_runner_heartbeat_age_seconds", &[("stat", "max")]);
+    assert!(v("flowgrid_runner_heartbeat_age_seconds", &[("stat", "min")]) <= 3.0);
+    let oldest = v("flowgrid_runner_heartbeat_age_seconds", &[("stat", "max")]);
     assert!((1000.0..=1003.0).contains(&oldest), "{oldest}");
     // Ten wrong passwords, then two turned away. The runner routes were answered.
-    assert_eq!(v("millgate_login_failures_total", &[]), 10.0);
-    assert_eq!(v("millgate_login_lockouts_total", &[]), 2.0);
+    assert_eq!(v("flowgrid_login_failures_total", &[]), 10.0);
+    assert_eq!(v("flowgrid_login_lockouts_total", &[]), 2.0);
     assert!(
         v(
-            "millgate_http_requests_total",
+            "flowgrid_http_requests_total",
             &[("group", "runner"), ("class", "2xx")]
         ) >= 7.0
     );
     assert!(
         v(
-            "millgate_http_requests_total",
+            "flowgrid_http_requests_total",
             &[("group", "api"), ("class", "4xx")]
         ) >= 12.0
     );
-    assert_eq!(v("millgate_password_hashing_permits_limit", &[]), 4.0);
-    assert!(v("millgate_password_hashing_permits_in_use", &[]) <= 4.0);
+    assert_eq!(v("flowgrid_password_hashing_permits_limit", &[]), 4.0);
+    assert!(v("flowgrid_password_hashing_permits_in_use", &[]) <= 4.0);
     assert!(
-        v("millgate_database_size_bytes", &[]) + v("millgate_database_wal_size_bytes", &[]) > 0.0
+        v("flowgrid_database_size_bytes", &[]) + v("flowgrid_database_wal_size_bytes", &[]) > 0.0
     );
-    assert!(v("millgate_data_dir_filesystem_free_bytes", &[]) > 0.0);
+    assert!(v("flowgrid_data_dir_filesystem_free_bytes", &[]) > 0.0);
     assert!(
-        v("millgate_data_dir_filesystem_free_bytes", &[])
-            <= v("millgate_data_dir_filesystem_size_bytes", &[])
+        v("flowgrid_data_dir_filesystem_free_bytes", &[])
+            <= v("flowgrid_data_dir_filesystem_size_bytes", &[])
     );
-    assert_eq!(v("millgate_poll_cycles_total", &[("forge", "github")]), 0.0);
+    assert_eq!(v("flowgrid_poll_cycles_total", &[("forge", "github")]), 0.0);
     assert_eq!(
         v(
-            "millgate_forge_rate_limit_pause_seconds",
+            "flowgrid_forge_rate_limit_pause_seconds",
             &[("forge", "github")]
         ),
         0.0
     );
-    assert!(v("millgate_process_start_time_seconds", &[]) > 1.7e9);
+    assert!(v("flowgrid_process_start_time_seconds", &[]) > 1.7e9);
     assert!(
-        cfg!(not(target_os = "linux")) || v("millgate_process_resident_memory_bytes", &[]) > 1e6
+        cfg!(not(target_os = "linux")) || v("flowgrid_process_resident_memory_bytes", &[]) > 1e6
     );
     // Measured in the background, and not there before the first walk.
-    assert!(!text.contains("millgate_log_stored_bytes"));
+    assert!(!text.contains("flowgrid_log_stored_bytes"));
     let (all, logs) = metrics::walk(&dir);
     assert!(all > 0 && logs == 0);
     std::fs::remove_dir_all(dir)?;
@@ -767,7 +767,7 @@ async fn polling_is_counted_per_round() -> anyhow::Result<()> {
     assert_eq!(
         value(
             &before,
-            "millgate_poll_last_success_timestamp_seconds",
+            "flowgrid_poll_last_success_timestamp_seconds",
             &[("forge", "github")]
         ),
         0.0
@@ -778,10 +778,10 @@ async fn polling_is_counted_per_round() -> anyhow::Result<()> {
         .polled(Duration::from_millis(500), false, Duration::from_secs(30));
     let m = parse(&scrape(&app).await?)?;
     let f = [("forge", "github")];
-    assert_eq!(value(&m, "millgate_poll_cycles_total", &f), 2.0);
-    assert_eq!(value(&m, "millgate_poll_errors_total", &f), 1.0);
-    assert_eq!(value(&m, "millgate_poll_duration_seconds", &f), 0.5);
-    let good = value(&m, "millgate_poll_last_success_timestamp_seconds", &f);
+    assert_eq!(value(&m, "flowgrid_poll_cycles_total", &f), 2.0);
+    assert_eq!(value(&m, "flowgrid_poll_errors_total", &f), 1.0);
+    assert_eq!(value(&m, "flowgrid_poll_duration_seconds", &f), 0.5);
+    let good = value(&m, "flowgrid_poll_last_success_timestamp_seconds", &f);
     assert!((now() as f64 - good).abs() < 3.0);
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -794,7 +794,7 @@ async fn the_histogram_keeps_to_its_rules() -> anyhow::Result<()> {
         app.metrics.observe(secs);
     }
     let m = parse(&scrape(&app).await?)?;
-    let bucket = |le: &str| value(&m, "millgate_run_duration_seconds_bucket", &[("le", le)]);
+    let bucket = |le: &str| value(&m, "flowgrid_run_duration_seconds_bucket", &[("le", le)]);
     assert_eq!(
         (
             bucket("1"),
@@ -805,7 +805,7 @@ async fn the_histogram_keeps_to_its_rules() -> anyhow::Result<()> {
         ),
         (2.0, 4.0, 5.0, 6.0, 8.0)
     );
-    assert_eq!(value(&m, "millgate_run_duration_seconds_count", &[]), 8.0);
+    assert_eq!(value(&m, "flowgrid_run_duration_seconds_count", &[]), 8.0);
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -852,7 +852,7 @@ async fn the_number_of_series_does_not_grow_with_the_data() -> anyhow::Result<()
     let after = parse(&scrape(&app).await?)?;
     assert_eq!(before, shape(&after), "the series changed with the data");
     assert_eq!(
-        value(&after, "millgate_runs", &[("state", "queued")]),
+        value(&after, "flowgrid_runs", &[("state", "queued")]),
         250.0,
         "the data is read"
     );
@@ -876,7 +876,7 @@ async fn the_page_holds_no_names_urls_or_tokens() -> anyhow::Result<()> {
         .await?;
     user(&app, "alice-the-admin", true).await?;
     let runner =
-        fixtures::runner(&app.db, "builder-secret-host", "gpu", 1, "mgr_hash_secret").await?;
+        fixtures::runner(&app.db, "builder-secret-host", "gpu", 1, "fgr_hash_secret").await?;
     sqlx::query("UPDATE runners SET last_seen_at = ? WHERE id = ?")
         .bind(now())
         .bind(runner)
@@ -903,7 +903,7 @@ async fn the_page_holds_no_names_urls_or_tokens() -> anyhow::Result<()> {
         "secret-label",
         "alice",
         "builder-secret",
-        "mgr_hash",
+        "fgr_hash",
         "secret-branch",
         "deadbeef",
         "bob@",
@@ -1016,7 +1016,7 @@ async fn the_page_says_when_the_server_is_not_ready() -> anyhow::Result<()> {
         inner.data_dir = dir.join("gone");
     }
     let m = parse(&scrape(&app).await?)?;
-    assert_eq!(value(&m, "millgate_ready", &[]), 0.0);
+    assert_eq!(value(&m, "flowgrid_ready", &[]), 0.0);
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }

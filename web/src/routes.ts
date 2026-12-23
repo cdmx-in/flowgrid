@@ -264,7 +264,7 @@ export const signIn = (url: string) => {
 export function safeNext(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const bad = (s: string) => !s.startsWith("/") || s.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(s);
-  const BASE = "https://millgate.invalid";
+  const BASE = "https://flowgrid.invalid";
   // Parse it as a browser would, and look at what is left: the parser takes out "." and "..", so "/.//evil" is "//evil",
   // which is another host. The origin must not move, and the path must not start with a second slash.
   const parse = (s: string): URL | null => {

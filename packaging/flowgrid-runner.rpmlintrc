@@ -2,4 +2,4 @@
 # The binary is static on purpose: one file that runs on every distribution, with no libraries to match.
 addFilter("statically-linked-binary")
 # The settings file is mode 0640 on purpose: only root reads it, and the unit runs as root.
-addFilter("non-readable /etc/millgate/runner.env")
+addFilter("non-readable /etc/flowgrid/runner.env")

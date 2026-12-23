@@ -32,7 +32,7 @@ test("the retention range adds one period", () => {
 });
 
 test("prefixes", () => {
-  for (const good of ["millgate", "acme-ci.prod", "a", "9lives", "a_b-c.d"]) assert.equal(checkPrefix(good), null, good);
+  for (const good of ["flowgrid", "acme-ci.prod", "a", "9lives", "a_b-c.d"]) assert.equal(checkPrefix(good), null, good);
   for (const bad of ["", "_x", "-x", "+x", ".x", "a..b", "Upper", "a/b", "a\\b", "a*", "a?", "a#", "a,b", "a b", "a\r\nb", "é", "x".repeat(101)]) {
     assert.notEqual(checkPrefix(bad), null, JSON.stringify(bad));
   }
@@ -73,10 +73,10 @@ test("the wizard remembers no secret and trusts nothing it reads", () => {
   assert.equal(back.rotation, "monthly");
   assert.equal("password" in back, false);
   assert.equal("secret" in back, false);
-  store.set("millgate.shipping.wizard", JSON.stringify({ step: 99, reached: -4, rotation: "hourly", url: 5, auth_kind: "magic", instance: "x".repeat(500) }));
+  store.set("flowgrid.shipping.wizard", JSON.stringify({ step: 99, reached: -4, rotation: "hourly", url: 5, auth_kind: "magic", instance: "x".repeat(500) }));
   const odd = loadRemembered(storage);
   assert.deepEqual([odd.step, odd.reached, odd.rotation, odd.url, odd.auth_kind, odd.instance], [6, 6, "daily", "", "basic", ""]);
-  store.set("millgate.shipping.wizard", "not json");
+  store.set("flowgrid.shipping.wizard", "not json");
   assert.deepEqual(loadRemembered(storage), emptyRemembered());
   forgetRemembered(storage);
   assert.equal(store.size, 0);
@@ -94,7 +94,7 @@ test("the role is the least that was seen to work, and the snippets hold no real
   assert.deepEqual(role.index_permissions[0].index_patterns, ["acme-ci-2*"]);
   for (const text of [devTools("acme-ci"), curlCommands("acme-ci", "https://os.example:9200")]) {
     assert.ok(text.includes("acme-ci-2*") && text.includes("<choose a long password>"));
-    assert.ok(text.includes("millgate_log_writer"));
+    assert.ok(text.includes("flowgrid_log_writer"));
   }
   assert.ok(curlCommands("p", "").includes("https://opensearch.example:9200"));
   assert.ok(curlCommands("p", "https://x").includes("<admin password>"));
@@ -135,7 +135,7 @@ test("only what changed is sent, and the secret only when typed", async () => {
   const { toForm, formChanges, rememberedFrom, emptyRemembered } = await import("../src/shipping.ts");
   const settings = {
     enabled: false, paused: false, url: "", auth_kind: "none", username: "", secret_set: false, secret_hint: "", ca_pem: "",
-    index_prefix: "millgate", rotation: "daily", instance: "millgate", ship_step_logs: false, ship_audit_events: false,
+    index_prefix: "flowgrid", rotation: "daily", instance: "flowgrid", ship_step_logs: false, ship_audit_events: false,
     ship_run_events: false, ship_existing: false, batch_documents: 500, batch_bytes: 5242880, flush_seconds: 2, gzip: false,
     index_shards: 1, index_replicas: 1, refresh_seconds: 5, retention_days: 30, keep_max_days: 31, dashboards_url: "",
   };
@@ -176,7 +176,7 @@ test("no raw dropdown or browser dialog outside the one wrapper", async () => {
   }
 });
 
-test("the stored writer can only create indices and add documents, in the pattern MillGate names", async () => {
+test("the stored writer can only create indices and add documents, in the pattern Flowgrid names", async () => {
   const { roleBody, devTools, curlCommands } = await import("../src/shipping.ts");
   const role = roleBody("acme-ci");
   assert.deepEqual(role.index_permissions[0].index_patterns, ["acme-ci-2*"]);
@@ -207,9 +207,9 @@ test("credentials for one step travel only when they are to be used, and the cou
 test("the server's own name is never replaced by a guess", async () => {
   const { toForm, emptyRemembered } = await import("../src/shipping.ts");
   const s = { enabled: false, paused: false, url: "", auth_kind: "none", username: "", secret_set: false, secret_hint: "", ca_pem: "",
-    index_prefix: "millgate", rotation: "daily", instance: "mg-3fa91c0e", ship_step_logs: false, ship_audit_events: false, ship_run_events: false,
+    index_prefix: "flowgrid", rotation: "daily", instance: "mg-3fa91c0e", ship_step_logs: false, ship_audit_events: false, ship_run_events: false,
     ship_existing: false, batch_documents: 500, batch_bytes: 5242880, flush_seconds: 2, gzip: false, index_shards: 1, index_replicas: 1,
     refresh_seconds: 5, retention_days: 30, keep_max_days: 31, dashboards_url: "" };
-  assert.equal(toForm(s, { ...emptyRemembered(), instance: "millgate" }).instance, "mg-3fa91c0e");
+  assert.equal(toForm(s, { ...emptyRemembered(), instance: "flowgrid" }).instance, "mg-3fa91c0e");
   assert.equal(emptyRemembered().instance, "");
 });

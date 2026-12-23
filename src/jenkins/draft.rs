@@ -1,4 +1,4 @@
-//! A `.millgate.yml` made from steps. Text from Jenkins never reaches the file by pasting:
+//! A `.flowgrid.yml` made from steps. Text from Jenkins never reaches the file by pasting:
 //! every value is written as a quoted string or a block scalar, and the result is read back
 //! by the real strict parser and compared with what went in. A draft that does not read back
 //! identical is not produced.
@@ -115,7 +115,7 @@ fn timeout_text(secs: u64) -> String {
 
 fn document(header: &str, depth: u32, image: Option<&str>, steps: &[Step], block: bool) -> String {
     let mut out = format!(
-        "# Draft made by millgate migrate jenkins from the Jenkins job {}.\n",
+        "# Draft made by flowgrid migrate jenkins from the Jenkins job {}.\n",
         quote(&comment(header))
     );
     out.push_str(

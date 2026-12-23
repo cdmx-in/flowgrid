@@ -24,14 +24,14 @@ audit log with its event log. What was checked after the merge is under [The mer
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Bitbucket Cloud | Paste an access token and a read-only clone token (both sealed; runners get only the clone token), pick repositories, polling of branches, tags and open pull requests, one run per change, build status (in progress, successful, failed), fork pull requests `skipped`, the clone token as the clone credential. Same polling code as GitHub (`server/poll.rs`), one `Repo` type in `server/repo.rs` for what differs. Polling is no faster than 700 requests an hour allow. Branches, tags and pull requests are three requests per round: the git `info/refs` design in PLAN.md is **not** built |
 | Webhooks | `POST /api/v1/hooks/<key>` for both forges: per-repository secret, signature checked in constant time before anything is parsed, 1 MiB cap, and then only an immediate fetch of that repository through the poller's code path. Registered through the forge's API when a repository is connected (and retried hourly for those without), removed by *Disconnect*. Only with an `https` `--external-url`. A repository whose hook has delivered is polled every 15 minutes (GitHub) or hour (Bitbucket) instead of every `--poll-secs`, and goes back to the fast rate when the hook is removed or misses a change |
-| Pipeline file | `.millgate.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `millgate lint`. **`when` filters are not built** |
-| Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.millgate.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
-| Jenkins importer | `millgate migrate jenkins` and Admin > Integrations > Jenkins import (`/mgmt/integrations/jenkins`, admins only): a read-only client, a safe reader of `config.xml`, a reader of declarative Jenkinsfiles that never runs Groovy, a class and coded findings per job, a draft `.millgate.yml` read back by the strict parser, a secret scanner, a six-step wizard that previews and then creates projects through the New project code, reports in Markdown and CSV. Eleven `jenkins_` tables, new crate `roxmltree` 0.21.2. Run once, read-only and from the command line, against a real Jenkins (225 jobs, with the first, less strict version of the rules, not repeated); the wizard never. See [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
+| Pipeline file | `.flowgrid.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `flowgrid lint`. **`when` filters are not built** |
+| Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.flowgrid.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
+| Jenkins importer | `flowgrid migrate jenkins` and Admin > Integrations > Jenkins import (`/mgmt/integrations/jenkins`, admins only): a read-only client, a safe reader of `config.xml`, a reader of declarative Jenkinsfiles that never runs Groovy, a class and coded findings per job, a draft `.flowgrid.yml` read back by the strict parser, a secret scanner, a six-step wizard that previews and then creates projects through the New project code, reports in Markdown and CSV. Eleven `jenkins_` tables, new crate `roxmltree` 0.21.2. Run once, read-only and from the command line, against a real Jenkins (225 jobs, with the first, less strict version of the rules, not repeated); the wizard never. See [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
 | Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
 | Secrets at rest | The GitHub App key, the Bitbucket token and every webhook secret, AES-256-GCM. GitHub installation tokens are kept in memory only |
 | Log shipping | Step logs, audit events and run events to OpenSearch 2.x, off by default, with a wizard and a status page. Checkpointed, at least once, no duplicates. Daily, monthly or yearly indices. See below |
 | User pages | Home, Account and Help for every signed-in user, over `GET /api/v1/home` and the user's own session list. See below |
-| Health and metrics | `/healthz`, `/readyz`, `millgate healthcheck` and an image `HEALTHCHECK`, a token-guarded Prometheus `/metrics`, and an admin-only Health page. Built and tested, **never scraped by a real Prometheus**. See below and [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics) |
+| Health and metrics | `/healthz`, `/readyz`, `flowgrid healthcheck` and an image `HEALTHCHECK`, a token-guarded Prometheus `/metrics`, and an admin-only Health page. Built and tested, **never scraped by a real Prometheus**. See below and [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics) |
 | Notifications | Google Chat (Cards v2 through a webhook), email (SMTP, HTML and text) and WhatsApp (an approved template through Meta's Business Cloud API): channels set by an admin, chosen per project by a maintainer, sent from an outbox with bounded retries. **Not tried against a real Chat space, mail server or WhatsApp: WhatsApp has only ever talked to a fake server in the tests.** Slack and a signed generic webhook are not built. See below |
 | Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout, a name and picture from the provider, a `why` word on the sign-in page for a refusal. **Tried only against a fake provider.** See below |
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
@@ -43,7 +43,7 @@ audit log with its event log. What was checked after the merge is under [The mer
 | CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub through Phase 2. **The web UI change is not pushed, so not run there.** The nightly fuzz job has not been seen to run |
 | Performance numbers | Only the measurements below. [PLAN.md](PLAN.md#4-targets-not-measured) holds targets |
 | Security review | Diff audits of Phases 1 and 2 done, and an audit of the merged tree on 2026-12-23 ([below](#security-audit-2026-12-23)): 3 Medium and 9 Low findings, fixed. See the log below. No independent review |
-| Public repository | [cdmx-in/millgate](https://github.com/cdmx-in/millgate) |
+| Public repository | [cdmx-in/flowgrid](https://github.com/cdmx-in/flowgrid) |
 ## Phase 2: what was verified
 
 On 2026-12-22, one Linux amd64 host, Rust 1.100.1, Docker 29.10.2. **"Fake" means
@@ -84,7 +84,7 @@ On 2026-12-22, same host, Rust 1.100.1. **"Fake" means [tests/fake_bitbucket](..
 written from Atlassian's API description, and [tests/fake_github](../tests/fake_github/mod.rs)
 extended with hooks. Both can share our misreadings. Neither forge was contacted.**
 `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings`: pass.
-`cargo test --bin millgate` (79 unit and server tests, 29 of them new, no network, no Docker):
+`cargo test --bin flowgrid` (79 unit and server tests, 29 of them new, no network, no Docker):
 pass, repeatedly. The new tests are in `server/hook_tests.rs`, `server/hooks.rs`,
 `server/poll.rs`, `server/security_tests.rs`, `runner/clone.rs`, `forge/answers.rs` and
 `forge/bitbucket.rs`. **The end-to-end suite (Docker, github.com) did not run through for this
@@ -105,7 +105,7 @@ has no address pool left (the known weakness below). The other end-to-end tests 
 | A disconnected repository's old, once-valid delivery: refused like an unknown one. The hook is removed at the forge | Pass. If the forge cannot be told, the admin is told and the hook is ignored |
 | Hook registered when a repository is connected (both forges), not without an `https` address, a refusal is kept for the page and polling is unaffected, tried again after an hour | Pass |
 | Polling: unproven hook, as `--poll-secs`. Proven hook: 15 min / 1 hour. Hook removed: back at once. A change no delivery announced: back to the fast rate. Bitbucket never faster than 155 s for 10, 386 s for 25, 772 s for 50 repositories | Pass |
-| The Bitbucket token and the hook secrets: not in any API answer, any log line (every level, whole process), nor `millgate.db` and its WAL | Pass |
+| The Bitbucket token and the hook secrets: not in any API answer, any log line (every level, whole process), nor `flowgrid.db` and its WAL | Pass |
 | A 429 on Bitbucket pauses its polling and not GitHub's, and loses nothing | Pass, against the fake |
 | Runners get a read-only clone token and never the admin token. A clone token Bitbucket says can write, administer or manage webhooks is refused, so is the admin token itself; one whose scopes Bitbucket does not report is kept with "could not verify". Without one, runs wait; accepting the admin token instead is audited and shown on every Bitbucket project and in Settings | Pass, against the fake, which refuses a read-only token anything but a `GET`. Each check fails with its fix removed (tried) |
 | A flood of 40 different valid deliveries makes at most the 20 polls the Bitbucket bucket holds. An exact replay is dropped | Pass |
@@ -146,17 +146,17 @@ accepts it. Packages and the server's answers are also served only from this one
 
 | Check | Result |
 |---|---|
-| `cargo fmt --check`, `cargo clippy --locked --all-targets -D warnings`, `cargo test --locked --bin millgate` (68 tests, 19 of them for `/install/`), `cargo deny check` (0.22.3) | Pass. `tests/e2e.rs` was **not run**: it creates Docker networks, which this host cannot, and it needs github.com |
+| `cargo fmt --check`, `cargo clippy --locked --all-targets -D warnings`, `cargo test --locked --bin flowgrid` (68 tests, 19 of them for `/install/`), `cargo deny check` (0.22.3) | Pass. `tests/e2e.rs` was **not run**: it creates Docker networks, which this host cannot, and it needs github.com |
 | `npm ci --ignore-scripts`, `npm run build`, `npm test` (25 tests, 2 files) | Pass |
 | The `/install/` tests fail when the check they guard is removed | Seen to fail, for four removals: the address check at startup, the lookup by listed name, the file-type check, the download cap. (The startup test used to hang when the check was missing, and so started a server on the default data directory; it now has a data directory of its own and a timeout) |
 | `shellcheck -S style` (koalaman/shellcheck, `sh` and `bash`) on the install script, the packaging scripts and the test scripts | No findings |
 | Hadolint on the Dockerfile, zizmor `--offline` on ci.yml | No findings |
-| Packages built twice, in two containers with different host names, from the same binary and `MILLGATE_BUILD` | Identical SHA-256 for the `.deb`, the `.rpm`, the archive and `SHA256SUMS`, and identical to the files that the Docker build put in the image. A build of another commit has another version (`0.0.0~git1700000000.abc1234` against `0.0.0~git1700000100.def5678`). **The binary itself is not claimed to be reproducible** |
+| Packages built twice, in two containers with different host names, from the same binary and `FLOWGRID_BUILD` | Identical SHA-256 for the `.deb`, the `.rpm`, the archive and `SHA256SUMS`, and identical to the files that the Docker build put in the image. A build of another commit has another version (`0.0.0~git1700000000.abc1234` against `0.0.0~git1700000100.def5678`). **The binary itself is not claimed to be reproducible** |
 | `lintian` on the `.deb` (Debian 12), run again after the last change | No errors. Warnings: `maintainer-script-calls-systemctl` (two: deliberate, see [packaging/README.md](../packaging/README.md#scripts)), `no-manual-page`, `non-standard-dir-perm` 0700 and `non-standard-file-perm` 0640 (both deliberate), `shared-library-lacks-prerequisites` (the binary is static), `syntax-error-in-debian-changelog` (nfpm's changelog is not Debian's format; without one lintian reports an error) |
 | `rpmlint` 2.9.0 on the `.rpm` (Fedora) | 0 errors with two filters that say why (`statically-linked-binary`, `non-readable` for the 0640 settings file). Warnings: `no-manual-page-for-binary`, `incoherent-version-in-changelog` |
 | Install script in Ubuntu 24.04, Debian 12, Rocky 9, Alma 9 and Alpine 3.25 against a real server on `127.0.0.1:8199`, with real registration tokens ([tests/install/](../tests/install)) | Pass: 113, 113, 117, 117 and 89 checks. Each: a cut-off script runs nothing; fresh install with options; files, owners, modes, unit and settings file; `runner.json` mode 0600; no token in the output, in `runner.json` or in sampled process command lines; the install ignores a `~/.curlrc` that names a dead proxy and a `TMPDIR` that anyone may write, and leaves nothing in `/tmp`; the server's package directory is swapped between runs: **a rebuild of the same version number is put in again** (apt and dnf call it "already installed"), **a newer version is installed**, a hand-edited `runner.env` is kept, and **an older version than the host has is refused** unless `--version` names it (apt without `--allow-downgrades`; dnf asked the order by `rpm.vercmp`; the archive by `sort -V`); the stand-in `systemctl` saw `daemon-reload`, `try-restart --no-block` on upgrade, nothing enabled by the package, `enable --now` from the script, `disable --now` on remove; remove keeps the credential, `--uninstall --purge` deletes it, `--purge` alone is refused; a used token, no token, a version the server lacks, a bad capacity or label, a name that starts with a dash, an unsupported CPU, Docker missing or silent, an ordinary user with `sudo` (passing the token with `--preserve-env`) and one without; on Alpine, which has BusyBox `wget` and no `curl`, the installer refuses before doing anything |
-| The same, other cases | Plain `http` on another host refused before any download. A server without `MILLGATE_EXTERNAL_URL` gives a script that says so and exits 1. A server with no packages: the script says why. A package damaged on the way (a proxy flips one byte): `checksum mismatch`, nothing installed, nothing registered |
-| The script against a fake server, no MillGate (`tests/install/fake.sh`) | `--server` accepted, `--token` refused with a sentence that says to use `MILLGATE_TOKEN` (both forms, and the token is not echoed), `--server` naming another server refused, a redirected list or package not followed, mismatch aborts, a list with two packages of one kind or a name with a slash refused, `http` non-loopback refused without asking for a package, the token reached `millgate runner register` in its environment and in no argument |
+| The same, other cases | Plain `http` on another host refused before any download. A server without `FLOWGRID_EXTERNAL_URL` gives a script that says so and exits 1. A server with no packages: the script says why. A package damaged on the way (a proxy flips one byte): `checksum mismatch`, nothing installed, nothing registered |
+| The script against a fake server, no Flowgrid (`tests/install/fake.sh`) | `--server` accepted, `--token` refused with a sentence that says to use `FLOWGRID_TOKEN` (both forms, and the token is not echoed), `--server` naming another server refused, a redirected list or package not followed, mismatch aborts, a list with two packages of one kind or a name with a slash refused, `http` non-loopback refused without asking for a package, the token reached `flowgrid runner register` in its environment and in no argument |
 | Package inspection in the containers | `dpkg-deb -I -c`, `dpkg -V`, `rpm -qpl --scripts -K`, `rpm -V`, `rpm -qp --recommends`: owners root, conffile and `config(noreplace)`, a container runtime recommended and nothing required |
 | Image | Builds. 38.3 MB on disk against 18.4 MB without the packages: **+19.9 MB**, which is the three files (the packages are compressed already, so the registry copy grows as much: `docker save` gzip about 28 MB). The final image is still distroless, and its `USER` and entrypoint did not change |
 | The Runners page in headless Chrome (a dev server in front of the real server), 320, 768, 1280 and 1920 px, both colour schemes | Walked in six states: no packages, packages without a token, token just created, plain http, no external URL, runner connected. `ui-review`: no horizontal scroll at six widths; one polish finding fixed (Copy button height on touch). Screenshots are not committed |
@@ -215,7 +215,7 @@ projects and 50,000 runs).
 
 | Check | Result |
 |---|---|
-| fmt, clippy `-D warnings`, `cargo test --bin millgate` (71 tests, 21 of them new), `cargo deny check` | Pass. `cargo test` also builds `tests/e2e.rs`; **the end-to-end tests were not run**: they need Docker networks, and this host has no free address pool |
+| fmt, clippy `-D warnings`, `cargo test --bin flowgrid` (71 tests, 21 of them new), `cargo deny check` | Pass. `cargo test` also builds `tests/e2e.rs`; **the end-to-end tests were not run**: they need Docker networks, and this host has no free address pool |
 | `npm ci`, `tsc`, `vite build`, `npm test` (37 tests: user-agent parser, relative time, week window, strips, roles table checked against the route table in `mod.rs`, preferences with bad stored values, the README example) | Pass |
 | A member sees no name, error text, id, count or tile of a project that is not theirs, in any list of the home read; an admin sees all; removing access shows at once | Pass (test) |
 | "Run now" flag equals what the run route does, for each role, on a URL project and a GitHub one | Pass (test) |
@@ -240,7 +240,7 @@ run** with this change.
 
 | Check | Result |
 |---|---|
-| fmt, clippy `-D warnings`, `cargo test --bin millgate` (97 tests, 48 of them new), `cargo test --no-run --locked` | Pass |
+| fmt, clippy `-D warnings`, `cargo test --bin flowgrid` (97 tests, 48 of them new), `cargo test --no-run --locked` | Pass |
 | `cargo deny check` | **Not run: cargo-deny is not installed here.** No crate was added and `Cargo.lock` did not change |
 | `.sqlx/` | Regenerated for the new queries (18 files added, none changed, after a review round that changed two statements) by compiling against a migrated database with `SQLX_OFFLINE_DIR`, since sqlx-cli is not installed. Builds offline afterwards |
 | The whole token appears only in the creation response | Pass: the database file and its write-ahead log, every later response, the audit rows and captured log output were searched for a planted token. Only the public id and a SHA-256 are stored |
@@ -291,7 +291,7 @@ build (`SQLX_OFFLINE=true --locked`) passes.
 | Two scrapes in the window | One read of the database. Ten at once, one read. Twenty Health page calls at once: one read, and one run of the readiness checks for 60 callers |
 | Database held busy | The scrape ends with 503 at its limit and the next login is not delayed |
 | Deliberate breaks (any token accepted, any session accepted, the data directory not checked, the readiness lock dropped, the stats cache off, the healthcheck's own-host test off) | Each made a test fail |
-| `millgate healthcheck`: ready, from `MILLGATE_LISTEN`, for `0.0.0.0`, with `HTTP_PROXY` set, not ready (`data_dir`, one line), server gone, a listener that never answers (3.0 s), another machine's address refused at once, an answer cut off after a kilobyte,  plain and with TLS (certificate for another name, `--tls` and `MILLGATE_TLS_CERT`) | Pass, real binary on loopback |
+| `flowgrid healthcheck`: ready, from `FLOWGRID_LISTEN`, for `0.0.0.0`, with `HTTP_PROXY` set, not ready (`data_dir`, one line), server gone, a listener that never answers (3.0 s), another machine's address refused at once, an answer cut off after a kilobyte,  plain and with TLS (certificate for another name, `--tls` and `FLOWGRID_TLS_CERT`) | Pass, real binary on loopback |
 | The image built from this Dockerfile, run once | `docker inspect` said `healthy` at its first check, which printed `ready`. `docker exec` of the check against a wrong port exited 1. Not tried: TLS in the container, a not-ready container |
 | Health page in Chrome, screenshots read at 320, 360, 768, 1280 and 1920 px (the detector and an overflow check at 1024 and 1366 too), an empty installation and a seeded one (runs, runners and projects inserted into a scratch database), light, dark at 1280 only, and with the server stopped (the "Stale" notice, then recovery) | Walked. No horizontal scroll at any width, the runner table becomes stacked cards when its card is narrow. Console: only the expected 401 and 502 answers |
 | `ui-review` detector at the six widths | Candidates that were not ours: the menu (shared) and, in the closed "Show as a table", cells that a closed disclosure still reports a position for (not visible). One real: the "Manage runners" link was 22 px high on a phone, now 32 |
@@ -311,7 +311,7 @@ misreadings of Google's reference and of SMTP.**
 
 | Check | Result |
 |---|---|
-| fmt, clippy `-D warnings`, `cargo test --bin millgate --locked` (92 unit tests, 40 of them notifications, 2 schema names), `cargo deny check` | Pass. `.sqlx/` regenerated |
+| fmt, clippy `-D warnings`, `cargo test --bin flowgrid --locked` (92 unit tests, 40 of them notifications, 2 schema names), `cargo deny check` | Pass. `.sqlx/` regenerated |
 | Three end-to-end tests that need no container (lint, protocol refusal, loopback and proxy) | Pass. The other ten need Docker and github.com and **were not run**: they make containers and networks on a shared host |
 | `npm ci --ignore-scripts`, `npm run build` (`tsc --noEmit`, `vite build`), `npm test` | Pass |
 | Card for all five states, with and without the button, against the structure the Cards v2 reference lists (fields, one content field per widget, icon names, https links, no image, 32 KB) | Pass. The validator is in the tests and refuses a card with an extra field, a made-up icon or a script tag |
@@ -376,7 +376,7 @@ memory and is one constant in `whatsapp.rs`.
 | Leak matrix for `delivered_to` and `mark_delivered`, and a refusal test for every admin and worker function of `db::notify` | Pass, every non-admin access refused, nothing changed |
 | Page: the dropdown lists Google Chat, Email and WhatsApp with their icons; the WhatsApp form, its checks, its edit form ("Stored, not shown"), the table row, in a headless Chromium on a scratch server on loopback | Looked at (light theme, 1280 px). The test button was **not** pressed there either |
 
-`cargo test --locked --bin millgate`: 592 passed, 0 failed, 5 ignored. fmt, clippy `-D warnings` and
+`cargo test --locked --bin flowgrid`: 592 passed, 0 failed, 5 ignored. fmt, clippy `-D warnings` and
 `cargo deny check` pass, with no new dependency. `--test health` and `--test jenkins_cli` pass. In
 `web/`: `tsc --noEmit`, `npm test` (the template text is compared with the one in `whatsapp.rs`) and
 `npm run build` pass.
@@ -393,7 +393,7 @@ for the new form.
 
 On 2026-12-22, same host. **"Fake" means [tests/fake_oidc](../tests/fake_oidc/mod.rs), written
 from the specifications and from the two real discovery documents. It can share our
-misreadings.** `cargo test --bin millgate`: 100 passed, 1 ignored (a server for looking at the
+misreadings.** `cargo test --bin flowgrid`: 100 passed, 1 ignored (a server for looking at the
 pages), of which 37 are the SSO scenarios in `src/server/sso_tests.rs` and 13 are in `src/oidc/`.
 fmt, clippy `-D warnings` and `cargo deny check` pass, with no change to `Cargo.lock`.
 
@@ -448,10 +448,10 @@ are tests, so each row names one.
 | Server, over HTTP against the fake: connect, test, scan, preview, apply, apply again, reports; the preview equals what was created; a stale plan is refused; a re-scan keeps an edited draft until the job changes; a hostile job name makes no project outside the rules; the token is in no response, audit row, log line or database file; plain http is acknowledged and audited; only admins reach any route (`server::jenkins_tests`, `access_tests`) | Pass |
 | Server, the stricter paths (`server::jenkins_tests`): a job with secret text is refused until agreed, then created with the text replaced by `__REDACTED_SECRET__`, and the stored draft, the job page, the reports and the command's files hold no secret from the start (the draft is made without it, and an edit that has one is refused); an unreadable job keeps what an earlier scan stored and a skipped folder deletes nothing; a scan can be cancelled and removing a connection stops it; a test is audited, plain http is tested only for a saved and acknowledged connection, and failures read as three sentences | Pass |
 | The `jenkins_` tables: snake_case names, STRICT, enums checked, every foreign key indexed (`the_tables_follow_the_data_layer_rules`) | Pass |
-| The command as a process: files only under `--out` (hostile names included), drafts accepted by `millgate lint`, exit codes 0, 10, 1 and 2, the token in no output or file, a token argument refused, plain http refused without the flag (`tests/jenkins_cli.rs`) | Pass |
+| The command as a process: files only under `--out` (hostile names included), drafts accepted by `flowgrid lint`, exit codes 0, 10, 1 and 2, the token in no output or file, a token argument refused, plain http refused without the flag (`tests/jenkins_cli.rs`) | Pass |
 | Web helpers: filters, sorting, paging, selection, plan rules, report names, 12-hour time, no native dropdown or browser dialog in the page files (`web/test/jenkins.test.mjs`) | Pass |
 | The wizard in a browser against the fake, every step, the job drawer, the confirmations and all dropdowns, dark and light, at 320, 360, 768, 1280 and 1920 px, then the `ui-review` pass (touch targets, a dropdown running off the screen and a table header fixed, other findings judged false positives) | Done by hand and by the review tool; the screenshots are not kept in the repository |
-| One read-only run of `millgate migrate jenkins` against a real Jenkins (2026-12-22, 225 jobs, credentials from an environment file, https with the system certificate roots, 100 ms between requests) | The client signed in, listed and read every one of the 225 jobs, and the plugin and node lists were readable. One pipeline job without a definition is reported `config_unreadable`. With the first version of the rules the 29 jobs with a draft were partial and the other 196 manual, none ready. Every draft passes the strict parser by construction. **The classifications were not checked by hand.** The rules were made stricter after this run (they only raise severities and add findings: nothing moved to a better class, nothing needs a draft that had none) and **the real Jenkins was not scanned again**, so "not ready" still holds for these jobs, but the split and the per-code counts of this run are not the current ones |
+| One read-only run of `flowgrid migrate jenkins` against a real Jenkins (2026-12-22, 225 jobs, credentials from an environment file, https with the system certificate roots, 100 ms between requests) | The client signed in, listed and read every one of the 225 jobs, and the plugin and node lists were readable. One pipeline job without a definition is reported `config_unreadable`. With the first version of the rules the 29 jobs with a draft were partial and the other 196 manual, none ready. Every draft passes the strict parser by construction. **The classifications were not checked by hand.** The rules were made stricter after this run (they only raise severities and add findings: nothing moved to a better class, nothing needs a draft that had none) and **the real Jenkins was not scanned again**, so "not ready" still holds for these jobs, but the split and the per-code counts of this run are not the current ones |
 
 Not verified:
 
@@ -471,7 +471,7 @@ New with this change: eleven tables, all `jenkins_`, the crate
 tree), and `zeroize` 1.9.2 as a direct dependency (already in the tree through other crates; it
 wipes the Jenkins token from memory when it is dropped). Run on 2026-12-22, one Linux amd64 host, Rust 1.100.1: `cargo fmt`, `cargo clippy
 --all-targets -- -D warnings` and `cargo deny check` (advisories, bans, licenses, sources) pass;
-`cargo test --bin millgate` 101 passed, `cargo test --test jenkins_cli` 5 passed (and one ignored test that only keeps a fake Jenkins up); in `web/`,
+`cargo test --bin flowgrid` 101 passed, `cargo test --test jenkins_cli` 5 passed (and one ignored test that only keeps a fake Jenkins up); in `web/`,
 `npm ci --ignore-scripts`, `npm run build`, `npm test` (32) and `npm audit` pass. **`tests/e2e.rs`
 was not run**: it needs Docker networks, which this host cannot create. The `.sqlx/` data was
 regenerated with the macros' offline-directory setting, as `sqlx-cli` is not installed here.
@@ -488,7 +488,7 @@ table were deleted and no `query!` statement was changed or added: the new SQL i
 | Check | Result |
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` | Pass |
-| `cargo test --bin millgate` | 117 passed, 3 ignored: the two seeders of `tests/preview.rs`, and the 600,000-row test below, which CI runs alone because it loads the host and starved the tests that depend on the clock |
+| `cargo test --bin flowgrid` | 117 passed, 3 ignored: the two seeders of `tests/preview.rs`, and the 600,000-row test below, which CI runs alone because it loads the host and starved the tests that depend on the clock |
 | `npm ci --ignore-scripts`, `npm run build`, `npm test` in `web/` | Pass, 31 tests |
 | Before and after of users, access, project settings, pipelines, runners, one entry for each change, nothing for a save that changes nothing | Pass |
 | The audit write and the change roll back together (a trigger makes each half fail) | Pass |
@@ -498,7 +498,7 @@ table were deleted and no `query!` statement was changed or added: the new SQL i
 | Every route that changes state is in `guard.rs` and writes the entry it declares | Pass |
 | A member of project A cannot list, count, search, page into or fetch by id anything of B, and every id was tried | Pass |
 | Audit, export, check and settings routes: admins only, cross-origin refused, the export itself an entry | Pass |
-| Seeded 100,000 entries and 500,000 events: every page and filter uses an index and answers in 1 to 7 ms (the bound in the test is 100 ms), a search in 30 to 130 ms (500 ms), a full check 1.9 s and an export of 50,000 entries 1.6 s with another statement waiting 20 ms at worst | Pass, in a build without optimisation (`cargo test --bin millgate -- --ignored a_log_of_this_size --nocapture` prints the plans and times) |
+| Seeded 100,000 entries and 500,000 events: every page and filter uses an index and answers in 1 to 7 ms (the bound in the test is 100 ms), a search in 30 to 130 ms (500 ms), a full check 1.9 s and an export of 50,000 entries 1.6 s with another statement waiting 20 ms at worst | Pass, in a build without optimisation (`cargo test --bin flowgrid -- --ignored a_log_of_this_size --nocapture` prints the plans and times) |
 | Registry: every definition complete, every template valid, `docs/AUDIT_ACTIONS.md` is the registry, icons drawn | Pass |
 | Chromium at 320, 768, 1280 and 1920 px, both schemes: table, filters, time range, pagination, entry dialog with each kind of diff, Activity, a member's tab, banners, empty and error states | Looked at. `ui-review` found overflow at 768 px, small tap targets and sorting unreachable on cards: fixed |
 
@@ -524,7 +524,7 @@ cannot make.
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo deny check` | Pass |
 | `.sqlx/` regenerated from the merged migrations (281 files, none stale), `SQLX_OFFLINE=true cargo check --all-targets --locked` | Pass (regenerated again for the single migration: see [The schema](#the-schema-what-was-verified)) |
-| `cargo test --locked --bin millgate` | 508 passed, 5 ignored (a real OpenSearch, the 600,000-row audit log, two that fill a directory to look at, one that serves a fake provider until it is killed) |
+| `cargo test --locked --bin flowgrid` | 508 passed, 5 ignored (a real OpenSearch, the 600,000-row audit log, two that fill a directory to look at, one that serves a fake provider until it is killed) |
 | `cargo test --locked --test jenkins_cli`, `--test health` | 5 passed, 1 ignored (the fake Jenkins kept up for looking at); 9 passed |
 | `npm ci --ignore-scripts`, `tsc --noEmit`, `npm run build`, `npm test` | Pass, 243 tests, among them `standards.test.mjs` with no violation |
 | `cargo build --release --locked` | Pass |
@@ -564,13 +564,13 @@ and the web UI did not change. The design and the rules: [DATABASE.md](DATABASE.
 |---|---|---|
 | Dependencies | `sea-orm` 2.0.4 without default features (`sqlx-sqlite`, `runtime-tokio`, `macros`, `sqlite-use-returning-for-3_35`: no `chrono`, `time`, `uuid`, `rust_decimal`, no TLS). Its `sqlx` is `^0.9`, so **one `sqlx` (0.9.1)** is in `Cargo.lock`, which grew by 27 packages (325 to 352; `sea-schema` and its derive are locked and not compiled). `sqlx` keeps `runtime-tokio`, `sqlite`, `macros`, `migrate` (`macros` only for `sqlx::migrate!`: no `query!` is left). `cargo deny check`: advisories, bans, licences and sources ok; one new duplicate warning (`heck` 0.4.1 and 0.5.0) | `cargo deny check`; `cargo tree` |
 | No compile-time database | `.sqlx/` (308 files) is deleted, `SQLX_OFFLINE` is gone from the Dockerfile, `.dockerignore` and the docs; `cargo check --all-targets --locked` passes with no `.sqlx/` and no `DATABASE_URL`. The entities are plain Rust | `cargo check --all-targets --locked` |
-| Entities | 52, one per table, generated from the migrated schema (`UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests`), private to `db/`. Three tests: the files equal what the schema generates; the compiled entities equal the schema in column names and order, types, nullability and primary key; a changed column, type, null or key is noticed by the generator | `server::db::entity_tests` |
+| Entities | 52, one per table, generated from the migrated schema (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`), private to `db/`. Three tests: the files equal what the schema generates; the compiled entities equal the schema in column names and order, types, nullability and primary key; a changed column, type, null or key is noticed by the generator | `server::db::entity_tests` |
 | Where SQL is | 267 `pub async fn` in 26 files of `src/server/db/` (13,184 lines with the tests and the matrix; that count included methods of `Db`, `Tx` and `Sql` and functions of the tests: the matrix counts 257 repository functions in 20 files, see [Review fixes](#review-fixes)). **Nothing outside `db/` names `sqlx`, `sea_orm`, a raw statement or an entity; the allow-list is empty** (`ALLOWED` and `PENDING` in `db/conventions_tests.rs` are `[]`, and a test fails on a stale entry). Test code (`#[cfg(test)]`, test files) is exempt: it seeds and inspects with plain SQL on `app.db`, which exists only in test builds. `Inner.db` is `#[cfg(test)]` | `server::db::conventions_tests` (it reads the production source, tested against a sample) |
 | Who may call `Access::system()` | 11 files, each with its reason (background loops, upkeep, scans, the cached health page, the metrics scrape), listed in DATABASE.md; a test fails for a file that is not listed | `only_listed_files_make_a_system_access` |
 | **Leak matrix** | Fixture: 3 projects, 5 users, 2 runners (one restricted to A), 4 tokens, rows of every project-owned table in each project. **254 repository functions** had an entry (257 after the review fixes): **49 reads** (each run as 12 accesses: 588 runs, each must return exactly the rows of the projects that access may see), **25 writes** (each tried by 12 accesses on 3 projects and on a missing one, on a fresh copy of the database: 1,200 attempts, each must change something only for an access that sees the project with at least the role), **180 open** (pre-login lookups, a caller's own rows, admin-only tables, each with a reason; the admin-only functions of the audit log, users, sessions, tokens, SSO, runners, Jenkins, forge settings, shipping and health are also tried as every non-admin access in tests of their own and must refuse). A meta-test fails for a `pub async fn` of `db/` without an entry, for an entry without a function and for an open entry without a reason | `server::db::leak_tests` (37 tests in `server::db`) |
 | The matrix catches a mistake | The harness is run against functions that forget the rule (a read that lists every project, a write that checks nothing, one that checks visibility only, one that declares a lower role than it checks): all fail. Removing the `access.condition` from `projects::list` makes `every_scoped_read_returns_exactly_what_the_access_may_see` fail with "MemberA ... are [10, 11, 12], and that access may see [10]". Removing `.within` from `shipping::candidates` fails it too | the same, and by hand |
-| Tests | `cargo test --locked --bin millgate`: **565 passed**, 0 failed, 5 ignored (529 before; 36 new in `db` and the areas); `--test jenkins_cli` 5 passed, 1 ignored; `--test health` 9 passed. The heavy ignored test (600,000 rows) passes alone. The two known timing flakes (`a_short_budget_starves_no_repository`, `metrics_tests::the_page_follows_what_happened`) did not fail. `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`: clean. Web: `tsc --noEmit`, `npm run build` pass, `npm test` 242 of 243: one test reads the README's pipeline example and the README was rewritten by another change | the commands |
-| Release | `cargo build --release --locked` with `MILLGATE_REQUIRE_UI=1`: 2 min 28 s, 20.9 MB, maximum 2.2 GB of memory. Smoke on `127.0.0.1` with a scratch data directory: `/healthz` 200, `/readyz` `{"status":"ready"}`, setup and login with curl, `GET /api/v1/projects` `[]`, a project added (`{"id":1}`), a run started (`{"id":1}`, `queued`), home, runs, audit, health stats, runners, users and me all 200, a restart on the same file, the server stopped by its pid. The static musl build of the Dockerfile was not run (no Docker here); `cargo deny` checks both musl targets and the new crates are pure Rust | by hand |
+| Tests | `cargo test --locked --bin flowgrid`: **565 passed**, 0 failed, 5 ignored (529 before; 36 new in `db` and the areas); `--test jenkins_cli` 5 passed, 1 ignored; `--test health` 9 passed. The heavy ignored test (600,000 rows) passes alone. The two known timing flakes (`a_short_budget_starves_no_repository`, `metrics_tests::the_page_follows_what_happened`) did not fail. `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`: clean. Web: `tsc --noEmit`, `npm run build` pass, `npm test` 242 of 243: one test reads the README's pipeline example and the README was rewritten by another change | the commands |
+| Release | `cargo build --release --locked` with `FLOWGRID_REQUIRE_UI=1`: 2 min 28 s, 20.9 MB, maximum 2.2 GB of memory. Smoke on `127.0.0.1` with a scratch data directory: `/healthz` 200, `/readyz` `{"status":"ready"}`, setup and login with curl, `GET /api/v1/projects` `[]`, a project added (`{"id":1}`), a run started (`{"id":1}`, `queued`), home, runs, audit, health stats, runners, users and me all 200, a restart on the same file, the server stopped by its pid. The static musl build of the Dockerfile was not run (no Docker here); `cargo deny` checks both musl targets and the new crates are pure Rust | by hand |
 | Query latency (plain test build, in process, 50,000 runs in 200 projects, same host and load, before = the sqlx code, after = the repositories) | Jobs list, admin, no filter 8.85 to 8.47 ms; admin without counts 4.05 to 4.16; member of 5, no filter 5.05 to 5.88 (+16%, inside the noise of one run); member of 5 with `runner=1` 47.1 to 48.1; `GET /home`, admin 27.2 to 27.0; `GET /home`, member of 5 23.2 to 3.7 (the visibility predicate replaced a left join). Audit log with 600,000 entries and events: every page and filter 0.7 to 1.2 ms, each by the same index as before (the plans are asserted), the events of a member's project 0.8 ms; the search 139 ms (30 to 130 ms before, bound 500: +7% over the top of the old range, a scan done by SQLite); checking 20,000 chained entries 0.51 s. **No regression above 20%** | `runs_list_tests` (plans asserted and unchanged), `a_log_of_this_size_is_read_by_index_and_within_the_bound --ignored`; the "before" of the runs list and home was measured by the area agent on the same host with the old code, the audit "before" is the range recorded in [the audit log section](#audit-log-and-event-log-what-was-verified) |
 
 What changed on purpose, small and visible:
@@ -629,7 +629,7 @@ What changed in the design:
 |---|---|
 | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings` (`SQLX_OFFLINE=true`), `cargo deny check` | Pass (advisories, bans, licenses, sources ok) |
 | `.sqlx/` regenerated against the one migration (308 files, none stale), `SQLX_OFFLINE=true cargo check --all-targets --locked` | Pass |
-| `cargo test --locked --bin millgate` | 529 passed, 5 ignored (a real OpenSearch, the 600,000-row audit log, two that fill a directory to look at, one that serves a fake provider until it is killed) |
+| `cargo test --locked --bin flowgrid` | 529 passed, 5 ignored (a real OpenSearch, the 600,000-row audit log, two that fill a directory to look at, one that serves a fake provider until it is killed) |
 | `cargo test --locked --test jenkins_cli`, `--test health` | 5 passed, 1 ignored; 9 passed |
 | `tsc --noEmit`, `npm run build`, `npm test` (web was not changed) | Pass, 243 tests |
 | `schema_tests.rs` on the schema (11 tests): snake_case; all tables STRICT; keys named `id`, foreign keys named for their table; every foreign key indexed and with an `ON DELETE`; a `CHECK` for every state, kind, role, outcome and flag; every `_at` is `INTEGER`; no time or list spelled any other way; a row in every table (`schema_seed.sql`) with `PRAGMA foreign_key_check`, `integrity_check` and `quick_check` clean; each project has exactly the source row of its kind; what deleting a user, a project, a runner, a provider does; what the tables refuse | Pass |
@@ -718,7 +718,7 @@ to fail with the fix taken out; the rest add something the old code does not hav
 | An admin's API token passed `require_admin()` | `Access::administers()` is admin by session or the system; `require_admin()` and the admin-or-owner checks of tokens and sessions use it, and the route gate refuses a token on any `Need::Admin` route whatever `declared.rs` says (a test builds the mistake). Admin tokens are must-refuse cases in the leak matrix |
 | An audit entry for a change that was refused | The change is made first and its entry written after, in the one transaction; a repository that answers "nothing changed" ends the request with 403 or 404, and the admin flag is asked again inside the transaction (`auth::still_admin`) |
 | No timeout, no limit | The head of a request has 30 s, all of its body 30 s (408 on the routes that read it before they know who calls), 512 requests at once (503 `Retry-After`, `/healthz` and `/readyz` exempt), 256 log streams; `src/server/edge.rs` |
-| One client behind a proxy locks out everyone | `--trusted-proxy` (`MILLGATE_TRUSTED_PROXY`): the right-most `X-Forwarded-For` address that is not a proxy, read only from a proxy; used by the sign-in limit, the single sign-on cap, the install limit and the audit log |
+| One client behind a proxy locks out everyone | `--trusted-proxy` (`FLOWGRID_TRUSTED_PROXY`): the right-most `X-Forwarded-For` address that is not a proxy, read only from a proxy; used by the sign-in limit, the single sign-on cap, the install limit and the audit log |
 | No HSTS | `Strict-Transport-Security: max-age=31536000` when the server serves TLS or `--external-url` is `https://` |
 | Revoking a runner that does not exist froze the server 30 s and answered 500 (a transaction alive while the next statement waited for the one connection) | 404 at once, for revoke, pause and resume; a test with a 5 s guard. No other `begin()` site holds a `Tx` across another store call |
 | Home offered "Run now" for a Bitbucket project, which answers 409 | The card carries `forge` (`github`, `bitbucket` or empty) and `can_run` follows it; the 409 says "a connected repository"; the test seeds a Bitbucket project |
@@ -740,7 +740,7 @@ and pages, which `DataTable` does not have); admin lists and ends of another use
 audit entries, the guard table and the leak matrix, and the page says what is true); moving `.github/gitleaks.toml` to the root (every
 workflow passes `--config`, so discovery gains nothing).
 
-Numbers, measured now: `cargo test --locked --bin millgate` 620 passed, 5 ignored; `--test health` 9; `--test jenkins_cli` 5 passed, 1 ignored;
+Numbers, measured now: `cargo test --locked --bin flowgrid` 620 passed, 5 ignored; `--test health` 9; `--test jenkins_cli` 5 passed, 1 ignored;
 `npm test` 258; 257 repository functions in 20 files in the leak matrix (49 reads, 25 writes, 183 open); the schema has 53 tables, 371
 columns, 55 foreign-key columns in 51 constraints, 54 explicit indexes, 11 triggers and one view. The 600,000-row audit test passes alone
 (verify of 100,000 chained entries 2.3 s).
@@ -788,7 +788,7 @@ internet traffic blocked at a firewall.
   public list of the route test on purpose.
 - The `/github` page alone allows `form-action https://github.com`.
 - A fork pull request is shown as a `skipped` run, with no status on GitHub.
-- A commit without `.millgate.yml` creates no run.
+- A commit without `.flowgrid.yml` creates no run.
 - A second direct dependency on the YAML parser (`granit-parser`, already used by
   `serde-saphyr`) refuses anchors, aliases and tags before deserialisation.
 - `when` filters, listed for v0.1 in PLAN.md section 3 but in no phase's checks, are not built.
@@ -808,13 +808,13 @@ internet traffic blocked at a firewall.
 - Concurrent runs of one project on one runner share its cache volumes while they write.
 - Any pipeline of a project can change its cache, so a branch can poison what a later run of
   the default branch reads (same-repository writers only; forks do not run).
-- A repository without a `.millgate.yml` at a commit is silently not built.
+- A repository without a `.flowgrid.yml` at a commit is silently not built.
 - Force-pushing a branch back to a commit it already built creates no run.
 - The master key sits beside the database unless `--master-key-file` says otherwise.
 - The server's GitHub token is restricted to one repository but can set statuses there.
 - **The Bitbucket clone token is long-lived and goes to a runner for every clone.** A workspace
   token with Repository read, stolen from a runner, can read every repository of the workspace
-  until it is rotated. A repository token covers one repository, and MillGate holds one clone
+  until it is rotated. A repository token covers one repository, and Flowgrid holds one clone
   token per workspace. With the admin token accepted in its place (an audited, warned-about
   choice) a stolen one can also write and set webhooks.
 - The webhook route is open to the internet, and a bad signature costs one HMAC over at most
@@ -826,7 +826,7 @@ internet traffic blocked at a firewall.
   stop arriving and polling goes on slowly: disconnect and connect again.
 - A server that crashes between asking the forge for a hook and writing down its number leaves
   one at the forge that nothing calls. Delete it in the repository's settings.
-- A renamed Bitbucket repository keeps its old name in MillGate's list. Builds follow its UUID.
+- A renamed Bitbucket repository keeps its old name in Flowgrid's list. Builds follow its UUID.
 - Disconnecting turns the project into one added by URL, with an empty pipeline and its old runs.
 - A rate-limit pause is for the whole forge, not per installation or workspace.
 - The next round starts one interval after the last one ends, so a long round adds to the delay.
@@ -854,7 +854,7 @@ internet traffic blocked at a firewall.
   `poll_last_success_timestamp_seconds` advances on an installation that polls nothing.
 - Readiness writes and removes a small file in the data directory, at most once a second while
   something asks.
-- `millgate healthcheck` does not verify the certificate of a server with TLS (see
+- `flowgrid healthcheck` does not verify the certificate of a server with TLS (see
   INTEGRATIONS.md for why), and the image's `HEALTHCHECK` is wrong for a runner started from it.
 ## Phase 0: what was verified
 
@@ -893,7 +893,7 @@ piped to `gzip -9` 1,230,135 / 1,208,377 bytes. The arm64 image was run there.
 
 ## Decided
 
-- Name: MillGate. Build rather than adopt Woodpecker. Licence: Apache-2.0.
+- Name: Flowgrid. Build rather than adopt Woodpecker. Licence: Apache-2.0.
 - Language: stable Rust, with mature crates. See [TECH_STACK.md](TECH_STACK.md).
 - Shape: one binary for server and runner, SQLite, no in-process plugins, no Jenkinsfile runtime.
 - **The server is behind a firewall.** Polling is the main path and the fallback. By default

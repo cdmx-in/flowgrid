@@ -58,7 +58,7 @@ test("a role this code does not know is the weakest", () => {
 
 test("the pipeline example on the help page is the one in docs/GETTING_STARTED.md", () => {
   const guide = readFileSync(new URL("../../docs/GETTING_STARTED.md", import.meta.url), "utf8");
-  const block = /```yaml\n(# \.millgate\.yml\n[\s\S]*?)```/.exec(guide);
+  const block = /```yaml\n(# \.flowgrid\.yml\n[\s\S]*?)```/.exec(guide);
   assert.ok(block, "no example in docs/GETTING_STARTED.md");
   assert.equal(PIPELINE_EXAMPLE, block[1]);
 });

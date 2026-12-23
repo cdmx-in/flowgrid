@@ -1,8 +1,8 @@
 //! Against a real OpenSearch. Ignored: it needs a cluster, and it creates and deletes indices,
 //! a template and a policy whose names start with `mgreal`, so only point it at a throwaway one.
 //!
-//! MILLGATE_REAL_URL=https://127.0.0.1:9201 MILLGATE_REAL_ADMIN=admin:password \
-//!   MILLGATE_REAL_CA=root-ca.pem cargo test --bin millgate real_opensearch -- --ignored --nocapture
+//! FLOWGRID_REAL_URL=https://127.0.0.1:9201 FLOWGRID_REAL_ADMIN=admin:password \
+//!   FLOWGRID_REAL_CA=root-ca.pem cargo test --bin flowgrid real_opensearch -- --ignored --nocapture
 
 use super::config::{Rotation, index_name};
 use super::tests::{audit_at, configure, drain, harness, log, project, run, set_state};
@@ -37,13 +37,13 @@ impl Real {
         }
         self.call(
             reqwest::Method::DELETE,
-            "/_plugins/_security/api/internalusers/millgate_real_logs",
+            "/_plugins/_security/api/internalusers/flowgrid_real_logs",
             None,
         )
         .await;
         self.call(
             reqwest::Method::DELETE,
-            "/_plugins/_security/api/roles/millgate_real_writer",
+            "/_plugins/_security/api/roles/flowgrid_real_writer",
             None,
         )
         .await;
@@ -67,11 +67,11 @@ impl Real {
 #[ignore = "needs a real OpenSearch, see the top of the file"]
 async fn real_opensearch() {
     let (Ok(url), Ok(admin), Ok(ca_path)) = (
-        std::env::var("MILLGATE_REAL_URL"),
-        std::env::var("MILLGATE_REAL_ADMIN"),
-        std::env::var("MILLGATE_REAL_CA"),
+        std::env::var("FLOWGRID_REAL_URL"),
+        std::env::var("FLOWGRID_REAL_ADMIN"),
+        std::env::var("FLOWGRID_REAL_CA"),
     ) else {
-        panic!("set MILLGATE_REAL_URL, MILLGATE_REAL_ADMIN (user:password) and MILLGATE_REAL_CA");
+        panic!("set FLOWGRID_REAL_URL, FLOWGRID_REAL_ADMIN (user:password) and FLOWGRID_REAL_CA");
     };
     let ca = std::fs::read_to_string(ca_path).unwrap();
     let (user, password) = admin.split_once(':').unwrap();
@@ -246,16 +246,16 @@ async fn real_opensearch() {
             let (code, _) = real
                 .call(
                     reqwest::Method::PUT,
-                    "/_plugins/_security/api/roles/millgate_real_writer",
+                    "/_plugins/_security/api/roles/flowgrid_real_writer",
                     Some(role),
                 )
                 .await;
             assert!(code == 200 || code == 201);
-            let user = json!({"password": "Wr1ter-Real-Test-Pw-2026!", "opendistro_security_roles": ["millgate_real_writer"]});
+            let user = json!({"password": "Wr1ter-Real-Test-Pw-2026!", "opendistro_security_roles": ["flowgrid_real_writer"]});
             let (code, _) = real
                 .call(
                     reqwest::Method::PUT,
-                    "/_plugins/_security/api/internalusers/millgate_real_logs",
+                    "/_plugins/_security/api/internalusers/flowgrid_real_logs",
                     Some(user),
                 )
                 .await;
@@ -266,7 +266,7 @@ async fn real_opensearch() {
         post(
             &h,
             "/api/v1/shipping/settings",
-            json!({"username": "millgate_real_logs", "secret": "Wr1ter-Real-Test-Pw-2026!"}),
+            json!({"username": "flowgrid_real_logs", "secret": "Wr1ter-Real-Test-Pw-2026!"}),
         )
         .await;
         let (_, report) = post(&h, "/api/v1/shipping/test", json!({})).await;

@@ -279,7 +279,7 @@ impl Client {
         let origin = base.origin();
         let mut builder = reqwest::Client::builder()
             .user_agent(concat!(
-                "millgate/",
+                "flowgrid/",
                 env!("CARGO_PKG_VERSION"),
                 " (migration, read-only)"
             ))

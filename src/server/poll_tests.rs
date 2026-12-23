@@ -37,7 +37,7 @@ pub(super) async fn connected(repos: i64) -> anyhow::Result<(App, PathBuf, Fake)
     });
     let (app, dir) = test_app_at(&fake.url).await?;
     let sealed = app.key.seal(poll::KEY_PURPOSE, fake.pem.as_bytes())?;
-    sqlx::query("INSERT INTO github_app VALUES (1, 7, 'millgate-fake', ?, ?)")
+    sqlx::query("INSERT INTO github_app VALUES (1, 7, 'flowgrid-fake', ?, ?)")
         .bind(fake::CLIENT_ID)
         .bind(sealed)
         .execute(&app.db)
@@ -88,7 +88,7 @@ async fn each_change_makes_one_run() -> anyhow::Result<()> {
     assert_eq!(runs(&app).await?, [run("branch", "main", '4', "queued")]);
     assert_eq!(
         fake.data.lock().unwrap().statuses,
-        [(sha('4'), "pending".to_owned(), "millgate/branch".to_owned())]
+        [(sha('4'), "pending".to_owned(), "flowgrid/branch".to_owned())]
     );
 
     // Seen again: next cycle, after a restart with an empty cache, and after a crash
@@ -167,13 +167,13 @@ async fn forks_bad_files_and_missing_files() -> anyhow::Result<()> {
     let error: String = sqlx::query_scalar("SELECT error FROM runs WHERE kind = 'branch'")
         .fetch_one(&app.db)
         .await?;
-    assert!(error.starts_with(".millgate.yml:5: "), "{error}");
+    assert!(error.starts_with(".flowgrid.yml:5: "), "{error}");
     let data = fake.data.lock().unwrap().clone();
     // Nothing of the fork was asked for, and it has no status.
     assert!(!data.requests.iter().any(|r| r.contains(&sha('6'))));
     assert_eq!(
         data.statuses,
-        [(sha('7'), "failure".to_owned(), "millgate/branch".to_owned())]
+        [(sha('7'), "failure".to_owned(), "flowgrid/branch".to_owned())]
     );
     std::fs::remove_dir_all(dir)?;
     Ok(())
@@ -272,8 +272,8 @@ async fn tokens_are_narrow_and_secrets_stay_out_of_the_database() -> anyhow::Res
         asked.last().context("no token asked")?,
         &serde_json::json!({"repository_ids": [1], "permissions": {"contents": "read"}})
     );
-    let mut stored = std::fs::read(dir.join("millgate.db"))?;
-    stored.extend(std::fs::read(dir.join("millgate.db-wal")).unwrap_or_default());
+    let mut stored = std::fs::read(dir.join("flowgrid.db"))?;
+    stored.extend(std::fs::read(dir.join("flowgrid.db-wal")).unwrap_or_default());
     let stored = String::from_utf8_lossy(&stored);
     let key_line = fake.pem.lines().nth(1).context("pem")?;
     assert!(!stored.contains("ghs_installation_sekrit"));
@@ -301,11 +301,11 @@ async fn hostile_names_stay_values() -> anyhow::Result<()> {
     fixtures::runner(&app.db, "r", "", 1, "h").await?;
     let job = queue::claim(&app, 1).await?.context("no job")?.job;
     let env: BTreeMap<_, _> = job.env.into_iter().collect();
-    assert_eq!(env["MILLGATE_BRANCH"], branch);
-    assert_eq!(env["MILLGATE_PR_NUMBER"], "3");
-    assert_eq!(env["MILLGATE_COMMIT"], sha('3'));
-    assert_eq!(env["MILLGATE_RUN_NUMBER"], "1");
-    assert_eq!(env["MILLGATE_RUN_URL"], "https://ci.example/runs/1");
+    assert_eq!(env["FLOWGRID_BRANCH"], branch);
+    assert_eq!(env["FLOWGRID_PR_NUMBER"], "3");
+    assert_eq!(env["FLOWGRID_COMMIT"], sha('3'));
+    assert_eq!(env["FLOWGRID_RUN_NUMBER"], "1");
+    assert_eq!(env["FLOWGRID_RUN_URL"], "https://ci.example/runs/1");
     // The scripts are what the file says.
     assert_eq!(job.steps[0].script, "true");
     let cookie = log_in(&app, "").await?;
@@ -389,7 +389,7 @@ async fn connecting_github_through_the_browser() -> anyhow::Result<()> {
 
     let (_, _, listed) = body_of(&app, page("/api/v1/github", &cookie)?).await?;
     assert!(
-        listed.contains("millgate-fake") && listed.contains("o/r1"),
+        listed.contains("flowgrid-fake") && listed.contains("o/r1"),
         "{listed}"
     );
     let add = form(

@@ -30,7 +30,7 @@ Threat model: `docs/SECURITY.md`, "Runner install files and packages".
   cut-off download runs nothing. It is POSIX `sh`, and shellcheck passes with `-S style`.
 - Downloads are https only (loopback http for a trial), with `curl -q`, and their SHA-256 is checked
   before anything is installed. No `wget` fallback. An older package never replaces a newer one.
-- The server address comes only from `MILLGATE_EXTERNAL_URL` and passes the character-set check.
+- The server address comes only from `FLOWGRID_EXTERNAL_URL` and passes the character-set check.
   Never from `Host`, and never spliced into the script unchecked.
 - The registration token goes in the environment, not a command line. No `sudo -E`.
 - A package never starts or enables the service, has no hard dependency on a container runtime, and

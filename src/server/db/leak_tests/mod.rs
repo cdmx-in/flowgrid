@@ -137,7 +137,7 @@ impl Fixture {
             })
             .await?;
         let dir = test_dir()?;
-        std::fs::copy(template.join("millgate.db"), dir.join("millgate.db"))?;
+        std::fs::copy(template.join("flowgrid.db"), dir.join("flowgrid.db"))?;
         let db = Db::open(&dir).await?;
         // The directory is the database's, and goes with the last clone of this fixture.
         Ok(Fixture {

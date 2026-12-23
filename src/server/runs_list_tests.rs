@@ -38,7 +38,7 @@ async fn session(app: &App, user: i64) -> anyhow::Result<String> {
         .bind(now() + 3600)
         .execute(&app.db)
         .await?;
-    Ok(format!("millgate_session={token}"))
+    Ok(format!("flowgrid_session={token}"))
 }
 
 async fn member(app: &App, user: i64, project: i64, role: &str) -> anyhow::Result<()> {
@@ -324,13 +324,13 @@ async fn anyone_but_an_enabled_user_with_a_session_is_refused() -> anyhow::Resul
         .bind(id)
         .execute(&app.db)
         .await?;
-    fixtures::runner(&app.db, "x", "", 1, &auth::hash_token("mgr_test")).await?;
+    fixtures::runner(&app.db, "x", "", 1, &auth::hash_token("fgr_test")).await?;
     let bearer = Request::builder()
         .uri("/api/v1/runs")
-        .header("authorization", "Bearer mgr_test")
+        .header("authorization", "Bearer fgr_test")
         .body(Body::empty())?;
     assert_eq!(call(app, bearer).await?.0, StatusCode::UNAUTHORIZED);
-    for cookie in [cookie.as_str(), "", "millgate_session=wrong"] {
+    for cookie in [cookie.as_str(), "", "flowgrid_session=wrong"] {
         let (code, body) = list(app, cookie, "").await?;
         assert_eq!(code, StatusCode::UNAUTHORIZED, "{body}");
         assert_eq!(body["error"]["message"], "log in first");

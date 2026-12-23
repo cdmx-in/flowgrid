@@ -656,12 +656,12 @@ pub async fn test(
                     "Meta accepted it for {n} recipient{}. Whether it reached the phone is not known here.{}",
                     if n == 1 { "" } else { "s" },
                     if linkless {
-                        " The link in it says that MILLGATE_EXTERNAL_URL is not set."
+                        " The link in it says that FLOWGRID_EXTERNAL_URL is not set."
                     } else {
                         ""
                     }
                 ),
-                (None, true) => "Sent without a link: MILLGATE_EXTERNAL_URL is not set, so the Open run button is left out.".into(),
+                (None, true) => "Sent without a link: FLOWGRID_EXTERNAL_URL is not set, so the Open run button is left out.".into(),
                 (None, false) => String::new(),
             },
             error: String::new(),

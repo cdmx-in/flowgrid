@@ -51,7 +51,7 @@ fn a_variable_nothing_sets_is_named_with_its_line() {
         ("export REGION=\"${REGION}\"\necho $REGION", vec!["REGION"]),
         ("echo \"TAG=$TAG\" >> build.env", vec!["TAG"]),
         ("echo -n \"$KEY\" | base64", vec!["KEY"]),
-        ("echo $MILLGATE_BUILD", vec!["MILLGATE_BUILD"]),
+        ("echo $FLOWGRID_BUILD", vec!["FLOWGRID_BUILD"]),
         ("echo it\\'s $X", vec!["X"]),
     ] {
         assert_eq!(unset(script), names, "{script}");
@@ -90,8 +90,8 @@ fn what_the_script_or_the_runner_sets_is_not_reported() {
         "ssh h \"echo \\$A\"",
         "echo $((i = 1)) $i",
         "echo $1 $@ $# $? $! $0 $-",
-        "echo $CI $MILLGATE_RUN_NUMBER $MILLGATE_RUN_URL $MILLGATE_COMMIT",
-        "echo $MILLGATE_BRANCH $MILLGATE_TAG $MILLGATE_PR_NUMBER",
+        "echo $CI $FLOWGRID_RUN_NUMBER $FLOWGRID_RUN_URL $FLOWGRID_COMMIT",
+        "echo $FLOWGRID_BRANCH $FLOWGRID_TAG $FLOWGRID_PR_NUMBER",
         "echo $HOME $PATH $PWD $HOSTNAME $USER $SHELL",
         "echo $JAVA_HOME $M2_HOME $NODE_VERSION $CARGO_TERM_COLOR $GOPATH",
         // Anything may come from a sourced file or from `eval`.
@@ -138,10 +138,10 @@ fn jenkins_leftovers() {
         ]
     );
     let first = &check(&step("echo $BUILD_NUMBER"), 3600).warnings[0];
-    assert!(first.message.contains("MILLGATE_RUN_NUMBER"), "{first:?}");
+    assert!(first.message.contains("FLOWGRID_RUN_NUMBER"), "{first:?}");
     for script in [
-        "BUILD_NUMBER=$MILLGATE_RUN_NUMBER\necho $BUILD_NUMBER",
-        "echo ${BRANCH_NAME:-$MILLGATE_BRANCH}",
+        "BUILD_NUMBER=$FLOWGRID_RUN_NUMBER\necho $BUILD_NUMBER",
+        "echo ${BRANCH_NAME:-$FLOWGRID_BRANCH}",
         "echo '$BUILD_NUMBER'",
         "MY_BUILD_NUMBER=1\necho $MY_BUILD_NUMBER",
     ] {

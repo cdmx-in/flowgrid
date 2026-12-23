@@ -5,7 +5,7 @@ const { MG_TOOL, MG_URL, MG_KEY, MG_TARGET, MG_WAIT, MG_KIND, MG_FAIL_ON, MG_POL
 const base = MG_URL.replace(/\/+$/, "");
 const id = encodeURIComponent(MG_TARGET);
 const sleep = () => new Promise((done) => setTimeout(done, Number(MG_POLL) * 1000));
-const say = (text) => console.log(`millgate: ${text}`);
+const say = (text) => console.log(`flowgrid: ${text}`);
 
 async function call(path, init) {
   // A redirect is an error: it would take the key to another address.

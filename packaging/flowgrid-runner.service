@@ -1,0 +1,28 @@
+[Unit]
+Description=Flowgrid runner
+Documentation=https://github.com/cdmx-in/flowgrid
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+# Register first: FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN flowgrid runner register --server <url>
+# Settings go in /etc/flowgrid/runner.env (HTTPS_PROXY, FLOWGRID_RUNTIME). The file is optional.
+# It runs as root because access to the container runtime is root on this host anyway.
+# The binary is /usr/bin/flowgrid for the packages. The archive's copy of this unit names
+# /usr/local/bin/flowgrid: packaging/build.sh rewrites that one path.
+EnvironmentFile=-/etc/flowgrid/runner.env
+ExecStart=/usr/bin/flowgrid runner run
+Restart=on-failure
+RestartSec=10
+# Stop sends SIGTERM: no new runs, and this long to finish the current ones.
+TimeoutStopSec=1h
+KillMode=mixed
+StateDirectory=flowgrid-runner
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

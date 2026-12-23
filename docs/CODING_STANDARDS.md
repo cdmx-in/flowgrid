@@ -57,7 +57,7 @@ Short on purpose. Where a tool can enforce a rule, the tool is the standard and 
 
 Details and the reasons: [DATABASE.md](DATABASE.md). `src/server/schema_tests.rs` fails on a break.
 The entities in `src/server/db/entity/` are generated from the migration and a test fails when
-one drifts: `UPDATE_ENTITIES=1 cargo test --bin millgate entity_tests` writes them again.
+one drifts: `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them again.
 
 - Names are snake_case. Every table is `STRICT`; the key is `id`; a foreign key is
   `<singular table>_id` and has an index and an explicit `ON DELETE` (`CASCADE` for a pure child,

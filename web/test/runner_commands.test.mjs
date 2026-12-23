@@ -8,12 +8,12 @@ import {
 } from "../src/runner_commands.ts";
 
 const SERVER = "https://ci.example";
-const TOKEN = "mgreg_0123456789abcdef";
+const TOKEN = "fgreg_0123456789abcdef";
 const file = (kind, arch, name) => ({ kind, arch, version: "0.0.0", name, size: 1, sha256: "0".repeat(64) });
-const DEB = file("deb", "amd64", "millgate-runner_0.0.0_amd64.deb");
-const DEB_ARM = file("deb", "arm64", "millgate-runner_0.0.0_arm64.deb");
-const RPM = file("rpm", "amd64", "millgate-runner-0.0.0-1.x86_64.rpm");
-const TAR = file("tar", "amd64", "millgate-linux-amd64.tar.gz");
+const DEB = file("deb", "amd64", "flowgrid-runner_0.0.0_amd64.deb");
+const DEB_ARM = file("deb", "arm64", "flowgrid-runner_0.0.0_arm64.deb");
+const RPM = file("rpm", "amd64", "flowgrid-runner-0.0.0-1.x86_64.rpm");
+const TAR = file("tar", "amd64", "flowgrid-linux-amd64.tar.gz");
 const all = (o = {}) => ({ ...NO_OPTIONS, ...o });
 
 /** What a real shell makes of `word`. */
@@ -127,21 +127,21 @@ test("checkOptions keeps what is fit and says what is not", () => {
 test("the quick install command, as shown", () => {
   // An https address: only https, TLS 1.2 or later, and no .curlrc.
   assert.equal(quickInstall(SERVER, TOKEN, NO_OPTIONS, "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN sh");
+    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN sh");
   assert.equal(quickInstall(SERVER, TOKEN, all({ name: "build host", labels: "linux,gpu", capacity: "2" }), "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN sh -s -- --name 'build host' --labels linux,gpu --capacity 2");
+    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN sh -s -- --name 'build host' --labels linux,gpu --capacity 2");
   assert.equal(quickInstall("https://ci.example:8443", TOKEN, all({ caFile: "/etc/ssl/ca.pem" }), "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 --cacert /etc/ssl/ca.pem https://ci.example:8443/install/runner.sh | MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN sh -s -- --ca-file /etc/ssl/ca.pem");
+    "curl -q -fsSL --proto '=https' --tlsv1.2 --cacert /etc/ssl/ca.pem https://ci.example:8443/install/runner.sh | FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN sh -s -- --ca-file /etc/ssl/ca.pem");
   // Loopback http, for a trial: those flags would make curl refuse.
   assert.equal(quickInstall("http://localhost:5184", TOKEN, NO_OPTIONS, "loopback"),
-    "curl -q -fsSL http://localhost:5184/install/runner.sh | MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN sh");
+    "curl -q -fsSL http://localhost:5184/install/runner.sh | FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN sh");
 });
 
 test("an old sudo gets a command that works, and the reason it is not the first one", () => {
   assert.equal(quickInstallOldSudo(SERVER, TOKEN, all({ name: "x" }), "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo env MILLGATE_TOKEN=mgreg_0123456789abcdef sh -s -- --name x");
+    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo env FLOWGRID_TOKEN=fgreg_0123456789abcdef sh -s -- --name x");
   // -E is not offered anywhere.
-  for (const command of [quickInstall(SERVER, TOKEN, NO_OPTIONS, "https"), registerCommand(SERVER, TOKEN, NO_OPTIONS, "millgate")]) {
+  for (const command of [quickInstall(SERVER, TOKEN, NO_OPTIONS, "https"), registerCommand(SERVER, TOKEN, NO_OPTIONS, "flowgrid")]) {
     assert.ok(!/sudo -E/.test(command), command);
   }
 });
@@ -151,8 +151,8 @@ test("without a token the quick install only installs, and says how", () => {
     "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo sh -s -- --no-register");
   assert.equal(quickInstall(SERVER, "", all({ labels: "gpu" }), "https"),
     "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo sh -s -- --no-register --labels gpu");
-  assert.equal(registerCommand(SERVER, undefined, NO_OPTIONS, "millgate"),
-    "MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN millgate runner register --server https://ci.example");
+  assert.equal(registerCommand(SERVER, undefined, NO_OPTIONS, "flowgrid"),
+    "FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN flowgrid runner register --server https://ci.example");
 });
 
 test("the upgrade and removal commands carry no token", () => {
@@ -168,18 +168,18 @@ test("step 1 by hand for Debian and Ubuntu, as shown", () => {
   const steps = installSteps("deb", DEB, SERVER, "https", all({ name: "build host" }));
   assert.deepEqual(steps.map((s) => s.title), ["Download the package and the checksums", "Check the download", "Install it"]);
   assert.deepEqual(steps.map((s) => s.code), [
-    "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/packages/millgate-runner_0.0.0_amd64.deb\n" +
+    "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/packages/flowgrid-runner_0.0.0_amd64.deb\n" +
       "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/SHA256SUMS",
     "sha256sum -c --ignore-missing SHA256SUMS",
-    "sudo apt install --no-install-recommends ./millgate-runner_0.0.0_amd64.deb",
+    "sudo apt install --no-install-recommends ./flowgrid-runner_0.0.0_amd64.deb",
   ]);
 });
 
 test("step 1 by hand for RHEL, Rocky, Alma and Fedora, as shown", () => {
   const steps = installSteps("rpm", RPM, SERVER, "https", NO_OPTIONS);
   assert.equal(steps[0].code.split("\n")[0],
-    "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/packages/millgate-runner-0.0.0-1.x86_64.rpm");
-  assert.equal(steps[2].code, "sudo dnf install --setopt=install_weak_deps=False ./millgate-runner-0.0.0-1.x86_64.rpm");
+    "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/packages/flowgrid-runner-0.0.0-1.x86_64.rpm");
+  assert.equal(steps[2].code, "sudo dnf install --setopt=install_weak_deps=False ./flowgrid-runner-0.0.0-1.x86_64.rpm");
 });
 
 test("step 1 by hand for the binary archive, as shown", () => {
@@ -187,12 +187,12 @@ test("step 1 by hand for the binary archive, as shown", () => {
   const steps = installSteps("tar", TAR, "http://127.0.0.1:8199", "loopback", all({ caFile: "/home/me/ca.pem" }));
   assert.deepEqual(steps.map((s) => s.title), ["Download the package and the checksums", "Check the download", "Unpack it and install the files"]);
   assert.equal(steps[0].code,
-    "curl -q -fsSLO --cacert /home/me/ca.pem http://127.0.0.1:8199/install/packages/millgate-linux-amd64.tar.gz\n" +
+    "curl -q -fsSLO --cacert /home/me/ca.pem http://127.0.0.1:8199/install/packages/flowgrid-linux-amd64.tar.gz\n" +
       "curl -q -fsSLO --cacert /home/me/ca.pem http://127.0.0.1:8199/install/SHA256SUMS");
   assert.equal(steps[2].code, [
-    "tar -xzf millgate-linux-amd64.tar.gz",
-    "sudo install -m 0755 millgate-linux-amd64/millgate /usr/local/bin/millgate",
-    "sudo install -m 0644 millgate-linux-amd64/millgate-runner.service /etc/systemd/system/millgate-runner.service",
+    "tar -xzf flowgrid-linux-amd64.tar.gz",
+    "sudo install -m 0755 flowgrid-linux-amd64/flowgrid /usr/local/bin/flowgrid",
+    "sudo install -m 0644 flowgrid-linux-amd64/flowgrid-runner.service /etc/systemd/system/flowgrid-runner.service",
     "sudo systemctl daemon-reload",
   ].join("\n"));
 });
@@ -200,35 +200,35 @@ test("step 1 by hand for the binary archive, as shown", () => {
 test("step 2 registers with the token in the environment, and step 3 starts the service", () => {
   const options = all({ name: "build host", labels: "linux", capacity: "2" });
   assert.deepEqual(registerSteps(SERVER, TOKEN, options, programFor("deb")).map((s) => s.code), [
-    "MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN millgate runner register --server https://ci.example --name 'build host' --labels linux --capacity 2",
+    "FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN flowgrid runner register --server https://ci.example --name 'build host' --labels linux --capacity 2",
   ]);
   // A private CA is copied where the service can read it, and that copy is the one used.
   const withCa = registerSteps("http://127.0.0.1:8199", TOKEN, all({ caFile: "/home/me/ca.pem" }), programFor("tar"));
   assert.deepEqual(withCa.map((s) => s.title), ["Put the CA certificate where the service can read it", "Register with the token"]);
-  assert.equal(withCa[0].code, "sudo install -D -m 0644 /home/me/ca.pem /etc/millgate/ca.pem");
+  assert.equal(withCa[0].code, "sudo install -D -m 0644 /home/me/ca.pem /etc/flowgrid/ca.pem");
   // sudo does not search /usr/local/bin on every distribution.
   assert.equal(withCa[1].code,
-    "MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN /usr/local/bin/millgate runner register --server http://127.0.0.1:8199 --ca-file /etc/millgate/ca.pem");
-  assert.equal(programFor("quick"), "millgate");
+    "FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN /usr/local/bin/flowgrid runner register --server http://127.0.0.1:8199 --ca-file /etc/flowgrid/ca.pem");
+  assert.equal(programFor("quick"), "flowgrid");
   assert.deepEqual(serviceSteps().map((s) => s.code), [
-    "sudo systemctl enable --now millgate-runner",
-    "systemctl status millgate-runner\njournalctl -u millgate-runner -f",
+    "sudo systemctl enable --now flowgrid-runner",
+    "systemctl status flowgrid-runner\njournalctl -u flowgrid-runner -f",
   ]);
   // No token yet: the same command, to be filled in.
-  assert.equal(registerSteps(SERVER, undefined, NO_OPTIONS, "millgate")[0].code,
-    "MILLGATE_TOKEN=<token> sudo --preserve-env=MILLGATE_TOKEN millgate runner register --server https://ci.example");
+  assert.equal(registerSteps(SERVER, undefined, NO_OPTIONS, "flowgrid")[0].code,
+    "FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN flowgrid runner register --server https://ci.example");
 });
 
 test("upgrade and removal for each format", () => {
   assert.deepEqual(upgradeSteps("deb", DEB, SERVER, "https", NO_OPTIONS).map((s) => s.code), [
-    "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/packages/millgate-runner_0.0.0_amd64.deb\n" +
+    "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/packages/flowgrid-runner_0.0.0_amd64.deb\n" +
       "curl -q -fsSLO --proto '=https' --tlsv1.2 https://ci.example/install/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS",
-    "sudo apt install --no-install-recommends ./millgate-runner_0.0.0_amd64.deb",
+    "sudo apt install --no-install-recommends ./flowgrid-runner_0.0.0_amd64.deb",
   ]);
-  assert.match(upgradeSteps("tar", TAR, SERVER, "https", NO_OPTIONS)[1].code, /systemctl restart millgate-runner/);
-  assert.equal(removeSteps("deb").code, "sudo apt remove millgate-runner\nsudo apt purge millgate-runner");
-  assert.equal(removeSteps("rpm").code, "sudo dnf remove millgate-runner");
-  assert.match(removeSteps("tar").code, /^sudo systemctl disable --now millgate-runner\n/);
+  assert.match(upgradeSteps("tar", TAR, SERVER, "https", NO_OPTIONS)[1].code, /systemctl restart flowgrid-runner/);
+  assert.equal(removeSteps("deb").code, "sudo apt remove flowgrid-runner\nsudo apt purge flowgrid-runner");
+  assert.equal(removeSteps("rpm").code, "sudo dnf remove flowgrid-runner");
+  assert.match(removeSteps("tar").code, /^sudo systemctl disable --now flowgrid-runner\n/);
 });
 
 test("the token is never a flag, and every command is valid shell", () => {
@@ -239,7 +239,7 @@ test("the token is never a flag, and every command is valid shell", () => {
     scriptCommand(SERVER, options, "https"),
     scriptCommand(SERVER, options, "https", ["--uninstall"]),
     quickInstall(SERVER, undefined, options, "https"),
-    registerCommand(SERVER, TOKEN, options, "millgate"),
+    registerCommand(SERVER, TOKEN, options, "flowgrid"),
     ...["deb", "rpm", "tar"].flatMap((kind) => {
       const f = { deb: DEB, rpm: RPM, tar: TAR }[kind];
       return [
@@ -260,8 +260,8 @@ test("the token is never a flag, and every command is valid shell", () => {
   for (const command of commands.filter((c) => c.includes(TOKEN))) {
     assert.equal(command.split(TOKEN).length, 2);
     // In the environment of sudo, not in its arguments, where `ps` shows it to everyone.
-    assert.match(command, /(^|\| )MILLGATE_TOKEN=mgreg_0123456789abcdef sudo --preserve-env=MILLGATE_TOKEN /);
-    assert.ok(!/sudo [^|]*mgreg_/.test(command), command);
+    assert.match(command, /(^|\| )FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN /);
+    assert.ok(!/sudo [^|]*fgreg_/.test(command), command);
   }
 });
 
@@ -309,7 +309,7 @@ test("versions of different lengths are ordered by number, not by text", () => {
 });
 
 test("fileFor shows the newest version, whatever the order of the list", () => {
-  const deb = (version, arch = "amd64") => ({ ...DEB, arch, version, name: `millgate-runner_${version}_${arch}.deb` });
+  const deb = (version, arch = "amd64") => ({ ...DEB, arch, version, name: `flowgrid-runner_${version}_${arch}.deb` });
   const list = [deb("0.9.0"), deb("0.10.1"), deb("0.10.0"), deb("0.9.0", "arm64")];
   for (const order of [list, [...list].reverse(), [list[2], list[0], list[3], list[1]]]) {
     const [tab] = tabsFor(order);

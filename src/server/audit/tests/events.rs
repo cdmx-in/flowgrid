@@ -15,7 +15,7 @@ fn as_runner(path: &str, credential: &str, body: &Value) -> Request<Body> {
         .method("POST")
         .uri(path)
         .header("authorization", format!("Bearer {credential}"))
-        .header("millgate-protocol", crate::protocol::VERSION.to_string())
+        .header("flowgrid-protocol", crate::protocol::VERSION.to_string())
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("request")

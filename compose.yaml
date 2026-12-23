@@ -1,5 +1,5 @@
-# MillGate server, with limits. Start: docker compose up -d --build
-# Then open http://127.0.0.1:8080/setup. The one-time setup token is in `docker compose logs millgate`.
+# Flowgrid server, with limits. Start: docker compose up -d --build
+# Then open http://127.0.0.1:8080/setup. The one-time setup token is in `docker compose logs flowgrid`.
 #
 # Jobs run only on a runner, which is not part of this file: register one on a build host (see
 # docs/GETTING_STARTED.md, "Install a runner"). Never mount the Docker socket into this container.
@@ -7,31 +7,31 @@
 # Settings come from the shell or from a .env file next to this one (never commit it). Every limit
 # has a default. docs/GETTING_STARTED.md, "Run the server in a container", explains each line.
 services:
-  millgate:
+  flowgrid:
     build: .
-    image: ${MILLGATE_IMAGE:-millgate:local}
+    image: ${FLOWGRID_IMAGE:-flowgrid:local}
     restart: unless-stopped
     # Docker's built-in bridge: a single container needs no network of its own, and a host whose
     # address pools are used up cannot create one. Remove this line to get a private network.
     network_mode: bridge
     ports:
       # Loopback only: plain HTTP is safe there. For other machines put a TLS proxy in front (or use
-      # MILLGATE_TLS_CERT and MILLGATE_TLS_KEY) and set MILLGATE_EXTERNAL_URL to its https address.
-      - "${MILLGATE_BIND:-127.0.0.1}:${MILLGATE_PORT:-8080}:8080"
+      # FLOWGRID_TLS_CERT and FLOWGRID_TLS_KEY) and set FLOWGRID_EXTERNAL_URL to its https address.
+      - "${FLOWGRID_BIND:-127.0.0.1}:${FLOWGRID_PORT:-8080}:8080"
     environment:
-      MILLGATE_INSECURE_HTTP: "true"
+      FLOWGRID_INSECURE_HTTP: "true"
       # Passed on only when set (shell or .env): an empty value would count as a URL.
-      MILLGATE_EXTERNAL_URL:
-      MILLGATE_METRICS_TOKEN:
+      FLOWGRID_EXTERNAL_URL:
+      FLOWGRID_METRICS_TOKEN:
     volumes:
       # Database, logs and master.key. Back up the whole volume: without master.key the stored
       # secrets cannot be read.
-      - millgate-data:/data
+      - flowgrid-data:/data
 
     # Limits. Argon2 login hashing is the largest user of memory (about 20 MiB each, 4 at once).
-    cpus: ${MILLGATE_CPUS:-1.0}
-    mem_limit: ${MILLGATE_MEMORY:-256m}
-    memswap_limit: ${MILLGATE_MEMORY:-256m}   # the same as memory: no swap
+    cpus: ${FLOWGRID_CPUS:-1.0}
+    mem_limit: ${FLOWGRID_MEMORY:-256m}
+    memswap_limit: ${FLOWGRID_MEMORY:-256m}   # the same as memory: no swap
     pids_limit: 256
     ulimits:
       nofile: { soft: 4096, hard: 4096 }
@@ -48,4 +48,4 @@ services:
       - no-new-privileges:true
 
 volumes:
-  millgate-data:
+  flowgrid-data:

@@ -536,7 +536,7 @@ export function Users({ me }: { me: Me }) {
       <Title aside={<span className="inline"><span className="muted" aria-hidden="true">{list.length} {list.length === 1 ? "user" : "users"}</span><button type="button" className="primary" onClick={() => setAdding(true)}>Add user</button></span>}>Users</Title>
       {notice && <p className="notice" role="status">{notice} <button type="button" className="ghost" onClick={() => setNotice("")}>Dismiss</button></p>}
       {!asked && action.error && <Alert>{action.error}</Alert>}
-      <DataTable tableKey="users" rows={list} rowId={(u) => String(u.id)} rowLabel={fullName} columns={columns} noun={["user", "users"]} csvName="millgate-users"
+      <DataTable tableKey="users" rows={list} rowId={(u) => String(u.id)} rowLabel={fullName} columns={columns} noun={["user", "users"]} csvName="flowgrid-users"
         error={users.error && !users.data ? users.error : undefined} onRetry={users.reload} highlightId={made} onHighlighted={() => setTimeout(() => setMade(""), 2600)}
         rowActions={actions} rowHref={href} selectable={(u) => u.id !== me.id} bulkActions={[{ id: "disable", label: "Disable", tone: "danger", run: bulk(true) }, { id: "enable", label: "Enable", run: bulk(false) }]}
         defaultSort={[{ id: "user", dir: "asc" }]}

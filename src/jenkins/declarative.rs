@@ -1069,7 +1069,7 @@ pub fn preamble(env: &[(String, String)]) -> String {
         return String::new();
     }
     let mut out =
-        String::from("# From the Jenkins environment. Move secrets to MillGate secrets.\n");
+        String::from("# From the Jenkins environment. Move secrets to Flowgrid secrets.\n");
     for (name, value) in env {
         out.push_str(&format!(
             "export {name}={}\n",
