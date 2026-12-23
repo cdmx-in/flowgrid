@@ -50,6 +50,12 @@ contents:
   - dst: /var/lib/millgate-runner
     type: dir
     file_info: { mode: 0700, owner: root, group: root }
+  # The one binary is static on purpose (musl), so that it runs on any distribution. Lintian calls
+  # that an error on some architectures; it is the design, not a mistake.
+  - src: packaging/millgate-runner.lintian-overrides
+    dst: /usr/share/lintian/overrides/millgate-runner
+    packager: deb
+    file_info: { mode: 0644, owner: root, group: root }
   - src: packaging/runner-README.txt
     dst: /usr/share/doc/millgate-runner/README
     packager: deb

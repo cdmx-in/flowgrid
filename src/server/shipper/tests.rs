@@ -1145,6 +1145,7 @@ fn index_names_do_not_depend_on_the_time_zone_of_the_server() {
         return;
     }
     for zone in ["Pacific/Kiritimati", "America/Los_Angeles", "Asia/Kolkata"] {
+        // nosemgrep: rust.lang.security.current-exe.current-exe -- a test runs its own binary again as the child; no security decision rests on the path
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",

@@ -363,6 +363,7 @@ async fn the_proxy_variables_are_honoured_except_for_loopback() {
         let ca_path = ca_path.clone();
         async move {
             tokio::task::spawn_blocking(move || {
+                // nosemgrep: rust.lang.security.current-exe.current-exe -- a test runs its own binary again as the child; no security decision rests on the path
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "server::shipper::tests_setup::the_proxy_variables_are_honoured_except_for_loopback"])
                     .env("MILLGATE_PROXY_CHILD", url)

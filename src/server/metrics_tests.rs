@@ -418,10 +418,14 @@ fn a_short_or_odd_token_is_refused_without_being_quoted() {
 #[test]
 fn a_token_file_is_read_with_care() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("mg-token-{}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-data")
+        .join(format!("mg-token-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let write = |name: &str, bytes: &[u8], mode: u32| {
         let file = dir.join(name);
+        // A file left read-only by the last round cannot be written again by anyone but root.
+        let _ = std::fs::remove_file(&file);
         std::fs::write(&file, bytes).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
         file
