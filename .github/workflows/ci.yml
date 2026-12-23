@@ -34,8 +34,6 @@ env:
   CARGO_DENY: "0.22.3"
   GVISOR: release-20261223.0
   GVISOR_SHA256: 77b0064b8043fd96aa1ad37bea3ce295cc3230a5b90a4cd785e5bb17c292803e
-  KATA: "4.5.0"
-  KATA_SHA256: 959bbddf993cfb1d6ea2be6f1247f580d0ce6a27e6e1f63a9622b0cb751e10ad
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
 
 jobs:
@@ -54,22 +52,17 @@ jobs:
       - name: Mail through a real Postfix
         run: tests/mail/run.sh
 
-  # The end-to-end tests with every step container under gVisor, and under Kata Containers (which
-  # needs the KVM that GitHub's amd64 runners have).
+  # The end-to-end tests with every step and clone container under gVisor. Kata Containers is not
+  # here: its guest cannot reach Docker's DNS on a run's network, so every clone fails.
   sandbox:
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: [runsc, kata]
     runs-on: ubuntu-26.04
     env:
-      FLOWGRID_RUNTIME: ${{ matrix.runtime }}
+      FLOWGRID_RUNTIME: runsc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install gVisor
-        if: matrix.runtime == 'runsc'
         run: |
           curl -fsSLo gvisor.tar.zstd "https://github.com/google/gvisor/releases/download/$GVISOR/gvisor-x86_64.tar.zstd"
           echo "$GVISOR_SHA256  gvisor.tar.zstd" | sha256sum -c -
@@ -78,20 +71,6 @@ jobs:
           # Each run has its own Docker network, and gVisor's own network stack cannot reach Docker's
           # DNS there (gVisor FAQ, "docker-bridge"; docs/GETTING_STARTED.md says what this costs).
           sudo /usr/local/bin/runsc install -- --network=host
-          sudo systemctl restart docker
-      - name: Install Kata Containers
-        if: matrix.runtime == 'kata'
-        run: |
-          curl -fsSLo kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/$KATA/kata-static-$KATA-amd64.tar.zst"
-          echo "$KATA_SHA256  kata.tar.zst" | sha256sum -c -
-          sudo tar --zstd -xf kata.tar.zst -C /
-          rm kata.tar.zst
-          # Where the shim is differs between releases.
-          shim=$(find /opt/kata -name containerd-shim-kata-v2 -type f | sort | head -1)
-          echo "shim: $shim"
-          sudo ln -s "$shim" /usr/local/bin/containerd-shim-kata-v2
-          config=$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
-          jq '.runtimes.kata = {runtimeType: "io.containerd.kata.v2"}' <<<"$config" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
       - name: A container runs under it, on a kernel that is not the host's
         run: |

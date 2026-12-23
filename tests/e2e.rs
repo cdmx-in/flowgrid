@@ -1224,7 +1224,7 @@ async fn an_image_only_this_host_has_is_refused_by_default() -> anyhow::Result<(
     Ok(())
 }
 
-/// Where gVisor or Kata is installed, CI's `sandbox` job names it in FLOWGRID_RUNTIME. Elsewhere
+/// Where gVisor is installed, CI's `sandbox` job names it in FLOWGRID_RUNTIME. Elsewhere
 /// the daemon's second name for runc stands in: it shows the flag reaches the container, not what
 /// a sandbox does.
 #[tokio::test]

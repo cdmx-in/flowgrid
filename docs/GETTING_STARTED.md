@@ -81,13 +81,19 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   for the head and for the body of a request, and keeps 256 live log streams at most. None of
   these is a flag.
 - To run steps under a sandbox runtime, register it with the container daemon and start the
-  runner with `--runtime runsc` (or `FLOWGRID_RUNTIME`). Untried with gVisor and Kata.
+  runner with `--runtime runsc` (or `FLOWGRID_RUNTIME`).
+  - **gVisor** must be registered with its host networking: `sudo runsc install -- --network=host`,
+    then restart Docker. Without it no step can resolve a name, and every clone fails: each run has
+    its own Docker network, whose DNS gVisor's own network stack cannot reach. Host networking means
+    the host kernel, not gVisor, handles the step's network traffic. The container keeps its own
+    network namespace.
+  - **Kata Containers** does not work yet, for the same reason, and has no such switch.
 - A step's image is pulled before every step. To use images that exist only on the runner
   host, start the runner with `--allow-local-images`: any pipeline can then use any of them.
 - **As services:** copy the binary to `/usr/local/bin`, the unit from [packaging/](../packaging)
   to `/etc/systemd/system`, register the runner with `sudo` (default directory
-  `/var/lib/flowgrid-runner`), then `systemctl enable --now`. The units have not been run
-  under systemd yet.
+  `/var/lib/flowgrid-runner`), then `systemctl enable --now`. CI runs the runner unit under
+  systemd; the server unit has not been run.
 - **Single sign-on:** *Admin > Authentication > Single sign-on*, see [below](#single-sign-on). Needs `--external-url`.
 - **Runners on other hosts:** *Runners > New registration token* shows the install commands, with
   the token filled in. The host needs no Flowgrid: the server serves the packages itself. See
@@ -198,8 +204,8 @@ with `--uninstall`, then revoke the runner on the Runners page.
 
 The server image is also a runner image, but a container that runs steps needs the container
 runtime's socket, which is root on the host: see the warning under
-[Run the server in a container](#run-the-server-in-a-container-with-limits). The packages have **not** been run under a real
-systemd host yet; see [STATUS.md](STATUS.md).
+[Run the server in a container](#run-the-server-in-a-container-with-limits). CI installs the runner on a systemd host, on
+amd64 and arm64 (`tests/install/systemd.sh`); see [STATUS.md](STATUS.md).
 
 ## Connect GitHub
 
@@ -592,8 +598,8 @@ deploy:                           # Phase 4
 
 1. **Job isolation.** A CI server runs other people's code. Step containers drop all
    capabilities but share the host kernel. `flowgrid runner run --runtime <name>` puts them under
-   gVisor or Kata once the daemon has it, and the runner does not start if it is missing.
-   **It is off by default, and neither sandbox has been tried with Flowgrid.** The shell
+   gVisor once the daemon has it, and the runner does not start if it is missing.
+   **It is off by default. gVisor needs its host networking here, and Kata does not work yet.** The shell
    executor planned for deploys is no boundary at all: a deploy job is a shell on that host.
    See [SECURITY.md](SECURITY.md#4-job-isolation).
 2. **Scope.** v0.1 is about twice the size of the first plan. It ships as four milestones, and

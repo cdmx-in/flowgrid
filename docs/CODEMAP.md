@@ -183,7 +183,8 @@ flowgrid/
 ├── tests/                      ✓ e2e.rs: real containers. health.rs: the binary on sockets, TLS and healthcheck, no Docker. jenkins_cli.rs:
 │                                 the command as a process. fake_github/, fake_bitbucket/, fake_oidc/, fake_jenkins/: the fake APIs.
 │                                 jenkins_golden/: sample `config.xml` files and their expected results. Planned: deploy flow
-│   └── install/                ✓ run.sh: the install script in Ubuntu, Debian, Rocky, Alma and Alpine containers against a real server
+│   ├── install/                ✓ run.sh: the install script in Ubuntu, Debian, Rocky, Alma and Alpine containers against a real server
+│   └── mail/                   ✓ run.sh: the mail sender against a throwaway Postfix. systemd.sh, beside install/run.sh, needs a throwaway host
 ├── .github/workflows/          ✓ ci (scans, canary, runner packages, images; nightly also fuzz). Planned: release
 └── docs/                       ✓ these documents (listed below)
 ```
