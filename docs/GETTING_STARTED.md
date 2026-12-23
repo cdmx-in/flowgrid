@@ -20,7 +20,7 @@ section below says "has not been tried", that is still true. Details: [STATUS.md
 - [Notifications](#notifications)
 - [Migrate from Jenkins](#migrate-from-jenkins)
 - [Pipeline file](#pipeline-file)
-- [Deploy target and risks](#deploy-target-not-available-yet)
+- [Run the server in a container, with limits](#run-the-server-in-a-container-with-limits)
 
 ## Run it
 
@@ -37,8 +37,8 @@ cargo build --release
 # then Runners > New registration token.
 
 # Runner, in another shell
-./target/release/millgate runner register --server http://127.0.0.1:8080 \
-  --token <token> --data-dir ./runner-data
+MILLGATE_TOKEN=<token> ./target/release/millgate runner register \
+  --server http://127.0.0.1:8080 --data-dir ./runner-data
 ./target/release/millgate runner run --data-dir ./runner-data
 ```
 
@@ -190,7 +190,7 @@ with `--uninstall`, then revoke the runner on the Runners page.
 
 The server image is also a runner image, but a container that runs steps needs the container
 runtime's socket, which is root on the host: see the warning under
-[Deploy target](#deploy-target-not-available-yet). The packages have **not** been run under a real
+[Run the server in a container](#run-the-server-in-a-container-with-limits). The packages have **not** been run under a real
 systemd host yet; see [STATUS.md](STATUS.md).
 
 ## Connect GitHub
@@ -429,25 +429,46 @@ by trigger `MILLGATE_BRANCH` (branch and pull request), `MILLGATE_TAG` or
 - A sandbox for hostile code in v0.1. Containers share the host kernel. See
   [SECURITY.md](SECURITY.md#4-job-isolation).
 
-## Deploy target (not available yet)
+## Run the server in a container, with limits
 
-Trial, one container, on a throwaway machine:
+`compose.yaml` in the repository root is the supported way to run the server in a container:
 
 ```sh
-docker run -d --name millgate -p 127.0.0.1:8080:8080 -e MILLGATE_INSECURE_HTTP=true \
-  -v millgate-data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  ghcr.io/cdmx-in/millgate:<version>
+docker compose up -d --build          # builds the image from this checkout
+docker compose logs millgate | grep setup_token   # the one-time token for /setup
 ```
 
-**Read before using this form:** mounting the Docker socket gives the server container root on
-the host. It is for evaluation only.
+Open `http://127.0.0.1:8080/setup` (loopback only: plain HTTP is safe there), enter the token, and
+create the first admin. Change anything with the shell or a `.env` file next to `compose.yaml`
+(never commit it):
 
-Real use: the server on one host, and a runner on each build or target host. No inbound port
-is needed on any of them from the internet, and none at all on a runner. Runner hosts get the
-runner from the server itself: see [Install a runner](#install-a-runner).
+| Variable | Default | What it sets |
+|---|---|---|
+| `MILLGATE_PORT`, `MILLGATE_BIND` | `8080`, `127.0.0.1` | the published port and address. Bind to another address only behind a TLS proxy |
+| `MILLGATE_CPUS` | `1.0` | CPU limit |
+| `MILLGATE_MEMORY` | `256m` | memory limit, with swap equal to it (none). Login hashing (Argon2) takes about 20 MiB per attempt, four at once, and is the largest user |
+| `MILLGATE_EXTERNAL_URL` | unset | the https address people open. Set it behind a proxy: the origin check, the runner install script and the Runners page use it |
+| `MILLGATE_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
+| `MILLGATE_IMAGE` | `millgate:local` | the image to run |
 
-Layouts and their risks are in
+What the file does and why:
+
+- **Limits:** 1 CPU, 256 MiB with no swap, 256 processes, 4,096 open files, three 10 MiB log files.
+  Raise them if the server has many projects, runners or a long audit log.
+- **Hardening:** read-only root file system, a 16 MiB `noexec` tmpfs for `/tmp`, every capability
+  dropped, `no-new-privileges`, and a distroless image that runs as an unprivileged user and writes only to
+  `/data`. The image has a health check (`millgate healthcheck`).
+- **Data:** one named volume, `/data`: the database, the logs and `master.key`. Back up the whole
+  volume; without `master.key` the stored secrets cannot be read. Changing the migration in a build
+  from source needs a fresh volume (the database remembers a checksum of it).
+- **No Docker socket.** The server runs no jobs. A runner on a build host does, and it
+  is outbound-only: see [Install a runner](#install-a-runner). Mounting the socket into the server
+  container would give a server bug root on the host.
+- **No network of its own** (`network_mode: bridge`), because one container needs none and a host
+  whose address pools are used up cannot create one. Remove the line on a host with room.
+
+For production put a TLS proxy in front (or use `MILLGATE_TLS_CERT` and `MILLGATE_TLS_KEY`), set
+`MILLGATE_EXTERNAL_URL`, and read the layouts and their risks in
 [ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
 
 ## Planned for the pipeline file (syntax not final)

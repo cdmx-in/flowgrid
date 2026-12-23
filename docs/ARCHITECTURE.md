@@ -207,6 +207,28 @@ week, so no time zone enters it. A run is counted by when it was made. The media
 `runs.finished_at - runs.started_at` over the newest 5,000 finished runs of the week; runs from
 before those columns existed have neither and are left out of it.
 
+## The web UI map
+
+One page shell (`index.html`, the same for every address; the script picks the page and the API is the gate) serves two portals,
+switched at the top of the sidebar. The route table is `web/src/routes.ts`, the sidebar is `web/src/nav.ts`, and a test checks that
+every admin page is in the sidebar or is a page below one.
+
+| Portal | Pages |
+|---|---|
+| App (`/`) | Home, Projects (a project has two tabs, Runs and Activity, and shows its pipeline and notifications on the page), Jobs (every run you may see), Account (profile, password, sessions) with your API tokens at `/account/tokens`, Help, API help |
+| Admin (`/mgmt`) | **Overview** (health), **Users** (a user has a page: Overview, Access, Sessions, Activity), **Runners** (a runner has a page, and the install commands), **Projects**, **Authentication** (Single sign-on, API tokens), **Integrations** (GitHub, Bitbucket, Notifications: Google Chat, email, WhatsApp; Jenkins import), **Audit and logs** (Audit log, Activity, Log shipping), **Settings** (how long the logs are kept, and the archive) |
+
+Rules that shape it: a thing has one home (single sign-on is under Authentication, not Integrations; retention is a setting, not part of
+the audit log page); an entity has a page of its own and a table row is a real link to it; the audit log and the activity log are
+separate pages because one is the permanent record and the other is kept for a limited time. The one page that needs a
+different content security policy is `/github/handoff`, where the GitHub App manifest is posted to github.com; every other page,
+including the GitHub page, is an ordinary page that the script swaps in without a reload (`web/src/routes.ts`, `FULL_LOAD`).
+
+The design pieces are shared, so that a page is made of parts and not drawn again: `Select`, `Dialog`, `DataTable` (toolbar, table
+and pager are one card), `Tabs`, and for the page of one entity `EntityHeader`, `FactCard` and their kin (`web/src/entity-ui.tsx`).
+Colour, radius, shadow and spacing come from the tokens in `web/src/style.css`; controls are flat and softly filled, without outlines.
+`docs/CODING_STANDARDS.md` ("Web UI") lists the rules a test enforces and the ones a reviewer does.
+
 ## Health and metrics
 
 Three views of the same server, all read-only. **Liveness** (`/healthz`) touches nothing.
@@ -291,7 +313,7 @@ new public route fails a test until someone decides.
   The Runners page shows the same address (the manifest carries it as `external_url`) in the
   commands it prints, and falls back to the browser's address, with a warning, when there is none.
 - **The script** is POSIX `sh`, fully downloaded before anything runs, and fails with a plain sentence at each step. It
-  takes the token from the environment, or `--token`, and `--server`, which must be the server the script came from.
+  takes the token from the environment only (`--token` is refused, with a sentence that says to set `MILLGATE_TOKEN`), and `--server`, which must be the server the script came from.
   Details: [README](../README.md#-install-a-runner).
 
 ## Data

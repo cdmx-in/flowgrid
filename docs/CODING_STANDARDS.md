@@ -158,9 +158,21 @@ happened rather than what someone did: `audit::events::emit(&app, Event::new("in
 - Motion shows a change of state. Scenery gets the `ambient` class so it rests when idle or
   hidden, and everything stops under `prefers-reduced-motion`.
 - A state is a shape and a word, never colour alone. Every control works from the keyboard.
-- A dropdown is a component, never the browser's own: the log pages use `auditselect.tsx`
-  (a test fails on a raw select, `confirm(` or `alert(` there), to be the shared `Select` later.
-  No `style` attribute, no uppercase of our own.
+- Every time is 12-hour with AM/PM, in the person's own time zone, and a relative form beside it ("5:52 AM, 16 minutes ago"); the exact
+  time with its zone is in the tooltip or the details. Text is sentence case. A machine name (an action such as `auth.signed_in`) is
+  shown as words first ("Signed in") and the name beside it.
+- Controls are flat and softly filled, never outlined: a filter is a pill that shows only its name until it has a value and then turns
+  accent; toolbar buttons are pills; the search field is a filled field. The toolbar, the table and the pager of a list are one card.
+  Focus is shown by a line or a ring, never removed. Values and labels are centred on each other.
+- The page of one entity (a user, a runner, a project, a token) is built from `web/src/entity-ui.tsx` and the shared `Tabs`:
+  a header card, tabs, cards of facts. Do not draw another header, tab strip or label/value list.
+- Things are placed once: one home per setting (`docs/ARCHITECTURE.md`, "The web UI map"). A new page is a line in `routes.ts` and
+  one in `nav.ts`, and a test fails for an admin page that is in neither.
+- A page stylesheet is global once it is bundled. Start every rule of it with a class of its own page, and never style a bare element or a
+  shared class such as `label.check` or `fieldset` there: the shipping wizard's did, and every checkbox in the product was
+  misaligned (LESSONS, 2026-12-23). Shared elements are styled in `style.css` only.
+- Mounting `web/` alone is not enough for a test that reads the server's route table or the docs: those tests read `../../src` and
+  `../../docs`, and the CI web job mounts the whole repository.
 ## `unsafe`, C code and trusted modules
 
 - Our code has no `unsafe`, and the compiler enforces it.
