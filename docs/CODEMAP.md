@@ -165,7 +165,7 @@ flowgrid/
 │       ├── docker.rs        ★  ✓ container executor: network, workspace volume, limits, cleanup
 │       ├── keep.rs          ★  ✓ a step's `artifacts:`: the packing script, the file it lands in, the upload
 │       ├── archive.rs       ★  ✓ reading a kept `.tar.gz` as hostile input: the check and the unpack
-│       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
+│       ├── shell.rs         ★  not built: shell executor (job user, clean environment, process cleanup)
 │       ├── native.rs        ★  ✓ the built-in steps (`uses:`): a pinned image and a fixed command for each
 │       ├── trigger.js       ★  ✓ the `zscan` and `qa-sephire` steps: start a run, wait for its verdict
 │       └── clone.rs         ★  ✓ the fixed, hardened clone step
@@ -255,7 +255,7 @@ a fuzz target. It also triggers the
 | A new action or event | one line in `audit/registry.rs` (the test `docs/AUDIT_ACTIONS.md` is generated from: run the tests with `UPDATE_GOLDEN=1`) |
 | A new page | `web/src/`, its row in `routes.ts` and its place in `nav.ts`. The server's `/mgmt/{*page}` and `/account/{*page}` wildcards serve it; anywhere else it needs a `web::shell` route so that it loads directly |
 | A third forge | `forge/<name>.rs` for its API, a variant of `Repo` in `server/repo.rs`. Do not widen `Repo` for one forge |
-| A third executor | `runner/<name>.rs`. Ask first whether it is needed |
+| Another executor | `runner/<name>.rs`. Ask first whether it is needed |
 | A notification channel | One file under `server/notify/`, like `chat.rs`, `mail.rs` and `whatsapp.rs`, with its kind in `Config`, `routes::build`, the `kind` CHECK of `notify_channels`, the dropdown of `web/src/notify.tsx` (Slack and a generic webhook are not built) |
 | A database change | Before the first release, `migrations/0001_init.sql` in place; after it, a new numbered file that only adds. Either way: `docs/DATABASE.md`, `schema_seed.sql` for a new table, `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`, `cargo test schema_tests`, and the repository functions that read the new columns (with their leak-matrix entries) |
 | A new MCP tool | `tools()` and `run_tool` in `server/mcp.rs`, with the access check the REST route for the same thing uses, and a line in the MCP tests that someone without access is told "not found" |

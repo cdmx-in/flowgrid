@@ -25,7 +25,7 @@ code), private source code, availability.
 | Repo writer | Push branches, change the pipeline file | Read secrets or deploy from a branch the environment does not allow |
 | Logged-in viewer or operator | Read, or trigger, within their projects | Touch other projects, read secret values, change settings, approve a deploy |
 | Code inside a container step (a dependency, an image) | Anything a container process can | Reach the runner, the container API, other jobs, the server's data |
-| Code inside a shell-executor job | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
+| Code inside a shell-executor job (**not built**) | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
 | Compromised runner | See the jobs, secrets and artifacts sent to it | See those of projects or environments it does not serve |
 | Reader of the database file or a backup | Read rows | Recover secret values or usable tokens |
 | Network attacker | Observe and replay | Steal tokens in transit, alter an artifact unnoticed |
@@ -37,7 +37,8 @@ compromised forge account that can push to a protected branch.
 
 Browser to server. Server to forge (outbound polling; the answers are untrusted input). Runner
 to server (outbound; the job payload carries secrets). Runner to step container. Container to
-host kernel. Runner to target host (shell executor: no boundary at all). Server to disk.
+host kernel. Runner to target host (deploys, **not built**: a shell executor would be no boundary at all).
+Server to disk.
 Server to a model endpoint, only if an admin switches the AI assistant on (the answers are
 untrusted input). Agent to server over MCP, with an API token (section 15).
 
@@ -64,7 +65,7 @@ Three rules follow:
 | Script injection through titles, branch names, parameters | **No string interpolation into commands, ever.** Values reach steps only as environment variables. The pipeline format has no expression language | 2 | Test with a hostile branch name and PR title |
 | Hostile pipeline file | Strict schema, unknown keys rejected, no anchors or aliases, size cap. No field exists for privileged mode, host mounts, host network or capabilities | 2 | Fuzz target, schema tests |
 | Job escapes its container | Section 4 | 1, 6 | Container inspection test, documented limits |
-| Untrusted code reaches a host through the shell executor | Section 4 | 4 | Dispatch tests on server and runner |
+| Untrusted code reaches a host through the shell executor (**not built**) | Section 4 | 4 | Dispatch tests on server and runner |
 | Secret theft | Section 5 | 3 | Tests in PLAN Phase 3 |
 | Fork PR abuse | Section 8 | 3 | Fork-flow test |
 | Unauthorised or tampered deploy | Section 12 | 4 | Tests in PLAN Phase 4 |
@@ -204,8 +205,9 @@ Not controlled:
 
 ## 4. Job isolation
 
-There are two executors. One isolates weakly, the other not at all. Both facts are stated here
-so nobody has to discover them.
+There is one executor, the container one, and it isolates weakly. A second, a shell executor, is
+planned for deploys, is **not built**, and would not isolate at all. Both facts are stated here so
+nobody has to discover them.
 
 ### Container executor (Docker or Podman), the default
 
@@ -314,17 +316,21 @@ admin allows, on runners that never take fork pull requests, preferably together
 real loosening. `no-new-privileges`, seccomp and AppArmor stay. Until then, build such images
 on a host set aside for it.
 
-### Shell executor, opt-in
+### Shell executor: not built
 
-Steps run as ordinary processes on the runner's host. This is how a deploy reaches a target
-system, and how a build can use tools that only exist on one machine.
+**Nothing in this subsection exists.** No runner runs a step as a process on its host, and there
+is no flag, setting or assignment that turns that on. This is the design a shell executor has to
+meet before it ships. Do not rely on any of it today.
 
-**It is not a sandbox. A job on a shell runner is a shell on that host.** It can read every
-file the job user can read, reach every service the host can reach, and try to leave things
-behind. Assigning a project to a shell runner is the same decision as giving its committers an
-SSH login as the job user.
+Steps would run as ordinary processes on the runner's host: how a deploy would reach a target
+system, and how a build could use tools that only exist on one machine.
 
-Guardrails, all in v0.1:
+**It would not be a sandbox. A job on a shell runner is a shell on that host.** It could read
+every file the job user can read, reach every service the host can reach, and try to leave
+things behind. Assigning a project to a shell runner would be the same decision as giving its
+committers an SSH login as the job user.
+
+Guardrails it must ship with:
 
 | Guardrail | Detail |
 |---|---|
@@ -337,7 +343,7 @@ Guardrails, all in v0.1:
 | One job at a time | So one job cannot read another's environment, and cleanup can be thorough |
 | Clean start and finish | Minimal environment, a fresh per-job home and workspace, both deleted afterwards. Every process still owned by the job user is killed when the job ends |
 
-What the guardrails do not do: stop a job from misusing whatever the job user is allowed to do.
+What the guardrails would not do: stop a job from misusing whatever the job user is allowed to do.
 If the deploy needs root, give the job user one narrow `sudo` rule for one script that root
 owns. Do not put the job user in the `docker` group and call it unprivileged.
 
@@ -346,7 +352,7 @@ itself a privilege close to root. A runner host is a host you have handed to CI.
 nothing else to guard.
 
 Recommended production layout: server on its own host, container runners on build hosts with a
-rootless runtime, shell runners only on the targets they deploy to. Details in
+rootless runtime, and, once they exist, shell runners only on the targets they deploy to. Details in
 [ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
 
 v0.1 is **not** advertised as safe for hostile code. That claim needs microVM or gVisor
@@ -404,8 +410,9 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   holds the names only.
 - **On the runner host:** with the container executor, secrets become container environment
   variables: anyone with access to the runtime on that host can read them, and the runtime
-  keeps them in container metadata until the runner removes the container. With the shell
-  executor they are in the job process's environment, readable by the job user.
+  keeps them in container metadata until the runner removes the container. With the planned
+  shell executor (not built) they would be in the job process's environment, readable by the job
+  user.
 - **In memory and logs:** secrets live in a type whose debug output is `[redacted]`. A row type
   that carries a sealed secret (the GitHub App key, a hook secret, the Jenkins token, the log
   shipper's settings) has a written `Debug` that prints `[redacted]` for it, and so has each
@@ -869,8 +876,8 @@ be edited by the pipeline:
 - Submodules are not fetched unless the project opts in on the server, because their URLs are
   attacker-controlled.
 - The checkout credential is never written to `.git/config`.
-- With the container executor the clone runs in a container. With the shell executor it runs
-  the host's `git` as the job user, with the same settings.
+- With the container executor the clone runs in a container. The planned shell executor (not
+  built) would run the host's `git` as the job user, with the same settings.
 - Deploy jobs do not clone at all. They receive the artifact.
 
 **Run conditions are not a security boundary.** `when` and `[skip ci]` are in the repository, so
@@ -979,6 +986,9 @@ for untrusted code.
 
 ## 12. Deploying to end systems
 
+**Not built.** There are no environments, no `deploy:` entries (the parser refuses the key) and
+no shell executor. This section is the design they have to meet.
+
 A deploy is the most dangerous thing Flowgrid does: it runs a script from a repository on a
 production host. The controls are few and each is server-side.
 
@@ -1008,7 +1018,7 @@ What this does not cover:
 ## 13. Known gaps accepted for v0.1
 
 - Not safe for hostile code on a shared kernel (section 4).
-- The shell executor is no isolation at all (section 4).
+- The planned shell executor (not built) would be no isolation at all (section 4).
 - Nothing walls off the projects of one runner from the images on its daemon, and the server
   cannot see which daemon a runner uses (section 4).
 - Image builds with `RUN` are not possible in a step (section 4).
