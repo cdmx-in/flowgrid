@@ -1,6 +1,6 @@
 # Security design
 
-**Status: design, with the Phase 1 and 2 controls built (Phase 2 not yet run against real GitHub), and the Bitbucket and webhook controls of Phase 5 built against fakes (never tried against a real forge).** Each control names the phase that must ship
+**Status: design, with the Phase 1 and 2 controls built (Phase 2 not yet run against real GitHub), step secrets of Phase 3, and the Bitbucket and webhook controls of Phase 5 built against fakes (never tried against a real forge).** Each control names the phase that must ship
 it and how it is verified. What is verified so far is in [STATUS.md](STATUS.md). To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
 
 A CI server is a remote-code-execution service by design: it runs code from repositories, holds
@@ -110,7 +110,7 @@ Three rules follow:
 | SSRF through the log shipping address | Only an admin sets it. `https`, or `http` for loopback only. No user name or password, query, fragment, `..`, percent sign or backslash in it. Checked on the text, because a URL parser quietly repairs some of these. Redirects are never followed. The stored password or key is not sent to a new address: changing the address needs it typed again. The paths and methods sent are fixed. The answer is capped at 4 MiB and **its body is never shown as it is**. What is shown of it, exactly: for a connection test the cluster name, the version and distribution, the health status, and the name and role names of the signed-in account; for the setup buttons the differences between the template or policy on the cluster and the one to be sent (each value cut at 100 characters) and the setting values of the cluster's own template; for any failure the HTTP status, OpenSearch's `error.type`, and `error.reason` with control characters and any secret removed and cut at 300 characters (for a bulk request, which carries log lines, the reason is not shown at all), and a fixed hint. A page that is not JSON shows nothing of its text. What an admin can still learn is whether a host and port answer as OpenSearch (refused, timeout, certificate, status), and the shape of what it answers: that is accepted, an admin can already run code on a runner | v0.1 | URL and redirect tests, `the_connection_test_names_what_is_wrong`, `a_stored_secret_does_not_follow_a_new_address_unless_it_is_typed_again` |
 | Theft of the OpenSearch credentials | Password and key are sealed with the master key, bound to their purpose. No route returns them: the page shows *set*, and for a key its last two characters. Credentials for one setup step are used once and not stored. They are scrubbed, in plain and base64 form, from every message, and never reach the audit log, the server log or the browser's storage. The account the wizard shows is limited to `<prefix>-*` | v0.1 | `a_secret_is_sealed_never_shown_and_never_written_anywhere_readable`, `credentials_for_one_step_are_used_once_and_kept_nowhere` |
 | Log injection into OpenSearch | A log line, a branch or a name is the only free text, and it reaches the NDJSON through serde only. Lines are split on a newline and never merged, a bulk request cannot be made to carry another action. Invalid UTF-8 is replaced and NUL removed | v0.1 | `invalid_utf8_nul_and_things_that_look_like_json_stay_in_their_line` |
-| Sensitive build output leaving Flowgrid | **Off by default, and a separate switch for step logs.** The wizard and the status page say that a build can print a secret and that shipping sends it out. Log masking (section 5) is **not built yet**, so what a runner uploads is what is shipped. OpenSearch has no per-project permissions for these documents: anyone who can read `<prefix>-*` reads the logs of every project, private repositories included, and the wizard and the status page say so. The prefix may not start with `security`, `opendistro` or `opensearch`, and the template, the retention policy and the writer's role cover only `<prefix>-2*` (a year follows the prefix), so that they cannot reach an index of the cluster's own or of someone else's. The wizard lists existing indices that match and are not named by Flowgrid | v0.1 | Documented. Not a control that can be tested |
+| Sensitive build output leaving Flowgrid | **Off by default, and a separate switch for step logs.** The wizard and the status page say that a build can print a secret and that shipping sends it out. Shipped lines are read from the stored log, so only what section 5 masks is hidden in them. OpenSearch has no per-project permissions for these documents: anyone who can read `<prefix>-*` reads the logs of every project, private repositories included, and the wizard and the status page say so. The prefix may not start with `security`, `opendistro` or `opensearch`, and the template, the retention policy and the writer's role cover only `<prefix>-2*` (a year follows the prefix), so that they cannot reach an index of the cluster's own or of someone else's. The wizard lists existing indices that match and are not named by Flowgrid | v0.1 | Documented. Not a control that can be tested |
 | Mapping-conflict poisoning | The template sets `dynamic: false` and `ignore_above`, so a new or odd field cannot be refused or break the mapping. A document the cluster still refuses for good (a `mapper_parsing_exception` or `document_parsing_exception`) is counted, logged without its content and skipped: it cannot block the stream. Every other refusal, a `400` for the cluster's own reasons too, is retried and shown, never skipped, so a misconfigured cluster cannot make Flowgrid throw its logs away. Per-item errors show their type only, because a reason can quote the document | v0.1 | `only_a_refusal_of_the_document_itself_is_skipped`, `a_document_the_cluster_refuses_for_good_is_skipped_and_counted` |
 | Resource exhaustion by log shipping | One batch in memory (default 5 MiB), a line is cut at 16 KiB, a 64 KiB read buffer, a hard timeout, back-off, and one task. A dead cluster raises the lag and nothing else. The setup buttons share four places | v0.1 | `memory_stays_bounded_with_a_200_mb_log_and_a_dead_destination`, `the_log_upload_is_as_fast_with_a_hanging_cluster_and_works_with_a_dead_one` |
 
@@ -229,8 +229,8 @@ steps:
 | `debian` with `RUN apt-get install` | `CHOWN` | Fails |
 | `debian` with `RUN apt-get install` | `CHOWN`, `SETUID`, `SETGID`, `FOWNER`, `DAC_OVERRIDE` | Works |
 
-The image stays a tar file in the workspace. Pushing it needs registry credentials, so it waits
-for secrets (Phase 3), and artifacts (Phase 4) to keep the file.
+The image stays a tar file in the workspace. Pushing it needs registry credentials, which a step
+can get as [secrets](#5-secrets). Keeping the file waits for artifacts (Phase 4).
 
 BuildKit's rootless mode is not an option here: [its documentation](https://github.com/moby/buildkit/blob/master/docs/rootless.md)
 asks for unconfined seccomp, AppArmor and system paths in Docker. It, and Buildah, rely on user
@@ -307,11 +307,21 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   key separately. `backup` leaves the key out unless asked.
 - **Write-only:** no UI or API path returns a stored value. It can only be replaced or deleted.
   Notification channels follow this: the Chat address, the SMTP password and the WhatsApp token.
-- **Scopes:** project secrets and environment secrets. An environment's secrets go only to
-  deploy jobs of that environment, which already requires an allowed branch (section 12).
-- **Exposure:** a step gets a secret only if it lists it, and only if server-side rules allow
-  that branch and event. Fork PRs get none.
-- **In transit:** secrets go to the runner only when it claims the job, over TLS.
+  So do a project's step secrets, which a maintainer or an admin sets with a session (no API
+  token reaches them). Setting, replacing and deleting one are audited without the value, and
+  the event log names what each runner was sent.
+- **Scopes:** project secrets. Environment secrets, which would go only to deploy jobs of that
+  environment (section 12), are **not built**, and neither are deploys.
+- **Exposure:** a step gets a secret only if it lists it (`secrets:`, on a script or
+  `browser-test` step). A secret is for every branch, tag and pull request of the repository,
+  or only for listed branch and tag patterns, which pull requests and runs started by hand
+  never match. Changing the patterns needs the value again, so that a limited secret cannot be
+  widened and printed. Anyone who can push can read an unlimited one. A name that is not set,
+  or not for this run, fails the step with the reason. Any branch can write the project's
+  cache, so a run that is given a limited secret gets none. Fork PRs get none (they are not
+  run).
+- **In transit:** secrets go to the runner only when it claims the job, over TLS. A queued run
+  holds the names only.
 - **On the runner host:** with the container executor, secrets become container environment
   variables: anyone with access to the runtime on that host can read them, and the runtime
   keeps them in container metadata until the runner removes the container. With the shell
@@ -324,14 +334,23 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   assertion prints none of it (`db::debug_tests`). **Not covered:** the `ActiveModel` that SeaORM's
   macro generates derives `Debug` and cannot be changed, so none is ever formatted: the data layer
   builds one only to write it. Request bodies and headers are never logged wholesale.
-- **Log masking:** replaced in the stream, in the runner before upload and again on the
-  server: the exact value, its URL-encoded form, its base64 form at all three byte alignments
-  in both alphabets, and its shell-quoted forms as `set -x` prints them. Longest match first.
-  Multi-line values are masked line by line. Values under 8 characters are refused as secrets
-  because they cannot be masked reliably. The list of forms follows what Jenkins' credentials
-  binding masks ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#8-credentials)).
-- **Masking is a courtesy, not a boundary.** A job that holds a secret can always leak it
-  (reverse it, split it, send it over the network). The real control is which job gets which secret.
+- **Log masking:** the runner masks what a step prints before it uploads it (`***`), and the
+  server masks again before it stores it (`*` over each byte, so that upload offsets still
+  hold), also where a value is split between two uploads, in the error a run ends with, and
+  after a server restart. Only what the run was given is masked, its secrets and its clone
+  token, so that printing a guess says nothing about the project's other secrets. Forms: the
+  exact value, URL-encoded, base64 at all three byte alignments in both alphabets,
+  shell-quoted as `set -x` prints it, and backslash-escaped; forms that overlap are hidden as one.
+  Multi-line values are also masked line by line. A form under 8 bytes is not hidden, which is why
+  shorter secrets are refused. The list of forms follows what Jenkins' credentials binding
+  masks ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#8-credentials)).
+- **What masking does not catch:** a value that is transformed or split (reversed, encrypted,
+  `base64` output wrapped at 76 columns, printed a few characters at a time), or a line under 8
+  bytes of a multi-line one; what a step writes to a file, an artifact or a cache, or sends over
+  the network; logs stored before the value was a secret; and Docker's own log and environment
+  metadata on the runner host, until the container is removed.
+- **Masking is a courtesy, not a boundary.** Anyone who can change a pipeline that receives a
+  secret can read it. The real control is which job gets which secret.
 - **Forge credentials differ.** GitHub gives a short-lived, single-repository, read-only token
   for each clone. Bitbucket has nothing shorter-lived than a token an admin makes, so there are
   two: the **admin token** (reads, build statuses, webhooks), which stays on the server, and a
@@ -347,8 +366,10 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   needs (that question concerns the admin token only). One clone token serves the workspace:
   a repository token therefore clones one repository, and several need a project or workspace
   token with Repository read, or per-repository clone tokens, which are not built.
-- **Rotation:** a `rotate-key` command re-encrypts under a new master key. v0.3 adds short-lived
-  OIDC tokens for jobs so cloud credentials need not be stored at all.
+- **Rotation:** replace a secret's value: queued runs get the new one, running ones keep the
+  old. A `rotate-key` command to re-encrypt under a new master key is **not built**. Short-lived
+  OIDC tokens for jobs, so that cloud credentials need not be stored at all, are planned for
+  v0.3.
 ## 6. Authentication and authorisation
 
 - **Login:** local users with Argon2id hashes and a minimum password length. No self sign-up.
@@ -452,7 +473,8 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   passes the same strict parser as a repository file and a run keeps the copy it started with.
   The audit log keeps the SHA-256 of each version and a line diff with what looks like a secret
   hidden (6.1), never the text. The mask is a heuristic, so **a secret must still never be
-  written into a pipeline**: secrets reach steps by name (Phase 3), not by being pasted.
+  written into a pipeline**: secrets reach steps by name ([section 5](#5-secrets)), not by being
+  pasted.
 - **API tokens:** per user, scoped to projects and a role no higher than the owner's, expiring.
   Each shows when it was last used, so stale ones are easy to revoke.
 - **Runner credentials:** a single-use, expiring registration token becomes a per-runner
@@ -460,7 +482,8 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   a runner (no new work) or revoke it (credential dead at once). A runner is shared by default;
   a dedicated one serves only the projects assigned to it (environments arrive with deploys).
 - **Runner versions:** every request carries the runner's protocol version. The server accepts
-  the current and the previous one and refuses anything else with a clear message.
+  only its own and refuses anything else with a clear message, so an older runner cannot run a
+  step without its secrets or print them unmasked.
 - **Audit log and event log:** two logs, described in [6.1](#61-the-audit-log-and-the-event-log):
   who changed what, kept and chained; and what happened in the system, kept for a while. The
   audit entries are also emitted as JSON on stdout for shipping to a log system.
@@ -734,6 +757,10 @@ not trusted for anything, so the logic above stays the single path. Details:
 | Push to any other branch, or a PR from a branch in the same repo | Automatically | Listed project secrets | Read and write | Trusted container runners. **No shell runner for PRs** |
 | PR from a fork | **Only after a maintainer approves that exact commit** | **None** | Read-only | Untrusted container pool only |
 
+The table is the design. **Today:** pushes and same-repository PRs get project secrets as
+[section 5](#5-secrets) allows, a run given a limited one gets no cache, and a fork PR is
+recorded as skipped and not run. Approval, environments and deploys are not built.
+
 - A PR run builds the PR's head commit with the pipeline file from that commit.
 - A new push to an approved fork PR needs a new approval.
 - There is no mode that runs fork code with base-repository secrets. That combination is the
@@ -916,7 +943,7 @@ What this does not cover:
   nor AuthBridge was tried by the author.
 - The Jenkins importer's controls end where the address is a host name that resolves to an
   internal host, and where a secret is spelled in a way the scanner does not know (section 14).
-- With log shipping on, step logs leave Flowgrid unmasked (masking is not built), and a cluster reader sees them. An admin can read what the shipping target is, but not a stored password.
+- With log shipping on, step logs leave Flowgrid with only what section 5 masks hidden, and a cluster reader sees them. An admin can read what the shipping target is, but not a stored password.
 - The shipper's connection test and setup buttons are an admin's way to ask a host whether it answers as OpenSearch (section 3, SSRF row).
 ## 14. Importing from Jenkins
 
@@ -1003,10 +1030,11 @@ the whole message. The page shows the message exactly as sent and how many thing
 
 **Redaction is a heuristic. It can miss a secret**: one split over lines, encoded, short and
 without a telling name, or of a kind it does not know. A person's name that stands in a log, other
-than the run's author, is not recognised. Log masking (section 5) is not built, so this is the
-only guard. If a project's logs must not reach the model at all, switch the assistant off for
-that project (*Edit project*), which only an admin can do. Where the data goes after that is up to
-the endpoint the admin chose and whoever runs it.
+than the run's author, is not recognised. Log masking (section 5) hides only what the run was
+given, so for any other secret this is the only guard. If a project's logs must not reach the
+model at all, switch the assistant off for that project (*Edit project*), which only an admin
+can do. Where the data goes after that is up to the endpoint the admin chose and whoever runs
+it.
 
 | Threat | Control | Verified by |
 |---|---|---|

@@ -66,7 +66,8 @@ An MCP client other than the inspector. No security audit of these parts.
 | Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.flowgrid.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
 | Jenkins importer | `flowgrid migrate jenkins` and Admin > Integrations > Jenkins import (`/mgmt/integrations/jenkins`, admins only): a read-only client, a safe reader of `config.xml`, a reader of declarative Jenkinsfiles that never runs Groovy, a class and coded findings per job, a draft `.flowgrid.yml` read back by the strict parser, a secret scanner, a six-step wizard that previews and then creates projects through the New project code, reports in Markdown and CSV. Eleven `jenkins_` tables, new crate `roxmltree` 0.21.2. Run once, read-only and from the command line, against a real Jenkins (225 jobs, with the first, less strict version of the rules, not repeated); the wizard never. See [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
 | Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
-| Secrets at rest | The GitHub App key, the Bitbucket token and every webhook secret, AES-256-GCM. GitHub installation tokens are kept in memory only |
+| Secrets at rest | The GitHub App key, the Bitbucket token, every webhook secret and every step secret, AES-256-GCM. GitHub installation tokens are kept in memory only |
+| Step secrets | `secrets:` on a script or `browser-test` step. Set on a project's Secrets tab by maintainers, write-only, for every branch, tag and pull request or for listed branches and tags. Masked by the runner and again by the server. Runner protocol 4. Environment secrets, fork approval and `rotate-key` are **not** built. See [SECURITY.md](SECURITY.md#5-secrets) |
 | Log shipping | Step logs, audit events and run events to OpenSearch 2.x, off by default, with a wizard and a status page. Checkpointed, at least once, no duplicates. Daily, monthly or yearly indices. See below |
 | User pages | Home, Account and Help for every signed-in user, over `GET /api/v1/home` and the user's own session list. See below |
 | Health and metrics | `/healthz`, `/readyz`, `flowgrid healthcheck` and an image `HEALTHCHECK`, a token-guarded Prometheus `/metrics`, and an admin-only Health page. Built and tested, **never scraped by a real Prometheus**. See below and [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics) |
@@ -74,7 +75,7 @@ An MCP client other than the inspector. No security audit of these parts.
 | Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout, a name and picture from the provider, a `why` word on the sign-in page for a refusal. **Tried only against a fake provider.** See below |
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
-| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
+| Not built | Fork approval, environment secrets and `rotate-key` (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
 | Step timing | Each step's start and end by the server's clock, queue wait and why a run waited, each step's share, median and p90 of the last 20 successful runs of the same trigger, "slower than usual", first run on a runner, pipeline changed. On the run page and `GET /api/v1/runs/{id}/timing`. No model involved. See [AI features](#ai-features-what-was-verified) |
 | AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. **Tried only against fake model servers, never a real model** |
 | MCP server | `POST /mcp` with an API token: list projects and runs, get a run, its timing, a step's log, and with write scope start and cancel. Revision 2026-07-28 and the `initialize` handshake of older ones |
@@ -845,8 +846,9 @@ internet traffic blocked at a firewall.
   (`/install/runner.sh`) do, and neither enables or starts it before a registration.
 - The checkout step also runs `chmod -R a+rwX` on the workspace, and steps run with `umask 000`,
   so that images with a non-root user can write. The volume is private to the run.
-- The server speaks **only the current** runner protocol (now 3). The "current and previous"
-  rule starts at the first release: a version 2 runner cannot run a version 3 job.
+- The server speaks **only the current** runner protocol (now 4): upgrade the server, then every
+  runner. A version 3 runner is given no work, because it would run a step without its secrets
+  and print them unmasked.
 - `/github/created` changes state on a GET, because GitHub's redirect is one. A single-use
   `state` protects it. So does `/api/auth/oidc/{id}/callback`, which signs someone in: a
   single-use `state` and a cookie of the browser that started it protect it, and it is in the
@@ -1072,7 +1074,7 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 | 0 | Repository and guardrails | M1 | **Done** 2026-12-22 |
 | 1 | Server and native runner | M1 | In progress: 11 of 14 checks, see above |
 | 2 | Pipelines as code + GitHub by polling | M1 | In progress: 10 of 14 checks, see above |
-| 3 | Secrets, roles, fork trust | M2 | Roles, audit and login limit done. Secrets and fork approval not started |
+| 3 | Secrets, roles, fork trust | M2 | Roles, audit and login limit done, project secrets for steps built. Fork approval and environment secrets not started |
 | 4 | Deploy to end systems | M3 | Not started |
 | 5 | Bitbucket Cloud | M4 | Connect, polling, statuses, fork rule, budget-aware interval and webhooks built against a fake. Not tried against Bitbucket Cloud. The git `info/refs` design, measuring 10, 25 and 50 repositories, and the 429 check against the real API are open |
 | 6 | v0.1 release | M4 | Not started |

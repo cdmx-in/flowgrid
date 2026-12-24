@@ -112,8 +112,8 @@ token into one for everything.
 
 Every other route is closed to tokens, and a token on one gets **403 `token_not_allowed`**
 whoever its user is: making, listing and revoking tokens, passwords, users, roles and
-memberships, settings, runners and registration tokens, GitHub connections, the audit log, and the
-live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
+memberships, settings, project secrets, runners and registration tokens, GitHub connections, the
+audit log, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
 That answer holds at most the newest 256 KiB of each step's log, and the steps of a run share 2 MiB
 (so a run of 33 steps gets about 62 KiB each): a step with `skipped` above 0 left that many bytes out.
 The whole log of one step, up to the 10 MiB the server keeps, is `GET /runs/{id}/steps/{idx}/log`: plain text, read in chunks by the server.
@@ -268,6 +268,20 @@ Admins only, with a session, **not a token**.
 
 Each end is audited (`session.revoked`, `session.all_revoked`). Ending your own current session
 this way is logging out.
+
+## Project secrets
+
+Maintainers of the project and admins, with a session, **not a token**. A value goes in and no
+route returns it. Rules for names and values:
+[GETTING_STARTED.md](GETTING_STARTED.md#secrets).
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/projects/{id}/secrets` | `[{name, only: [{kind, pattern}], updated_at, updated_by}]` |
+| `POST /api/v1/projects/{id}/secrets` | `{name, value, only, replace}`, answered `204`. `only` is required: `[]` for every branch, tag and pull request, or up to 20 of `{kind: "branch" \| "tag", pattern}`. `409` if the name exists and `replace` is not `true` |
+| `POST /api/v1/projects/{id}/secrets/{name}/delete` | `204`. `404` for an unknown name |
+
+Audited as `secret.created`, `secret.replaced` and `secret.deleted`.
 
 ## Signing in
 
