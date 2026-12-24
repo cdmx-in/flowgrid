@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+aho-corasick = "1.1.5"
 granit-parser = { version = "3.1.1", default-features = false, features = ["std", "error_messages"] }
 base64 = "0.22.1"
 roxmltree = "0.21.3"
@@ -47,6 +48,13 @@ bench = false
 [[bin]]
 name = "jenkins_script"
 path = "fuzz_targets/jenkins_script.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mask"
+path = "fuzz_targets/mask.rs"
 test = false
 doc = false
 bench = false

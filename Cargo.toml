@@ -8,6 +8,7 @@ repository = "https://github.com/cdmx-in/flowgrid"
 publish = false
 
 [dependencies]
+aho-corasick = "1.1.5"
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 aws-lc-rs = "1.20.0"

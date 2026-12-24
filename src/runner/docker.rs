@@ -1,6 +1,7 @@
 //! The container executor: a network and a workspace volume per run, a container per step.
 
 use super::{Refused, RunOptions, Server, clone, native};
+use crate::mask::{self, Masker};
 use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
 use anyhow::{Context, bail};
 use bollard::Docker;
@@ -43,14 +44,30 @@ pub struct Executor {
 }
 
 /// A step's output on its way to the server. Kept until the server has it.
-struct Log {
+struct Log<'a> {
     path: String,
+    /// Masked: offsets count these bytes, not what the step printed.
     bytes: Vec<u8>,
     sent: usize,
+    masker: &'a Masker,
+    stream: mask::Stream,
 }
 
-impl Log {
+impl Log<'_> {
     fn push(&mut self, data: &[u8]) {
+        let mut masked = Vec::new();
+        self.masker.push(&mut self.stream, data, &mut masked);
+        self.keep(&masked);
+    }
+
+    /// The step is over: what was held back as the start of a secret goes too.
+    fn end(&mut self) {
+        let mut masked = Vec::new();
+        self.masker.end(&mut self.stream, &mut masked);
+        self.keep(&masked);
+    }
+
+    fn keep(&mut self, data: &[u8]) {
         let cap = LOG_CAP as usize;
         // One byte past the cap is kept, so that the server sees it and marks the cut.
         let room = (cap + 1).saturating_sub(self.bytes.len());
@@ -224,7 +241,15 @@ impl Executor {
     /// Runs the job and reports it. Nothing is left behind, whatever happens.
     pub async fn execute(&self, server: &Server, job: Job, mut cancel: watch::Receiver<bool>) {
         let run_id = job.run_id;
-        let outcome = self.steps(server, &job, &mut cancel).await;
+        // One for the whole run: a step may print what an earlier one saved.
+        let (masker, outcome) = match Masker::new([job.clone_token.as_str()]) {
+            Ok(masker) => {
+                let outcome = self.steps(server, &job, &masker, &mut cancel).await;
+                (masker, outcome)
+            }
+            // Nothing runs that could not be masked.
+            Err(error) => (Masker::default(), Err(error.into())),
+        };
         if let Err(error) = self.remove_leftovers(Some(run_id)).await {
             tracing::error!(error = format!("{error:#}"), run_id, "cleanup failed");
         }
@@ -235,10 +260,11 @@ impl Executor {
             },
             Err(error) if error.downcast_ref::<Gone>().is_some() => return,
             Err(error) => {
-                tracing::warn!(error = format!("{error:#}"), run_id, "run failed");
+                let error = masker.text(&format!("{error:#}"));
+                tracing::warn!(error, run_id, "run failed");
                 Finish {
                     state: State::Failure,
-                    error: format!("{error:#}"),
+                    error,
                 }
             }
         };
@@ -255,6 +281,7 @@ impl Executor {
         &self,
         server: &Server,
         job: &Job,
+        masker: &Masker,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<State> {
         let name = format!("flowgrid-{}-{}", self.owner, job.run_id);
@@ -378,6 +405,8 @@ impl Executor {
                 path: format!("{path}/log"),
                 bytes: Vec::new(),
                 sent: 0,
+                masker,
+                stream: mask::Stream::default(),
             };
             let step_name = format!("{}-{idx}", scope.name);
             let result = match container {
@@ -396,6 +425,7 @@ impl Executor {
                     (State::Failure, None)
                 }
             };
+            log.end();
             // The whole log arrives before the step is reported done.
             while !log.flush(server).await.map_err(|_| Gone)? {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -483,7 +513,7 @@ impl Executor {
         name: &str,
         scope: &Scope,
         container: Container,
-        log: &mut Log,
+        log: &mut Log<'_>,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(State, Option<i64>)> {
         let deadline = Instant::now() + container.timeout;
