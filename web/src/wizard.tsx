@@ -220,19 +220,19 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
           {at === last && (
             <>
               {canScript && checked && issues.length > 0 && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
-              <Summary title="Source" onChange={() => setAt(0)}>
+              <Summary title="Source" onChange={canAdmin && !github ? () => setAt(0) : undefined}>
                 <dl className="review">
                   <dt>Name</dt><dd>{now.name}</dd>
                   <dt>Repository</dt><dd>{now.repo_url}</dd>
                 </dl>
               </Summary>
-              <Summary title="Runners" onChange={() => setAt(1)}>
+              <Summary title="Runners" onChange={canAdmin ? () => setAt(1) : undefined}>
                 <dl className="review">
                   <dt>Runner labels</dt>
                   <dd>{now.labels ? <span className="pw-tags">{labelList(now.labels).split(", ").filter(Boolean).map((l, i) => <Chip key={i} icon="tag">{l}</Chip>)}</span> : "Any runner"}</dd>
                 </dl>
               </Summary>
-              <Summary title="Pipeline" onChange={() => setAt(2)}>
+              <Summary title="Pipeline" onChange={canScript ? () => setAt(2) : undefined}>
                 {github ? <p className="muted">From .flowgrid.yml</p> : checked && <Outline steps={checked.result.steps} />}
               </Summary>
             </>
@@ -261,12 +261,12 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
   );
 }
 
-/** One part of the review, with the way back to where it is set. */
-const Summary = ({ title, onChange, children }: { title: string; onChange: () => void; children: ReactNode }) => (
+/** One part of the review, with the way back to where it is set, for who can change it. */
+const Summary = ({ title, onChange, children }: { title: string; onChange?: () => void; children: ReactNode }) => (
   <section className="pw-sum" aria-label={title}>
     <header>
       <h3>{title}</h3>
-      <button type="button" className="ghost" onClick={onChange}><Icon name="pencil" />Change<span className="sr"> {title}</span></button>
+      {onChange && <button type="button" className="ghost" onClick={onChange}><Icon name="pencil" />Change<span className="sr"> {title}</span></button>}
     </header>
     {children}
   </section>

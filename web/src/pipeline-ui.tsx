@@ -30,14 +30,25 @@ export function StepMark({ name, uses }: { name: string; uses: string }) {
 }
 
 /** What is wrong with a field, under it. Drawn only once the browser holds the field to be wrong (pipeline.css). */
-export const Wrong = ({ children }: { children: string }) => <small className="pw-wrong"><Icon name="x_circle" />{children}</small>;
+export const Wrong = ({ children }: { children: string }) => <small className="pw-wrong" aria-hidden="true"><Icon name="x_circle" />{children}</small>;
 
 /** A form's `onInvalidCapture`: the browser still checks, but says nothing in a bubble (`Wrong` does), and the first field gets the focus. */
 export function noBubble(e: FormEvent<HTMLFormElement>) {
   e.preventDefault();
   const field = e.target as HTMLElement;
-  if (field === e.currentTarget.querySelector("input:invalid, textarea:invalid")) field.focus();
+  if (field !== e.currentTarget.querySelector("input:invalid, textarea:invalid")) return;
+  // The bubble was also how a screen reader heard why: the words under the field are tied to it until it changes.
+  const wrong = field.closest("label, .pl-header")?.querySelector(".pw-wrong");
+  if (wrong) {
+    wrong.id ||= `pw-wrong-${++said}`;
+    field.setAttribute("aria-describedby", wrong.id);
+    field.addEventListener("input", () => field.removeAttribute("aria-describedby"), { once: true });
+  }
+  // Left and entered again, so that a field that had the focus already is read anew.
+  field.blur();
+  field.focus();
 }
+let said = 0;
 
 /** A project built from a forge: there are no steps to change here. */
 export const RepoSource = () => (
@@ -348,7 +359,7 @@ function arrows(e: KeyboardEvent<HTMLDivElement>) {
   const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(".pl-type")];
   const at = all.indexOf(e.target as HTMLButtonElement);
   const to = ({ ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 } as Record<string, number>)[e.key];
-  if (at < 0 || to === undefined) return;
+  if (at < 0 || to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
   e.preventDefault();
   all[(to + all.length) % all.length]!.focus();
 }
@@ -471,6 +482,21 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
           {notes("image")}
         </div>}
       </div>
+      <div className="pl-settings">
+        <div>
+          <label>Stage, optional<input id={`pl-s${i}-stage`} value={block.stage} disabled={locked} maxLength={32} {...props("stage")} onChange={(e) => onChange({ stage: e.target.value })} /></label>
+          {notes("stage")}
+        </div>
+        <div>
+          <Timeout id={`pl-s${i}-timeout`} value={block.timeout} disabled={locked} onChange={(timeout) => onChange({ timeout })}
+            invalid={props("timeout")["aria-invalid"]} described={props("timeout")["aria-describedby"]} />
+          {notes("timeout")}
+        </div>
+        <div>
+          <OnFailure value={block.on_failure} disabled={locked} onChange={(on_failure) => onChange({ on_failure })} />
+          {notes("on_failure")}
+        </div>
+      </div>
       {(builtin || Object.keys(block.with).length > 0 || block.headers.length > 0) && (
         <fieldset className="pl-commands pl-inputs" disabled={locked}>
           <legend className="sr">Inputs of step {i + 1}</legend>
@@ -489,21 +515,6 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
           {notes("run")}
         </>
       )}
-      <div className="pl-settings">
-        <div>
-          <label>Stage, optional<input id={`pl-s${i}-stage`} value={block.stage} disabled={locked} maxLength={32} {...props("stage")} onChange={(e) => onChange({ stage: e.target.value })} /></label>
-          {notes("stage")}
-        </div>
-        <div>
-          <Timeout id={`pl-s${i}-timeout`} value={block.timeout} disabled={locked} onChange={(timeout) => onChange({ timeout })}
-            invalid={props("timeout")["aria-invalid"]} described={props("timeout")["aria-describedby"]} />
-          {notes("timeout")}
-        </div>
-        <div>
-          <OnFailure value={block.on_failure} disabled={locked} onChange={(on_failure) => onChange({ on_failure })} />
-          {notes("on_failure")}
-        </div>
-      </div>
     </Step>
   );
 }
