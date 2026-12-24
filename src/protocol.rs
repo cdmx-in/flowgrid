@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 /// Bump on any incompatible change. Upgrade the server first: it speaks only this version, so an
 /// older runner is refused (426) until it is upgraded. 4: a step's secrets, which a runner of 3
-/// would have left out and printed unmasked.
+/// would have left out and printed unmasked, and a step's registry login.
 pub const VERSION: u32 = 4;
 pub const VERSION_HEADER: &str = "flowgrid-protocol";
 
@@ -68,6 +68,31 @@ pub struct JobStep {
     /// `""`, or why the server will not let this step run: it fails with this as its reason.
     #[serde(default)]
     pub refused: String,
+    /// What signs the pull of `image`, which is then written out in full. It is never in the
+    /// step's environment, arguments or files.
+    #[serde(default)]
+    pub login: Option<Login>,
+}
+
+/// A login to a container registry. No `Debug`, for the password.
+#[derive(Serialize, Deserialize)]
+pub struct Login {
+    /// The host: `docker.io`, `ghcr.io`, `registry.example.com:5000`.
+    pub registry: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl Job {
+    /// Every value of this job that no log may hold.
+    pub fn masked(&self) -> impl Iterator<Item = &str> {
+        let secrets = self.steps.iter().flat_map(|step| &step.secrets);
+        let logins = self.steps.iter().filter_map(|step| step.login.as_ref());
+        secrets
+            .map(|secret| secret.value.as_str())
+            .chain(logins.map(|login| login.password.as_str()))
+            .chain([self.clone_token.as_str()])
+    }
 }
 
 /// A secret a step is given. No `Debug` here, nor on [`Job`] or [`JobStep`]: a `{:?}` of one

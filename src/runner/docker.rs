@@ -2,9 +2,10 @@
 
 use super::{Refused, RunOptions, Server, clone, native};
 use crate::mask::{self, Masker};
-use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
+use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, Login, State, StepReport};
 use anyhow::{Context, bail};
 use bollard::Docker;
+use bollard::auth::DockerCredentials;
 use bollard::models::{
     ContainerCreateBody, HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
     NetworkCreateRequest, VolumeCreateRequest,
@@ -17,6 +18,7 @@ use bollard::query_parameters::{
 use futures_util::{StreamExt, TryStreamExt};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -27,6 +29,8 @@ const RUNNER_LABEL: &str = "flowgrid.runner";
 const RUN_LABEL: &str = "flowgrid.run";
 /// Caches outlive runs, so they do not carry [`RUNNER_LABEL`].
 const CACHE_LABEL: &str = "flowgrid.cache";
+/// How long a registry's answer that anyone may have a digest is good for.
+const PUBLIC_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 
 pub struct Executor {
     docker: Docker,
@@ -35,6 +39,9 @@ pub struct Executor {
     stop_grace: i32,
     step_timeout: Duration,
     allow_local_images: bool,
+    /// Podman asks the registry on every pull, and cannot be asked about an image on its own.
+    podman: bool,
+    public: Public,
     /// `None` is the daemon's default.
     runtime: Option<String>,
     /// The /28s a run's network may use. Empty: the daemon picks.
@@ -117,7 +124,54 @@ struct Scope {
     labels: HashMap<String, String>,
 }
 
-struct Container {
+/// The digest references that a registry has answered for without a login, and when. Asking
+/// counts as a pull with Docker Hub, so it is not asked again for a while. Only what anyone may
+/// have is kept: a login is asked about every time.
+#[derive(Default)]
+struct Public(Mutex<HashMap<String, Instant>>);
+
+impl Public {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn holds(&self, reference: &str) -> bool {
+        self.lock()
+            .get(reference)
+            .is_some_and(|at| at.elapsed() < PUBLIC_FOR)
+    }
+
+    fn add(&self, reference: &str) {
+        let mut held = self.lock();
+        // ponytail: emptied when full, and filled again by asking. A real LRU if a runner ever
+        // sees this many digests in six hours.
+        if held.len() >= 1000 {
+            held.clear();
+        }
+        held.insert(reference.to_owned(), Instant::now());
+    }
+}
+
+/// What a failed pull with no login says beside the runtime's own words, when those are a
+/// registry's refusal.
+fn unsigned_hint(error: &str) -> &'static str {
+    let error = error.to_ascii_lowercase();
+    let refusals = [
+        "unauthorized",
+        "denied",
+        "authentication required",
+        "no basic auth",
+        "may require",
+    ];
+    if refusals.iter().any(|words| error.contains(words)) {
+        " (no registry login of this project covers this image: an administrator grants one)"
+    } else {
+        ""
+    }
+}
+
+struct Container<'a> {
+    login: Option<&'a Login>,
     image: String,
     command: Vec<String>,
     env: Vec<String>,
@@ -160,8 +214,14 @@ impl Executor {
         // by the data directory as well.
         let dir = std::fs::canonicalize(&options.data_dir)?;
         let suffix = short_hash(dir.as_os_str().as_encoded_bytes());
+        let version = docker.version().await?;
+        let podman = version
+            .components
+            .is_some_and(|all| all.iter().any(|c| c.name == "Podman Engine"));
         Ok(Self {
             docker,
+            podman,
+            public: Public::default(),
             owner: format!("{runner_id}-{suffix}"),
             stop_grace: i32::try_from(options.stop_grace).unwrap_or(i32::MAX),
             step_timeout: Duration::from_secs(options.step_timeout),
@@ -242,9 +302,7 @@ impl Executor {
     pub async fn execute(&self, server: &Server, job: Job, mut cancel: watch::Receiver<bool>) {
         let run_id = job.run_id;
         // One for the whole run: a step may print what an earlier one saved.
-        let secrets = job.steps.iter().flat_map(|step| &step.secrets);
-        let values = secrets.map(|secret| secret.value.as_str());
-        let (masker, outcome) = match Masker::new(values.chain([job.clone_token.as_str()])) {
+        let (masker, outcome) = match Masker::new(job.masked()) {
             Ok(masker) => {
                 let outcome = self.steps(server, &job, &masker, &mut cancel).await;
                 (masker, outcome)
@@ -330,6 +388,7 @@ impl Executor {
         // Without the checkout there is nothing to go on with.
         let mut on_failures = vec![String::new()];
         let mut containers = vec![anyhow::Ok(Container {
+            login: None,
             image: clone::IMAGE.to_owned(),
             command: clone::command(&job.repo_url, &job.commit, job.depth),
             env,
@@ -385,6 +444,7 @@ impl Executor {
                 let secrets = step.secrets.iter();
                 let secrets = secrets.map(|secret| format!("{}={}", secret.name, secret.value));
                 Container {
+                    login: step.login.as_ref(),
                     image: built.image,
                     command: built.command,
                     // Last, so that nothing of the run's can stand in for them.
@@ -450,9 +510,6 @@ impl Executor {
         Ok(failed.unwrap_or(State::Success))
     }
 
-    /// A step's image must be pullable, so that a pipeline cannot run whatever happens to
-    /// be on the host, such as an image built there for another project. Only our pinned
-    /// clone image, or `--allow-local-images`, uses a local copy unasked.
     /// The daemon picks the addresses, unless the operator gave a range: then the first /28 of
     /// it that is free. The daemon refuses a taken one, so two runs never share a subnet.
     async fn create_network(&self, scope: &Scope) -> anyhow::Result<()> {
@@ -485,7 +542,17 @@ impl Executor {
         bail!("cannot create the run's network: every subnet of FLOWGRID_RUN_SUBNETS is in use")
     }
 
-    async fn pull(&self, image: &str) -> anyhow::Result<()> {
+    /// A step's image must be pullable by this run, with its login or none, so that a pipeline
+    /// cannot run whatever happens to be on the host, such as a private image pulled for another
+    /// project. Only our pinned clone image, or `--allow-local-images`, uses a local copy unasked.
+    async fn pull(&self, image: &str, login: Option<&Login>) -> anyhow::Result<()> {
+        if self.allow_local_images && login.is_some() {
+            tracing::warn!(
+                image,
+                "this runner has a registry login and --allow-local-images: any project can run \
+                 the images it pulls"
+            );
+        }
         if (self.allow_local_images || image == clone::IMAGE)
             && self
                 .docker
@@ -505,14 +572,40 @@ impl Executor {
         } else {
             format!("{image}:latest")
         };
+        let credentials = login.map(|login| DockerCredentials {
+            username: Some(login.username.clone()),
+            password: Some(login.password.clone()),
+            serveraddress: Some(login.registry.clone()),
+            ..Default::default()
+        });
+        let refused = |error: bollard::errors::Error| {
+            let hint = match login {
+                None => unsigned_hint(&error.to_string()),
+                Some(_) => "",
+            };
+            anyhow::Error::new(error).context(format!("cannot pull {image}{hint}"))
+        };
+        // Docker's own image store answers a pull by digest with the copy the host has, and asks
+        // no registry whether this login, or none, may have it. So the registry is asked first,
+        // whether or not the image looks to be here: it can be, under another name.
+        let by_digest = reference.contains('@') && !self.podman;
+        if by_digest && !(login.is_none() && self.public.holds(&reference)) {
+            self.docker
+                .inspect_registry_image(&reference, credentials.clone())
+                .await
+                .map_err(refused)?;
+            if login.is_none() {
+                self.public.add(&reference);
+            }
+        }
         let options = CreateImageOptionsBuilder::new()
             .from_image(&reference)
             .build();
         self.docker
-            .create_image(Some(options), None, None)
+            .create_image(Some(options), None, credentials)
             .try_collect::<Vec<_>>()
             .await
-            .with_context(|| format!("cannot pull {image}"))?;
+            .map_err(refused)?;
         Ok(())
     }
 
@@ -521,13 +614,13 @@ impl Executor {
         server: &Server,
         name: &str,
         scope: &Scope,
-        container: Container,
+        container: Container<'_>,
         log: &mut Log<'_>,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(State, Option<i64>)> {
         let deadline = Instant::now() + container.timeout;
         tokio::select! {
-            result = self.pull(&container.image) => result?,
+            result = self.pull(&container.image, container.login) => result?,
             () = cancelled(cancel) => return Ok((State::Cancelled, None)),
             () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
         }
@@ -689,6 +782,27 @@ impl std::error::Error for Gone {}
 #[cfg(test)]
 mod tests {
     use super::{State, after, run_subnets, step_caches};
+
+    #[test]
+    fn only_what_anyone_may_have_is_remembered_and_not_for_ever() {
+        let public = super::Public::default();
+        assert!(!public.holds("a@sha256:1"));
+        public.add("a@sha256:1");
+        assert!(public.holds("a@sha256:1"));
+        assert!(!public.holds("b@sha256:1"));
+        for i in 0..1000 {
+            public.add(&format!("x{i}"));
+        }
+        assert!(public.lock().len() <= 1000);
+    }
+
+    #[test]
+    fn a_refusal_without_a_login_says_so() {
+        for error in ["unauthorized", "denied: denied", "pull access denied for x"] {
+            assert!(!super::unsigned_hint(error).is_empty(), "{error}");
+        }
+        assert!(super::unsigned_hint("manifest unknown").is_empty());
+    }
 
     #[test]
     fn a_step_with_its_own_key_gets_no_cache() {

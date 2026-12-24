@@ -259,7 +259,7 @@ async fn the_entity_files_are_what_the_schema_generates() {
             "entity/{file} drifted from the schema: UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests"
         );
     }
-    assert_eq!(tables.len(), 59, "the schema has {} tables", tables.len());
+    assert_eq!(tables.len(), 61, "the schema has {} tables", tables.len());
 }
 
 #[tokio::test]

@@ -198,6 +198,21 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             "/api/v1/projects/{id}/secrets/{name}/delete",
             Need::Project(Maintainer),
         ),
+        ("GET", "/api/v1/registries", Admin),
+        ("POST", "/api/v1/registries", Admin),
+        ("POST", "/api/v1/registries/{id}", Admin),
+        ("POST", "/api/v1/registries/{id}/delete", Admin),
+        ("POST", "/api/v1/registries/{id}/grants", Admin),
+        (
+            "POST",
+            "/api/v1/registries/{id}/grants/{project}/delete",
+            Admin,
+        ),
+        (
+            "GET",
+            "/api/v1/projects/{id}/registries",
+            Need::Project(Maintainer),
+        ),
         ("GET", "/api/v1/projects/{id}", Need::Project(Viewer)),
         ("GET", "/api/v1/projects/{id}/runs", Need::Project(Viewer)),
         (
@@ -324,6 +339,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             .replace("{idx}", "1")
             .replace("{event}", "1")
             .replace("{name}", "NPM_TOKEN")
+            .replace("{project}", "1")
             + "?offset=0&signature=x&offsets=0&code=x&state=x";
         let request = |cookie: &str, bearer: &str| {
             Request::builder()

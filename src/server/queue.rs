@@ -6,7 +6,7 @@ use super::db::notify;
 use super::db::runs;
 use super::db::{self, Access, Tx};
 use super::repo::Repo;
-use super::{App, now, step_secrets};
+use super::{App, now, registries, step_secrets};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol::{Job, JobStep, State};
 
@@ -214,20 +214,36 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     };
     let mut limited = false;
     let mut taken = step_secrets::Taken::new();
+    let logins = registries::held(app, &access, &asking).await?;
     let mut steps = Vec::with_capacity(pipeline.steps.len());
     for s in pipeline.steps {
         let resolved = step_secrets::resolve(app, &access, &asking, &s.secrets, &mut taken).await?;
         limited |= resolved.limited;
+        let (mut image, mut login, mut refused) = (s.image, None, resolved.refused);
+        // Only a script step's image is the pipeline's: the built-in ones are public.
+        if s.uses.is_empty() && refused.is_empty() {
+            match registries::signed(app, &logins, &image) {
+                Ok(Some((full, found))) => (image, login) = (full, Some(found)),
+                Ok(None) => {}
+                Err(why) => refused = why,
+            }
+        }
         steps.push(JobStep {
-            image: s.image,
+            image,
             script: s.run,
             timeout_secs: s.timeout_secs,
             on_failure: s.on_failure,
             uses: s.uses,
             with: s.with,
             headers: s.headers,
-            secrets: resolved.given,
-            refused: resolved.refused,
+            // A step that will not start is sent none.
+            secrets: if refused.is_empty() {
+                resolved.given
+            } else {
+                Vec::new()
+            },
+            refused,
+            login,
         });
     }
     // One statement, so that pause, revoke, cancel and capacity cannot race with the claim. The

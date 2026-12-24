@@ -150,6 +150,93 @@ pub fn valid_image(image: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"./:_-@".contains(&b))
 }
 
+/// Where an image comes from and what it names there, as Docker reads a reference.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ImageRef<'a> {
+    /// The host of the registry: `docker.io` for Docker Hub.
+    pub registry: &'a str,
+    /// The repository there: `library/node`, `acme/app`.
+    pub repository: String,
+    /// `""`, `:tag`, `@sha256:...` or both.
+    pub suffix: &'a str,
+}
+
+impl ImageRef<'_> {
+    /// The name with the registry written out.
+    pub fn full(&self) -> String {
+        format!("{}/{}{}", self.registry, self.repository, self.suffix)
+    }
+}
+
+/// Splits an image reference. `None` for one that is not plainly a registry's, which is given no
+/// login. It may refuse what Docker takes, never read another registry out of it than Docker.
+pub fn image_ref(image: &str) -> Option<ImageRef<'_>> {
+    let word = |b: u8| b.is_ascii_alphanumeric();
+    let named = match image.split_once('@') {
+        Some((named, digest)) => {
+            let (algorithm, hex) = digest.split_once(':')?;
+            let length = match algorithm {
+                "sha256" => 64,
+                "sha512" => 128,
+                _ => return None,
+            };
+            let lower = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            (hex.len() == length && hex.bytes().all(lower)).then_some(named)?
+        }
+        None => image,
+    };
+    // A `:` after the last `/` starts the tag; before it, it is the registry's port.
+    let name = match named.rfind(':') {
+        Some(at) if !named[at..].contains('/') => {
+            let tag = &named[at + 1..];
+            let fine = |b: u8| word(b) || b"_.-".contains(&b);
+            let started = tag.bytes().next().is_some_and(|b| word(b) || b == b'_');
+            (started && tag.len() <= 128 && tag.bytes().all(fine)).then_some(&named[..at])?
+        }
+        _ => named,
+    };
+    let suffix = &image[name.len()..];
+    let (registry, path) = match name.split_once('/') {
+        Some((first, rest)) if first == "localhost" || first.contains(['.', ':']) => (first, rest),
+        // Docker takes a first part with a capital for a host too. It is none we would know.
+        Some((first, _)) if first.bytes().any(|b| b.is_ascii_uppercase()) => return None,
+        _ => ("docker.io", name),
+    };
+    let registry = match registry {
+        "index.docker.io" => "docker.io",
+        other => other,
+    };
+    let (host, port) = registry
+        .split_once(':')
+        .map_or((registry, None), |(host, port)| (host, Some(port)));
+    let label = |l: &str| {
+        !l.is_empty()
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| word(b) || b == b'-')
+    };
+    let digits = |p: &str| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && p.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && p.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    };
+    if !host.split('.').all(label) || !port.is_none_or(digits) || !path.split('/').all(part) {
+        return None;
+    }
+    let repository = if registry == "docker.io" && !path.contains('/') {
+        format!("library/{path}")
+    } else {
+        path.to_owned()
+    };
+    Some(ImageRef {
+        registry,
+        repository,
+        suffix,
+    })
+}
+
 fn valid_cache_path(path: &str) -> bool {
     path.len() <= 128
         && path.split('/').all(|part| {
@@ -722,5 +809,54 @@ mod tests {
         }
         assert_eq!(parse(b"steps:\n\xff", 1).unwrap_err().line, 2);
         assert!(parse(&[b'['; 60000], 1).is_err());
+    }
+
+    #[test]
+    fn an_image_names_the_registry_docker_would_ask() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        for (image, full) in [
+            ("node", "docker.io/library/node"),
+            ("node:24", "docker.io/library/node:24"),
+            ("acme/x", "docker.io/acme/x"),
+            ("index.docker.io/acme/x", "docker.io/acme/x"),
+            ("index.docker.io/node", "docker.io/library/node"),
+            ("docker.io/node", "docker.io/library/node"),
+            ("ghcr.io/acme/app:v1.2", "ghcr.io/acme/app:v1.2"),
+            ("localhost/x", "localhost/x"),
+            ("localhost:5000/x:1", "localhost:5000/x:1"),
+            // No `/`: a name of Docker Hub with a tag, not a host with a port.
+            ("localhost:5000", "docker.io/library/localhost:5000"),
+            ("GHCR.IO/acme/app", "GHCR.IO/acme/app"),
+            ("ghcr.io.example.com/a/b", "ghcr.io.example.com/a/b"),
+        ] {
+            assert_eq!(
+                image_ref(image).map(|r| r.full()).as_deref(),
+                Some(full),
+                "{image}"
+            );
+        }
+        let pinned = format!("ghcr.io/acme/app:1@{digest}");
+        let found = image_ref(&pinned).unwrap();
+        assert_eq!(found.repository, "acme/app");
+        assert_eq!(found.suffix, format!(":1@{digest}"));
+        assert_eq!(found.full(), pinned);
+        let short = "ghcr.io/a@sha256:abc";
+        for image in [
+            "",
+            "Node",
+            "Acme/x",
+            "ghcr.io/",
+            "ghcr.io//a",
+            "ghcr.io/Acme/x",
+            "ghcr.io/a/../b",
+            "ghcr.io/a:",
+            "ghcr.io/a:-x",
+            "-a.io/x",
+            "a.io:x/y",
+            "ghcr.io/a@sha1:abc",
+            short,
+        ] {
+            assert_eq!(image_ref(image), None, "{image}");
+        }
     }
 }

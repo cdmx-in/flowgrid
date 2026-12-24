@@ -65,6 +65,27 @@ const TABLE: &[(&str, &str, Cover)] = &[
         "/api/v1/projects/{id}/pipeline/validate",
         Exempt("parses the text it is sent and stores nothing"),
     ),
+    ("POST", "/api/v1/registries", Audit("registry.created")),
+    (
+        "POST",
+        "/api/v1/registries/{id}",
+        Audit("registry.replaced"),
+    ),
+    (
+        "POST",
+        "/api/v1/registries/{id}/grants",
+        Audit("registry.granted"),
+    ),
+    (
+        "POST",
+        "/api/v1/registries/{id}/grants/{project}/delete",
+        Audit("registry.revoked"),
+    ),
+    (
+        "POST",
+        "/api/v1/registries/{id}/delete",
+        Audit("registry.deleted"),
+    ),
     (
         "POST",
         "/api/v1/projects/{id}/secrets",
@@ -508,6 +529,41 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
             &admin,
             &json!({})
         )
+    );
+    let login =
+        json!({"registry": "ghcr.io", "username": "bot", "password": "a-long-enough-token"});
+    prove!(
+        "POST /api/v1/registries",
+        "registry.created",
+        post("/api/v1/registries", &admin, &login)
+    );
+    prove!(
+        "POST /api/v1/registries/{id}",
+        "registry.replaced",
+        post(
+            "/api/v1/registries/1",
+            &admin,
+            &json!({"username": "bot", "password": "another-long-enough-token"})
+        )
+    );
+    prove!(
+        "POST /api/v1/registries/{id}/grants",
+        "registry.granted",
+        post(
+            "/api/v1/registries/1/grants",
+            &admin,
+            &json!({"project_id": 1, "pull": "acme/*"})
+        )
+    );
+    prove!(
+        "POST /api/v1/registries/{id}/grants/{project}/delete",
+        "registry.revoked",
+        post("/api/v1/registries/1/grants/1/delete", &admin, &json!({}))
+    );
+    prove!(
+        "POST /api/v1/registries/{id}/delete",
+        "registry.deleted",
+        post("/api/v1/registries/1/delete", &admin, &json!({}))
     );
     prove!(
         "POST /api/v1/users/{id}/access",

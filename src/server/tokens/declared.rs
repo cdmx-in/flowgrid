@@ -162,6 +162,18 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/projects/{id}/secrets", No),
     ("POST", "/api/v1/projects/{id}/secrets", No),
     ("POST", "/api/v1/projects/{id}/secrets/{name}/delete", No),
+    // Registry logins are admin work, and a password only goes in by a person with a session.
+    ("GET", "/api/v1/registries", No),
+    ("POST", "/api/v1/registries", No),
+    ("POST", "/api/v1/registries/{id}", No),
+    ("POST", "/api/v1/registries/{id}/delete", No),
+    ("POST", "/api/v1/registries/{id}/grants", No),
+    (
+        "POST",
+        "/api/v1/registries/{id}/grants/{project}/delete",
+        No,
+    ),
+    ("GET", "/api/v1/projects/{id}/registries", No),
     ("GET", "/api/v1/projects/{id}", Read),
     ("GET", "/api/v1/projects/{id}/runs", Read),
     ("POST", "/api/v1/projects/{id}/runs", Write),

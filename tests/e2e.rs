@@ -1407,3 +1407,205 @@ fn two_steps(image: &str, step1: &str, step2: &str) -> String {
     };
     format!("steps:\n{}{}", step("step 1", step1), step("step 2", step2))
 }
+
+/// `registry:2` behind a password, on the loopback address, holding the private image
+/// `acme/private:1`, which has `/private.txt`. The daemon speaks plain http to 127.0.0.0/8.
+struct Registry {
+    name: String,
+    host: String,
+    /// Docker's own login, apart from the host's.
+    config: String,
+}
+
+const REGISTRY_IMAGE: &str =
+    "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373";
+const REGISTRY_PASSWORD: &str = "fake-registry-password-for-tests";
+/// `bot` and that password, as `htpasswd -B` writes them.
+const HTPASSWD: &str = "bot:$2b$05$xyeuV5110o2nBXs5g6.YLee8BR6GNQe4FUIjLACjsB4fNvJv.jWjm\n";
+const PRIVATE_TEXT: &str = "only-the-private-image-says-this";
+
+impl Registry {
+    /// Returns it, and the private image by digest. The host has no copy of the image after this.
+    async fn start(h: &mut Harness) -> anyhow::Result<(Self, String)> {
+        let port = free_port()?;
+        let auth = h.dir.join("auth");
+        std::fs::create_dir_all(&auth)?;
+        std::fs::write(auth.join("htpasswd"), HTPASSWD)?;
+        let registry = Self {
+            name: format!("flowgrid-e2e-registry-{port}"),
+            host: format!("127.0.0.1:{port}"),
+            config: h.dir.join("docker").display().to_string(),
+        };
+        let mount = format!("{}:/auth:ro", auth.display());
+        let listen = format!("{}:5000", registry.host);
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &registry.name,
+            "-p",
+            &listen,
+            "-v",
+            &mount,
+            "-e",
+            "REGISTRY_AUTH=htpasswd",
+            "-e",
+            "REGISTRY_AUTH_HTPASSWD_REALM=e2e",
+            "-e",
+            "REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd",
+            REGISTRY_IMAGE,
+        ])?;
+        let url = format!("http://{}/v2/", registry.host);
+        until("the registry", 30, async || {
+            Ok(h.http.get(&url).send().await.ok().map(drop))
+        })
+        .await?;
+
+        let tagged = format!("{}/acme/private:1", registry.host);
+        let file = h.dir.join("private.txt");
+        std::fs::write(&file, PRIVATE_TEXT)?;
+        docker(&["pull", "-q", ALPINE])?;
+        let container = format!("{}-build", registry.name);
+        docker(&["create", "--name", &container, ALPINE])?;
+        let built = docker(&[
+            "cp",
+            &file.display().to_string(),
+            &format!("{container}:/private.txt"),
+        ])
+        .and_then(|_| docker(&["commit", &container, &tagged]));
+        docker(&["rm", "-v", &container])?;
+        built?;
+        h.images.push(tagged.clone());
+        let config = registry.config.as_str();
+        docker(&[
+            "--config",
+            config,
+            "login",
+            &registry.host,
+            "-u",
+            "bot",
+            "-p",
+            REGISTRY_PASSWORD,
+        ])?;
+        docker(&["--config", config, "push", "-q", &tagged])?;
+        let pinned = docker(&[
+            "image",
+            "inspect",
+            "-f",
+            "{{index .RepoDigests 0}}",
+            &tagged,
+        ])?;
+        // The digest first: with the tag gone it goes too, and could not be named.
+        docker(&["rmi", &pinned, &tagged])?;
+        h.images.push(pinned.clone());
+        Ok((registry, pinned))
+    }
+}
+
+impl Drop for Registry {
+    fn drop(&mut self) {
+        let _ = docker(&["rm", "-fv", &self.name]);
+    }
+}
+
+/// A project added by URL with one step, `image` running `script`. Returns its API path and id.
+async fn image_project(
+    h: &Harness,
+    name: &str,
+    image: &str,
+    script: &str,
+) -> anyhow::Result<(String, i64)> {
+    let step = json!({"name": "use", "image": image, "run": script});
+    let form = json!({"name": name, "repo_url": REPO, "pipeline": format!("steps:\n  - {step}\n")});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    let id = answer["id"].as_i64().context("id")?;
+    Ok((format!("/api/v1/projects/{id}"), id))
+}
+
+/// Adds the registry's login and lets the project pull `acme/*` with it.
+async fn grant_login(h: &Harness, registry: &Registry, project: i64) -> anyhow::Result<()> {
+    let login =
+        json!({"registry": registry.host, "username": "bot", "password": REGISTRY_PASSWORD});
+    let (status, answer) = h.post("/api/v1/registries", &login).await?;
+    ensure!(status == StatusCode::OK, "add login: {status} {answer}");
+    let grants = format!("/api/v1/registries/{}/grants", answer["id"]);
+    let grant = json!({"project_id": project, "pull": "acme/*"});
+    let (status, answer) = h.post(&grants, &grant).await?;
+    ensure!(status == StatusCode::NO_CONTENT, "grant: {status} {answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_private_image_runs_and_its_login_is_in_no_step() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let (registry, pinned) = Registry::start(&mut h).await?;
+    let script = "cat /private.txt; echo; env; cat ~/.docker/config.json || echo no-config";
+    let tagged = format!("{}/acme/private:1", registry.host);
+    let (project, id) = image_project(&h, "allowed", &tagged, script).await?;
+    grant_login(&h, &registry, id).await?;
+    h.register("r", &[]).await?;
+    // Without --allow-local-images: the image is pulled, with the login.
+    let runner = h.start_runner_with("r", &[])?;
+    for _ in 0..2 {
+        let run = h.run(&project).await?;
+        let page = h.wait_state(&run, "success", 180).await?;
+        let log = logs(&page);
+        ensure!(
+            log.contains(PRIVATE_TEXT) && log.contains("no-config"),
+            "{page}"
+        );
+        ensure!(!log.contains(REGISTRY_PASSWORD), "{page}");
+    }
+    ensure!(!runner.output().contains(REGISTRY_PASSWORD));
+    ensure!(!h.server.output().contains(REGISTRY_PASSWORD));
+
+    // The same image by digest, which the host now has.
+    let (project, id) = image_project(&h, "pinned", &pinned, "cat /private.txt").await?;
+    let grants = h.json("/api/v1/registries").await?;
+    let grants_of = format!("/api/v1/registries/{}/grants", grants[0]["id"]);
+    let (status, answer) = h
+        .post(
+            &grants_of,
+            &json!({"project_id": id, "pull": "acme/private"}),
+        )
+        .await?;
+    ensure!(status == StatusCode::NO_CONTENT, "grant: {status} {answer}");
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "success", 180).await?;
+    ensure!(logs(&page).contains(PRIVATE_TEXT), "{page}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_project_cannot_run_a_cached_private_image_by_digest() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let (registry, pinned) = Registry::start(&mut h).await?;
+    let (allowed, id) = image_project(&h, "allowed", &pinned, "cat /private.txt").await?;
+    grant_login(&h, &registry, id).await?;
+    let (other, _) = image_project(&h, "other", &pinned, "cat /private.txt").await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner_with("r", &[])?;
+
+    let run = h.run(&allowed).await?;
+    h.wait_state(&run, "success", 180).await?;
+    // The image is on the host now, and a plain pull by digest would hand it over.
+    docker(&["image", "inspect", &pinned])?;
+
+    let refused = async || -> anyhow::Result<()> {
+        let run = h.run(&other).await?;
+        let page = h.wait_state(&run, "failure", 180).await?;
+        let log = logs(&page);
+        ensure!(!log.contains(PRIVATE_TEXT), "{page}");
+        ensure!(log.contains("no registry login of this project"), "{page}");
+        Ok(())
+    };
+    refused().await?;
+    // Also when the name it was pulled by is gone and only another one holds the image.
+    let alias = format!("flowgrid-e2e-alias-{}:1", h.port);
+    docker(&["tag", &pinned, &alias])?;
+    docker(&["rmi", &pinned])?;
+    let result = refused().await;
+    docker(&["rmi", &alias])?;
+    result
+}

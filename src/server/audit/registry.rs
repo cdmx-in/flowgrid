@@ -107,6 +107,13 @@ const F_PROJECT_SECRET: &[Field] = &[
     f("only_for", "Only for", V::List),
     f("value", "Value", V::Secret),
 ];
+const F_REGISTRY: &[Field] = &[
+    f("registry", "Registry", V::Text),
+    f("username", "User name", V::Text),
+    f("password", "Password or token", V::Secret),
+    f("projects", "Projects", V::List),
+];
+const F_GRANT: &[Field] = &[f("pull", "May pull", V::Text)];
 const F_DISABLED: &[Field] = &[f("disabled", "Disabled", V::Bool)];
 const F_ADMIN: &[Field] = &[f("admin", "Administrator", V::Bool)];
 const F_ROLE: &[Field] = &[f("role", "Access", V::Role)];
@@ -453,6 +460,61 @@ pub static DEFS: &[Def] = &[
     )
     .fields(F_PROJECT_SECRET)
     .value_of("name"),
+    d(
+        Audit,
+        "registry.created",
+        "Added a registry login",
+        Security,
+        Success,
+        I::Key,
+        Some(T::Integration),
+        "{actor} added the registry login {target}",
+    )
+    .fields(F_REGISTRY),
+    d(
+        Audit,
+        "registry.replaced",
+        "Replaced a registry login",
+        Security,
+        Warning,
+        I::Key,
+        Some(T::Integration),
+        "{actor} replaced the registry login {target}",
+    )
+    .fields(F_REGISTRY),
+    d(
+        Audit,
+        "registry.deleted",
+        "Deleted a registry login",
+        Security,
+        Warning,
+        I::Trash,
+        Some(T::Integration),
+        "{actor} deleted the registry login {target}",
+    )
+    .fields(F_REGISTRY),
+    d(
+        Audit,
+        "registry.granted",
+        "Granted a registry login",
+        Security,
+        Warning,
+        I::Key,
+        Some(T::Integration),
+        "{actor} let {project} pull with the registry login {target}",
+    )
+    .fields(F_GRANT),
+    d(
+        Audit,
+        "registry.revoked",
+        "Revoked a registry login",
+        Security,
+        Info,
+        I::Key,
+        Some(T::Integration),
+        "{actor} stopped {project} pulling with the registry login {target}",
+    )
+    .fields(F_GRANT),
     d(
         Audit,
         "runner.registered",

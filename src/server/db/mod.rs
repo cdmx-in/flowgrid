@@ -24,6 +24,7 @@ pub mod health;
 pub mod jenkins;
 pub mod notify;
 pub mod projects;
+pub mod registries;
 pub mod runners;
 pub mod runs;
 pub mod runs_home;

@@ -9,7 +9,7 @@ use super::auth::Caller;
 use super::db::runs;
 use super::db::secrets::{self, Listed, Only, Sealed};
 use super::db::{self, Access, Tx};
-use super::{App, Fail, now};
+use super::{App, Fail, now, registries};
 use crate::mask::Masker;
 use crate::pipeline::{self, Pipeline};
 use crate::protocol::{Job, Secret};
@@ -164,12 +164,14 @@ fn one(app: &App, run: &For<'_>, held: &[Sealed], name: &str) -> Result<(String,
 /// run's. A pull request and a run started by hand are neither, so no limit names them.
 // ponytail: the same as `pipeline::ref_matches` of the run conditions; keep the one when both are in.
 fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bool {
-    if !matches!(limit, "branch" | "tag") || limit != kind {
-        return false;
-    }
+    matches!(limit, "branch" | "tag") && limit == kind && glob(pattern, ref_name)
+}
+
+/// Whether `text` is the pattern, where `*` is any text (`/` too) and the rest is itself.
+pub fn glob(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = ref_name.strip_prefix(first) else {
+    let Some(mut rest) = text.strip_prefix(first) else {
         return false;
     };
     let Some(last) = parts.next_back() else {
@@ -184,13 +186,13 @@ fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bool {
     rest.ends_with(last)
 }
 
-/// After a claim is answered for: records which secrets went to the runner.
+/// After a claim is answered for: records which secrets and registry logins went to the runner.
 pub async fn sent(app: &App, runner_id: i64, job: &Job) {
-    let mut names: Vec<&str> = job
-        .steps
-        .iter()
-        .flat_map(|step| &step.secrets)
-        .map(|secret| secret.name.as_str())
+    let secrets = job.steps.iter().flat_map(|step| &step.secrets);
+    let logins = job.steps.iter().filter_map(|step| step.login.as_ref());
+    let mut names: Vec<String> = secrets
+        .map(|secret| secret.name.clone())
+        .chain(logins.map(|login| format!("{} as {}", login.registry, login.username)))
         .collect();
     names.sort_unstable();
     names.dedup();
@@ -232,10 +234,7 @@ impl Maskers {
 /// Keeps what the server hides in what a run's runner sends: what the run was given, and no
 /// more, or a pipeline could test its guesses at a secret by printing them.
 pub fn hide(app: &App, job: &Job) -> anyhow::Result<()> {
-    let secrets = job.steps.iter().flat_map(|step| &step.secrets);
-    let values = secrets.map(|secret| secret.value.as_str());
-    app.maskers
-        .keep(job.run_id, values.chain([job.clone_token.as_str()]))?;
+    app.maskers.keep(job.run_id, job.masked())?;
     Ok(())
 }
 
@@ -263,9 +262,15 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
         // ponytail: a secret deleted since then refuses its step here, so the step's others are
         // no longer hidden by the server. The runner still hides them.
         let mut taken = Taken::new();
+        let logins = registries::held(app, access, &asking).await?;
         for step in &pipeline.steps {
             let resolved = resolve(app, access, &asking, &step.secrets, &mut taken).await?;
             values.extend(resolved.given.into_iter().map(|secret| secret.value));
+            if step.uses.is_empty()
+                && let Ok(Some((_, login))) = registries::signed(app, &logins, &step.image)
+            {
+                values.push(login.password);
+            }
         }
     }
     // ponytail: the clone token of before the restart is not known here. The runner masks it.

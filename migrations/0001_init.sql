@@ -345,6 +345,36 @@ CREATE TABLE project_secret_refs (
   PRIMARY KEY (project_secret_id, kind, pattern)
 ) STRICT, WITHOUT ROWID;
 
+-- A login to a container registry, for the whole server: admins set it and grant it to projects.
+-- `registry` is the host an image names ('docker.io' for Docker Hub). Write-only: no API returns
+-- the password. Sealed with the purpose `registry-login:<registry>:<username>`, so that it opens
+-- for no other host or user. SET NULL from the user who set it.
+CREATE TABLE registry_logins (
+  id INTEGER PRIMARY KEY,
+  registry TEXT NOT NULL CHECK (length(registry) BETWEEN 1 AND 255
+    AND registry NOT GLOB '*[^a-z0-9.:-]*'),
+  username TEXT NOT NULL CHECK (length(username) BETWEEN 1 AND 255),
+  password BLOB NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+  UNIQUE (registry, username),
+  UNIQUE (id, registry)
+) STRICT;
+CREATE INDEX registry_logins_updated_by_user_id ON registry_logins (updated_by_user_id);
+
+-- Which project may pull with which login, and which repositories of its registry: one login for
+-- a project and a registry. `*` in `pull` is any text. The registry is the login's own.
+-- ON DELETE CASCADE: a pure child of the project and of the login.
+CREATE TABLE registry_grants (
+  project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  registry TEXT NOT NULL,
+  registry_login_id INTEGER NOT NULL,
+  pull TEXT NOT NULL CHECK (length(pull) BETWEEN 1 AND 255),
+  PRIMARY KEY (project_id, registry),
+  FOREIGN KEY (registry_login_id, registry) REFERENCES registry_logins (id, registry) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX registry_grants_registry_login_id ON registry_grants (registry_login_id, registry);
+
 -- ================================================================================================
 -- 4. Runners
 -- ================================================================================================

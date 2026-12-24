@@ -48,6 +48,9 @@ mod projects;
 #[cfg(test)]
 mod projects_tests;
 mod queue;
+mod registries;
+#[cfg(test)]
+mod registries_tests;
 mod repo;
 mod runner_api;
 mod runs_list;
@@ -525,6 +528,29 @@ fn routes() -> Vec<Route> {
             "/api/v1/projects/{id}/secrets/{name}/delete",
             project(Maintainer),
             post(step_secrets::delete),
+        ),
+        g("/api/v1/registries", Admin, get(registries::list)),
+        p("/api/v1/registries", Admin, post(registries::add)),
+        p("/api/v1/registries/{id}", Admin, post(registries::replace)),
+        p(
+            "/api/v1/registries/{id}/delete",
+            Admin,
+            post(registries::delete),
+        ),
+        p(
+            "/api/v1/registries/{id}/grants",
+            Admin,
+            post(registries::grant),
+        ),
+        p(
+            "/api/v1/registries/{id}/grants/{project}/delete",
+            Admin,
+            post(registries::revoke),
+        ),
+        g(
+            "/api/v1/projects/{id}/registries",
+            project(Maintainer),
+            get(registries::of_project),
         ),
         g("/api/v1/projects/{id}", project(Viewer), get(api::project)),
         g(

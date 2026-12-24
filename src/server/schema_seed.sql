@@ -49,6 +49,11 @@ INSERT INTO project_secrets (id, project_id, name, value, updated_at, updated_by
   VALUES (1, 2, 'DEPLOY_KEY', x'00', 1700000000, 2);
 INSERT INTO project_secret_refs (project_secret_id, kind, pattern) VALUES (1, 'branch', 'main'), (1, 'tag', 'v*');
 
+INSERT INTO registry_logins (id, registry, username, password, updated_at, updated_by_user_id)
+  VALUES (1, 'ghcr.io', 'acme-bot', x'00', 1700000000, 1), (2, 'docker.io', 'acme', x'00', 1700000000, 2);
+INSERT INTO registry_grants (project_id, registry, registry_login_id, pull)
+  VALUES (1, 'ghcr.io', 1, 'acme/*'), (2, 'ghcr.io', 1, 'acme/app'), (2, 'docker.io', 2, '*');
+
 INSERT INTO runners (id, name, capacity, credential_hash, protocol_version, restricted, last_seen_at)
   VALUES (1, 'build-01', 2, 'credential-hash-1', 2, 1, 1700000200);
 INSERT INTO runner_labels (runner_id, label) VALUES (1, 'linux'), (1, 'arm64'), (1, 'gpu');

@@ -30,6 +30,7 @@ mod health;
 mod jenkins;
 mod notify;
 mod projects;
+mod registries;
 mod runners;
 mod runs;
 mod secrets;
@@ -327,6 +328,7 @@ async fn seed(db: Db) -> anyhow::Result<Fixture> {
     jenkins::seed(&fixture).await?;
     notify::seed(&fixture).await?;
     projects::seed(&fixture).await?;
+    registries::seed(&fixture).await?;
     runners::seed(&fixture).await?;
     runs::seed(&fixture).await?;
     secrets::seed(&fixture).await?;
@@ -426,6 +428,7 @@ pub fn entries() -> Vec<Entry> {
     all.extend(jenkins::entries());
     all.extend(notify::entries());
     all.extend(projects::entries());
+    all.extend(registries::entries());
     all.extend(runners::entries());
     all.extend(runs::entries());
     all.extend(secrets::entries());

@@ -31,6 +31,11 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `secret.created` | security | success | key | Priya added the secret NPM_TOKEN to api-server |
 | `secret.replaced` | security | warning | key | Priya replaced the secret NPM_TOKEN of api-server |
 | `secret.deleted` | security | warning | trash | Priya deleted the secret NPM_TOKEN of api-server |
+| `registry.created` | security | success | key | Priya added the registry login GitHub |
+| `registry.replaced` | security | warning | key | Priya replaced the registry login GitHub |
+| `registry.deleted` | security | warning | trash | Priya deleted the registry login GitHub |
+| `registry.granted` | security | warning | key | Priya let api-server pull with the registry login GitHub |
+| `registry.revoked` | security | info | key | Priya stopped api-server pulling with the registry login GitHub |
 | `runner.registered` | runners | success | server | Runner build-01 registered |
 | `runner.token_created` | runners | info | key | Priya created a dedicated runner registration token |
 | `runner.paused` | runners | warning | pause | Priya paused runner build-01 |

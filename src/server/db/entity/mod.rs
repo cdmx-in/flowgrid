@@ -49,6 +49,8 @@ pub mod project_secrets;
 pub mod project_url_sources;
 pub mod projects;
 pub mod registration_tokens;
+pub mod registry_grants;
+pub mod registry_logins;
 pub mod runner_labels;
 pub mod runner_projects;
 pub mod runners;
@@ -114,6 +116,8 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<project_url_sources::Entity>(),
         describe::<projects::Entity>(),
         describe::<registration_tokens::Entity>(),
+        describe::<registry_grants::Entity>(),
+        describe::<registry_logins::Entity>(),
         describe::<runner_labels::Entity>(),
         describe::<runner_projects::Entity>(),
         describe::<runners::Entity>(),
