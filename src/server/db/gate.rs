@@ -199,7 +199,9 @@ pub async fn record(
         .text("), 0) END FROM json_each(")
         .bind(found)
         .text(
-            ") j JOIN findings f ON f.fingerprint = j.value ->> 'fingerprint' AND f.project_id = ",
+            // CROSS JOIN: SQLite keeps the report outside, and finds each finding by its index.
+            // The other way round, it reads the whole report once for every finding.
+            ") j CROSS JOIN findings f ON f.fingerprint = j.value ->> 'fingerprint' AND f.project_id = ",
         )
         .bind(run.project_id)
         .text(" WHERE true ON CONFLICT (run_id, finding_id) DO NOTHING")
