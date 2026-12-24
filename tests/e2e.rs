@@ -1436,12 +1436,13 @@ async fn only_the_step_that_lists_a_secret_has_it() -> anyhow::Result<()> {
     let page = h.wait_state(&run, "success", 90).await?;
 
     let log = |step: usize| page["steps"][step]["log"].as_str().unwrap_or_default();
+    // Step 0 is the checkout.
     ensure!(
-        log(1).contains(&format!("length={}\n", FAKE_VALUE.len()))
-            && log(1).contains("DEPLOY_PASS=***\n"),
+        log(2).contains(&format!("length={}\n", FAKE_VALUE.len()))
+            && log(2).contains("DEPLOY_PASS=***\n"),
         "the listing step:\n{page}"
     );
-    for other in [0, 2] {
+    for other in [1, 3] {
         ensure!(
             log(other).contains("length=0\n") && !log(other).contains("DEPLOY_PASS="),
             "step {other} has it:\n{page}"
@@ -1603,8 +1604,15 @@ impl Registry {
             "{{index .RepoDigests 0}}",
             &tagged,
         ])?;
-        // The digest first: with the tag gone it goes too, and could not be named.
-        docker(&["rmi", &pinned, &tagged])?;
+        // Which name takes the other with it depends on Docker's image store, so remove each on
+        // its own and check that neither is left: the tests are about what the host pulls.
+        let _ = docker(&["rmi", &tagged]);
+        let _ = docker(&["rmi", &pinned]);
+        ensure!(
+            docker(&["image", "inspect", &tagged]).is_err()
+                && docker(&["image", "inspect", &pinned]).is_err(),
+            "the private image is still on the host"
+        );
         h.images.push(pinned.clone());
         Ok((registry, pinned))
     }
