@@ -161,6 +161,13 @@ const F_ASKED: &[Field] = &[
     f("redactions", "Things hidden", V::Number),
     f("model_usage", "Tokens used", V::Number),
 ];
+const F_JUDGED: &[Field] = &[
+    f("finding", "Finding", V::Text),
+    f("model", "Model", V::Text),
+    f("bytes", "Bytes sent", V::Number),
+    f("redactions", "Things hidden", V::Number),
+    f("model_usage", "Tokens used", V::Number),
+];
 const F_EXPORT: &[Field] = &[f("format", "Format", V::Text)];
 const F_BROKEN: &[Field] = &[f("broken_entry", "First broken entry", V::Number)];
 const F_PRUNE: &[Field] = &[
@@ -389,6 +396,16 @@ pub static DEFS: &[Def] = &[
         I::Settings,
         Some(T::Project),
         "{actor} removed a security exception of {target}",
+    ),
+    d(
+        Audit,
+        "finding.rated",
+        "Answered the AI about a finding",
+        Projects,
+        Info,
+        I::Activity,
+        Some(T::Project),
+        "{actor} said whether the AI was right about a finding of {target}",
     ),
     d(
         Audit,
@@ -1262,6 +1279,17 @@ pub static DEFS: &[Def] = &[
         "{actor} asked the AI assistant about run {target} of {project}",
     )
     .fields(F_ASKED),
+    d(
+        Audit,
+        "ai.judged",
+        "Asked the AI about a finding",
+        Integrations,
+        Info,
+        I::Activity,
+        Some(T::Run),
+        "{actor} asked the AI assistant about a finding of run {target} of {project}",
+    )
+    .fields(F_JUDGED),
     d(
         Audit,
         "jenkins.connection_added",

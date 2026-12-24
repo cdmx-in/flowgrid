@@ -6,7 +6,6 @@ use super::App;
 use super::db::bitbucket;
 use super::poll::{Seen, clone_access, jwt};
 use crate::forge::{Error, answers, other};
-use crate::pipeline;
 use anyhow::Context;
 use serde_json::json;
 use std::sync::Arc;
@@ -161,18 +160,19 @@ impl Repo {
         Ok(seen)
     }
 
+    /// A file at a commit. `path` goes into the forge's address as it is: it is ours, or encoded.
     pub async fn file(
         &self,
         app: &App,
         name: &str,
+        path: &str,
         sha: &str,
         token: &str,
     ) -> Result<Option<Arc<Vec<u8>>>, Error> {
         match self {
-            Repo::Github { .. } => app.github.file(name, pipeline::FILE, sha, token).await,
+            Repo::Github { .. } => app.github.file(name, path, sha, token).await,
             Repo::Bitbucket { workspace, uuid } => {
-                let file = pipeline::FILE;
-                app.bitbucket.file(workspace, uuid, sha, file, token).await
+                app.bitbucket.file(workspace, uuid, sha, path, token).await
             }
         }
     }

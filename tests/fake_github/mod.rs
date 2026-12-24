@@ -27,6 +27,8 @@ pub struct Data {
     pub pulls: BTreeMap<u64, (String, String, String, bool)>,
     /// Commit to `.flowgrid.yml`.
     pub files: BTreeMap<String, String>,
+    /// Any other file, by path, at every commit.
+    pub sources: BTreeMap<String, String>,
     /// Repository ID to `owner/name`.
     pub repos: BTreeMap<i64, String>,
     /// Repository 1 takes this name as soon as its branches are listed.
@@ -208,6 +210,12 @@ async fn answer(
                 .unwrap_or_default();
             data.billed += 1;
             return match data.files.get(sha) {
+                Some(file) => file.clone().into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            };
+        }
+        ("GET", ["repos", _, _, "contents", path @ ..]) => {
+            return match data.sources.get(&path.join("/")) {
                 Some(file) => file.clone().into_response(),
                 None => StatusCode::NOT_FOUND.into_response(),
             };

@@ -20,6 +20,16 @@ pub struct Model {
     pub excepted_by_user_id: Option<i64>,
     pub excepted_reason: String,
     pub excepted_until_at: Option<i64>,
+    pub ai_verdict: Option<String>,
+    pub ai_fixable: bool,
+    pub ai_reason: String,
+    pub ai_fix: String,
+    pub ai_line: i64,
+    pub ai_model: String,
+    pub ai_at: Option<i64>,
+    pub ai_from_default: bool,
+    pub ai_rating: String,
+    pub ai_rated_by_user_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -359,6 +359,11 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/projects/{id}/findings/{finding}/rating",
+        Audit("finding.rated"),
+    ),
+    (
+        "POST",
         "/api/v1/runner/runs/{id}/steps/{idx}/log",
         Exempt("log chunks: many, small, and not a change of anything but the log"),
     ),
@@ -550,6 +555,18 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
             "/api/v1/projects/1/findings/1/exception/remove",
             &admin,
             &json!({})
+        )
+    );
+    sqlx::query("UPDATE findings SET ai_verdict = 'real' WHERE id = 1")
+        .execute(&app.db)
+        .await?;
+    prove!(
+        "POST /api/v1/projects/{id}/findings/{finding}/rating",
+        "finding.rated",
+        post(
+            "/api/v1/projects/1/findings/1/rating",
+            &admin,
+            &json!({"right": true})
         )
     );
     prove!(

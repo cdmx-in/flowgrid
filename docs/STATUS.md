@@ -793,6 +793,16 @@ check's run is refused as a duplicate of the build.
 | Deleted or `ignore`-everything pipeline file, a scanner with no report, new against known, an exception, pools, a fork, a report from the wrong step or too large | Pass, in `server/gate_tests.rs`, against the fake GitHub API with scripted runner calls |
 | The upgrade of a database made from the previous migration, with a row in every table | No row lost, no schema difference, foreign keys clean, the server opens it and is ready. On a made-up database, not a copy of real data |
 
+**Slice 1b, the model's opinion** ([SECURITY.md section 16](SECURITY.md#what-the-model-is-asked-about-findings)).
+Tested against the fake model server only: a comment telling the model to call a High finding a false
+alarm (it obeys; the check stays red and the finding still blocks), a planted secret (in no request
+and in no table), the per-project switch, a failing endpoint, one question per finding, and a
+maintainer's right or wrong. **No real model has been asked**, so nothing is known about how often its
+answers are right. Set-up: in *AI assistant*, the model `gpt-6-luna` through the gateway with a key of
+its own that has a monthly budget; the budget is the gateway's, Flowgrid caps only the number of
+questions (10 a check, 100 a day). A person is not notified of "not sure": it is shown on the page.
+The audit log's actor for a question is the server, not a kind of its own.
+
 **Not verified:** the check on a real runner from claim to verdict (its pieces are tested apart: the
 images and commands by hand, the hand-over of a report in `runner/docker.rs` without Docker, the
 server with scripted calls); real GitHub or Bitbucket; a large repository's time and report size; a

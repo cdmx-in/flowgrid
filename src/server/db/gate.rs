@@ -338,6 +338,13 @@ pub struct Row {
     pub excepted_until_at: Option<i64>,
     pub excepted_reason: String,
     pub excepted_by: Option<String>,
+    pub ai_verdict: Option<String>,
+    pub ai_fixable: bool,
+    pub ai_reason: String,
+    pub ai_fix: String,
+    pub ai_line: i64,
+    pub ai_model: String,
+    pub ai_right: Option<bool>,
     /// How many findings the check has in all, whatever `limit` cut.
     pub total: i64,
 }
@@ -349,7 +356,11 @@ pub async fn findings(c: &impl Conn, access: &Access, run_id: i64, limit: i64) -
                 f.path AS path, rf.line AS line, f.title AS title, rf.occurrences AS occurrences, \
                 rf.is_new AS is_new, f.excepted_until_at AS excepted_until_at, \
                 f.excepted_reason AS excepted_reason, \
-                COALESCE(NULLIF(u.name, ''), u.email) AS excepted_by, COUNT(*) OVER () AS total \
+                COALESCE(NULLIF(u.name, ''), u.email) AS excepted_by, f.ai_verdict AS ai_verdict, \
+                f.ai_fixable AS ai_fixable, f.ai_reason AS ai_reason, f.ai_fix AS ai_fix, \
+                f.ai_line AS ai_line, f.ai_model AS ai_model, \
+                CASE f.ai_rating WHEN 'right' THEN 1 WHEN 'wrong' THEN 0 END AS ai_right, \
+                COUNT(*) OVER () AS total \
          FROM run_findings rf \
            JOIN findings f ON f.id = rf.finding_id \
            LEFT JOIN users u ON u.id = f.excepted_by_user_id \
@@ -418,6 +429,221 @@ pub async fn except(
         .exec(c)
         .await?
         > 0)
+}
+
+// ---- The model's opinion -----------------------------------------------------------------------
+
+/// A check with its verdict, and where its files are read.
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct Triaging {
+    pub project_id: i64,
+    pub project: String,
+    pub number: i64,
+    pub sha: String,
+    pub on_default: bool,
+    pub forge: String,
+    pub full_name: String,
+    pub installation: Option<i64>,
+    pub github_repo_id: Option<i64>,
+    pub bitbucket_uuid: Option<String>,
+    pub workspace: Option<String>,
+}
+
+/// `None`: not a check that has its verdict, for the access.
+pub async fn triaging(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Triaging>> {
+    Sql::new(
+        "SELECT r.project_id AS project_id, p.name AS project, r.number AS number, r.sha AS sha, \
+                r.on_default_at IS NOT NULL AS on_default, p.source_kind AS forge, \
+                COALESCE(g.full_name, b.full_name, '') AS full_name, \
+                g.github_installation_id AS installation, g.github_repo_id AS github_repo_id, \
+                b.bitbucket_repo_uuid AS bitbucket_uuid, \
+                (SELECT slug FROM bitbucket_workspace) AS workspace \
+         FROM runs r JOIN projects p ON p.id = r.project_id \
+           LEFT JOIN project_github_sources g ON g.project_id = p.id \
+           LEFT JOIN project_bitbucket_sources b ON b.project_id = p.id \
+         WHERE r.gate = 'security' AND r.judged_at IS NOT NULL AND r.id = ",
+    )
+    .bind(run_id)
+    .within(access, "r.project_id")
+    .one(c)
+    .await
+}
+
+/// A finding to ask about.
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct Candidate {
+    pub id: i64,
+    pub tool: String,
+    pub rule: String,
+    pub severity: String,
+    pub path: String,
+    pub line: i64,
+    pub title: String,
+    /// What was made of it last time, and what a person said to that.
+    pub ai_verdict: Option<String>,
+    pub ai_right: Option<bool>,
+    /// Why a person once let it through, if one did.
+    pub excepted_reason: String,
+}
+
+/// The findings of a check that have no opinion that still stands, new and worst first. Not the
+/// leaked secrets, and not what has an exception. An opinion formed on another branch does not
+/// stand for the default branch: that branch's own files are read.
+pub async fn to_triage(
+    c: &impl Conn,
+    access: &Access,
+    run_id: i64,
+    now: i64,
+    stale_before: i64,
+    limit: i64,
+) -> Result<Vec<Candidate>> {
+    Sql::new(
+        "SELECT f.id AS id, f.tool AS tool, f.rule_name AS rule, f.severity AS severity, \
+                f.path AS path, rf.line AS line, f.title AS title, f.ai_verdict AS ai_verdict, \
+                CASE f.ai_rating WHEN 'right' THEN 1 WHEN 'wrong' THEN 0 END AS ai_right, \
+                f.excepted_reason AS excepted_reason \
+         FROM run_findings rf \
+           JOIN findings f ON f.id = rf.finding_id \
+           JOIN runs r ON r.id = rf.run_id \
+         WHERE f.tool != 'gitleaks' AND COALESCE(f.excepted_until_at, 0) <= ",
+    )
+    .bind(now)
+    .text(" AND (f.ai_at IS NULL OR f.ai_at <= ")
+    .bind(stale_before)
+    .text(" OR (f.ai_from_default = 0 AND r.on_default_at IS NOT NULL)) AND rf.run_id = ")
+    .bind(run_id)
+    .within(access, "f.project_id")
+    .text(
+        " ORDER BY rf.is_new DESC, \
+           CASE f.severity WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 \
+                ELSE 4 END, f.id LIMIT ",
+    )
+    .bind(limit)
+    .all(c)
+    .await
+}
+
+/// The files of a check in which a secret scanner, or a rule about secrets, found something.
+pub async fn secret_paths(c: &impl Conn, access: &Access, run_id: i64) -> Result<Vec<String>> {
+    #[derive(FromQueryResult)]
+    struct Path {
+        path: String,
+    }
+    let found: Vec<Path> = Sql::new(
+        "SELECT DISTINCT f.path AS path FROM run_findings rf JOIN findings f ON f.id = rf.finding_id \
+         WHERE (f.tool = 'gitleaks' OR instr(f.rule_name, 'secret') > 0) AND rf.run_id = ",
+    )
+    .bind(run_id)
+    .within(access, "f.project_id")
+    .all(c)
+    .await?;
+    Ok(found.into_iter().map(|p| p.path).collect())
+}
+
+/// The project of each finding a model has been asked about since `since`, of those the access
+/// sees: for the limit of a day, which keeps them few.
+pub async fn asked_since(c: &impl Conn, access: &Access, since: i64) -> Result<Vec<i64>> {
+    #[derive(FromQueryResult)]
+    struct Asked {
+        project_id: i64,
+    }
+    let found: Vec<Asked> =
+        Sql::new("SELECT project_id FROM findings WHERE ai_model != '' AND ai_at > ")
+            .bind(since)
+            .within(access, "project_id")
+            .all(c)
+            .await?;
+    Ok(found.into_iter().map(|a| a.project_id).collect())
+}
+
+/// An opinion as it is kept.
+#[derive(Clone, Debug, Default)]
+pub struct Opinion {
+    pub verdict: &'static str,
+    pub fixable: bool,
+    pub reason: String,
+    pub fix: String,
+    pub line: i64,
+    /// `""`: decided without a call.
+    pub model: String,
+    pub from_default: bool,
+}
+
+/// Keeps an opinion in place of the last one, and of what a person said to that one.
+pub async fn keep_opinion(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    finding_id: i64,
+    opinion: &Opinion,
+    now: i64,
+) -> Result<bool> {
+    Ok(Sql::new("UPDATE findings SET ai_verdict = ")
+        .bind(opinion.verdict)
+        .text(", ai_fixable = ")
+        .bind(opinion.fixable)
+        .text(", ai_reason = ")
+        .bind(opinion.reason.as_str())
+        .text(", ai_fix = ")
+        .bind(opinion.fix.as_str())
+        .text(", ai_line = ")
+        .bind(opinion.line)
+        .text(", ai_model = ")
+        .bind(opinion.model.as_str())
+        .text(", ai_from_default = ")
+        .bind(opinion.from_default)
+        .text(", ai_at = ")
+        .bind(now)
+        .text(", ai_rating = '', ai_rated_by_user_id = NULL WHERE id = ")
+        .bind(finding_id)
+        .text(" AND project_id = ")
+        .bind(project_id)
+        .within_role(access, "project_id", Role::Admin)
+        .exec(c)
+        .await?
+        > 0)
+}
+
+/// A maintainer says whether the opinion was right. `false`: no opinion to answer, or the access
+/// may not.
+pub async fn rate(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    finding_id: i64,
+    right: bool,
+) -> Result<bool> {
+    Ok(Sql::new("UPDATE findings SET ai_rating = ")
+        .bind(if right { "right" } else { "wrong" })
+        .text(", ai_rated_by_user_id = ")
+        .bind(access.user())
+        .text(" WHERE ai_verdict IS NOT NULL AND id = ")
+        .bind(finding_id)
+        .text(" AND project_id = ")
+        .bind(project_id)
+        .within_role(access, "project_id", Role::Maintainer)
+        .exec(c)
+        .await?
+        > 0)
+}
+
+/// Of the opinions a person has answered, how many were right.
+#[derive(Clone, Copy, Debug, Default, FromQueryResult, serde::Serialize)]
+pub struct Ratings {
+    pub right: i64,
+    pub rated: i64,
+}
+
+pub async fn ratings(c: &impl Conn, access: &Access, project_id: i64) -> Result<Ratings> {
+    Ok(Sql::new(
+        "SELECT COALESCE(SUM(ai_rating = 'right'), 0) AS \"right\", \
+                COALESCE(SUM(ai_rating != ''), 0) AS rated FROM findings WHERE project_id = ",
+    )
+    .bind(project_id)
+    .within(access, "project_id")
+    .one(c)
+    .await?
+    .unwrap_or_default())
 }
 
 // ---- Running a check again ---------------------------------------------------------------------

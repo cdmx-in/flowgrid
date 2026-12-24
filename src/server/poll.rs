@@ -311,7 +311,10 @@ impl Change {
             let why = "pull request from a fork: not run";
             return Ok(Some(queue::Plan::Skipped(why)));
         }
-        let Some(file) = project.repo.file(app, repo, &self.run.sha, token).await? else {
+        let file = project
+            .repo
+            .file(app, repo, pipeline::FILE, &self.run.sha, token);
+        let Some(file) = file.await? else {
             return Ok(None);
         };
         self.describe(app, project, repo, token).await?;

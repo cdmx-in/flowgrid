@@ -16,6 +16,60 @@ const RANK: Record<Finding["severity"], number> = { critical: 0, high: 1, medium
 const DAYS = ["7", "30", "90", "365"].map((value) => ({ value, label: value === "365" ? "A year" : `${value} days` }));
 
 const state = (f: Finding) => [f.blocks && "blocks", f.new && "new", f.excepted && "excepted"].filter((v): v is string => !!v);
+const VERDICT = { real: "Real", false_alarm: "False alarm", unsure: "Not sure" } as const;
+const advised = (f: Finding) => (!f.ai ? "none" : f.ai.would_pr ? "pr" : f.ai.verdict === null ? "rotate" : "no");
+const ADVICE: Record<string, string> = { pr: "Would open a PR", no: "No PR", rotate: "Rotate it", none: "Not asked" };
+
+const columnsWith = (read: (f: Finding) => void): DataColumn<Finding>[] => [
+  ...columns,
+  { id: "advice", header: "What to do", accessor: advised, sortable: true,
+    filter: { type: "select", label: "What to do", options: Object.entries(ADVICE).map(([value, label]) => ({ value, label })) },
+    render: (f) => !f.ai ? <span className="muted">Not asked</span> : (
+      <span className="chips">
+        <Chip tone={f.ai.would_pr ? "violet" : f.ai.verdict === null ? "warn" : "muted"}>{ADVICE[advised(f)]}</Chip>
+        <button type="button" className="ghost" onClick={() => read(f)}>Why</button>
+        {f.ai.right !== null && <span className="muted">{f.ai.right ? "Marked right" : "Marked wrong"}</span>}
+      </span>
+    ) },
+];
+
+/** What the model said, what the server makes of it, and a maintainer's answer to it. */
+function AdviceDialog({ project, finding, may, onClose, onSaved }: { project: number; finding: Finding | null; may: boolean; onClose: () => void; onSaved: () => Promise<unknown> }) {
+  const action = useAction();
+  const ai = finding?.ai;
+  const close = () => { action.reset(); onClose(); };
+  const answer = (right: boolean) => action.run(async () => {
+    await api(`/projects/${project}/findings/${finding!.id}/rating`, { right });
+    await onSaved();
+  });
+  return (
+    <Dialog open={!!ai} onClose={close} title="What to do" size="lg" busy={action.busy} error={action.error}
+      footer={<>
+        {may && ai?.verdict && <>
+          <button type="button" disabled={action.busy} aria-pressed={ai.right === true} onClick={() => answer(true)}>The answer was right</button>
+          <button type="button" disabled={action.busy} aria-pressed={ai.right === false} onClick={() => answer(false)}>The answer was wrong</button>
+        </>}
+        <button type="button" onClick={close}>Close</button>
+      </>}>
+      {ai && finding && (
+        <div className="stack">
+          <p><strong>{finding.title || finding.rule}</strong> in <code>{finding.path}{finding.line > 0 && `:${finding.line}`}</code></p>
+          <p>{ai.why}</p>
+          {ai.verdict && (
+            <dl className="advice">
+              <dt>The model says</dt><dd>{VERDICT[ai.verdict]}</dd>
+              <dt>Reason</dt><dd>{ai.reason}</dd>
+              {ai.fix && <><dt>How to fix it</dt><dd>{ai.fix}</dd></>}
+              {ai.line > 0 && <><dt>Line it quoted</dt><dd>{ai.line}</dd></>}
+              {ai.model && <><dt>Model</dt><dd><code>{ai.model}</code></dd></>}
+            </dl>
+          )}
+          {ai.verdict && <p className="muted">A model can be wrong, and a file can be written to mislead it. Nothing here changes whether the check passes.</p>}
+        </div>
+      )}
+    </Dialog>
+  );
+}
 
 const columns: DataColumn<Finding>[] = [
   { id: "title", header: "Finding", accessor: (f) => f.title || f.rule, searchable: true, searchBy: (f) => `${f.title} ${f.rule}`, sortable: true, hideable: false,
@@ -67,6 +121,7 @@ function ExceptionDialog({ project, finding, onClose, onSaved }: { project: numb
 /** The findings of one check, with what a maintainer may do about each. */
 function FindingList({ data, project, role, reload }: { data: Findings; project: number; role: Role; reload: () => Promise<unknown> }) {
   const [excepting, setExcepting] = useState<Finding | null>(null);
+  const [reading, setReading] = useState<number>();
   const action = useAction();
   if (!data.check) return null;
   const may = role === "maintainer" || role === "admin";
@@ -79,12 +134,13 @@ function FindingList({ data, project, role, reload }: { data: Findings; project:
     <>
       <Alert>{action.error}</Alert>
       {data.total > data.findings.length && <p className="notice">Showing {data.findings.length} of {data.total} findings: the new and the worst.</p>}
-      <DataTable tableKey="findings" rows={data.findings} rowId={(f) => String(f.id)} rowLabel={(f) => `${f.rule} in ${f.path}`} columns={columns}
+      <DataTable tableKey="findings" rows={data.findings} rowId={(f) => String(f.id)} rowLabel={(f) => `${f.rule} in ${f.path}`} columns={columnsWith((f) => setReading(f.id))}
         noun={["finding", "findings"]} csvName="flowgrid-findings"
         rowActions={may ? (f) => [f.excepted
           ? { id: "remove", label: "Remove the exception", run: () => action.run(async () => { await api(`/projects/${project}/findings/${f.id}/exception/remove`, {}); await reload(); }) }
           : { id: "except", label: "Make an exception", run: () => setExcepting(f) }] : undefined} />
       <ExceptionDialog project={project} finding={excepting} onClose={() => setExcepting(null)} onSaved={reload} />
+      <AdviceDialog project={project} finding={data.findings.find((f) => f.id === reading) ?? null} may={may} onClose={() => setReading(undefined)} onSaved={reload} />
     </>
   );
 }
@@ -134,6 +190,10 @@ export function SecurityTab({ p }: { p: Project }) {
         pipeline says. The commit's <code>flowgrid/security</code> status turns red for a new secret, a new high or critical
         finding, or a scanner that did not finish.
       </p>
+      <p className="muted">
+        Where the AI assistant is on for this project, it is also shown the code around a finding (no leaked secret, and no
+        file one was found in) and says whether it would open a pull request. It opens none and changes no result.
+      </p>
       {!enabled && (
         <>
           <p className="notice">Off. It needs a runner registered for security checks, or the runs wait.</p>
@@ -151,6 +211,7 @@ export function SecurityTab({ p }: { p: Project }) {
       {data.check ? (
         <>
           <CheckLine check={data.check} />
+          {!!data.ratings?.rated && <p className="muted">Of {data.ratings.rated} answers from the AI that a person rated, {data.ratings.right} were right.</p>}
           {p.role !== "viewer" && <p><RunAgain check={data.check} /></p>}
           <FindingList data={data} project={p.id} role={p.role} reload={reload} />
         </>
@@ -164,7 +225,8 @@ export function SecurityTab({ p }: { p: Project }) {
 
 /** On the page of a check: what its scanners found. */
 export function RunFindings({ run }: { run: Run }) {
-  const { data, error, status, reload } = useData<Findings>(`/runs/${run.id}/findings`, run.live ? 3000 : 0);
+  // The model is asked after the check has ended, so the page keeps looking.
+  const { data, error, status, reload } = useData<Findings>(`/runs/${run.id}/findings`, run.live ? 3000 : 10000);
   if (!data) return <Loading error={error} status={status} />;
   return (
     <Section icon="shield_check" tone="teal" title="Findings">

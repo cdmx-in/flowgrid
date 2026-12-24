@@ -391,6 +391,8 @@ pub async fn finish(app: &App, run_id: i64, state: State, error: &str) -> anyhow
     // A check is not its runner's to pass.
     let (state, error) = super::gate::verdict(app, run_id, state, error).await?;
     end(app, run_id, state.as_str(), &error).await?;
+    // What the model makes of a check's findings. It changes nothing above, and nothing waits.
+    super::triage::start(app.clone(), run_id);
     Ok(())
 }
 

@@ -57,8 +57,10 @@ pub async fn seed(f: &Fixture) -> anyhow::Result<()> {
         }
         sqlx::query(
             "INSERT INTO findings (id, project_id, fingerprint, tool, rule_name, severity, path,
-                                   title, first_seen_at, last_seen_at)
-             VALUES (?, ?, ?, 'semgrep', 'rule', 'high', 'a.py', 'title', 1, 1)",
+                                   title, first_seen_at, last_seen_at, ai_verdict, ai_model,
+                                   ai_at, ai_rating)
+             VALUES (?, ?, ?, 'semgrep', 'secret-rule', 'high', 'a.py', 'title', 1, 1, 'real',
+                     'm', 10, 'right')",
         )
         .bind(finding_of(i))
         .bind(project)
@@ -185,6 +187,66 @@ pub fn entries() -> Vec<Entry> {
             |f, a, index| async move {
                 let exception = Some(("accepted", 1_000));
                 Ok(gate::except(&f.db, &a, f.pid(index), finding_of(index), exception).await?)
+            },
+        ),
+        Entry::read("gate::triaging", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                if let Some(check) = gate::triaging(&f.db, &a, check_of(index)).await? {
+                    seen.push(check.project_id);
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("gate::to_triage", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                for _ in gate::to_triage(&f.db, &a, check_of(index), 100, 50, 10).await? {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("gate::secret_paths", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                for _ in gate::secret_paths(&f.db, &a, check_of(index)).await? {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("gate::asked_since", 1, |f, a| async move {
+            Ok(gate::asked_since(&f.db, &a, 0).await?)
+        }),
+        Entry::read("gate::ratings", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                if gate::ratings(&f.db, &a, f.pid(index)).await?.rated > 0 {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::write(
+            "gate::keep_opinion",
+            Role::Admin,
+            false,
+            |f, a, index| async move {
+                let opinion = gate::Opinion {
+                    verdict: "unsure",
+                    ..gate::Opinion::default()
+                };
+                let finding = finding_of(index);
+                Ok(gate::keep_opinion(&f.db, &a, f.pid(index), finding, &opinion, 5).await?)
+            },
+        ),
+        Entry::write(
+            "gate::rate",
+            Role::Maintainer,
+            false,
+            |f, a, index| async move {
+                Ok(gate::rate(&f.db, &a, f.pid(index), finding_of(index), false).await?)
             },
         ),
         // Read by those who may start a run, so it is tried like a write.

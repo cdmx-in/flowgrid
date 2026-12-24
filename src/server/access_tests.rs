@@ -216,6 +216,11 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             "/api/v1/projects/{id}/findings/{finding}/exception/remove",
             Need::Project(Maintainer),
         ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/findings/{finding}/rating",
+            Need::Project(Maintainer),
+        ),
         ("GET", "/api/v1/runs/{id}/timing", Need::Run(Viewer)),
         ("GET", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/settings", Admin),

@@ -72,9 +72,21 @@ export interface Finding {
   /** New against the default branch when the check ran; whether it keeps a commit from passing, as exceptions are now. */
   new: boolean; blocks: boolean;
   excepted: { by: string | null; reason: string; until: number } | null;
+  ai: Advice | null;
+}
+/** What the model made of a finding and what follows from it. `verdict` null: a leaked secret, not asked. */
+export interface Advice {
+  verdict: "real" | "false_alarm" | "unsure" | null;
+  would_pr: boolean; why: string; reason: string; fix: string; line: number; model: string;
+  /** What a person said of it. */
+  right: boolean | null;
 }
 /** `check`: whose findings these are. `latest`: a newer check of the default branch that has no verdict. */
-export interface Findings { check: Check | null; latest: Check | null; total: number; findings: Finding[] }
+export interface Findings {
+  check: Check | null; latest: Check | null; total: number; findings: Finding[];
+  /** Of the project's rated answers, how many were right. Not of one run. */
+  ratings: { right: number; rated: number } | null;
+}
 export interface Project {
   id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;
   labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;

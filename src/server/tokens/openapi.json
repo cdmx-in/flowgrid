@@ -839,9 +839,11 @@
                       "count": 1,
                       "new": true,
                       "blocks": true,
-                      "excepted": null
+                      "excepted": null,
+                      "ai": null
                     }
-                  ]
+                  ],
+                  "ratings": null
                 }
               }
             }
@@ -972,9 +974,11 @@
                       "count": 1,
                       "new": true,
                       "blocks": true,
-                      "excepted": null
+                      "excepted": null,
+                      "ai": null
                     }
-                  ]
+                  ],
+                  "ratings": null
                 }
               }
             }
@@ -2351,6 +2355,63 @@
               "until"
             ],
             "additionalProperties": false
+          },
+          "ai": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What the model made of the finding, and what follows from that by the server's rules. It decides nothing",
+            "properties": {
+              "verdict": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "real, false_alarm or unsure. null for a leaked secret, about which no model is asked"
+              },
+              "would_pr": {
+                "type": "boolean",
+                "description": "Whether a pull request would be opened. None is"
+              },
+              "why": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "description": "Written by a model: text, never markup"
+              },
+              "fix": {
+                "type": "string",
+                "description": "Written by a model: text, never markup"
+              },
+              "line": {
+                "type": "integer",
+                "description": "The line it quoted. 0: none"
+              },
+              "model": {
+                "type": "string",
+                "description": "Empty: decided without a call"
+              },
+              "right": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "What a person said of it"
+              }
+            },
+            "required": [
+              "verdict",
+              "would_pr",
+              "why",
+              "reason",
+              "fix",
+              "line",
+              "model",
+              "right"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -2364,7 +2425,8 @@
           "count",
           "new",
           "blocks",
-          "excepted"
+          "excepted",
+          "ai"
         ],
         "additionalProperties": false
       },
@@ -2402,13 +2464,34 @@
             "items": {
               "$ref": "#/components/schemas/Finding"
             }
+          },
+          "ratings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Of the project's answers from the model that a person rated, how many were right. null for one run",
+            "properties": {
+              "right": {
+                "type": "integer"
+              },
+              "rated": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "right",
+              "rated"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "check",
           "latest",
           "total",
-          "findings"
+          "findings",
+          "ratings"
         ],
         "additionalProperties": false
       }

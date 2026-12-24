@@ -471,9 +471,23 @@ CREATE TABLE findings (
   excepted_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
   excepted_reason TEXT NOT NULL DEFAULT '',
   excepted_until_at INTEGER,                    -- NULL: no exception
+  -- What the model made of it, if it was asked. Read by the pages only: no verdict of a check
+  -- looks here. The quoted line is checked and then kept as a number, not as source text.
+  ai_verdict TEXT CHECK (ai_verdict IN ('real', 'false_alarm', 'unsure')),   -- NULL: not asked
+  ai_fixable INTEGER NOT NULL DEFAULT 0 CHECK (ai_fixable IN (0, 1)),
+  ai_reason TEXT NOT NULL DEFAULT '',
+  ai_fix TEXT NOT NULL DEFAULT '',
+  ai_line INTEGER NOT NULL DEFAULT 0 CHECK (ai_line >= 0),       -- of the quoted line. 0: none
+  ai_model TEXT NOT NULL DEFAULT '',            -- '': decided without a call
+  ai_at INTEGER,
+  ai_from_default INTEGER NOT NULL DEFAULT 0 CHECK (ai_from_default IN (0, 1)),
+  ai_rating TEXT NOT NULL DEFAULT '' CHECK (ai_rating IN ('', 'right', 'wrong')),   -- a person's answer
+  -- SET NULL: who answered may be gone; the audit log keeps the name.
+  ai_rated_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
   UNIQUE (project_id, fingerprint)
 ) STRICT;
 CREATE INDEX findings_excepted_by_user_id ON findings (excepted_by_user_id);
+CREATE INDEX findings_ai_rated_by_user_id ON findings (ai_rated_by_user_id);
 
 -- Which findings a run saw, how often, and whether that is new against the default branch.
 -- ON DELETE CASCADE from both: a pure join.

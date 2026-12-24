@@ -185,6 +185,11 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
         "/api/v1/projects/{id}/findings/{finding}/exception/remove",
         No,
     ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/rating",
+        No,
+    ),
     // The AI assistant: its connection is admin work.
     ("GET", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/settings", No),

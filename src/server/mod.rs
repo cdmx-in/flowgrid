@@ -70,6 +70,7 @@ mod sso_admin;
 mod sso_tests;
 mod timing;
 mod tokens;
+mod triage;
 #[cfg(test)]
 mod userpages_tests;
 mod users;
@@ -557,6 +558,11 @@ fn routes() -> Vec<Route> {
             "/api/v1/projects/{id}/findings/{finding}/exception/remove",
             project(Maintainer),
             post(findings::unexcept),
+        ),
+        p(
+            "/api/v1/projects/{id}/findings/{finding}/rating",
+            project(Maintainer),
+            post(findings::rate),
         ),
         g("/api/v1/runs/{id}/timing", run(Viewer), get(timing::get)),
         g("/api/v1/ai/settings", Admin, get(ai::settings)),

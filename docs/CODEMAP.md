@@ -120,7 +120,8 @@ flowgrid/
 │   │   ├── explain.rs       ★  ✓ "why did it fail" and "why was it slow": the one function everything sent passes through, what of an answer is shown
 │   │   ├── gate.rs          ★  ✓ the security check: its fixed steps, taking a scanner's report, the verdict
 │   │   ├── sarif.rs         ★  ✓ a scanner's report from a hostile repository: bounded, one pass, no source text kept
-│   │   ├── findings.rs      ★  ✓ the findings routes, exceptions, running a check again
+│   │   ├── findings.rs      ★  ✓ the findings routes, exceptions, rating an answer, running a check again
+│   │   ├── triage.rs        ★  ✓ what a model is asked about findings, what may be sent, and what follows from its answer. Changes no verdict
 │   │   ├── gate_tests.rs       ✓ the check end to end: nothing in a repository turns it off, new against old, pools, hostile reports
 │   │   ├── mcp.rs           ★  ✓ `POST /mcp`: the protocol and the seven tools, with the permissions of the API token
 │   │   ├── ai_tests.rs, mcp_tests.rs, fake_openai.rs  ✓ against a fake model server: off means nothing sent, planted secrets, injection; the protocol and the tools' permissions
@@ -143,7 +144,7 @@ flowgrid/
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
 │   │   │   ├── ai.rs           ✓ the AI assistant's settings and the per-project switch
-│   │   │   ├── gate.rs         ✓ the security check's runs, findings and exceptions
+│   │   │   ├── gate.rs         ✓ the security check's runs, findings, exceptions and the model's opinions
 │   │   │   ├── notify.rs, jenkins.rs, shipping.rs, health.rs  ✓ channels and the outbox, the importer, log shipping, whole-server counts
 │   │   │   ├── audit/          ✓ both logs: `write.rs`, `read.rs`, `maintain.rs`, `names.rs` (the facts an entry names)
 │   │   │   ├── entity_tests.rs ✓ the entity files and the compiled entities against the schema

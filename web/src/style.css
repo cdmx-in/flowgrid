@@ -1268,3 +1268,7 @@ a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focu
 .finding code { color: var(--muted); }
 .dt td .chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; min-width: 0; }
 .finding-excepted { overflow-wrap: anywhere; color: var(--muted); }
+.advice { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-3); }
+.advice dt { color: var(--muted); }
+.advice dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 600px) { .advice { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); } }

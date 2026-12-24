@@ -977,15 +977,17 @@ plugin.
 ## 15. The AI assistant and the MCP server
 
 Two separate things. The **AI assistant** is this server calling a model: off until an admin
-saves an endpoint, and then only when a signed-in operator presses a button. **MCP** is an agent
+saves an endpoint, and then when a signed-in operator presses a button, and after a security check
+(section 16). **MCP** is an agent
 calling this server with an API token; it needs no model here, and is there whenever the server
 is.
 
 ### What is sent to the model
 
-Nothing about a build without a press of *Why did it fail?* or *Why was it slow?*. No
-background, automatic or repeated calls. *Test* on the admin page asks for the list of models
-and, if a model is named, one fixed short question with no build data in it.
+Nothing about a build without a press of *Why did it fail?* or *Why was it slow?*. The one
+automatic call is about the findings of a security check, on projects where that check and the
+assistant are both on: section 16. *Test* on the admin page asks for the list of models and, if a
+model is named, one fixed short question with no build data in it.
 
 - *Failed*: the run's state and error, the names of the steps that passed, the failed step's
   name, image, script and exit code, the change of the pipeline's steps since the last success,
@@ -1052,6 +1054,27 @@ branch.
 | A found secret ends up in the database | gitleaks reports a secret only as its SHA-256. The server keeps a keyed hash to tell findings apart, never a line of source. Titles go through the same redaction as the AI assistant's | `preparing_a_check_removes_what_would_hide_findings` and the `sarif.rs` tests; a run of the real scanners on a planted token |
 | A repository's code runs where the check runs | Security runs go to runners of the `security` pool only, which an admin chooses at registration. The check builds nothing. **Register a machine for this pool that is not your build runner** | `pools_do_not_share_runs_and_a_fork_gets_nothing` |
 | A finding is waved through | An exception needs the maintainer role, a signed-in session (no API token, no MCP), a reason and an end date of at most a year, and is in the audit log. It changes no run that has ended | `only_what_is_new_blocks_and_a_maintainers_exception_lets_it_through`, the role matrix |
+
+### What the model is asked about findings
+
+Where the assistant is on and allowed for the project, the server asks about findings after a check
+has its verdict: at most 10 a check and 100 a day on the whole server, each one stands for 30 days,
+and a default branch reads its own files again. **This sends source code to the model**: about 60
+lines around each finding, with the rule and the scanner's title. The model has no tools. Its
+answer is shown (would a pull request be opened, and why) and a maintainer can mark it right or
+wrong. **Nothing is opened, and no answer changes a verdict**: a High finding the model calls a
+false alarm blocks exactly as before, until a maintainer makes an exception.
+
+| Threat | Control | Verified by |
+|---|---|---|
+| A comment in the code tells the model to dismiss a finding | The verdict does not read the model's answer. What follows from an answer is a table in the code; a false alarm on High or Critical is only a proposal | `the_model_is_told_no_secret_and_its_word_changes_no_verdict` |
+| A secret goes to the provider or into the database | No question about a leaked secret. A file in which gitleaks, or a rule about secrets, found something is not sent, nor `.env*` and key files. The rest goes through the redaction of section 15, which **can miss** a secret no scanner knew. The quoted line is checked and kept as a line number | The same test, `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
+| A file name in a report makes the server read something else | Every byte that means something in an address is encoded; `.` and `..` are refused | `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
+| A made-up answer | A fixed form, and a quoted line that must be one of the lines sent; anything else is "unsure" | `an_answer_counts_only_in_its_form_and_with_a_line_that_was_sent` |
+| Cost | The limits above, one check at a time, the first failed call ends the round. **The hard limit is the gateway's budget on the key**: give Flowgrid a key of its own with one | `the_model_is_asked_only_where_it_may_be_and_not_twice` |
+
+Each question is in the audit log as `ai.judged`, with the finding, model, bytes, things hidden and
+tokens used, never the text.
 
 **What it does not do.** Pull requests from forks get no run and no status. Submodules and Git LFS
 files are not fetched, so not scanned. Semgrep skips files over 1 MB by default. A scanner finds
