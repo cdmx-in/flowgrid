@@ -777,12 +777,14 @@ async fn with_no_passed_check_of_the_default_branch_everything_is_new() -> anyho
 async fn checks_that_wait_hold_back_no_build_and_end_with_the_switch() -> anyhow::Result<()> {
     let w = world().await?;
     let cookie = super::tests::log_in(&w.app, "").await?;
-    // As many checks as may wait, as where no security runner is registered.
+    // As many checks as may wait, as where no security runner is registered. They are another
+    // project's: one project is held to far fewer.
+    fixtures::project(&w.app.db, "other", "https://example.com/r", "", "steps: []").await?;
     sql(
         &w,
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
          INSERT INTO runs (project_id, number, state, kind, sha, gate, pool, created_at)
-         SELECT 1, 1000 + i, 'queued', 'manual', 'filler', 'security', 'security', 0 FROM n",
+         SELECT 2, 1000 + i, 'queued', 'manual', 'filler', 'security', 'security', 0 FROM n",
     )
     .await?;
     push(&w, "topic", '3');
@@ -1005,6 +1007,179 @@ async fn a_deploy_run_is_no_build() -> anyhow::Result<()> {
     };
     assert!(told('3'));
     assert!(!told('4'), "a deploy run posted a commit status");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+/// The waiting checks' projects and commits, in the order a runner is given them.
+async fn taken(w: &World) -> anyhow::Result<Vec<(i64, char)>> {
+    let mut checks = Vec::new();
+    while let Some(claimed) = queue::claim(&w.app, w.runner).await? {
+        let commit = claimed.job.commit.chars().next().context("no commit")?;
+        checks.push((claimed.job.project_id, commit));
+    }
+    Ok(checks)
+}
+
+const WAITING: &str = "SELECT COUNT(*) FROM runs WHERE state = 'queued' AND gate != ''";
+
+#[tokio::test]
+async fn one_repository_cannot_fill_the_queue_of_checks() -> anyhow::Result<()> {
+    let w = world().await?;
+    edit(&w.fake, |d| {
+        for i in 0..60 {
+            let commit = format!("{:040x}", 0xa000 + i);
+            d.branches.insert(format!("b{i:02}"), commit.clone());
+            d.files.insert(commit, super::poll_tests::FILE.into());
+        }
+    });
+    cycle(&w.app).await?;
+    let cap = i64::try_from(queue::PROJECT_CHECKS_CAP)?;
+    // The builds are all made, and the checks that found no room wait for one.
+    assert_eq!(count(&w, WAITING).await?, cap);
+    let builds = "SELECT COUNT(*) FROM runs WHERE gate = ''";
+    assert_eq!(count(&w, builds).await?, 60);
+    let said: String = sqlx::query_scalar("SELECT poll_error FROM project_polls")
+        .fetch_one(&w.app.db)
+        .await?;
+    assert!(said.contains("checks waiting"), "{said}");
+
+    // The default branch's is made all the same.
+    push(&w, "main", '4');
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '4').await?, 1);
+
+    // A poll that finds no room asks the forge for no pipeline file again.
+    let billed = || w.fake.data.lock().unwrap().billed;
+    let before = billed();
+    cycle(&w.app).await?;
+    assert_eq!(billed(), before);
+
+    // As checks are taken, the rest are queued.
+    let before = count(&w, "SELECT COUNT(*) FROM runs WHERE gate != ''").await?;
+    for _ in 0..3 {
+        queue::claim(&w.app, w.runner).await?.context("no check")?;
+    }
+    cycle(&w.app).await?;
+    let after = count(&w, "SELECT COUNT(*) FROM runs WHERE gate != ''").await?;
+    assert!(after > before && count(&w, WAITING).await? <= cap + 1);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn checks_are_taken_from_each_project_in_turn() -> anyhow::Result<()> {
+    let w = world().await?;
+    let other = fixtures::project(&w.app.db, "other", "https://example.com/r", "", "steps: []");
+    let other = other.await?;
+    for (project_id, commit, on_default_at) in
+        [(1, '3', None), (1, '4', Some(1)), (other, '5', None)]
+    {
+        let run = queue::NewRun {
+            project_id,
+            kind: "branch",
+            ref_name: commit.to_string(),
+            sha: sha(commit),
+            on_default_at,
+            gate: gate::SECURITY,
+            ..queue::NewRun::default()
+        };
+        let tx = w.app.store.begin().await?;
+        queue::insert(&tx, &run, &queue::Plan::Run(gate::pipeline())).await?;
+        tx.commit().await?;
+    }
+    // Project 1 has three waiting, all made before the other's one: '1', the default branch's
+    // from the start, '3', and '4' of its default branch since.
+    let order = [(1, '1'), (other, '5'), (1, '4'), (1, '3')];
+    assert_eq!(taken(&w).await?, order);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_waiting_check_of_a_ref_that_moved_is_dropped_until_the_ref_is_back() -> anyhow::Result<()>
+{
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    let state = |c: char| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT group_concat(state) FROM runs WHERE sha = ? AND gate != ''",
+        )
+        .bind(sha(c))
+        .fetch_one(&w.app.db)
+    };
+    // Two branches at one commit: its check stays while either is there.
+    push(&w, "other", '6');
+    push(&w, "topic", '6');
+    cycle(&w.app).await?;
+    push(&w, "other", '3');
+    cycle(&w.app).await?;
+    assert_eq!(state('6').await?, "queued");
+
+    push(&w, "other", '4');
+    cycle(&w.app).await?;
+    assert_eq!(state('3').await?, "cancelled");
+    assert_eq!(state('4').await?, "queued");
+    assert_eq!(status(&w, '3').await?.as_deref(), Some("error"));
+
+    // Pushed back: the commit is checked after all.
+    push(&w, "other", '3');
+    cycle(&w.app).await?;
+    assert_eq!(state('3').await?, "cancelled,queued");
+    assert_eq!(state('4').await?, "cancelled");
+    assert_eq!(status(&w, '3').await?.as_deref(), Some("pending"));
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_branchs_check_is_not_the_default_branchs_pass() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    assert_eq!(pushed(&w, "topic", '3', &clean()).await?, "success");
+    // The default branch is fast-forwarded to it: it gets a check of its own.
+    push(&w, "main", '3');
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '3').await?, 2);
+    let of_default = "SELECT COUNT(*) FROM runs WHERE gate != '' AND on_default_at IS NOT NULL \
+                      AND sha LIKE '3%' AND state = 'success'";
+    assert_eq!(count(&w, of_default).await?, 0);
+    assert_eq!(scan(&w, clean(), None).await?, ended('3', "success", ""));
+    assert_eq!(count(&w, of_default).await?, 1);
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '3').await?, 2);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+/// Semgrep's report of one High finding, under the rule's words `title`.
+fn titled(title: &str) -> String {
+    json!({"runs": [{
+        "tool": {"driver": {"rules": [{"id": "sqli", "fullDescription": {"text": title}}]}},
+        "results": [{"ruleId": "sqli", "level": "error", "message": {"text": title},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": "app.py"},
+                "region": {"startLine": 1, "snippet": {"text": "cursor.execute"}}}}]}]}]})
+    .to_string()
+}
+
+#[tokio::test]
+async fn another_branch_does_not_rename_a_finding_of_the_default_branch() -> anyhow::Result<()> {
+    let w = world().await?;
+    let title =
+        || sqlx::query_scalar::<_, String>("SELECT title FROM findings").fetch_one(&w.app.db);
+    scan(&w, with(clean(), 2, titled("first")), None).await?;
+    pushed(&w, "topic", '3', &with(clean(), 2, titled("second"))).await?;
+    assert_eq!(title().await?, "first");
+    pushed(&w, "main", '4', &with(clean(), 2, titled("third"))).await?;
+    assert_eq!(title().await?, "third");
+
+    // One that only branches have is called what the newest says.
+    sql(&w, "DELETE FROM run_findings").await?;
+    sql(&w, "DELETE FROM findings").await?;
+    pushed(&w, "topic", '5', &with(clean(), 2, titled("fourth"))).await?;
+    pushed(&w, "topic", '6', &with(clean(), 2, titled("fifth"))).await?;
+    assert_eq!(title().await?, "fifth");
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }

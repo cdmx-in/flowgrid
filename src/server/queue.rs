@@ -13,6 +13,10 @@ use crate::protocol::{Job, JobStep, State};
 /// Most runs that may wait at once, in one pool.
 const QUEUE_CAP: i64 = 1000;
 
+/// Most checks of one project that may wait for the changes of its refs: the rest are queued
+/// as those are taken, and the other projects keep their room.
+pub const PROJECT_CHECKS_CAP: usize = 50;
+
 fn lease_end(app: &App) -> i64 {
     now() + app.lease_secs.cast_signed()
 }
@@ -253,6 +257,22 @@ pub async fn again(
 pub async fn cancel_checks(app: &App, project_id: i64) -> anyhow::Result<()> {
     for id in db::gate::queued(&app.store, &Access::system(), project_id).await? {
         end(app, id, "cancelled", "the security check was switched off").await?;
+    }
+    Ok(())
+}
+
+/// Cancels the waiting checks of a ref that has moved on to a commit of its own: see
+/// [`db::gate::superseded`].
+pub async fn supersede_checks(
+    app: &App,
+    project_id: i64,
+    kind: &str,
+    ref_name: &str,
+    heads: &str,
+) -> anyhow::Result<()> {
+    let access = Access::system();
+    for id in db::gate::superseded(&app.store, &access, project_id, kind, ref_name, heads).await? {
+        end(app, id, "cancelled", db::gate::SUPERSEDED).await?;
     }
     Ok(())
 }

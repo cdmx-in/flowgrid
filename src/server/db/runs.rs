@@ -194,7 +194,7 @@ pub struct Claimable {
     pub workspace: Option<String>,
 }
 
-/// The oldest queued run this runner may take, if any: one of the runner's own pool, whose
+/// The next queued run this runner may take, if any: one of the runner's own pool, whose
 /// project lets the runner in and has no label the runner lacks (a project without labels is
 /// open to every runner). Whole words, as the rows are. The labels say what a build needs, so
 /// they do not apply to a gate. Not taken yet: see [`take`].
@@ -241,7 +241,15 @@ pub async fn next_claimable(
     .bind(runner_id)
     .text(")))")
     .within(access, "r.project_id")
-    .text(" ORDER BY r.id LIMIT 1")
+    // Builds in the order they came. Checks by project, the one that has waited longest for a
+    // runner first: one repository's many refs must not hold back every other. Among its own,
+    // the default branch's first, which more pushes would otherwise move to the back again.
+    .text(
+        " ORDER BY CASE WHEN r.gate = '' THEN 0 ELSE COALESCE(( \
+              SELECT x.started_at FROM runs x \
+              WHERE x.project_id = r.project_id AND x.gate != '' AND x.started_at IS NOT NULL \
+              ORDER BY x.id DESC LIMIT 1), 0) END, r.on_default_at IS NULL, r.id LIMIT 1",
+    )
     .one(c)
     .await
 }

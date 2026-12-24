@@ -5,6 +5,7 @@
 //! rarely (`interval`). Nothing here reads a webhook's payload.
 
 use super::db::{self, Access};
+use super::queue::PROJECT_CHECKS_CAP;
 use super::repo::{Repo, Status};
 use super::{App, gate, hooks, now, queue};
 use crate::forge::{Error, answers, other};
@@ -70,6 +71,9 @@ pub struct Clock {
     pub hook_tried: HashMap<i64, i64>,
     /// Project to the default branch of its repository, and when the forge was asked.
     pub default_branches: HashMap<i64, (String, i64)>,
+    /// Refs, at a commit, whose build is dealt with and whose check still waits for room: the
+    /// pipeline file is not fetched again at every poll, which the forge would count.
+    pub built: HashSet<(i64, &'static str, String, String)>,
     /// Correctly signed deliveries of the last hour, by signature, to drop exact replays.
     pub deliveries: HashMap<String, i64>,
     /// What Bitbucket may be asked for watching, polls by timer and polls a hook asked for.
@@ -326,8 +330,8 @@ impl Change {
 
     /// The security run of the change's commit, unless the commit has one already. It is made
     /// before the pipeline file is looked for, and nothing in the repository decides whether.
-    /// `on_default`: the commit is at the head of the default branch. Such a commit gets
-    /// another when that is due: what "new" is measured against must not go stale.
+    /// A commit gets another when that is due, as [`db::gate::due`] says. `on_default`: the
+    /// commit is at the head of the default branch.
     async fn check(
         &mut self,
         app: &App,
@@ -342,8 +346,19 @@ impl Change {
         let again = checked(app, project.id, &self.run.sha)
             .await
             .map_err(other)?;
-        if again && !(on_default && due(app, project.id, &self.run.sha).await.map_err(other)?) {
+        if again
+            && !due(app, project.id, &self.run.sha, on_default)
+                .await
+                .map_err(other)?
+        {
             return Ok(false);
+        }
+        // The default branch's check is never held back: what "new" is measured against.
+        if !on_default && waiting(app, project.id).await.map_err(other)? >= PROJECT_CHECKS_CAP {
+            return Err(other(anyhow::anyhow!(
+                "this project has {PROJECT_CHECKS_CAP} checks waiting: the rest are queued as \
+                 those are taken"
+            )));
         }
         self.describe(app, project, repo, token).await?;
         let run = queue::NewRun {
@@ -362,9 +377,16 @@ async fn checked(app: &App, project_id: i64, sha: &str) -> anyhow::Result<bool> 
     Ok(db::gate::checked(&app.store, &access, project_id, sha).await?)
 }
 
-async fn due(app: &App, project_id: i64, sha: &str) -> anyhow::Result<bool> {
+async fn due(app: &App, project_id: i64, sha: &str, on_default: bool) -> anyhow::Result<bool> {
     let access = Access::system();
-    Ok(db::gate::due(&app.store, &access, project_id, sha, now()).await?)
+    Ok(db::gate::due(&app.store, &access, project_id, sha, on_default, now()).await?)
+}
+
+async fn waiting(app: &App, project_id: i64) -> anyhow::Result<usize> {
+    let access = Access::system();
+    Ok(db::gate::queued(&app.store, &access, project_id)
+        .await?
+        .len())
 }
 
 /// `false`: the commit got one in the meantime.
@@ -501,11 +523,16 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
 
     let mut present = std::collections::HashSet::new();
     let mut made = 0;
+    let heads: Vec<&str> = seen.iter().map(|s| s.sha.as_str()).collect();
+    let heads = serde_json::to_string(&heads)?;
     for item in &seen {
         let key = (item.kind.to_owned(), item.name.clone());
         present.insert(key.clone());
         if known.get(&key) == Some(&item.sha) {
             continue;
+        }
+        if project.security_gate {
+            queue::supersede_checks(app, project.id, item.kind, &item.name, &heads).await?;
         }
         // One change that cannot be read must not hold back the others. It is not recorded as
         // seen, so the next cycle tries it again.
@@ -536,6 +563,10 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
                 }
             }
         }
+        let ref_at = (project.id, item.kind, item.name.clone(), item.sha.clone());
+        if unchecked && app.clock.lock().is_ok_and(|c| c.built.contains(&ref_at)) {
+            continue;
+        }
         let plan = or_next!(change.build(app, project, &name, &token).await);
         let tx = app.store.begin().await?;
         let mut inserted = None;
@@ -551,6 +582,13 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
                 .await?;
         }
         tx.commit().await?;
+        if let Ok(mut clock) = app.clock.lock() {
+            if unchecked {
+                clock.built.insert(ref_at);
+            } else {
+                clock.built.remove(&ref_at);
+            }
+        }
         if let Some(run) = inserted {
             made += 1;
             tracing::info!(run_id = run.id, project_id = project.id, "run created");

@@ -27,20 +27,22 @@ fn sha(of: char) -> String {
 
 pub async fn seed(f: &Fixture) -> anyhow::Result<()> {
     for (i, project) in f.projects.iter().enumerate() {
-        for (id, state, commit, at) in [
-            (check_of(i), "success", sha('d'), Some(100)),
-            (check_of(i) + 1, "queued", sha('e'), None),
+        for (id, state, commit, judged, on_default) in [
+            (check_of(i), "success", sha('d'), Some(100), 100),
+            // The default branch was here before.
+            (check_of(i) + 1, "queued", sha('e'), None, 50),
         ] {
             sqlx::query(
                 "INSERT INTO runs (id, project_id, number, state, kind, sha, gate, pool, job,
                                    created_at, judged_at, on_default_at)
-                 VALUES (?1, ?2, ?1, ?3, 'branch', ?4, 'security', 'security', '', 0, ?5, ?5)",
+                 VALUES (?1, ?2, ?1, ?3, 'branch', ?4, 'security', 'security', '', 0, ?5, ?6)",
             )
             .bind(id)
             .bind(project)
             .bind(state)
             .bind(commit)
-            .bind(at)
+            .bind(judged)
+            .bind(on_default)
             .execute(f.pool())
             .await?;
             for (index, name) in ["checkout", "scan"].into_iter().enumerate() {
@@ -112,7 +114,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::read("gate::due", 1, |f, a| async move {
             let mut seen = Vec::new();
             for index in 0..=3 {
-                if gate::due(&f.db, &a, f.pid(index), &sha('d'), 1_000_000).await? {
+                if gate::due(&f.db, &a, f.pid(index), &sha('d'), true, 1_000_000).await? {
                     seen.push(f.pid(index));
                 }
             }
@@ -122,6 +124,15 @@ pub fn entries() -> Vec<Entry> {
             let mut seen = Vec::new();
             for index in 0..=3 {
                 for _ in gate::queued(&f.db, &a, f.pid(index)).await? {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("gate::superseded", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                for _ in gate::superseded(&f.db, &a, f.pid(index), "branch", "", "[]").await? {
                     seen.push(f.pid(index));
                 }
             }

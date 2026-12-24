@@ -59,41 +59,88 @@ pub async fn checked(c: &impl Conn, access: &Access, project_id: i64, sha: &str)
 const STANDS_SECS: i64 = 86_400;
 const TRIES: i64 = 3;
 
-/// Whether a commit that has a check is due for another. Asked of the default branch's head,
-/// which is what "new" is measured against: its verdict is old (the scanners' databases move),
-/// or its newest check ended without one. Not while one waits or runs.
+/// What a check ends with when its ref has moved on before a runner took it.
+pub const SUPERSEDED: &str = "the ref moved on before this commit was checked";
+
+/// Whether a commit that has a check is due for another. Any head is when its newest was
+/// superseded: a ref is back at it. The default branch's head (`on_default`), which is what
+/// "new" is measured against, also is when it has no check made as that branch's, when that
+/// verdict is old (the scanners' databases move), or when its newest ended without one. Not
+/// while one waits or runs.
 pub async fn due(
     c: &impl Conn,
     access: &Access,
     project_id: i64,
     sha: &str,
+    on_default: bool,
     now: i64,
 ) -> Result<bool> {
     #[derive(FromQueryResult)]
     struct Newest {
         state: String,
+        error: String,
         judged_at: Option<i64>,
         broken: i64,
+        of_default: bool,
     }
-    let newest: Option<Newest> = Sql::new(
-        "SELECT r.state AS state, r.judged_at AS judged_at, \
+    // `gate != ''` is what lets the index of a commit's checks answer.
+    let mut q = Sql::new(
+        "SELECT r.state AS state, r.error AS error, r.judged_at AS judged_at, \
+                r.on_default_at IS NOT NULL AS of_default, \
                 (SELECT COUNT(*) FROM runs b WHERE b.project_id = r.project_id AND b.sha = r.sha \
-                   AND b.gate = r.gate AND b.judged_at IS NULL AND b.created_at > ",
+                   AND b.gate != '' AND b.gate = r.gate AND b.judged_at IS NULL \
+                   AND +b.created_at > ",
     )
     .bind(now - STANDS_SECS)
-    .text(") AS broken FROM runs r WHERE r.gate = 'security' AND r.project_id = ")
+    .text(") AS broken FROM runs r WHERE r.gate != '' AND r.gate = 'security' AND r.project_id = ")
     .bind(project_id)
     .text(" AND r.sha = ")
     .bind(sha)
-    .within(access, "r.project_id")
-    .text(" ORDER BY r.id DESC LIMIT 1")
-    .one(c)
-    .await?;
+    .within(access, "r.project_id");
+    // For the default branch, the newest of the checks made as its own, if there is one.
+    q.push(if on_default {
+        " ORDER BY r.on_default_at IS NULL, r.id DESC LIMIT 1"
+    } else {
+        " ORDER BY r.id DESC LIMIT 1"
+    });
+    let newest: Option<Newest> = q.one(c).await?;
     Ok(newest.is_some_and(|n| {
-        !matches!(n.state.as_str(), "queued" | "running")
+        let over = !matches!(n.state.as_str(), "queued" | "running")
             && n.judged_at
-                .map_or(n.broken < TRIES, |at| at <= now - STANDS_SECS)
+                .map_or(n.broken < TRIES, |at| at <= now - STANDS_SECS);
+        n.error == SUPERSEDED || on_default && (!n.of_default || over)
     }))
+}
+
+/// The waiting checks of a ref whose commit is no longer any ref's head. `heads` is the JSON
+/// list of every head there is, some of them only the start of a hash.
+pub async fn superseded(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    kind: &str,
+    ref_name: &str,
+    heads: &str,
+) -> Result<Vec<i64>> {
+    #[derive(FromQueryResult)]
+    struct Id {
+        id: i64,
+    }
+    // A check somebody asked for is `manual`, and no ref's: it stays.
+    let found: Vec<Id> =
+        Sql::new("SELECT id FROM runs WHERE state = 'queued' AND gate != '' AND project_id = ")
+            .bind(project_id)
+            .text(" AND kind = ")
+            .bind(kind)
+            .text(" AND ref_name = ")
+            .bind(ref_name)
+            .text(" AND NOT EXISTS (SELECT 1 FROM json_each(")
+            .bind(heads)
+            .text(") h WHERE substr(runs.sha, 1, length(h.value)) = h.value)")
+            .within(access, "project_id")
+            .all(c)
+            .await?;
+    Ok(found.into_iter().map(|r| r.id).collect())
 }
 
 /// The checks of a project that wait for a runner.
@@ -111,8 +158,9 @@ pub async fn queued(c: &impl Conn, access: &Access, project_id: i64) -> Result<V
     Ok(found.into_iter().map(|r| r.id).collect())
 }
 
-/// Says that `sha` is at the head of the default branch: its checks are now the newest of that
-/// branch, which is what "new" is measured against. Writes only when that changes.
+/// Says that `sha` is at the head of the default branch: the checks made of it as that branch's
+/// are now its newest, which is what "new" is measured against. A branch's or pull request's
+/// check never becomes one of them. Writes only when that changes.
 pub async fn mark_default(
     c: &impl Conn,
     access: &Access,
@@ -138,6 +186,7 @@ pub async fn mark_default(
         .bind(project_id)
         .text(" AND sha = ")
         .bind(sha)
+        .text(" AND on_default_at IS NOT NULL")
         .within_role(access, "project_id", Role::Admin)
         .exec(c)
         .await?
@@ -270,10 +319,20 @@ pub async fn record(
     .bind(now)
     .text(" FROM json_each(")
     .bind(found)
+    // What a finding of the default branch is called, and how much it weighs, is not for
+    // another branch to say: a title can quote the code.
     .text(
         ") j WHERE true ON CONFLICT (project_id, fingerprint) DO UPDATE \
-         SET severity = excluded.severity, title = excluded.title, \
-             last_seen_at = excluded.last_seen_at",
+         SET last_seen_at = excluded.last_seen_at, (severity, title) = (SELECT \
+             CASE WHEN k.keep THEN findings.severity ELSE excluded.severity END, \
+             CASE WHEN k.keep THEN findings.title ELSE excluded.title END \
+             FROM (SELECT NOT ",
+    )
+    .bind(run.on_default)
+    .text(
+        " AND EXISTS (SELECT 1 FROM run_findings rf JOIN runs r ON r.id = rf.run_id \
+                          WHERE rf.finding_id = findings.id AND r.on_default_at IS NOT NULL) \
+             AS keep) k)",
     )
     .exec(c)
     .await?;
