@@ -97,7 +97,7 @@ export function Runners() {
     { id: "status", header: "Status", card: "badge", accessor: (r) => states(r), sortBy: (r) => r.status, sortable: true,
       filter: { type: "select", label: "Status", options: ["online", "paused", "offline", "outdated", "revoked"].map((v) => ({ value: v, label: sentence(v), dot: v === "online" ? "ok" : v === "outdated" ? "violet" : v === "revoked" ? "bad" : "muted" })) },
       render: (r) => <span className={`tag ${tone(r)}`}>{sentence(r.status.replaceAll(",", ", "))}</span> },
-    { id: "pool", header: "Takes", accessor: (r) => r.pool, sortable: true, priority: 2,
+    { id: "pool", header: "Takes", accessor: (r) => r.pool, sortable: true,
       filter: { type: "select", label: "Takes", options: Object.entries(POOL).map(([value, label]) => ({ value, label })) },
       render: (r) => POOL[r.pool] },
     { id: "labels", header: "Labels", card: "line", accessor: labels, searchable: true, priority: 2, grow: true,

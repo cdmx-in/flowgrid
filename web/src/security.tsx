@@ -17,6 +17,12 @@ const DAYS = ["7", "30", "90", "365"].map((value) => ({ value, label: value === 
 
 const state = (f: Finding) => [f.blocks && "blocks", f.new && "new", f.excepted && "excepted"].filter((v): v is string => !!v);
 const VERDICT = { real: "Real", false_alarm: "False alarm", unsure: "Not sure" } as const;
+/** A path from a report can be 500 characters: its end, the file and line, is what says where. */
+const short = (path: string) => (path.length > 90 ? `…${path.slice(-89).replace(/^[^/]*(?=\/)/, "")}` : path);
+const at = (f: Finding) => `${short(f.path)}${f.line > 0 ? `:${f.line}` : ""}`;
+const live = (state: Check["state"]) => state === "queued" || state === "running";
+/** What the newest check of the default branch is doing, when it has no result to show. */
+const LATEST: Partial<Record<Check["state"], string>> = { queued: "is waiting for a runner", running: "is running", cancelled: "was cancelled", timed_out: "ran out of time", lost: "was lost with its runner" };
 const advised = (f: Finding) => (!f.ai ? "none" : f.ai.would_pr ? "pr" : f.ai.verdict === null ? "rotate" : "no");
 const ADVICE: Record<string, string> = { pr: "Would open a PR", no: "No PR", rotate: "Rotate it", none: "Not asked" };
 
@@ -25,7 +31,7 @@ const columnsWith = (read: (f: Finding) => void): DataColumn<Finding>[] => [
   { id: "advice", header: "What to do", accessor: advised, sortable: true,
     filter: { type: "select", label: "What to do", options: Object.entries(ADVICE).map(([value, label]) => ({ value, label })) },
     render: (f) => !f.ai ? <span className="muted">Not asked</span> : (
-      <span className="chips">
+      <span className="chips finding-chips">
         <Chip tone={f.ai.would_pr ? "violet" : f.ai.verdict === null ? "warn" : "muted"}>{ADVICE[advised(f)]}</Chip>
         <button type="button" className="ghost" onClick={() => read(f)}>Why</button>
         {f.ai.right !== null && <span className="muted">{f.ai.right ? "Marked right" : "Marked wrong"}</span>}
@@ -73,7 +79,7 @@ function AdviceDialog({ project, finding, may, onClose, onSaved }: { project: nu
 
 const columns: DataColumn<Finding>[] = [
   { id: "title", header: "Finding", accessor: (f) => f.title || f.rule, searchable: true, searchBy: (f) => `${f.title} ${f.rule}`, sortable: true, hideable: false,
-    render: (f) => <span className="finding"><strong title={f.title}>{f.title || f.rule}</strong><code>{f.rule}</code></span> },
+    render: (f) => <span className="finding"><strong title={f.title}>{f.title || f.rule}</strong><code className="finding-at" title={f.path}>{at(f)}</code><code title={f.rule}>{f.rule}</code></span> },
   { id: "severity", header: "Severity", accessor: (f) => f.severity, sortBy: (f) => RANK[f.severity], sortable: true,
     filter: { type: "select", label: "Severity", options: Object.keys(RANK).map((v) => ({ value: v, label: sentence(v) })) },
     render: (f) => <Chip tone={SEVERITY[f.severity]}>{sentence(f.severity)}</Chip> },
@@ -81,11 +87,11 @@ const columns: DataColumn<Finding>[] = [
     filter: { type: "select", label: "Kind", options: Object.entries(TOOL).map(([value, label]) => ({ value, label })) },
     render: (f) => TOOL[f.tool] },
   { id: "where", header: "Where", accessor: (f) => `${f.path}:${f.line}`, searchable: true, sortable: true, priority: 2,
-    render: (f) => <code className="finding-where">{f.path}{f.line > 0 && `:${f.line}`}{f.count > 1 && ` (${f.count} times)`}</code> },
+    render: (f) => <code className="finding-where" title={f.path}>{at(f)}{f.count > 1 && ` (${f.count} times)`}</code> },
   { id: "state", header: "State", accessor: state,
     filter: { type: "multi", label: "State", options: [{ value: "blocks", label: "Blocks" }, { value: "new", label: "New" }, { value: "excepted", label: "Excepted" }] },
     render: (f) => (
-      <span className="chips">
+      <span className="chips finding-chips">
         {f.blocks && <Chip tone="bad" icon="ban">Blocks</Chip>}
         {f.new ? <Chip tone="violet">New</Chip> : <span className="muted">Known</span>}
         {f.excepted && <span className="finding-excepted" title={f.excepted.reason}><Chip tone="ok" icon="shield_check">Excepted</Chip> until <Time at={f.excepted.until} />{f.excepted.by && ` by ${f.excepted.by}`}: {f.excepted.reason}</span>}
@@ -126,9 +132,10 @@ function FindingList({ data, project, role, reload }: { data: Findings; project:
   if (!data.check) return null;
   const may = role === "maintainer" || role === "admin";
   if (data.total === 0) {
-    return data.check.judged_at
-      ? <Empty title="Nothing found">The scanners reported no finding for this commit.</Empty>
-      : <Empty title="No findings">No scanner has reported one for this commit.</Empty>;
+    if (data.check.judged_at) return <Empty title="Nothing found">The scanners reported no finding for this commit.</Empty>;
+    return live(data.check.state)
+      ? <Empty title="No findings yet">The scanners have not finished.</Empty>
+      : <Empty title="Not checked">The check did not finish, so this is not a clean result.</Empty>;
   }
   return (
     <>
@@ -148,7 +155,7 @@ function FindingList({ data, project, role, reload }: { data: Findings; project:
 /** Starts a second run of an ended check, and goes to it. */
 export function RunAgain({ check }: { check: { id: number; state: Check["state"] } }) {
   const action = useAction();
-  if (check.state === "queued" || check.state === "running") return null;
+  if (live(check.state)) return null;
   return (
     <>
       <button type="button" disabled={action.busy} onClick={() => action.run(async () => go(`/runs/${(await api<{ id: number }>(`/runs/${check.id}/rerun`, {})).id}`))}>Run the check again</button>
@@ -204,7 +211,7 @@ export function SecurityTab({ p }: { p: Project }) {
       )}
       {data.latest && (
         <p className="notice" role="status">
-          The newest check of the default branch, <Link to={`/runs/${data.latest.id}`}>run {data.latest.number}</Link>, is {data.latest.state}
+          The newest check of the default branch, <Link to={`/runs/${data.latest.id}`}>run {data.latest.number}</Link>, {LATEST[data.latest.state] ?? "failed"}
           {data.latest.error && `: ${data.latest.error}`}. {data.check ? "The findings below are from the check before it." : "There are no findings to show yet."}
         </p>
       )}
@@ -212,7 +219,7 @@ export function SecurityTab({ p }: { p: Project }) {
         <>
           <CheckLine check={data.check} />
           {!!data.ratings?.rated && <p className="muted">AI answers a person has rated: {data.ratings.rated}. Of them right: {data.ratings.right}.</p>}
-          {p.role !== "viewer" && <p><RunAgain check={data.check} /></p>}
+          {enabled && p.role !== "viewer" && <p><RunAgain check={data.check} /></p>}
           <FindingList data={data} project={p.id} role={p.role} reload={reload} />
         </>
       ) : enabled && !data.latest && <Empty title="No check yet">The first check of the default branch starts at the next poll.</Empty>}
