@@ -55,6 +55,8 @@ erDiagram
   projects ||--o| project_polls : "is polled"
   projects ||--o| project_hooks : "has a webhook"
   projects ||--o{ project_refs : "last seen"
+  projects ||--o{ project_secrets : holds
+  project_secrets ||--o{ project_secret_refs : "limited to"
   projects ||--o{ runs : builds
   projects ||--o{ runner_projects : "served by"
   projects ||--o{ api_token_projects : "limits"
@@ -155,6 +157,8 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `project_polls` | `baselined`, the last poll error and the last webhook error of a forge project | CASCADE |
 | `project_hooks` | The webhook: key (in its URL), sealed secret, the forge's id for it, time of the last signed delivery. No row, no hook | CASCADE |
 | `project_refs` | The last state seen of each branch, tag and pull request (`branch`, `tag`, `pr`) | CASCADE |
+| `project_secrets` | A value a build step is given by name: `name`, the sealed `value` (purpose `project-secret:<project_id>:<name>`, so it opens under no other project or name), when and by whom it was set. No route returns the value | project: cascade; user: set null |
+| `project_secret_refs` | The branches and tags a secret is limited to (`kind`, `pattern`, `*` any text). No rows: every branch, tag and pull request of the repository itself | secret: cascade |
 | `members` | A user's role on a project (`viewer`, `operator`, `maintainer`) | CASCADE from both |
 
 ### Runners and runs
@@ -278,7 +282,7 @@ handler / background job  ->  db::<area>::function(&Db or &Tx, &Access, ..)  -> 
   raw and ORM statements share the connection. **`Tx`** is a transaction on it (rolled back when
   dropped). A change and the audit entry that describes it are one `Tx`. Never hold either across
   slow work.
-* **Entities** (`db/entity/`, 54, one per table) are generated from the migrated schema and are
+* **Entities** (`db/entity/`, 59, one per table) are generated from the migrated schema and are
   private to `db/`: types come from the table (`INTEGER` `i64`, a `CHECK (x IN (0, 1))` flag
   `bool`, `TEXT` `String`, `BLOB` `Vec<u8>`, nullable `Option`). `entity_tests` fails when a file
   differs from what the schema generates, and when a compiled entity differs from its table (columns,

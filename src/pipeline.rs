@@ -153,6 +153,27 @@ fn valid_cache_path(path: &str) -> bool {
         })
 }
 
+/// Why a name cannot be a secret's. It becomes a variable of the step, so it may not take the
+/// place of one that the runner or a shell relies on.
+pub fn secret_name(name: &str) -> Result<(), &'static str> {
+    let shape = (1..=64).contains(&name.len())
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    if !shape {
+        return Err("a secret's name is A-Z 0-9 _, at most 64, and starts with no digit");
+    }
+    let reserved = ["CI", "PATH", "HOME"].contains(&name)
+        || ["FLOWGRID_", "FG_", "GIT_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+    if reserved {
+        return Err("CI, PATH, HOME and names starting FLOWGRID_, FG_ or GIT_ are reserved");
+    }
+    Ok(())
+}
+
 /// A file of the repository, and nothing a program could take for one of its options.
 fn workspace_path(path: &str) -> bool {
     !path.is_empty()

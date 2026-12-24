@@ -44,6 +44,8 @@ pub mod project_hooks;
 pub mod project_labels;
 pub mod project_polls;
 pub mod project_refs;
+pub mod project_secret_refs;
+pub mod project_secrets;
 pub mod project_url_sources;
 pub mod projects;
 pub mod registration_tokens;
@@ -107,6 +109,8 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<project_labels::Entity>(),
         describe::<project_polls::Entity>(),
         describe::<project_refs::Entity>(),
+        describe::<project_secret_refs::Entity>(),
+        describe::<project_secrets::Entity>(),
         describe::<project_url_sources::Entity>(),
         describe::<projects::Entity>(),
         describe::<registration_tokens::Entity>(),

@@ -28,6 +28,7 @@ pub mod runners;
 pub mod runs;
 pub mod runs_home;
 pub mod runs_list;
+pub mod secrets;
 pub mod sessions;
 pub mod shipping;
 pub mod sql;

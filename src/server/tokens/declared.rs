@@ -158,6 +158,10 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/openapi.json", No),
     ("GET", "/api/v1/me", Read),
     ("GET", "/api/v1/projects", Read),
+    // Secrets: a value only goes in, and by a person with a session.
+    ("GET", "/api/v1/projects/{id}/secrets", No),
+    ("POST", "/api/v1/projects/{id}/secrets", No),
+    ("POST", "/api/v1/projects/{id}/secrets/{name}/delete", No),
     ("GET", "/api/v1/projects/{id}", Read),
     ("GET", "/api/v1/projects/{id}/runs", Read),
     ("POST", "/api/v1/projects/{id}/runs", Write),

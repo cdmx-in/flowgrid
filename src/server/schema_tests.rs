@@ -415,6 +415,7 @@ async fn every_state_kind_role_and_outcome_has_a_check_and_every_flag_is_a_zero_
         "actor_is_admin",
         "baselined",
         "ai_allowed",
+        "fork",
     ]
     .into();
     let mut bad = Vec::new();

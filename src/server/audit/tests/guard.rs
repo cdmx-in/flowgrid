@@ -65,6 +65,16 @@ const TABLE: &[(&str, &str, Cover)] = &[
         "/api/v1/projects/{id}/pipeline/validate",
         Exempt("parses the text it is sent and stores nothing"),
     ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/secrets",
+        Audit("secret.created"),
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/secrets/{name}/delete",
+        Audit("secret.deleted"),
+    ),
     ("POST", "/api/v1/projects/{id}/runs", Audit("run.triggered")),
     (
         "POST",
@@ -479,6 +489,24 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
             "/api/v1/projects/1/pipeline",
             &admin,
             &json!({"source": edited, "base": auth::hash_token(PIPELINE)})
+        )
+    );
+    prove!(
+        "POST /api/v1/projects/{id}/secrets",
+        "secret.created",
+        post(
+            "/api/v1/projects/1/secrets",
+            &admin,
+            &json!({"name": "NPM_TOKEN", "value": "a-long-enough-value", "only": []})
+        )
+    );
+    prove!(
+        "POST /api/v1/projects/{id}/secrets/{name}/delete",
+        "secret.deleted",
+        post(
+            "/api/v1/projects/1/secrets/NPM_TOKEN/delete",
+            &admin,
+            &json!({})
         )
     );
     prove!(

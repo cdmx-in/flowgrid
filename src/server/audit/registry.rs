@@ -102,6 +102,11 @@ use TargetKind as T;
 use Tone::{Danger, Info, Neutral, Success, Warning};
 
 const F_PASSWORD: &[Field] = &[f("password", "Password", V::Secret)];
+const F_PROJECT_SECRET: &[Field] = &[
+    f("name", "Name", V::Text),
+    f("only_for", "Only for", V::List),
+    f("value", "Value", V::Secret),
+];
 const F_DISABLED: &[Field] = &[f("disabled", "Disabled", V::Bool)];
 const F_ADMIN: &[Field] = &[f("admin", "Administrator", V::Bool)];
 const F_ROLE: &[Field] = &[f("role", "Access", V::Role)];
@@ -412,6 +417,42 @@ pub static DEFS: &[Def] = &[
         Some(T::Run),
         "{actor} cancelled run {target} of {project}",
     ),
+    d(
+        Audit,
+        "secret.created",
+        "Added a secret",
+        Security,
+        Success,
+        I::Key,
+        Some(T::Project),
+        "{actor} added the secret {value} to {project}",
+    )
+    .fields(F_PROJECT_SECRET)
+    .value_of("name"),
+    d(
+        Audit,
+        "secret.replaced",
+        "Replaced a secret",
+        Security,
+        Warning,
+        I::Key,
+        Some(T::Project),
+        "{actor} replaced the secret {value} of {project}",
+    )
+    .fields(F_PROJECT_SECRET)
+    .value_of("name"),
+    d(
+        Audit,
+        "secret.deleted",
+        "Deleted a secret",
+        Security,
+        Warning,
+        I::Trash,
+        Some(T::Project),
+        "{actor} deleted the secret {value} of {project}",
+    )
+    .fields(F_PROJECT_SECRET)
+    .value_of("name"),
     d(
         Audit,
         "runner.registered",

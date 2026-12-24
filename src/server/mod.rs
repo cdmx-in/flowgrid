@@ -63,6 +63,7 @@ mod sso;
 mod sso_admin;
 #[cfg(test)]
 mod sso_tests;
+mod step_secrets;
 mod timing;
 mod tokens;
 #[cfg(test)]
@@ -505,6 +506,21 @@ fn routes() -> Vec<Route> {
             "/api/v1/projects/{id}/pipeline/validate",
             project(Maintainer),
             post(projects::validate),
+        ),
+        g(
+            "/api/v1/projects/{id}/secrets",
+            project(Maintainer),
+            get(step_secrets::list),
+        ),
+        p(
+            "/api/v1/projects/{id}/secrets",
+            project(Maintainer),
+            post(step_secrets::set),
+        ),
+        p(
+            "/api/v1/projects/{id}/secrets/{name}/delete",
+            project(Maintainer),
+            post(step_secrets::delete),
         ),
         g("/api/v1/projects/{id}", project(Viewer), get(api::project)),
         g(
