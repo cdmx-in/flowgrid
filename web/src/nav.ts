@@ -44,6 +44,7 @@ const icon = {
   plug: "M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4",
   github: "M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21",
   bitbucket: "M3 4h18l-2.4 15.5a1 1 0 0 1-1 .8H6.4a1 1 0 0 1-1-.8zM9.5 9h5l-.8 5h-3.4z",
+  registry: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9",
   bell: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
   sparkle: "M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z",
@@ -83,6 +84,7 @@ export const adminNav: NavItem[] = [
     children: [
       { id: "github", label: "GitHub", path: "/mgmt/integrations/github", icon: icon.github, visible: admins },
       { id: "bitbucket", label: "Bitbucket", path: "/mgmt/integrations/bitbucket", icon: icon.bitbucket, visible: admins },
+      { id: "registries", label: "Registries", path: "/mgmt/integrations/registries", icon: icon.registry, visible: admins },
       { id: "notifications", label: "Notifications", path: "/mgmt/integrations/notifications", icon: icon.bell, visible: admins },
       { id: "jenkins", label: "Jenkins import", path: "/mgmt/integrations/jenkins", icon: icon.download, visible: admins },
       { id: "ai", label: "AI assistant", path: "/mgmt/integrations/ai", icon: icon.sparkle, visible: admins },

@@ -65,6 +65,13 @@ export interface User {
 export interface SecretRef { kind: "branch" | "tag"; pattern: string }
 /** A project secret. No route returns its value. `only: []`: every branch, tag and same-repository pull request. */
 export interface Secret { name: string; only: SecretRef[]; updated_at: number; updated_by: string }
+/** A login to a container registry, as an admin sees it. No route returns its password. `pull`: the repositories, `*` any text. */
+export interface RegistryLogin {
+  id: number; registry: string; username: string; updated_at: number; updated_by: string;
+  grants: { project_id: number; project: string; pull: string }[];
+}
+/** What a project may pull with, for its maintainers. */
+export interface ProjectRegistry { registry: string; username: string; pull: string }
 export interface RunRow { id: number; number: number; state: State; trigger: string; message: string }
 export interface Project {
   id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;

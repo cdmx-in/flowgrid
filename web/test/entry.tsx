@@ -10,5 +10,6 @@ export { Fields as ChannelFields, kindOptions } from "../src/notify";
 export { projectColumns } from "../src/projects";
 export { ProjectPipeline, StepSecrets } from "../src/pipeline-ui";
 export { secretBody, SecretDialog } from "../src/secrets";
+export { GrantsDialog, LoginDialog, registryName } from "../src/registries";
 export { ProjectTabs } from "../src/activity";
 export { SessionList } from "../src/sessions";

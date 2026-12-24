@@ -1224,9 +1224,12 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .template-params dd { margin: 0; color: var(--muted); }
 /* Two fields side by side keep their own height: a help line of two lines beside one of a single line does not stretch the field. */
 .channel-form .pair > label { align-content: start; }
+/* A table cell of the registry logins that says one thing to a line. */
+.rg-lines { display: grid; min-width: 0; }
 @media (max-width: 48rem) {
-  .row.notify { grid-template-columns: minmax(0, 1fr); }
-  .row.notify > * { grid-column: 1; grid-row: auto; }
+  .row.notify, .row.rg-grant { grid-template-columns: minmax(0, 1fr); }
+  .row.notify > *, .row.rg-grant > * { grid-column: 1; grid-row: auto; }
+  .row.rg-grant > button { justify-self: start; }
 }
 
 /* ==== Depth and light, in every page. Last in the file, so that it adds to the cards defined above. ==== */

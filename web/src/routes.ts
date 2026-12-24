@@ -19,7 +19,7 @@ export type RouteId =
   | "account" | "account-tokens" | "help" | "help-api"
   | "overview" | "users" | "user" | "runners" | "runner" | "mgmt-projects" | "new-project"
   | "sso" | "sso-new" | "sso-edit" | "auth-tokens"
-  | "github" | "github-handoff" | "bitbucket" | "notifications" | "jenkins" | "ai"
+  | "github" | "github-handoff" | "bitbucket" | "registries" | "notifications" | "jenkins" | "ai"
   | "log-shipping" | "log-shipping-setup"
   | "audit" | "audit-entry" | "activity" | "activity-entry" | "project-activity" | "project-activity-entry" | "mgmt-settings"
   | "none";
@@ -88,6 +88,8 @@ export const routes: Route[] = [
   { id: "github-handoff", path: "/github/handoff", guard: "admin", title: "GitHub", crumbs: () => grouped("Integrations", "GitHub", "/mgmt/integrations/github") },
 
   { id: "bitbucket", path: "/mgmt/integrations/bitbucket", guard: "admin", title: "Bitbucket", crumbs: () => grouped("Integrations", "Bitbucket", "/mgmt/integrations/bitbucket") },
+
+  { id: "registries", path: "/mgmt/integrations/registries", guard: "admin", title: "Registries", crumbs: () => grouped("Integrations", "Registries", "/mgmt/integrations/registries") },
 
   { id: "notifications", path: "/mgmt/integrations/notifications", guard: "admin", title: "Notifications", crumbs: () => grouped("Integrations", "Notifications", "/mgmt/integrations/notifications") },
 

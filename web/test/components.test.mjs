@@ -270,3 +270,30 @@ test("DataTable: every hook runs before it can return early", () => {
   assert.ok(early > 0);
   assert.doesNotMatch(body.slice(early, body.indexOf("\n}\n")), /\buse[A-Z]\w*[(<]/);
 });
+
+test("LoginDialog: the token is never filled in, and each registry says which token to make", () => {
+  const { LoginDialog, registryName } = components;
+  const dialog = (login) => draw(h(LoginDialog, { open: true, login, onClose() {}, onSaved: async () => {} }));
+  let html = dialog();
+  assert.match(html, /type="password"[^>]* value=""/);
+  assert.match(html, /Repository Read-only/);
+  // Replacing: the registry is fixed, the user is filled in, the token is not.
+  html = dialog({ id: 1, registry: "ghcr.io", username: "acme-bot", updated_at: 1, updated_by: "", grants: [] });
+  assert.match(html, /Replace the login for GitHub \(ghcr\.io\)/);
+  assert.match(html, /value="acme-bot"/);
+  assert.match(html, /type="password"[^>]* value=""/);
+  assert.match(html, /classic personal access token \(ghp_\) with read:packages/);
+  assert.equal(registryName("docker.io"), "Docker Hub");
+  assert.equal(registryName("registry.example.com:5000"), "registry.example.com:5000");
+});
+
+test("GrantsDialog: who may pull what, and who can then read it", () => {
+  const { GrantsDialog } = components;
+  const login = { id: 1, registry: "docker.io", username: "acme-bot", updated_at: 1, updated_by: "", grants: [{ project_id: 2, project: "api", pull: "acme/*" }] };
+  const html = draw(h(GrantsDialog, { login, projects: [{ id: 2, name: "api" }], onClose() {}, onChanged: async () => {} }));
+  assert.match(html, /Anyone who can push to a granted project/);
+  assert.match(html, /<code class="wrap">acme\/\*<\/code>/);
+  assert.match(html, /aria-label="Revoke from api"/);
+  // Nothing is chosen for them.
+  assert.match(html, /Choose a project/);
+});
