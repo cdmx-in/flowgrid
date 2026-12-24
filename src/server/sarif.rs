@@ -319,8 +319,9 @@ fn heading<'a>(tool: &str, entry: &'a Entry, rule: Option<&'a Rule>) -> Cow<'a, 
     })
 }
 
-/// The file a notification is about, in Semgrep's words: `Timeout when running RULE on PATH:`
-/// or `Syntax error at line PATH:LINE:`. `None`: it is not about one file.
+/// The file a notification is about, in Semgrep's words (which the runner also uses for a file
+/// over the size limit): `Timeout when running RULE on PATH:` or `Syntax error at line
+/// PATH:LINE:`. `None`: it is not about one file.
 fn not_read(message: &str) -> Option<&str> {
     let line = message.lines().next()?.strip_suffix(':')?;
     if let Some((_, running)) = line.split_once(" when running ") {
@@ -551,6 +552,11 @@ mod tests {
         assert_eq!(
             not_read("Syntax error at line a:b.py:12:\n x"),
             Some("a:b.py")
+        );
+        // The runner's own words for a file over Semgrep's size limit.
+        assert_eq!(
+            not_read("Skipped when running the size limit on a on b.js:"),
+            Some("a on b.js")
         );
         assert_eq!(not_read("Rule parse error in rule r:\n x"), None);
         Ok(())

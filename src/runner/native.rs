@@ -87,6 +87,29 @@ const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl &&
 exec gitleaks dir . --no-banner --exit-code 0 --ignore-gitleaks-allow \
   --report-format template --report-template /tmp/report.tmpl --report-path -"#;
 
+/// Semgrep, and then what it did not read is put in its report, as the server counts it: of a
+/// file left out for its size the report says nothing. Without limits a large bundle takes more
+/// memory than a step has, and its commit can never pass: Semgrep's own size limit, a time for
+/// each rule on a file (said in the report when it is met), and one worker: it would start one
+/// for each of the host's cores, and two on large bundles come close to a step's memory. `-I`: the current directory is the repository's, and no module of its
+/// own is loaded from it.
+const SEMGREP_SCAN: &str = r#"semgrep scan --config p/default --disable-nosem --no-git-ignore \
+  --disable-version-check --metrics=off --max-target-bytes=1000000 --timeout=30 --jobs=1 \
+  --verbose --sarif-output=/tmp/report.sarif --json-output=/tmp/report.json . >/dev/null 2>/tmp/said
+code=$?
+sed -n '/Scan Summary/,$p' /tmp/said >&2
+[ "$code" = 0 ] || { tail -n 40 /tmp/said >&2; exit "$code"; }
+exec python3 -I -c 'import json, sys
+report = json.load(open("/tmp/report.sarif"))
+said = report["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+for skipped in json.load(open("/tmp/report.json"))["paths"]["skipped"]:
+    if skipped["reason"] == "exceeded_size_limit":
+        path = " ".join(skipped["path"].splitlines())
+        print("flowgrid: over 1 MB, not read by Semgrep:", path, file=sys.stderr)
+        # The words the server takes for a file that was not scanned.
+        said.append({"message": {"text": f"Skipped when running the size limit on {path}:"}})
+json.dump(report, sys.stdout)'"#;
+
 /// Trivy's misconfigurations, as much SARIF as the server reads. Its own SARIF gives the server
 /// nothing to tell two hits of one rule in one file apart. The snippet here does: the resource
 /// (or, without one, what the check says) and the first line of the cause. The server keeps only
@@ -164,23 +187,7 @@ pub fn action(
         }
         "gate-semgrep" => {
             report = true;
-            let command = [
-                "semgrep",
-                "scan",
-                "--config",
-                "p/default",
-                "--disable-nosem",
-                "--no-git-ignore",
-                "--disable-version-check",
-                "--metrics=off",
-                // No file is left out for its size, and no rule gives up on a file: the step's
-                // own timeout ends a check that hangs, which is not a pass.
-                "--max-target-bytes=0",
-                "--timeout=0",
-                "--sarif",
-                ".",
-            ];
-            (SEMGREP, words(&command))
+            (SEMGREP, words(&["/bin/sh", "-c", SEMGREP_SCAN]))
         }
         "secret-scan" => (
             GITLEAKS,
@@ -325,11 +332,19 @@ mod tests {
     /// What the flags are for: no file is skipped for its size or given up on, and Trivy asks
     /// no server a file names, nor the host's metadata service.
     #[test]
-    fn the_checks_scans_skip_nothing_and_fetch_little() -> anyhow::Result<()> {
+    fn the_checks_scans_are_bounded_and_fetch_little() -> anyhow::Result<()> {
         let built = |uses: &str| action(uses, &map(&[]), &map(&[]), |_| None);
-        let code = built("gate-semgrep")?.command;
-        for flag in ["--max-target-bytes=0", "--timeout=0"] {
-            assert!(code.iter().any(|w| w == flag), "{flag}");
+        // Semgrep is bounded, and what that leaves out is counted. A module of the repository
+        // is not loaded by the script that says so.
+        let code = built("gate-semgrep")?.command.join(" ");
+        for part in [
+            "--max-target-bytes=1000000",
+            "--timeout=30",
+            "--jobs=1",
+            "exceeded_size_limit",
+            "python3 -I",
+        ] {
+            assert!(code.contains(part), "{part}");
         }
         for uses in ["gate-trivy", "gate-trivy-config"] {
             let action = built(uses)?;
