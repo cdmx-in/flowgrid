@@ -283,6 +283,25 @@ route returns it. Rules for names and values:
 
 Audited as `secret.created`, `secret.replaced` and `secret.deleted`.
 
+## Registry logins
+
+Admins, with a session, **not a token**; the last route is for the project's maintainers too. A
+password goes in and no route returns it. What each login is for:
+[GETTING_STARTED.md](GETTING_STARTED.md#private-images).
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/registries` | `[{id, registry, username, updated_at, updated_by, grants: [{project_id, project, pull}]}]` |
+| `POST /api/v1/registries` | `{registry, username, password}`, answered `{id}`. `registry` is a host, with its port if any (`docker.io`, `ghcr.io`). `409` if that registry and user have a login |
+| `POST /api/v1/registries/{id}` | `{username, password}`, answered `204`. Grants stay |
+| `POST /api/v1/registries/{id}/delete` | `204`. Its grants go with it |
+| `POST /api/v1/registries/{id}/grants` | `{project_id, pull}`, answered `204`. `pull` is a repository or a pattern, `*` any text. Again for the same project changes the pattern. `409` if the project has another login for that registry |
+| `POST /api/v1/registries/{id}/grants/{project}/delete` | `204` |
+| `GET /api/v1/projects/{id}/registries` | `[{registry, username, pull}]` |
+
+Audited as `registry.created`, `registry.replaced`, `registry.deleted`, `registry.granted` and
+`registry.revoked`.
+
 ## Signing in
 
 For the UI, and for whoever scripts an admin's session. **None of these takes a token.**

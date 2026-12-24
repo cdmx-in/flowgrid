@@ -325,7 +325,7 @@ One directory on the server holds everything:
 
 | Path | Content |
 |---|---|
-| `/data/flowgrid.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
+| `/data/flowgrid.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets and registry logins (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
 | `/data/logs/` | One append-only file per step. Log shipping reads them and never changes them |
 | `/data/artifacts/` | One opaque archive per upload, never unpacked on the server |
 | `/data/master.key` | Only if no key was supplied from outside |

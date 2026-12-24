@@ -34,6 +34,7 @@
 - **One SQLite file, access you can reason about.** Users get a role per project (viewer, operator, maintainer). Every change lands in a hash-chained audit log with the before and after of each field, and the log can check itself.
 - **Forges without plugins, and webhooks that are never trusted.** GitHub App, Bitbucket Cloud or any public `https` repository. A signed webhook only makes the server fetch the refs itself, so a forged or replayed delivery cannot start a run. Pull requests from forks are recorded as skipped and not run.
 - **Secrets per step.** Write-only and encrypted at rest, given only to the steps that list them, and limited to branches or tags if you choose. Logs are masked, which is a courtesy, not a boundary.
+- **Private images.** Steps run images from Docker Hub, ghcr.io or your own registry, with a login an admin grants per project. The login never enters a container.
 - **Sign-in and alerts built in.** OpenID Connect single sign-on (Google and AuthBridge presets, any other provider with PKCE), Google Chat cards and email, personal API tokens, a token-guarded Prometheus `/metrics`, and OpenSearch log shipping with daily, monthly or yearly indices.
 - **A UI you want to look at.** Dark and light themes, a mobile layout and a soft ambient background, under a strict content security policy: no inline script, no `eval`.
 

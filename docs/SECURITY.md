@@ -200,8 +200,36 @@ What the design does:
 | **All-in-one mode** puts the web server and the socket in one container | A bug in the server becomes root on the host | Use it for evaluation only. Fork PR builds cannot be enabled in this mode. The UI shows a permanent banner |
 | **Containers share the host kernel** | A kernel or runtime escape from a job lands on the runner host | Run untrusted work on a dedicated runner VM that holds nothing else. Use rootless Docker or Podman so an escape lands as an unprivileged user. Start the runner with `--runtime` set to gVisor or Kata |
 | **A runner sees the secrets of the jobs it runs** | A compromised runner leaks those secrets | Scope runners to projects. Never send secret-bearing jobs to a runner marked untrusted |
+| **A runner holds the registry logins of the runs it takes** | A compromised runner can pull whatever those logins can read | Give each login its own user that may only read. Scope runners to projects |
+| **A private image stays on the runner host** after its step | See [Private images](#private-images-on-a-runner) | Give projects that must not share images their own runner |
 | **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither. Only `FROM scratch` and metadata-only images can be built in a step | See [below](#building-images-in-a-step) |
 | **Network egress is open by default** | A job can reach whatever the runner host can, including cloud metadata | Firewall the runner host. Require IMDSv2 with hop limit 1 on cloud VMs |
+
+### Private images on a runner
+
+An image pulled with one project's login stays in the runner's image store, where a later step
+of another project could name it. A tag is safe, as the runtime asks the registry on every
+pull. **A digest is not:** Docker's own image store (overlay2) answers a pull by digest with the
+copy it holds, without a login and without asking. Seen with Docker 29.3.1: the pull
+succeeds, and it still does after the repository's own reference was removed, as long as
+another name keeps the image. Podman 5.8.2 asks the registry each time.
+
+So before every pull by digest the runner asks the registry, with the step's login or none,
+whether it may have that manifest (`GET /distribution/{name}/json`), and fails the step if the
+registry does not say yes. An answer given **without** a login is remembered for six hours, as
+each question counts as a pull with Docker Hub. On Podman the pull itself is the question. So a
+digest pin needs the registry reachable, at most once in six hours for a public one. CI's
+`another_project_cannot_run_a_cached_private_image_by_digest` holds this.
+
+**Not covered:**
+
+- A registry the pipeline's author runs can serve a manifest that names the configuration and
+  layers of a private image already on the host, known by its digests. Only separate runners
+  stop that.
+- `--allow-local-images` skips the check with the pull: any project can run what is on the
+  host. The runner warns when it also gets a login.
+- A registry mirror configured in Docker may be sent what is meant for Docker Hub, the login
+  included. Not tried.
 
 ### Building images in a step
 
@@ -310,6 +338,15 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   So do a project's step secrets, which a maintainer or an admin sets with a session (no API
   token reaches them). Setting, replacing and deleting one are audited without the value, and
   the event log names what each runner was sent.
+- **Registry logins** (Docker Hub, ghcr.io, any registry) are an admin's, sealed under the
+  registry and user name, and granted per project with a pattern of repositories. Writing one
+  takes a session. A runner is given a login only for a step whose image the grant covers: the
+  host must be the same, not a suffix of it, and the repository must match. It signs the pull
+  and is never in a container, its environment or the pipeline file; the step's log is masked
+  for it like a secret, and the event log names the registry and user sent. Runs of forks and
+  runs not yet reviewed get none. Anyone who can push to a granted project can run the images
+  it may pull, and read what is in them. ghcr.io takes only a classic personal access token,
+  which reads every package its owner can: use a user made for this.
 - **Scopes:** project secrets. Environment secrets, which would go only to deploy jobs of that
   environment (section 12), are **not built**, and neither are deploys.
 - **Exposure:** a step gets a secret only if it lists it (`secrets:`, on a script or
@@ -765,6 +802,7 @@ recorded as skipped and not run. Approval, environments and deploys are not buil
 
 - A PR run builds the PR's head commit with the pipeline file from that commit.
 - A new push to an approved fork PR needs a new approval.
+- A run of a fork, or one not yet reviewed, gets no registry login either.
 - There is no mode that runs fork code with base-repository secrets. That combination is the
   root of the well-known "pwn request" class of CI attacks, so it is not offered.
 - GitHub fork runs get a read-only, single-repository checkout token that expires within the
@@ -813,10 +851,12 @@ be edited by the pipeline:
 
 - No plugin marketplace, so no plugin supply chain. "Plugins" are container images, isolated
   like any step.
-- A runner pulls a step's image before every step, so a pipeline cannot run an image that only
-  happens to be on the host. `--allow-local-images` turns that off.
+- A runner pulls a step's image before every step, and asks the registry first about an image
+  pinned by digest ([section 4](#private-images-on-a-runner)), so a pipeline cannot run an image
+  that only happens to be on the host. `--allow-local-images` turns that off.
 - **Not built:** requiring digests or restricting registries. A pipeline may name any image the
-  runner's container daemon can pull without credentials.
+  runner's container daemon can pull without credentials, or with a login granted to the
+  project.
 ## Runner install files and packages
 
 The server serves the runner to hosts that do not have it (`/install/…`, see
@@ -914,6 +954,8 @@ What this does not cover:
 
 - Not safe for hostile code on a shared kernel (section 4).
 - The shell executor is no isolation at all (section 4).
+- A private image on a runner can still be had by a project that runs its own registry and
+  knows the image's digests (section 4).
 - Image builds with `RUN` are not possible in a step (section 4).
 - Artifact integrity rests on the server (section 12).
 - The Bitbucket clone token is long-lived and may read every repository of the workspace

@@ -637,6 +637,24 @@ Maintainers and admins manage them on the project's **Secrets** tab:
 masked in logs, but that is a courtesy, not a boundary: see
 [SECURITY.md](SECURITY.md#5-secrets).
 
+### Private images
+
+A step can run a private image from Docker Hub, GitHub (`ghcr.io`) or another registry. An
+admin adds a login under *Admin > Integrations > Registries* and grants it to a project, with
+the repositories it may pull (`acme/app`, `acme/*`). The pipeline file does not change: a step
+whose `image:` the grant covers is pulled with the login. A project's maintainers see what it
+may pull on its Secrets tab.
+
+- **Docker Hub:** a personal access token with *Repository Read-only* permission, or an
+  organization access token.
+- **ghcr.io:** a *classic* personal access token with `read:packages`. GitHub Packages takes no
+  fine-grained token, and a GitHub App or Actions token is refused here.
+- Make a user that may only read what CI needs: a personal token reads all that its owner can.
+- A project has one login for each registry. Forks and runs not yet reviewed get none.
+- The runner keeps a pulled image. How other projects are kept from it, and where that stops,
+  is in [SECURITY.md](SECURITY.md#private-images-on-a-runner).
+- Pushing images is **not built**.
+
 ## What it will not be
 
 - A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in

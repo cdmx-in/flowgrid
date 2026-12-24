@@ -57,6 +57,8 @@ erDiagram
   projects ||--o{ project_refs : "last seen"
   projects ||--o{ project_secrets : holds
   project_secrets ||--o{ project_secret_refs : "limited to"
+  projects ||--o{ registry_grants : "may pull with"
+  registry_logins ||--o{ registry_grants : "granted as"
   projects ||--o{ runs : builds
   projects ||--o{ runner_projects : "served by"
   projects ||--o{ api_token_projects : "limits"
@@ -159,6 +161,8 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `project_refs` | The last state seen of each branch, tag and pull request (`branch`, `tag`, `pr`) | CASCADE |
 | `project_secrets` | A value a build step is given by name: `name`, the sealed `value` (purpose `project-secret:<project_id>:<name>`, so it opens under no other project or name), when and by whom it was set. No route returns the value | project: cascade; user: set null |
 | `project_secret_refs` | The branches and tags a secret is limited to (`kind`, `pattern`, `*` any text). No rows: every branch, tag and pull request of the repository itself | secret: cascade |
+| `registry_logins` | A login to a container registry: `registry` (the host an image names, `docker.io` for Docker Hub), `username`, the sealed `password` (purpose `registry-login:<registry>:<username>`), when and by whom it was set | user: set null |
+| `registry_grants` | A project that may pull with a login, and the repositories (`pull`, `*` any text). One login a project and registry: the key is `(project_id, registry)`, and the foreign key on `(registry_login_id, registry)` keeps the two the same | CASCADE from both |
 | `members` | A user's role on a project (`viewer`, `operator`, `maintainer`) | CASCADE from both |
 
 ### Runners and runs
