@@ -65,6 +65,8 @@ export interface Project {
   labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;
   baselined: boolean; poll_error: string; paused: string;
   runs: RunRow[]; role: Role;
+  /** Whether the AI assistant may be asked about this project's runs. */
+  ai_allowed: boolean;
   /** The pipeline, read and checked. Null where the project has none of its own (a forge project). */
   check?: Checked | null;
 }
@@ -75,10 +77,27 @@ export interface Step {
   /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
   skipped: number;
 }
+/** Seconds against what is usual; `null` is "not measured". */
+export interface Spread { seconds: number | null; median: number | null; p90: number | null; samples: number; slower: boolean }
+export interface Timing {
+  state: State; queue: Spread; waited_for: string; total: Spread;
+  steps: (Spread & { idx: number; name: string; state: State; share: number | null })[];
+  baseline_runs: number; first_on_runner: boolean | null; pipeline_changed: boolean | null;
+}
 export interface Run {
   id: number; number: number; trigger: string; commit: string; author: string; message: string;
   project_id: number; project: string; state: State; note: string; live: boolean;
   cancelling: boolean; steps: Step[]; signature: string; offsets: string; role: Role;
+  /** The AI assistant may be asked about this run. */
+  ai: boolean;
+}
+
+/** What the assistant says about a run, or the server itself where it already knows. */
+export interface Explanation {
+  known: string | null; answer: { quote: boolean; text: string }[]; cut: boolean;
+  /** Measured by the server, in the order the answer cites them; lines of it that did not match are left out. */
+  facts: string[]; dropped: number;
+  model: string | null; sent: string | null; redactions: number;
 }
 export interface Runner {
   id: number; name: string; labels: string; capacity: number; status: string;

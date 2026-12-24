@@ -23,6 +23,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+mod ai;
 mod audit;
 mod forge;
 mod health;
@@ -416,6 +417,7 @@ impl Entry {
 
 pub fn entries() -> Vec<Entry> {
     let mut all = Vec::new();
+    all.extend(ai::entries());
     all.extend(audit::entries());
     all.extend(forge::entries());
     all.extend(health::entries());

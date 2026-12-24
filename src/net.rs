@@ -18,6 +18,25 @@ pub fn is_loopback(url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(is_loopback_host)
 }
 
+/// Never a service of ours, whatever an admin types: the cloud metadata services (link-local, and
+/// the few that are not), the unspecified address and the broadcast address. An IPv4 address mapped
+/// into IPv6 is its IPv4 address.
+pub fn never_dialled(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.octets() == [100, 100, 100, 200]
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6.segments() == [0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254]
+        }
+    }
+}
+
 /// An address on the public internet: what a request whose address somebody else chose may
 /// reach. IPv4: none of the private, loopback, link-local, CGNAT, multicast or reserved blocks.
 /// IPv6: global unicast (`2000::/3`) only, which leaves out loopback, unique-local, link-local,

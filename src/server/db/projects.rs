@@ -102,6 +102,7 @@ pub struct Settings {
     pub labels: String,
     /// Where the project follows a forge: its name and repository come from there.
     pub forge: bool,
+    pub ai_allowed: bool,
 }
 
 /// The settings of project `id`, if the access sees it.
@@ -110,7 +111,7 @@ pub async fn settings(c: &impl Conn, access: &Access, id: i64) -> Result<Option<
         "SELECT p.name, r.repo_url,
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels
                           WHERE project_id = p.id), '') AS labels,
-                p.source_kind != 'url' AS forge
+                p.source_kind != 'url' AS forge, p.ai_allowed
          FROM projects p JOIN project_repo_urls r ON r.project_id = p.id
          WHERE p.id = ",
     )

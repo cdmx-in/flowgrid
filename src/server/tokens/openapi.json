@@ -264,7 +264,8 @@
                       "message": ""
                     }
                   ],
-                  "role": "operator"
+                  "role": "operator",
+                  "ai_allowed": true
                 }
               }
             }
@@ -592,7 +593,8 @@
                   ],
                   "signature": "running0.success.running",
                   "offsets": "27,0",
-                  "role": "operator"
+                  "role": "operator",
+                  "ai": false
                 }
               }
             }
@@ -661,6 +663,86 @@
         }
       }
     },
+    "/api/v1/runs/{id}/timing": {
+      "get": {
+        "operationId": "getRunTiming",
+        "summary": "Read how long a run took",
+        "description": "Seconds, measured by the server: the wait for a runner, the whole run, and each step, against the median and 90th percentile of the last 20 successful runs before it of the same project and trigger (for a push, of the same branch). `null` means not measured. `slower` is true with at least 5 samples, when the time is over 1.5 times the median and more than 30 seconds longer.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTiming"
+                },
+                "example": {
+                  "state": "success",
+                  "queue": {
+                    "seconds": 4,
+                    "median": 3,
+                    "p90": 9,
+                    "samples": 12,
+                    "slower": false
+                  },
+                  "waited_for": "",
+                  "total": {
+                    "seconds": 30,
+                    "median": 25,
+                    "p90": 41,
+                    "samples": 12,
+                    "slower": false
+                  },
+                  "steps": [
+                    {
+                      "idx": 0,
+                      "name": "checkout",
+                      "state": "success",
+                      "share": 10,
+                      "seconds": 3,
+                      "median": 3,
+                      "p90": 4,
+                      "samples": 12,
+                      "slower": false
+                    }
+                  ],
+                  "baseline_runs": 12,
+                  "first_on_runner": false,
+                  "pipeline_changed": false
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/runs/{id}/cancel": {
       "post": {
         "operationId": "cancelRun",
@@ -693,6 +775,65 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "summary": "Model Context Protocol server, for agents",
+        "description": "JSON-RPC 2.0 over one POST, answered with plain JSON: revision 2026-07-28 of the protocol, and the initialize handshake of older clients. Tools: list_projects, list_runs, get_run, get_run_timing and read_step_log with either scope; start_run and cancel_run are listed for and answer only a token of write scope. A request whose Origin is not this server's is refused.",
+        "tags": [
+          "Agents"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ]
+              },
+              "example": {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A JSON-RPC response"
+          },
+          "202": {
+            "description": "A notification was taken"
+          },
+          "400": {
+            "description": "A JSON-RPC error: not a request, or headers that do not match it"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "A method this server does not have"
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1331,6 +1472,10 @@
               "admin"
             ],
             "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          },
+          "ai_allowed": {
+            "type": "boolean",
+            "description": "Whether the AI assistant may be asked about this project's runs"
           }
         },
         "required": [
@@ -1350,7 +1495,8 @@
           "poll_error",
           "paused",
           "runs",
-          "role"
+          "role",
+          "ai_allowed"
         ],
         "additionalProperties": false
       },
@@ -1493,6 +1639,10 @@
               "admin"
             ],
             "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          },
+          "ai": {
+            "type": "boolean",
+            "description": "Whether this caller may ask the AI assistant about the run. Never true for a token"
           }
         },
         "required": [
@@ -1511,7 +1661,154 @@
           "steps",
           "signature",
           "offsets",
-          "role"
+          "role",
+          "ai"
+        ],
+        "additionalProperties": false
+      },
+      "Spread": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "median": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p90": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "slower": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seconds",
+          "median",
+          "p90",
+          "samples",
+          "slower"
+        ],
+        "additionalProperties": false
+      },
+      "StepTiming": {
+        "type": "object",
+        "properties": {
+          "idx": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "share": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Percent of the run's own time"
+          },
+          "seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "median": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p90": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "slower": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "idx",
+          "name",
+          "state",
+          "share",
+          "seconds",
+          "median",
+          "p90",
+          "samples",
+          "slower"
+        ],
+        "additionalProperties": false
+      },
+      "RunTiming": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/Spread"
+          },
+          "waited_for": {
+            "type": "string",
+            "description": "Why the run was still queued, as last seen. Empty: never seen waiting"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Spread"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepTiming"
+            }
+          },
+          "baseline_runs": {
+            "type": "integer"
+          },
+          "first_on_runner": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The runner had not run this project before"
+          },
+          "pipeline_changed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Differs from the newest run of the baseline"
+          }
+        },
+        "required": [
+          "state",
+          "queue",
+          "waited_for",
+          "total",
+          "steps",
+          "baseline_runs",
+          "first_on_runner",
+          "pipeline_changed"
         ],
         "additionalProperties": false
       },

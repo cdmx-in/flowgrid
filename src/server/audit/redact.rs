@@ -38,7 +38,14 @@ const KEYS: [&str; 9] = [
     "authorization",
     "private_key",
 ];
-const KEYS_MORE: [&str; 2] = ["private-key", "bearer"];
+const KEYS_MORE: [&str; 6] = [
+    "private-key",
+    "bearer",
+    "cookie",
+    "passphrase",
+    "pwd",
+    "_pass",
+];
 
 /// What a token that starts so is: a credential of a service we know of.
 const PREFIXES: [&str; 10] = [
@@ -68,6 +75,16 @@ pub fn redact_line(line: &str) -> String {
         let mut from = 0;
         while let Some(at) = lower[from..].find(key) {
             let end = from + at + key.len();
+            // `DB_PASS` names a password, `tests_passed` does not.
+            if *key == "_pass" && lower[end..].starts_with(|c: char| c.is_ascii_lowercase()) {
+                from = end;
+                continue;
+            }
+            // `-v $PWD:/src` mounts the current folder: what follows is no password.
+            if *key == "pwd" && line[..from + at].ends_with('$') && line[end..].starts_with(":/") {
+                from = end;
+                continue;
+            }
             // The rest of the name (`SECRET_ACCESS_KEY`), a closing quote (`"password": …`) and
             // blanks may stand between the word and the `:` or `=`.
             let name_end = line[end..]
@@ -79,12 +96,19 @@ pub fn redact_line(line: &str) -> String {
                 let value_at = line.len() - after.len() + 1;
                 cut = Some(cut.map_or(value_at, |c| c.min(value_at)));
             }
-            from = end;
+            // Every other place this word stands in the same name ends where this one did, so a
+            // line of one word over and over is walked once.
+            from = line.len() - name_end.len();
         }
     }
-    if let Some(at) = cut {
-        return format!("{} {MASK}", line[..at].trim_end());
+    // What stands before the key is checked too: `T=fgt_… -v $PWD:/src` hides both.
+    match cut {
+        Some(at) => format!("{} {MASK}", words(line[..at].trim_end())),
+        None => words(line),
     }
+}
+
+fn words(line: &str) -> String {
     // 2. `Bearer abc`: the word after it.
     let mut out = String::with_capacity(line.len());
     let mut hide_next = false;
@@ -144,8 +168,8 @@ fn runs(word: &str) -> String {
                 run.chars().any(|c| c.is_ascii_uppercase()),
                 run.chars().any(|c| c.is_ascii_digit()),
             ];
-            let before: String = chars[..i].iter().collect();
-            if kinds.iter().filter(|k| **k).count() >= 2 && !before.ends_with("sha256:") {
+            let digest = chars[..i].ends_with(&['s', 'h', 'a', '2', '5', '6', ':']);
+            if kinds.iter().filter(|k| **k).count() >= 2 && !digest && !is_path(&run, &chars[j..]) {
                 out.push_str(MASK);
             } else {
                 out.push_str(&run);
@@ -162,24 +186,92 @@ fn runs(word: &str) -> String {
     out
 }
 
-/// A whole text, line by line. A private key spans lines, so everything from its `-----BEGIN`
-/// line to its `-----END` line is hidden.
-pub fn redact(text: &str) -> String {
-    let mut inside_key = false;
+/// What a source or build file ends in.
+const FILES: [&str; 36] = [
+    "c", "cc", "class", "cpp", "cs", "css", "dart", "go", "h", "hpp", "html", "java", "jar", "js",
+    "json", "jsx", "kt", "lock", "log", "md", "php", "py", "rb", "rs", "scala", "scss", "sh", "so",
+    "sql", "svelte", "swift", "toml", "ts", "tsx", "vue", "yaml",
+];
+
+/// A file path is not a key, and a log that hides the file that broke helps nobody. A path is
+/// either followed by a source file's extension, with words for folders, or has two `/` or more
+/// and only plain folder names: `test/e2e/k8s/Locale`. Random base64 mixes its cases and digits
+/// inside a piece, so it is neither.
+// ponytail: a list of extensions and a rule of thumb; widen it when a real log shows a path masked.
+fn is_path(run: &str, after: &[char]) -> bool {
+    let Some((folders, file)) = run.rsplit_once('/') else {
+        return false;
+    };
+    if run.contains(['+', '=']) {
+        return false;
+    }
+    // Letters, then a version or a year (`java17`): how many of the piece are letters.
+    let numbered = |piece: &str| {
+        let letters = piece.trim_end_matches(|c: char| c.is_ascii_digit());
+        (piece.len() - letters.len() <= 4 && letters.bytes().all(|b| b.is_ascii_alphabetic()))
+            .then_some(letters.len())
+    };
+    let word = |piece: &str| piece.len() <= 8 || numbered(piece).is_some();
+    // Lower case but for a first capital, or too short to hide anything in.
+    let plain = |piece: &str| {
+        piece.len() <= 4
+            || (piece.len() <= 8 && !piece.bytes().any(|b| b.is_ascii_uppercase()))
+            || numbered(piece)
+                .is_some_and(|n| !piece[..n].bytes().skip(1).any(|b| b.is_ascii_uppercase()))
+    };
+    let ending: String = match after {
+        ['.', rest @ ..] => rest
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect(),
+        _ => String::new(),
+    };
+    if FILES.contains(&ending.as_str()) {
+        return folders.split('/').all(word);
+    }
+    folders.contains('/') && folders.split('/').chain([file]).all(plain)
+}
+
+/// Line by line. A private key spans lines, so everything from its `-----BEGIN` line to its
+/// `-----END` line is hidden, to the end of the text if there is none. A line over `longest`
+/// bytes is not looked through and goes whole.
+fn by_line(
+    text: &str,
+    mut inside_key: bool,
+    longest: usize,
+    each: impl Fn(&str) -> String,
+) -> String {
     text.lines()
         .map(|line| {
-            if line.contains("-----BEGIN") {
-                inside_key = !line.contains("-----END");
+            let (begin, end) = (line.rfind("-----BEGIN"), line.rfind("-----END"));
+            if inside_key || begin.is_some() {
+                // Still open after this line: its last marker is a beginning, or it has none.
+                inside_key = end.is_none() || begin > end;
                 return MASK.to_owned();
             }
-            if inside_key {
-                inside_key = !line.contains("-----END");
-                return MASK.to_owned();
+            if line.len() > longest {
+                return format!("{MASK} (a line too long to check)");
             }
-            redact_line(line)
+            each(line)
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A whole text, redacted.
+pub fn redact(text: &str) -> String {
+    by_line(text, false, usize::MAX, redact_line)
+}
+
+/// What has to go before any other scanner reads a log: private keys whole, while their header
+/// still says what they are, and lines too long to be worth looking through. The end of a log may
+/// begin inside a key: then everything up to its `-----END` line goes too.
+pub fn hide_blocks(text: &str, longest: usize) -> String {
+    let inside = text
+        .lines()
+        .find(|l| l.contains("-----BEGIN") || l.contains("-----END"))
+        .is_some_and(|l| !l.contains("-----BEGIN") && l.contains("PRIVATE KEY"));
+    by_line(text, inside, longest, str::to_owned)
 }
 
 /// Most lines of either side that are compared, and so most cells of the table that does it
@@ -380,6 +472,46 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_before_a_sensitive_key_is_hidden_too() {
+        for secret in [
+            "T=fgt_0123456789abcdefABCDEF0123456789",
+            "https://deploy:hunter2@registry.example",
+            "ghp_0123456789abcdef",
+            "0123456789abcdef0123456789abcdef01234567",
+        ] {
+            let out = redact_line(&format!("run {secret} -e DB_PWD=x img"));
+            assert!(out.ends_with(&format!("DB_PWD= {MASK}")), "{out}");
+            assert!(
+                out.contains(MASK) && !out.contains("0123456789abcdef"),
+                "{out}"
+            );
+            assert!(!out.contains("hunter2"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_file_path_stays_and_a_key_with_slashes_does_not() {
+        for line in [
+            "src/main/java/com/example/service/UserService.java:42: error",
+            "/srv/app/src/components/ProjectSettingsPage.tsx(8,3)",
+            "modules/storage/S3ClientFactoryForTheUploadService.java",
+            "org/apache/logging/log4j/core/LoggerContext.java",
+            "test/e2e/k8s/i18n/Locale/fixtures2026/helpers",
+            "docker run -v $PWD:/src alpine make test",
+        ] {
+            assert_eq!(redact_line(line), line);
+        }
+        for secret in [
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "T01ABCDE2FG/B03HIJKL4MN/a1B2c3D4e5F6g7H8i9J0k1L2",
+            "c2VjcmV0L3ZhbHVlL2hlcmU/aGVsbG8gd29ybGQ/Zm9vYmFy",
+        ] {
+            let out = redact_line(&format!("got {secret} back"));
+            assert_eq!(out, format!("got {MASK} back"));
+        }
+    }
+
+    #[test]
     fn a_private_key_is_hidden_over_all_its_lines() {
         let text = "run: |\n  echo hi\n  -----BEGIN PRIVATE KEY-----\n  MIIEvQIBADANBgkq\n  -----END PRIVATE KEY-----\n  echo done";
         let out = redact(text);
@@ -388,6 +520,41 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("echo hi") && out.contains("echo done"));
+    }
+
+    #[test]
+    fn cookies_and_short_names_of_a_password_are_hidden() {
+        for line in [
+            "Cookie: session=hunter2",
+            "< Set-Cookie: id=hunter2; Path=/",
+            "DB_PASS=hunter2",
+            "export SMTP_PASS_PROD=hunter2",
+            "MYSQL_PWD=hunter2",
+            "ssh passphrase: hunter2",
+        ] {
+            let out = redact_line(line);
+            assert!(!out.contains("hunter2") && out.ends_with(MASK), "{out}");
+        }
+        for plain in ["tests_passed: 12", "num_passed=5", "all 12 tests passed"] {
+            assert_eq!(redact_line(plain), plain);
+        }
+    }
+
+    /// A line of one word over and over took minutes: each place was walked to the line's end.
+    #[test]
+    fn a_hostile_line_is_redacted_in_time_that_grows_with_its_length() {
+        let began = std::time::Instant::now();
+        for unit in [
+            "token",
+            "_pass",
+            "pwd\"",
+            "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q.",
+            "-----BEGIN ",
+        ] {
+            redact(&unit.repeat((1 << 20) / unit.len()));
+        }
+        let took = began.elapsed();
+        assert!(took < std::time::Duration::from_secs(20), "{took:?}");
     }
 
     #[test]

@@ -13,6 +13,23 @@ interface Fields { name: string; repo_url: string; labels: string; pipeline: str
 
 const stages = ["Source", "Runners", "Pipeline", "Review"];
 
+/** An admin's switch for one project, saved as it is flipped. */
+function AiSwitch({ id, on, setOn }: { id: number; on: boolean; setOn: (on: boolean) => void }) {
+  const action = useAction();
+  return (
+    <>
+      <Alert>{action.error}</Alert>
+      <label className="check">
+        <input type="checkbox" checked={on} disabled={action.busy} onChange={(e) => {
+          const next = e.target.checked;
+          action.run(async () => { await api(`/projects/${id}/settings`, { ai_allowed: next }); setOn(next); });
+        }} />
+        The AI assistant may be asked about this project's runs
+      </label>
+    </>
+  );
+}
+
 /** Create (`p` absent, admins) or edit a project, one stage at a time. */
 function Steps({ me, p }: { me: Me; p?: Project }) {
   const first: Fields = p ?? { name: "", repo_url: "", labels: "", pipeline: starter };
@@ -21,6 +38,8 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
   const base = useRef(p?.pipeline_sha256 ?? "");
   const [now, setNow] = useState<Fields>(first);
   const [query] = useQuery();
+  // Held here: the switch is only on the first stage, and keeps what was saved between stages.
+  const [aiOn, setAiOn] = useState(!!p?.ai_allowed);
   const github = !!p?.github;
   const canScript = !github;
   // "Edit" of a step on the project's page comes here with `?step=N`: the pipeline stage, on that step.
@@ -215,6 +234,8 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
           )}
         </div>
       </form>
+      {/* Outside the form: it saves by itself, and must not count as unsaved work. */}
+      {p && canAdmin && at === 0 && <AiSwitch id={p.id} on={aiOn} setOn={setAiOn} />}
     </>
   );
 }

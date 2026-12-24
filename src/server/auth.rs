@@ -230,6 +230,8 @@ pub enum Need {
     Run(Role),
     /// The metrics token, or an admin's session. 404 while there is no token.
     Metrics,
+    /// An API token and nothing else: a session is not looked at.
+    Mcp,
 }
 
 /// A signed-in, enabled user. Looked up on every request, so nothing about it goes stale.
@@ -326,7 +328,7 @@ pub fn refused() -> Fail {
     Fail::Status(StatusCode::FORBIDDEN, "you do not have permission for this")
 }
 
-async fn project_access(
+pub(super) async fn project_access(
     app: &App,
     user: &Caller,
     id: i64,
@@ -342,7 +344,12 @@ async fn project_access(
     })
 }
 
-async fn run_access(app: &App, user: &Caller, id: i64, min: Role) -> Result<RunAccess, Fail> {
+pub(super) async fn run_access(
+    app: &App,
+    user: &Caller,
+    id: i64,
+    min: Role,
+) -> Result<RunAccess, Fail> {
     let role = db::projects::run_role(&app.store, &Access::of(user), id).await?;
     let role = check(role, min)?;
     Ok(RunAccess { run_id: id, role })
@@ -421,6 +428,12 @@ async fn admit(app: &App, need: Need, usage: TokenUse, request: &mut Request) ->
         let runner = runner(app, request.headers()).await?;
         request.extensions_mut().insert(runner);
         return Ok(());
+    }
+    if need == Need::Mcp && bearer.is_none() {
+        return Err(Fail::Status(
+            StatusCode::UNAUTHORIZED,
+            "an API token is needed here",
+        ));
     }
     // A request with an API token is judged by the token alone. Its session cookie, if it has
     // one, is not looked at, and a bad token is not a reason to try the cookie.

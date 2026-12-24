@@ -14,6 +14,7 @@
 //! The rules and how to add a query: docs/CODING_STANDARDS.md and docs/DATABASE.md.
 
 pub mod access;
+pub mod ai;
 pub mod audit;
 pub mod bitbucket;
 mod entity;

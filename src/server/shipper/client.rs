@@ -169,6 +169,7 @@ fn header(auth: &Auth) -> Result<Option<HeaderValue>, Failure> {
             )
         }
         Auth::ApiKey(key) => format!("ApiKey {}", key.0),
+        Auth::Bearer(key) => format!("Bearer {}", key.0),
     };
     let mut value = HeaderValue::from_str(&value).map_err(|_| {
         failure(
@@ -205,13 +206,24 @@ impl Conn {
     /// `url` is the normalised address from the settings. The proxy variables
     /// (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) apply, except to loopback.
     pub fn new(url: &str, ca_pem: &str, auth: &Auth, tuning: &Tuning) -> Result<Self, Failure> {
+        Self::custom(url, ca_pem, auth, tuning, |builder| builder)
+    }
+
+    /// The same, with something more said to the HTTP client before it is built.
+    pub fn custom(
+        url: &str,
+        ca_pem: &str,
+        auth: &Auth,
+        tuning: &Tuning,
+        more: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    ) -> Result<Self, Failure> {
         let other = |why: &str| failure(Kind::Other, None, "", why, &[]);
         let base = Url::parse(url).map_err(|_| other("no address is set"))?;
         let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(tuning.request_timeout)
             .connect_timeout(tuning.connect_timeout)
-            .user_agent("flowgrid-log-shipper");
+            .user_agent("flowgrid");
         if crate::net::is_loopback(&base) {
             // A proxy could not reach it, and would be handed the credentials.
             builder = builder.no_proxy();
@@ -222,7 +234,7 @@ impl Conn {
             builder = builder.tls_certs_merge(certs);
         }
         Ok(Self {
-            http: builder
+            http: more(builder)
                 .build()
                 .map_err(|_| other("the HTTP client cannot be built"))?,
             base,

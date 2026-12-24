@@ -19,7 +19,7 @@ export type RouteId =
   | "account" | "account-tokens" | "help" | "help-api"
   | "overview" | "users" | "user" | "runners" | "runner" | "mgmt-projects" | "new-project"
   | "sso" | "sso-new" | "sso-edit" | "auth-tokens"
-  | "github" | "github-handoff" | "bitbucket" | "notifications" | "jenkins"
+  | "github" | "github-handoff" | "bitbucket" | "notifications" | "jenkins" | "ai"
   | "log-shipping" | "log-shipping-setup"
   | "audit" | "audit-entry" | "activity" | "activity-entry" | "project-activity" | "project-activity-entry" | "mgmt-settings"
   | "none";
@@ -92,6 +92,7 @@ export const routes: Route[] = [
   { id: "notifications", path: "/mgmt/integrations/notifications", guard: "admin", title: "Notifications", crumbs: () => grouped("Integrations", "Notifications", "/mgmt/integrations/notifications") },
 
   { id: "jenkins", path: "/mgmt/integrations/jenkins", guard: "admin", title: "Jenkins import", crumbs: () => grouped("Integrations", "Jenkins import", "/mgmt/integrations/jenkins") },
+  { id: "ai", path: "/mgmt/integrations/ai", guard: "admin", title: "AI assistant", crumbs: () => grouped("Integrations", "AI assistant", "/mgmt/integrations/ai") },
 
   // Audit and logs
   { id: "audit", path: "/mgmt/audit", guard: "admin", title: "Audit log", crumbs: () => grouped("Audit and logs", "Audit log", "/mgmt/audit") },

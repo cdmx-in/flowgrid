@@ -185,6 +185,8 @@ CREATE TABLE projects (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL CHECK (length(name) > 0),
   source_kind TEXT NOT NULL DEFAULT 'url' CHECK (source_kind IN ('url', 'github', 'bitbucket')),
+  -- Whether the AI assistant may be asked about this project's runs. An admin can switch it off.
+  ai_allowed INTEGER NOT NULL DEFAULT 1 CHECK (ai_allowed IN (0, 1)),
   UNIQUE (id, source_kind)
 ) STRICT;
 
@@ -391,7 +393,9 @@ CREATE TABLE runs (
   error TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   started_at INTEGER,                           -- a runner took it (NULL again if it was given back)
-  finished_at INTEGER                           -- it ended. NULL while it is not over
+  finished_at INTEGER,                          -- it ended. NULL while it is not over
+  -- Why it was still queued, as last seen (every 10 seconds) or as it was given back. '': never seen waiting.
+  waited TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX runs_state ON runs (state);
 -- The runs of a project in the order they were made (by id): the pages of a project's runs.
@@ -420,6 +424,9 @@ CREATE TABLE steps (
   state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN
     ('queued', 'running', 'success', 'failure', 'cancelled', 'timed_out', 'lost', 'skipped')),
   exit_code INTEGER,
+  -- By the server's clock, when the runner said the step began and ended. NULL: not measured.
+  started_at INTEGER,
+  finished_at INTEGER,
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
 
@@ -465,6 +472,18 @@ CREATE TABLE api_settings (
   allow_no_expiry INTEGER NOT NULL DEFAULT 0 CHECK (allow_no_expiry IN (0, 1))
 ) STRICT;
 INSERT INTO api_settings (id) VALUES (1);
+
+-- The one OpenAI-compatible endpoint the AI features call. No row: they are off, and nothing is
+-- ever sent. So there is no seed row.
+CREATE TABLE ai_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  base_url TEXT NOT NULL,
+  allow_plain_http INTEGER NOT NULL DEFAULT 0 CHECK (allow_plain_http IN (0, 1)),
+  sealed_key BLOB,                             -- sealed to the address. NULL: no key
+  model TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+) STRICT;
 
 -- ================================================================================================
 -- 7. Notifications: where a finished run is reported, who chose it, and what waits to be sent

@@ -9,6 +9,7 @@ use super::db::runs;
 use super::db::{self, Access};
 use super::repo::{clone_warning, clone_with};
 use super::sessions_list::Client;
+use super::tokens::Via;
 use super::{App, Fail, error_response, logs, now, page, queue};
 use crate::protocol;
 use axum::Extension;
@@ -28,7 +29,7 @@ pub fn bad(message: &'static str) -> Fail {
     Fail::Status(StatusCode::BAD_REQUEST, message)
 }
 
-fn missing() -> Fail {
+pub(super) fn missing() -> Fail {
     Fail::Status(StatusCode::NOT_FOUND, "not found")
 }
 
@@ -408,6 +409,8 @@ pub struct Project {
     paused: String,
     runs: Vec<RunRow>,
     role: Role,
+    /// An admin's switch: whether the AI assistant may be asked about this project's runs.
+    ai_allowed: bool,
 }
 
 pub async fn project(
@@ -432,6 +435,7 @@ pub async fn project(
         })
         .collect();
     Ok(Json(Project {
+        ai_allowed: p.ai_allowed,
         id,
         name: p.name,
         repo_url: p.repo_url,
@@ -565,6 +569,8 @@ pub struct Run {
     signature: String,
     offsets: String,
     role: Role,
+    /// Whether this caller may ask the AI assistant about the run.
+    ai: bool,
 }
 
 /// Changes when anything but log text changes, which tells the open page to reload.
@@ -646,7 +652,12 @@ pub async fn run(
     } else {
         run.error
     };
+    // Asking is for people signed in here: it sends data out, and no token does that.
+    let ai = matches!(user.via, Via::Session)
+        && access.role >= Role::Operator
+        && super::ai::offered(&app, &reader, run.project_id).await?;
     Ok(Json(Run {
+        ai,
         id,
         number: run.number,
         trigger: trigger(&run.kind, &run.ref_name),

@@ -27,6 +27,7 @@ pub struct Model {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    pub waited: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

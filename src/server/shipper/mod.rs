@@ -6,7 +6,7 @@
 //! (documents), `deliver` (the task), `setup` (the buttons), `api`. The SQL is `db::shipping`.
 
 mod api;
-mod client;
+pub(super) mod client;
 pub mod config;
 mod deliver;
 mod docs;

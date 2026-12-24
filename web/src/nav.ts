@@ -46,6 +46,7 @@ const icon = {
   bitbucket: "M3 4h18l-2.4 15.5a1 1 0 0 1-1 .8H6.4a1 1 0 0 1-1-.8zM9.5 9h5l-.8 5h-3.4z",
   bell: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  sparkle: "M11 3l1.8 5.2L18 10l-5.2 1.8L11 17l-1.8-5.2L4 10l5.2-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z",
   // Audit and logs
   logs: "M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6",
   audit: "M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z",
@@ -84,6 +85,7 @@ export const adminNav: NavItem[] = [
       { id: "bitbucket", label: "Bitbucket", path: "/mgmt/integrations/bitbucket", icon: icon.bitbucket, visible: admins },
       { id: "notifications", label: "Notifications", path: "/mgmt/integrations/notifications", icon: icon.bell, visible: admins },
       { id: "jenkins", label: "Jenkins import", path: "/mgmt/integrations/jenkins", icon: icon.download, visible: admins },
+      { id: "ai", label: "AI assistant", path: "/mgmt/integrations/ai", icon: icon.sparkle, visible: admins },
     ],
   },
   {

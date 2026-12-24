@@ -297,8 +297,13 @@ impl std::fmt::Debug for Secret {
 #[derive(Clone, Debug)]
 pub enum Auth {
     None,
-    Basic { username: String, password: Secret },
+    Basic {
+        username: String,
+        password: Secret,
+    },
     ApiKey(Secret),
+    /// `Authorization: Bearer`: the AI assistant's key.
+    Bearer(Secret),
 }
 
 impl Auth {
@@ -313,7 +318,7 @@ impl Auth {
                 base64::engine::general_purpose::STANDARD
                     .encode(format!("{username}:{}", password.0)),
             ],
-            Auth::ApiKey(key) => vec![key.0.clone()],
+            Auth::ApiKey(key) | Auth::Bearer(key) => vec![key.0.clone()],
         }
     }
 }

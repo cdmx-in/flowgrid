@@ -101,6 +101,9 @@ pub struct Limits {
     pub in_flight: Arc<Semaphore>,
     /// Open log streams (server-sent events). They last, so they are counted apart.
     pub streams: Arc<Semaphore>,
+    /// Whole logs being redacted for an agent. Each costs a core and several times its size in
+    /// memory, so the rest wait their turn.
+    pub redacting: Arc<Semaphore>,
 }
 
 /// A 30 s body is a log chunk of 256 KiB at 70 kbit/s, or a webhook of 1 MiB at 280 kbit/s.
@@ -109,6 +112,7 @@ const BODY_SECS: u64 = 30;
 /// takes before the server says "busy" instead of running out of memory or file descriptors.
 const IN_FLIGHT: usize = 512;
 const STREAMS: usize = 256;
+const REDACTING: usize = 2;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -116,6 +120,7 @@ impl Default for Limits {
             body: Duration::from_secs(BODY_SECS),
             in_flight: Arc::new(Semaphore::new(IN_FLIGHT)),
             streams: Arc::new(Semaphore::new(STREAMS)),
+            redacting: Arc::new(Semaphore::new(REDACTING)),
         }
     }
 }

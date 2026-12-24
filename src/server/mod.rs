@@ -2,6 +2,9 @@
 
 #[cfg(test)]
 mod access_tests;
+mod ai;
+#[cfg(test)]
+mod ai_tests;
 mod api;
 pub mod audit;
 mod auth;
@@ -10,6 +13,9 @@ mod db;
 mod edge;
 #[cfg(test)]
 mod edge_tests;
+mod explain;
+#[cfg(test)]
+mod fake_openai;
 #[cfg(test)]
 mod fixtures;
 mod github_ui;
@@ -27,6 +33,9 @@ mod jenkins;
 #[cfg(test)]
 mod jenkins_tests;
 mod logs;
+mod mcp;
+#[cfg(test)]
+mod mcp_tests;
 mod metrics;
 #[cfg(test)]
 mod metrics_tests;
@@ -54,6 +63,7 @@ mod sso;
 mod sso_admin;
 #[cfg(test)]
 mod sso_tests;
+mod timing;
 mod tokens;
 #[cfg(test)]
 mod userpages_tests;
@@ -67,7 +77,7 @@ use auth::{Need, Role};
 use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
@@ -195,6 +205,8 @@ pub struct Inner {
     /// `--force-password-login`. See `sso::password_login`.
     force_password_login: bool,
     shipping: shipper::Shipping,
+    /// The questions asked of the AI assistant: how many, and how many at once.
+    ai: ai::Limits,
     /// One check or prune of the audit log at a time: a prune moves where the chain starts.
     log_lock: tokio::sync::Mutex<()>,
     /// The reverse proxies whose `X-Forwarded-For` is believed.
@@ -501,6 +513,17 @@ fn routes() -> Vec<Route> {
             get(api::step_log),
         ),
         p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
+        g("/api/v1/runs/{id}/timing", run(Viewer), get(timing::get)),
+        g("/api/v1/ai/settings", Admin, get(ai::settings)),
+        p("/api/v1/ai/settings", Admin, post(ai::save)),
+        p("/api/v1/ai/test", Admin, post(ai::test)),
+        // Outside /api/v1: it is its own protocol.
+        p("/mcp", Need::Mcp, post(mcp::handle)),
+        p(
+            "/api/v1/runs/{id}/explain",
+            run(Operator),
+            post(explain::explain),
+        ),
         g("/api/v1/runners", Admin, get(api::runners)),
         p(
             "/api/v1/runners/token",
@@ -738,7 +761,17 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
             // The body arrives at the client's pace. All of it, on every route, has a deadline.
             request = request.map(|body| edge::bounded(body, app.limits.body));
         }
-        if safe || outside || token || same_origin(&app, &request) {
+        // `/mcp` takes a token and never a cookie, so there is nothing to forge: what it refuses
+        // is a browser page of another origin, whatever it holds, as its protocol asks.
+        let headers = request.headers();
+        let allowed = if path == "/mcp" {
+            let browser =
+                headers.contains_key(header::ORIGIN) || headers.contains_key("sec-fetch-site");
+            !browser || same_origin(&app, headers)
+        } else {
+            safe || outside || token || same_origin(&app, headers)
+        };
+        if allowed {
             next.run(request).instrument(span).await
         } else {
             error_response(
@@ -793,8 +826,8 @@ fn busy() -> Response {
     response
 }
 
-fn same_origin(app: &Inner, request: &Request) -> bool {
-    let get = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+fn same_origin(app: &Inner, headers: &HeaderMap) -> bool {
+    let get = |name| headers.get(name).and_then(|v| v.to_str().ok());
     if let Some(site) = get("sec-fetch-site") {
         return site == "same-origin";
     }
@@ -895,6 +928,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         force_password_login: options.force_password_login,
         jenkins_scans: Mutex::default(),
         shipping: Default::default(),
+        ai: Default::default(),
         log_lock: tokio::sync::Mutex::new(()),
         trusted_proxies: options.trusted_proxy,
         limits: edge::Limits::default(),
@@ -906,10 +940,17 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     queue::renew_all(&app).await?;
     let reaper = app.clone();
     tokio::spawn(async move {
+        let mut tick = 0u64;
         loop {
+            tick += 1;
             tokio::time::sleep(Duration::from_secs(1)).await;
             if let Err(error) = queue::expire(&reaper).await {
                 tracing::error!(error = format!("{error:#}"), "lease expiry failed");
+            }
+            if tick.is_multiple_of(10)
+                && let Err(error) = queue::note_waiting(&reaper).await
+            {
+                tracing::warn!(error = format!("{error:#}"), "waiting reasons not kept");
             }
         }
     });
@@ -1130,6 +1171,7 @@ mod tests {
             force_password_login: false,
             jenkins_scans: Mutex::default(),
             shipping: Default::default(),
+            ai: Default::default(),
             log_lock: tokio::sync::Mutex::new(()),
             trusted_proxies: Vec::new(),
             limits: edge::Limits::default(),

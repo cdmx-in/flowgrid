@@ -178,6 +178,7 @@ pub async fn step(
         step_index,
         state,
         body.exit_code,
+        super::now(),
     )
     .await?;
     if done {

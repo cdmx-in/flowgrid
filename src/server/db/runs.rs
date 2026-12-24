@@ -283,6 +283,8 @@ pub async fn give_back(
         .bind(available_at)
         .text(", error = ")
         .bind(why)
+        .text(", waited = ")
+        .bind(why)
         .text(", started_at = NULL WHERE id = ")
         .bind(run_id)
         .text(" AND state = 'running'");
@@ -377,7 +379,8 @@ pub async fn step_exists(
     Ok(found.is_some())
 }
 
-/// Sets how a step ended, if it had not: `true` the first time.
+/// Sets how a step stands, if it had not ended: `true` the first time. `running` stamps the
+/// start (the first report of it), any other state the end.
 pub async fn finish_step(
     c: &impl Conn,
     access: &Access,
@@ -385,11 +388,17 @@ pub async fn finish_step(
     step_index: i64,
     state: &str,
     exit_code: Option<i64>,
+    now: i64,
 ) -> Result<bool> {
+    let running = state == "running";
     let mut q = Sql::new("UPDATE steps SET state = ")
         .bind(state)
         .text(", exit_code = ")
         .bind(exit_code)
+        .text(", started_at = COALESCE(started_at, ")
+        .bind(running.then_some(now))
+        .text("), finished_at = ")
+        .bind((!running).then_some(now))
         .text(" WHERE run_id = ")
         .bind(run_id)
         .text(" AND step_index = ")
@@ -450,7 +459,9 @@ pub async fn end(
     }
     let steps: Vec<Step> = Sql::new("UPDATE steps SET state = CASE state WHEN 'running' THEN ")
         .bind(state)
-        .text(" ELSE 'skipped' END WHERE run_id = ")
+        .text(" ELSE 'skipped' END, finished_at = CASE state WHEN 'running' THEN ")
+        .bind(now)
+        .text(" END WHERE run_id = ")
         .bind(run_id)
         .text(" AND state IN ('queued', 'running') RETURNING state")
         .all(c)
@@ -517,6 +528,142 @@ pub async fn waiters(c: &impl Conn, access: &Access, project_id: i64) -> Result<
     .await
 }
 
+/// A queued run, and what `queue::why_waiting` needs to know of it.
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct Queued {
+    pub id: i64,
+    pub project_id: i64,
+    pub labels: String,
+}
+
+/// The runs that were already queued at `made_before` and have not said why themselves: one that
+/// was given back holds its own reason.
+pub async fn queued_before(
+    c: &impl Conn,
+    access: &Access,
+    made_before: i64,
+) -> Result<Vec<Queued>> {
+    Sql::new(
+        "SELECT r.id AS id, r.project_id AS project_id, \
+                COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
+                          WHERE project_id = r.project_id), '') AS labels \
+         FROM runs r WHERE r.state = 'queued' AND r.error = '' AND r.created_at <= ",
+    )
+    .bind(made_before)
+    .within(access, "r.project_id")
+    .all(c)
+    .await
+}
+
+/// Keeps why a run is waiting, while it still is.
+pub async fn set_waited(c: &impl Conn, access: &Access, run_id: i64, why: &str) -> Result<bool> {
+    Ok(Sql::new("UPDATE runs SET waited = ")
+        .bind(why)
+        .text(" WHERE id = ")
+        .bind(run_id)
+        .text(" AND state = 'queued' AND waited != ")
+        .bind(why)
+        .within_role(access, "runs.project_id", Role::Operator)
+        .exec(c)
+        .await?
+        > 0)
+}
+
+// ---- How long a run took ---------------------------------------------------------------------
+
+/// A run's own times, and whether its runner had built the project before.
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct Timed {
+    pub project_id: i64,
+    pub state: String,
+    pub kind: String,
+    pub ref_name: String,
+    pub job: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub waited: String,
+    /// `None`: no runner has taken the run.
+    pub first_on_runner: Option<bool>,
+}
+
+pub async fn timed(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Timed>> {
+    Sql::new(
+        "SELECT r.project_id AS project_id, r.state AS state, r.kind AS kind, \
+                r.ref_name AS ref_name, r.job AS job, r.created_at AS created_at, \
+                r.started_at AS started_at, r.finished_at AS finished_at, r.waited AS waited, \
+                CASE WHEN r.runner_id IS NULL THEN NULL ELSE NOT EXISTS \
+                  (SELECT 1 FROM runs e WHERE e.project_id = r.project_id \
+                     AND e.runner_id = r.runner_id AND e.id < r.id AND e.started_at IS NOT NULL) \
+                END AS first_on_runner \
+         FROM runs r WHERE r.id = ",
+    )
+    .bind(run_id)
+    .within(access, "r.project_id")
+    .one(c)
+    .await
+}
+
+/// What a run is compared with: the last successful runs of its project before it, of the same
+/// trigger (`branch`: of the same branch).
+#[derive(Clone, Copy, Debug)]
+pub struct Like<'a> {
+    pub project_id: i64,
+    pub before: i64,
+    pub kind: &'a str,
+    pub ref_name: &'a str,
+    pub limit: i64,
+}
+
+fn like(mut q: Sql, access: &Access, like: Like<'_>) -> Sql {
+    q = q
+        .text(" WHERE b.project_id = ")
+        .bind(like.project_id)
+        .text(" AND b.state = 'success' AND b.id < ")
+        .bind(like.before)
+        .text(" AND b.kind = ")
+        .bind(like.kind);
+    if like.kind == "branch" {
+        q = q.text(" AND b.ref_name = ").bind(like.ref_name);
+    }
+    q.within(access, "b.project_id")
+        .text(" ORDER BY b.id DESC LIMIT ")
+        .bind(like.limit)
+}
+
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct Baseline {
+    pub job: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+/// Newest first.
+pub async fn baseline(c: &impl Conn, access: &Access, of: Like<'_>) -> Result<Vec<Baseline>> {
+    let q = Sql::new(
+        "SELECT b.job AS job, b.created_at AS created_at, b.started_at AS started_at, \
+                b.finished_at AS finished_at FROM runs b",
+    );
+    like(q, access, of).all(c).await
+}
+
+/// The measured steps that succeeded in those runs.
+#[derive(Clone, Debug, FromQueryResult)]
+pub struct StepTime {
+    pub name: String,
+    pub seconds: i64,
+}
+
+pub async fn baseline_steps(c: &impl Conn, access: &Access, of: Like<'_>) -> Result<Vec<StepTime>> {
+    let q = Sql::new(
+        "SELECT s.name AS name, s.finished_at - s.started_at AS seconds FROM steps s \
+         WHERE s.state = 'success' AND s.started_at IS NOT NULL AND s.finished_at IS NOT NULL \
+           AND s.run_id IN (SELECT b.id FROM runs b",
+    );
+    like(q, access, of).text(")").all(c).await
+}
+
 // ---- What the pages read --------------------------------------------------------------------
 
 /// A project of the list the UI shows.
@@ -579,6 +726,7 @@ pub struct ProjectDetail {
     pub registered: bool,
     pub delivered: bool,
     pub baselined: bool,
+    pub ai_allowed: bool,
 }
 
 pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<ProjectDetail>> {
@@ -592,7 +740,7 @@ pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<P
                 COALESCE(pl.hook_error, '') AS hook_error, \
                 COALESCE(h.forge_hook_id != '', 0) AS registered, \
                 COALESCE(h.last_delivery_at > 0, 0) AS delivered, \
-                COALESCE(pl.baselined, 0) AS baselined \
+                COALESCE(pl.baselined, 0) AS baselined, p.ai_allowed AS ai_allowed \
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN project_url_sources s ON s.project_id = p.id \
@@ -615,6 +763,22 @@ pub struct RunBrief {
     pub kind: String,
     pub ref_name: String,
     pub message: String,
+}
+
+/// The id of run number `number` of a project.
+pub async fn id_by_number(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    number: i64,
+) -> Result<Option<i64>> {
+    Sql::new("SELECT id FROM runs WHERE project_id = ")
+        .bind(project_id)
+        .text(" AND number = ")
+        .bind(number)
+        .within(access, "project_id")
+        .scalar(c)
+        .await
 }
 
 /// The runs of a project below run `before`, newest first, at most `limit`.
@@ -720,12 +884,15 @@ pub struct StepRow {
     pub name: String,
     pub state: String,
     pub exit_code: Option<i64>,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
 }
 
 /// The steps of a run, in order.
 pub async fn steps(c: &impl Conn, access: &Access, run_id: i64) -> Result<Vec<StepRow>> {
     Sql::new(
-        "SELECT s.step_index AS idx, s.name AS name, s.state AS state, s.exit_code AS exit_code \
+        "SELECT s.step_index AS idx, s.name AS name, s.state AS state, s.exit_code AS exit_code, \
+                s.started_at AS started_at, s.finished_at AS finished_at \
          FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ",
     )
     .bind(run_id)
