@@ -15,7 +15,7 @@ import {
 } from "./jenkins";
 import { MigrateDrawer, useMigrateConfirm } from "./migrate-dialog";
 import { MigrateSelect } from "./migrate-select";
-import { Alert, Empty, guardLeaving, Loading, Title, useAction, useData } from "./ui";
+import { Alert, Empty, guardLeaving, inStrip, Loading, Title, useAction, useData } from "./ui";
 import { CodeEditor, selectLine } from "./code";
 import { fileMarks } from "./pipeline-ui";
 import { type Checked, issuesOf } from "./steps";
@@ -342,7 +342,7 @@ function Wizard({ start, connections, reload, leave }: {
       <ol className="stepper">
         {stages.map((name, i) => (
           <li key={name}>
-            <button type="button" aria-current={i === at ? "step" : undefined} disabled={i > reached || (i > 0 && !conn)}
+            <button type="button" aria-current={i === at ? "step" : undefined} ref={i === at ? inStrip : undefined} disabled={i > reached || (i > 0 && !conn)}
               onClick={() => show(i)}><b>{i + 1}</b><span className="step-name">{name}</span></button>
           </li>
         ))}
