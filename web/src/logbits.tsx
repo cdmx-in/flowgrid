@@ -75,6 +75,12 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
   return <UserAvatar user={{ email: name }} />;
 }
 
+/** An address too long for its column breaks after the "@", not in the middle of a word. */
+export function breakable(name: string): ReactNode {
+  const [user, ...host] = name.split("@");
+  return host.length ? <>{user}@<wbr />{host.join("@")}</> : name;
+}
+
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
   const a = row.actor;
   const label = actorLabel(a, me);
@@ -86,7 +92,7 @@ export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null
     <span className="al-who">
       <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
       <span className="al-who-text">
-        <span className="wrap al-who-name">{label}</span>
+        <span className="wrap al-who-name" title={label}>{breakable(label)}</span>
         {detail && <span className="muted al-who-sub">{detail}</span>}
         {token && <span className="muted al-who-token">{via}</span>}
       </span>

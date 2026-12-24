@@ -5,6 +5,7 @@ import { type Me, type Project } from "./api";
 import { Pill, sentence } from "./art";
 import { AuditLog } from "./auditlog";
 import { type LogRoute } from "./auditlib";
+import { useRemember } from "./entities";
 import { Chip, EntityHeader, Meta, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
 import { Icon } from "./icons";
 import { LogTable } from "./logtable";
@@ -64,6 +65,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
 
 export function ProjectActivity({ me, id, eventId }: { me: Me; id: string; eventId?: number }) {
   const { data: p, error } = useData<Project>(`/projects/${id}`);
+  useRemember("project", id, p?.name);
   if (!p) return <Loading error={error} />;
   return (
     <>

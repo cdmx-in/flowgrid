@@ -41,9 +41,9 @@
 }
 :root[data-theme="light"] {
   --bg: #f5f4ee; --surface: #fdfcf8; --raised: #efede5; --line: #dedbcf; --line-strong: #878373;
-  --ink: #25262c; --bright: #0e0f12; --muted: #5a5d6b; --accent: #85601c; --on-accent: #ffffff;
+  --ink: #25262c; --bright: #0e0f12; --muted: #5a5d6b; --accent: #765313; --on-accent: #ffffff;
   --warn: #235ba0; --ok: #146a3b; --bad: #a82c36; --queued: #6a4aa8;
-  --teal: #0f6a69; --sand: #7a5714; --rose: #9c3059;
+  --teal: #0e6564; --sand: #7a5714; --rose: #9c3059;
   --orange: #9c4a14; --lime: #50640f;
   --amb-warm: #f0a030; --amb-cool: #4a9be8; --amb-dust: #9a7a45; --amb-admin-warm: #7f90e0; --amb-admin-cool: #2fb0a6;
   --amb-mid: #c56aa8; --amb-admin-mid: #4f8fd0;
@@ -657,7 +657,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 /* A column is as wide as what is in it; the growing ones share what is left. */
 .dt :is(th, td):not(.grow, .sel, .act) { width: 1%; white-space: nowrap; }
 /* Labels in a narrow column wrap between one another, never inside a name. */
-.dt td:not(.grow) .chips { width: max-content; max-width: 16rem; }
+.dt td:not(.grow) .chips { width: max-content; max-width: min(16rem, max(10rem, 12vw)); }
 /* A name is one line, cut with an ellipsis; its title says it all. Its length does not size the column. */
 .dt .one-line { display: block; flex: 1; contain: inline-size; width: 100%; min-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A person is two short lines beside an avatar, in the height of one row. */
@@ -706,17 +706,20 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 @media (min-width: 45.01rem) {
   .dt-wrap[data-drop~="3"] .col-p3, .dt-wrap[data-drop~="2"] .col-p2 { display: none; }
   .dt-wrap[data-drop~="tight"] .dt .one-line { min-width: 6rem; }
+  /* Projects are told apart by their names: that column is as wide as the longest, up to a point, before the others share. */
+  .dt .lead-name { contain: none; max-width: 20rem; }
+  .dt-wrap[data-drop~="tight"] .dt .lead-name { max-width: 15rem; }
+  /* What the names leave goes to the address beside them, not to blank space after them. */
+  .dt:has(.lead-name) .grow:not(.card-lead) { width: 100%; }
   /* Only the table scrolls, so the toolbar and the pager stay put. Its header can then no longer stick to the page. */
   .dt-wrap[data-drop~="x"] .dt-scroll { overflow-x: auto; }
   .dt-wrap[data-drop~="x"] .dt thead th { top: 0; }
 }
 @media (max-width: 45rem) {
-  /* Two rows at any width: the search, then everything else in one row that is swiped. */
-  .dt-controls { display: flex; flex: 0 0 100%; contain: inline-size; min-width: 0; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; padding: var(--space-1); margin: calc(var(--space-1) * -1); }
-  .dt-controls > div { display: flex; flex: none; flex-wrap: nowrap; width: auto; max-width: none; }
-  .dt-controls button { white-space: nowrap; }
-  .dt-tools { margin-left: 0; width: 100%; }
-  .dt-search { max-width: none; }
+  /* The search, then everything else, wrapping: nothing is off the side of a phone. */
+  .dt-search { flex-basis: 100%; max-width: none; }
+  .dt-sortbar { display: flex; width: auto; }
+  .dt-tools { margin-left: 0; }
   .dt, .dt tbody, .dt tr, .dt td { display: block; }
   .dt { border: 0; background: none; box-shadow: none; }
   .dt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -736,9 +739,9 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   /* Contained, so that a long address is cut at the card's edge instead of widening the card. */
   .dt td.card-line .one-line { contain: inline-size; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .dt td.card-lead::before, .dt td.card-badge::before, .dt td.card-line::before, .dt td.card-bare::before { display: none; }
-  .dt td.end, .dt td.center { text-align: left; }
-  /* What is first to go from a narrow table is not on a card: the row's own page has it. */
-  .dt td.col-p3 { display: none; }
+  .dt td.end, .dt td.center { margin-left: 0; text-align: left; }
+  /* What is first to go from a narrow table is not on a card (the row's own page has it), unless it has a line there. */
+  .dt td.col-p3:not(.card-line) { display: none; }
   .dt td.sel, .dt td.act { position: absolute; top: var(--space-2); width: auto; padding: 0; }
   .dt td.sel { left: var(--space-2); }
   .dt td.act { right: var(--space-2); }
@@ -765,18 +768,19 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 /* Project wizard */
 /* The steps of a wizard: one flat row, no boxes. A number in a soft disc and the name beside it; the current step is
    bright with an accent rule under it, a step not reached yet is dimmed. On a narrow screen only the current step keeps its name. */
-.stepper { list-style: none; display: flex; gap: var(--space-1); padding: 0; margin: 0 0 var(--space-5); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.stepper { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1); padding: 0; margin: 0 0 var(--space-5); border-bottom: 1px solid var(--line); }
 .stepper li { flex: none; }
 .stepper button, .stepper button[aria-current] {
   --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted);
-  gap: var(--space-2); border-width: 0 0 2px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding-inline: var(--space-3);
+  gap: var(--space-2); border-width: 0 0 2px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding-inline: var(--space-2);
 }
 .stepper button:enabled { --fg: var(--ink); }
 .stepper button[aria-current] { --fg: var(--bright); --bd: var(--accent); --bd-hover: var(--accent); }
 .stepper b { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
 .stepper button[aria-current] b { background: var(--accent); color: var(--on-accent); }
 @media (max-width: 40rem) {
-  .stepper button { padding-inline: var(--space-2); }
+  .stepper { gap: 0; }
+  .stepper button { padding-inline: var(--space-1); }
   .stepper button:not([aria-current]) .step-name { display: none; }
 }
 .problem { --bg: color-mix(in srgb, var(--bad) 8%, var(--surface)); width: 100%; justify-content: start; text-align: left; white-space: normal; }
@@ -1013,7 +1017,6 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   grid-template-areas: "state when when" "run run run" "what what what" "note note note" "runner dur act"; }
 .jb-when { justify-self: end; }
 .jb-dur { justify-self: end; }
-.jb-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: var(--space-1); margin: calc(var(--space-1) * -1) calc(var(--space-1) * -1) var(--space-2); }
 .jb-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); }
 .jb-bar > * { grid-column: span 3; }
 .jb-bar > .select { grid-column: span 2; }
@@ -1022,7 +1025,6 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 /* Middle: the run and its times, then what it built, the runner and the action. Nothing wraps. */
 @container jb (min-width: 34rem) {
   .jb-sel { grid-column: auto; }
-  .jb-chips { flex-wrap: wrap; overflow: visible; padding: 0; margin: 0 0 var(--space-3); }
   .jb-bar { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: var(--space-2); }
   .jb-bar > *, .jb-bar > .select { grid-column: auto; }
   .jb-bar .select-trigger { padding-inline: var(--space-3); gap: var(--space-2); }

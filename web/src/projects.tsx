@@ -20,7 +20,7 @@ const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
 /** `labels`: every runner label in use, for its filter. */
 export function projectColumns(labels: string[]): DataColumn<Row>[] {
   return [
-    { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line" title={p.name}>{p.name}</strong> },
+    { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line lead-name" title={p.name}>{p.name}</strong> },
     { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true, card: "line",
       render: (p) => (p.repo_url ? <span className="one-line" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
     { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true, card: "badge",

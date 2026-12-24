@@ -230,12 +230,6 @@ export function Empty({ title, children, action }: { title: string; children?: R
   );
 }
 
-/** A `ref` for the current step of a `.stepper`: on a narrow screen the strip scrolls sideways until it is in sight. */
-export const inStrip = (button: HTMLButtonElement | null) => {
-  const item = button?.parentElement, strip = item?.parentElement;
-  if (item && strip) strip.scrollLeft += item.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - item.offsetWidth) / 2;
-};
-
 /** Position in a list, for the staggered entrance. */
 export const nth = (i: number) => ({ "--i": Math.min(i, 12) }) as CSSProperties;
 

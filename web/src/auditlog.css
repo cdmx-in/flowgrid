@@ -171,7 +171,7 @@
 .al-when { display: grid; gap: var(--space-0); }
 .al-when-abs { color: var(--ink); font-variant-numeric: tabular-nums; }
 .al-when-rel { font-size: var(--text-sm); }
-.al-who { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.al-who { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
 .al-who-text { display: grid; min-width: 0; line-height: 1.25; }
 .al-who-name { font-weight: 600; color: var(--bright); }
 .al-who-sub, .al-who-token { font-size: var(--text-xs); }
@@ -190,8 +190,12 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
 .al-val-address { font-family: var(--mono); font-size: var(--text-md); }
 .al-role { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--raised); font-size: var(--text-sm); font-weight: 600; color: var(--ink); }
 .al-addr { font-size: var(--text-sm); background: none; }
-.al .al-chipbtn, .al-chipbtn { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-0) var(--space-2); border: 0; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--ink) 8%, transparent); font-size: var(--text-sm); font-weight: 500; color: var(--ink); max-width: 100%; overflow-wrap: anywhere; text-align: left; }
-.al-chipbtn .ico { width: 0.85rem; height: 0.85rem; color: var(--muted); }
+.al .al-chipbtn, .al-chipbtn { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-0) var(--space-2); border: 0; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--ink) 8%, transparent); font-size: var(--text-sm); font-weight: 500; color: var(--ink); max-width: 100%; overflow-wrap: anywhere; text-align: left; white-space: nowrap; }
+.al-chipbtn .ico { flex: none; width: 0.85rem; height: 0.85rem; color: var(--muted); }
+/* A column is narrow and a name may be long: cut, never spilled over the next column or broken into a tall row. The title says it all. */
+.al-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.al-table .al-who-name, .al-table .al-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.al-table .al-target { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 
 /* ---- Pages */
 .al-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); padding: var(--space-2) var(--space-1); }
@@ -309,7 +313,9 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-row:hover, .al-row.is-open { background: var(--raised); }
   .al-pages { margin-left: 0; width: 100%; }
   .al-row td > .al-pill, .al-row td > .al-chipbtn, .al-row td > .al-addr { justify-self: start; }
-  .al-target { justify-items: start; }
+  /* A card has the height: names are read whole. */
+  .al-table .al-who-name, .al-table .al-name { -webkit-line-clamp: none; }
+  .al-chip-name { white-space: normal; }
   .al-toolbar-extra { margin-left: 0; width: 100%; position: relative; }
   .al-toolbar-extra .al-menu { position: static; }
   .al-menu-pop { left: 0; right: 0; min-width: 0; }

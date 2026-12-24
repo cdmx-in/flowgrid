@@ -12,7 +12,7 @@ import { OnceCredentials, Prepare } from "./shipping-prepare";
 import { type Choice, ShipSelect } from "./shipping-select";
 import { Checks, Code, FailureBox, Mark, Spin, Why } from "./shipping-ui";
 import { PAGE } from "./shipping-status";
-import { Alert, guardLeaving, inStrip, Link, Loading, Title, useAction, useData } from "./ui";
+import { Alert, guardLeaving, Link, Loading, Title, useAction, useData } from "./ui";
 
 export interface Ctx {
   view: View;
@@ -90,7 +90,7 @@ function Wizard({ me, first }: { me: Me; first: View }) {
       <ol className="stepper" aria-label="Steps">
         {STEPS.map((s, i) => (
           <li key={s.id}>
-            <button type="button" aria-label={`Step ${i + 1}: ${s.name}`} aria-current={i === step ? "step" : undefined} ref={i === step ? inStrip : undefined} disabled={i > reached} onClick={() => go(i)}>
+            <button type="button" aria-label={`Step ${i + 1}: ${s.name}`} aria-current={i === step ? "step" : undefined} disabled={i > reached} onClick={() => go(i)}>
               <b>{i + 1}</b><span className="step-name">{s.name}</span>
             </button>
           </li>

@@ -27,7 +27,7 @@ export function ProjectsAdmin() {
   }, [users.data]);
   const labelSet = useMemo(() => [...new Set((projects.data ?? []).flatMap((p) => p.labels.split(",").filter(Boolean)))].sort(), [projects.data]);
   const columns = useMemo<DataColumn<ProjectRow>[]>(() => [
-    { id: "name", header: "Name", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line" title={p.name}>{p.name}</strong> },
+    { id: "name", header: "Name", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line lead-name" title={p.name}>{p.name}</strong> },
     { id: "source", header: "Source", card: "line", accessor: (p) => source(p.repo_url), sortable: true, searchBy: (p) => p.repo_url, grow: true,
       filter: { type: "select", label: "Source", options: Object.entries(SOURCE).map(([value, label]) => ({ value, label })) },
       render: (p) => <span className="source" title={p.repo_url}><span className="tag">{SOURCE[source(p.repo_url)]}</span> <span className="muted one-line">{p.repo_url.replace(/^https?:\/\//, "")}</span></span> },

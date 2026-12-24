@@ -10,7 +10,7 @@ import {
   type Filters, type LogRow, type Paged,
 } from "./auditlib";
 import { dayLabel, presetRange } from "./auditTime";
-import { Badge, Menu, Pill, Sentence, When, Who, Avatar, moveTo, useNow, useSearch } from "./logbits";
+import { Badge, Menu, Pill, Sentence, When, Who, Avatar, breakable, moveTo, useNow, useSearch } from "./logbits";
 import { Toolbar, actorKey, type Facets, type Features } from "./logfilters";
 import { EntryDialog, type Chain } from "./entrydialog";
 
@@ -291,16 +291,16 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
       case "target": return row.target ? (
         <span className="al-target">
           {onPick && row.target.id !== null
-            ? <button type="button" className={`al-ent${row.target.exists ? "" : " al-gone"}`} onClick={(e) => { e.stopPropagation(); onPick("target", `${row.target!.kind}:${row.target!.id}`); }}>{row.target.name || `#${row.target.id}`}</button>
-            : <span className={`al-ent${row.target.exists ? "" : " al-gone"}`}>{row.target.name || `#${row.target.id ?? "?"}`}</span>}
+            ? <button type="button" className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={row.target.name} onClick={(e) => { e.stopPropagation(); onPick("target", `${row.target!.kind}:${row.target!.id}`); }}><span className="al-name">{breakable(row.target.name || `#${row.target.id}`)}</span></button>
+            : <span className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={row.target.name}><span className="al-name">{breakable(row.target.name || `#${row.target.id ?? "?"}`)}</span></span>}
           <span className="muted al-hint">{words(row.target.kind)}{row.target.exists ? "" : ", deleted"}</span>
         </span>
       ) : <span className="muted">—</span>;
       case "outcome": return row.outcome ? <Pill outcome={row.outcome} /> : <span className="muted">—</span>;
       case "project": return row.project ? (
         onPick && row.project.id !== null
-          ? <button type="button" className="al-chipbtn" onClick={(e) => { e.stopPropagation(); onPick("project", String(row.project!.id)); }}><Icon name="folder" />{row.project.name}</button>
-          : <span className="al-chipbtn"><Icon name="folder" />{row.project.name}</span>
+          ? <button type="button" className="al-chipbtn" title={row.project.name} onClick={(e) => { e.stopPropagation(); onPick("project", String(row.project!.id)); }}><Icon name="folder" /><span className="al-chip-name">{row.project.name}</span></button>
+          : <span className="al-chipbtn" title={row.project.name}><Icon name="folder" /><span className="al-chip-name">{row.project.name}</span></span>
       ) : <span className="muted">—</span>;
       case "from": return row.client_address ? <code className="al-addr">{row.client_address}</code> : <span className="muted">—</span>;
     }

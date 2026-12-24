@@ -62,7 +62,8 @@ h2.first { margin-top: var(--space-2); }
 .trouble ul { margin: 0; padding: 0 var(--space-4) var(--space-4) var(--space-6); }
 
 /* Copyable text */
-.code { margin: var(--space-3) 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--log-bg, var(--bg)); overflow: hidden; max-width: 100%; }
+/* The block with a bar over it: a div. A bare pre.code is style.css's, which scrolls. */
+div.code { margin: var(--space-3) 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--log-bg, var(--bg)); overflow: hidden; max-width: 100%; }
 .code-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); border-bottom: 1px solid var(--line); font-size: var(--text-sm); }
 .code-bar button { padding: var(--space-0) var(--space-3); font-size: var(--text-sm); }
 .code.tall pre { max-height: 34rem; }

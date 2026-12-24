@@ -85,7 +85,7 @@ export function Runners() {
   const list = runners.data;
   const labelSet = useMemo(() => [...new Set((list ?? []).flatMap(labels))].sort(), [list]);
   const columns = useMemo<DataColumn<Runner>[]>(() => [
-    { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true, hideable: false, grow: true, render: (r) => <strong className="wrap">{r.name}</strong> },
+    { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true, hideable: false, grow: true, render: (r) => <strong className="one-line" title={r.name}>{r.name}</strong> },
     { id: "status", header: "Status", card: "badge", accessor: (r) => states(r), sortBy: (r) => r.status, sortable: true,
       filter: { type: "select", label: "Status", options: ["online", "paused", "offline", "outdated", "revoked"].map((v) => ({ value: v, label: sentence(v), dot: v === "online" ? "ok" : v === "outdated" ? "violet" : v === "revoked" ? "bad" : "muted" })) },
       render: (r) => <span className={`tag ${tone(r)}`}>{sentence(r.status.replaceAll(",", ", "))}</span> },
@@ -95,9 +95,9 @@ export function Runners() {
     { id: "capacity", header: "In use", accessor: (r) => r.in_use, sortable: true, align: "end", priority: 2, render: (r) => `${r.in_use} of ${r.capacity}` },
     { id: "protocol", header: "Protocol", accessor: (r) => r.protocol, sortable: true, align: "end", priority: 3, defaultHidden: true },
     { id: "seen", header: "Last seen", accessor: (r) => r.last_seen, sortable: true, priority: 3, render: (r) => (r.last_seen ? <Time at={r.last_seen} relative /> : <span className="muted">Never</span>) },
-    { id: "scope", header: "Projects", accessor: (r) => (r.restricted ? "dedicated" : "all"), priority: 2, sortBy: (r) => (r.restricted ? r.projects.length : 1e6),
+    { id: "scope", header: "Projects", card: "line", accessor: (r) => (r.restricted ? "dedicated" : "all"), priority: 3, sortBy: (r) => (r.restricted ? r.projects.length : 1e6),
       filter: { type: "select", label: "Scope", options: [{ value: "all", label: "Every project" }, { value: "dedicated", label: "Dedicated" }] },
-      render: (r) => !r.restricted ? <span className="muted">Every project</span> : <span>{r.projects.length === 0 ? "None" : r.projects.length === 1 ? "1 project" : `${r.projects.length} projects`}</span> },
+      render: (r) => !r.restricted ? <span className="muted">Every project</span> : <span>{r.projects.length === 0 ? "No projects" : r.projects.length === 1 ? "1 project" : `${r.projects.length} projects`}</span> },
   ], [labelSet]);
   if (!list) return <Loading error={runners.error} status={runners.status} />;
   const send = (r: Runner, verb: string) => action.run(async () => { await api(`/runners/${r.id}/${verb}`, {}); await runners.reload(); });
