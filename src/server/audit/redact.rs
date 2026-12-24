@@ -96,9 +96,14 @@ pub fn redact_line(line: &str) -> String {
             from = line.len() - name_end.len();
         }
     }
-    if let Some(at) = cut {
-        return format!("{} {MASK}", line[..at].trim_end());
+    // What stands before the key is checked too: `T=fgt_… -v $PWD:/src` hides both.
+    match cut {
+        Some(at) => format!("{} {MASK}", words(line[..at].trim_end())),
+        None => words(line),
     }
+}
+
+fn words(line: &str) -> String {
     // 2. `Bearer abc`: the word after it.
     let mut out = String::with_capacity(line.len());
     let mut hide_next = false;
@@ -412,6 +417,24 @@ mod tests {
             "run: cd src/server/audit/store/and/more/deep/directories",
         ] {
             assert_eq!(redact_line(plain), plain);
+        }
+    }
+
+    #[test]
+    fn a_secret_before_a_sensitive_key_is_hidden_too() {
+        for secret in [
+            "T=fgt_0123456789abcdefABCDEF0123456789",
+            "https://deploy:hunter2@registry.example",
+            "ghp_0123456789abcdef",
+            "0123456789abcdef0123456789abcdef01234567",
+        ] {
+            let out = redact_line(&format!("run {secret} -v $PWD:/src img"));
+            assert!(out.ends_with(&format!("$PWD: {MASK}")), "{out}");
+            assert!(
+                out.contains(MASK) && !out.contains("0123456789abcdef"),
+                "{out}"
+            );
+            assert!(!out.contains("hunter2"), "{out}");
         }
     }
 
