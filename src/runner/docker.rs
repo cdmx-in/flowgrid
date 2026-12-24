@@ -391,6 +391,7 @@ impl Executor {
                 report: None,
             };
             let step_name = format!("{}-{idx}", scope.name);
+            let deadline = container.as_ref().ok().map(|c| Instant::now() + c.timeout);
             let result = match container {
                 Ok(container) => {
                     log.report = container.report.then(Vec::new);
@@ -410,11 +411,15 @@ impl Executor {
             };
             // A scanner that ran to its end has a report, and the step is not done until the
             // server has taken it.
-            if let (State::Success, Some(found)) = (state, log.report.take())
-                && let Err(why) = send_report(server, &format!("{path}/report"), found).await?
+            if let (State::Success, Some(found), Some(deadline)) =
+                (state, log.report.take(), deadline)
             {
-                log.push(format!("flowgrid: {why}\n").as_bytes());
-                state = State::Failure;
+                let report = format!("{path}/report");
+                let (taken, why) = take_report(server, &report, found, cancel, deadline).await?;
+                if let Some(why) = why {
+                    log.push(format!("flowgrid: {why}\n").as_bytes());
+                }
+                state = taken;
             }
             // The whole log arrives before the step is reported done.
             while !log.flush(server).await.map_err(|_| Gone)? {
@@ -657,6 +662,29 @@ async fn send_report(
     }
 }
 
+/// [`send_report`] for as long as the step may still run: a run that is cancelled, or a step
+/// whose time is up, does not wait for a server that cannot take the report. The step's state
+/// after it, and what to say in the log.
+async fn take_report(
+    server: &Server,
+    path: &str,
+    report: Vec<u8>,
+    cancel: &mut watch::Receiver<bool>,
+    deadline: Instant,
+) -> anyhow::Result<(State, Option<String>)> {
+    Ok(tokio::select! {
+        sent = send_report(server, path, report) => match sent? {
+            Ok(()) => (State::Success, None),
+            Err(why) => (State::Failure, Some(why)),
+        },
+        () = cancelled(cancel) => (State::Cancelled, None),
+        () = tokio::time::sleep_until(deadline) => {
+            let why = "the server did not take the report in the step's time";
+            (State::TimedOut, Some(why.to_owned()))
+        }
+    })
+}
+
 /// A cache is a path the pipeline wrote, which a symlink can turn into /usr/local/bin. A step
 /// whose own env holds a key, such as zscan's or qa-sephire's, gets none, so there is nowhere
 /// for it to put a program that reads the key back.
@@ -717,8 +745,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_report_is_the_standard_output_alone_and_is_sent_to_the_server() {
-        use super::{Log, REPORT_CAP, Server, route, send_report};
+        use super::{Instant, Log, REPORT_CAP, Server, route, send_report, take_report};
         use bollard::container::LogOutput;
+        use std::time::Duration;
 
         let mut log = Log {
             path: String::new(),
@@ -740,13 +769,19 @@ mod tests {
         let kept = log.report.take().unwrap();
         assert_eq!(kept.len(), REPORT_CAP + 1, "enough to see it is too much");
 
-        let app = axum::Router::new().route(
-            "/api/v1/runner/r",
-            axum::routing::post(|body: String| async move {
-                let refused = if body == "{}" { "" } else { "not a report" };
-                axum::Json(serde_json::json!({ "refused": refused }))
-            }),
-        );
+        let app = axum::Router::new()
+            .route(
+                "/api/v1/runner/r",
+                axum::routing::post(|body: String| async move {
+                    let refused = if body == "{}" { "" } else { "not a report" };
+                    axum::Json(serde_json::json!({ "refused": refused }))
+                }),
+            )
+            // An answer that is none: the report is sent again and again.
+            .route(
+                "/api/v1/runner/down",
+                axum::routing::post(|| async { "no" }),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let server = Server {
             client: reqwest::Client::new(),
@@ -759,6 +794,16 @@ mod tests {
         let why = send(b"[]").await.unwrap().unwrap_err();
         assert!(why.contains("not a report"), "{why}");
         assert!(send(&kept).await.unwrap().unwrap_err().contains("MiB"));
+
+        // Neither a cancel nor the step's own time waits for that server.
+        let (stop, mut cancel) = tokio::sync::watch::channel(false);
+        let soon = Instant::now() + Duration::from_millis(50);
+        let ended = take_report(&server, "down", b"{}".to_vec(), &mut cancel, soon).await;
+        assert_eq!(ended.unwrap().0, State::TimedOut);
+        stop.send(true).unwrap();
+        let late = Instant::now() + Duration::from_secs(60);
+        let ended = take_report(&server, "down", b"{}".to_vec(), &mut cancel, late).await;
+        assert_eq!(ended.unwrap(), (State::Cancelled, None));
     }
 
     #[test]
