@@ -534,7 +534,10 @@ async fn get_run(app: &App, reader: &Access, id: i64) -> Result<Value, Fail> {
     let steps: Vec<Value> = runs::steps(&app.store, reader, id)
         .await?
         .into_iter()
-        .map(|s| json!({ "step": s.idx, "name": s.name, "state": s.state, "exit_code": s.exit_code }))
+        .map(|s| {
+            json!({ "step": s.idx, "name": s.name, "state": s.state, "exit_code": s.exit_code,
+                    "skip_reason": s.skip_reason })
+        })
         .collect();
     let waiting = if run.state == "queued" {
         Some(queue::waiting_reason(app, run.project_id, &run.labels).await?)

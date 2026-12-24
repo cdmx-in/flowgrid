@@ -228,19 +228,6 @@ pub fn entries() -> Vec<Entry> {
             }
             Ok(seen)
         }),
-        Entry::read("runs::step_exists", 4, |f, a| async move {
-            let mut seen = Vec::new();
-            for index in 0..=3 {
-                for run in [run_of(index), run_of(index) + 1] {
-                    for step in 0..=1 {
-                        if runs::step_exists(&f.db, &a, run, step).await? {
-                            seen.push(f.pid(index));
-                        }
-                    }
-                }
-            }
-            Ok(seen)
-        }),
         Entry::read("runs::state_of", 2, |f, a| async move {
             let mut seen = Vec::new();
             for index in 0..=3 {
@@ -490,7 +477,7 @@ pub fn entries() -> Vec<Entry> {
                     now: 5,
                     finished: None,
                 };
-                Ok(runs::create(&f.db, &a, &run, &["checkout"])
+                Ok(runs::create(&f.db, &a, &run, &[("checkout", "")])
                     .await?
                     .is_some())
             },

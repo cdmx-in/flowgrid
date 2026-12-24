@@ -141,6 +141,18 @@ async fn holds(app: &App, runner: &Runner, run_id: i64) -> Result<(), Fail> {
     }
 }
 
+/// The step of the run that the runner calls `nth`: it counts the steps of the job it was given,
+/// which is without those `when` left out.
+async fn step_of(app: &App, access: &Access, run_id: i64, nth: i64) -> Result<i64, Fail> {
+    let rows = runs::steps(&app.store, access, run_id).await?;
+    let mut job = rows.iter().filter(|r| r.skip_reason.is_empty());
+    usize::try_from(nth)
+        .ok()
+        .and_then(|n| job.nth(n))
+        .map(|r| r.idx)
+        .ok_or(Fail::Status(StatusCode::NOT_FOUND, "no such step"))
+}
+
 #[derive(serde::Deserialize)]
 pub struct LogQuery {
     offset: u64,
@@ -154,10 +166,7 @@ pub async fn log(
     body: Bytes,
 ) -> Result<Json<LogReply>, Fail> {
     holds(&app, &runner, run_id).await?;
-    let access = Access::runner(runner.id);
-    if !runs::step_exists(&app.store, &access, run_id, step_index).await? {
-        return Err(Fail::Status(StatusCode::NOT_FOUND, "no such step"));
-    }
+    let step_index = step_of(&app, &Access::runner(runner.id), run_id, step_index).await?;
     let next = logs::append(&app, run_id, step_index, query.offset, &body).await?;
     Ok(Json(LogReply { next }))
 }
@@ -171,6 +180,7 @@ pub async fn step(
     holds(&app, &runner, run_id).await?;
     let state = body.state.as_str();
     let access = Access::runner(runner.id);
+    let step_index = step_of(&app, &access, run_id, step_index).await?;
     let done = runs::finish_step(
         &app.store,
         &access,

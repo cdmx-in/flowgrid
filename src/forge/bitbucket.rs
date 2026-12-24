@@ -131,6 +131,19 @@ impl Client {
         Ok(repo.full_name)
     }
 
+    /// The repository's default branch. Empty: it has none.
+    pub async fn default_branch(
+        &self,
+        workspace: &str,
+        uuid: &str,
+        token: &str,
+    ) -> Result<String, Error> {
+        let answer = self
+            .at(Method::GET, &repo_path(workspace, uuid), token, None)
+            .await?;
+        bb::main_branch(&answer.body).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
     pub async fn branches(
         &self,
         workspace: &str,
@@ -193,6 +206,25 @@ impl Client {
         let path = format!("{}/commit/{sha}", repo_path(workspace, uuid));
         let answer = self.at(Method::GET, &path, token, None).await?;
         bb::commit(&answer.body).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
+    /// The paths that differ between two commits. With `topic`, what `head` did since it left
+    /// `base`; without, how the two trees differ.
+    pub async fn diffstat(
+        &self,
+        workspace: &str,
+        uuid: &str,
+        head: &str,
+        base: &str,
+        topic: bool,
+        token: &str,
+    ) -> Result<Vec<String>, Error> {
+        // Bitbucket writes the newer side first, the other way round from git.
+        let path = format!(
+            "{}/diffstat/{head}..{base}?topic={topic}&pagelen=100",
+            repo_path(workspace, uuid)
+        );
+        Ok(self.list(path, token, bb::diffstat).await?.0.concat())
     }
 
     pub async fn status(

@@ -11,7 +11,7 @@ import { Icon } from "./icons";
 import { Select } from "./select";
 import {
   addStep, BLANK, type Block, type Field, type Form, innerComments, type Issue, issuesOf, leadOf, moveStep, removeStep, scriptLine, secondsText, setStep,
-  splitStep, stageHeadings, type StepFields, summary, type Unit,
+  splitStep, stageHeadings, type StepFields, summary, type Unit, whenFields, whenList, whenText,
 } from "./steps";
 import { Link } from "./ui";
 
@@ -122,8 +122,8 @@ export function ViewSwitch({ view, onView }: { view: "steps" | "yaml"; onView: (
 }
 
 /** One step of the list: its number on the rail, a head with name, facts, state and actions, and the body under it. */
-function Step({ i, name, image, uses, onFailure, timeout, issues, checked, open, onToggle, actions, children }: {
-  i: number; name: string; image: string; uses: string; onFailure?: string; timeout: string; issues: Issue[]; checked: boolean;
+function Step({ i, name, image, uses, onFailure, timeout, when, issues, checked, open, onToggle, actions, children }: {
+  i: number; name: string; image: string; uses: string; onFailure?: string; timeout: string; when: string; issues: Issue[]; checked: boolean;
   open: boolean; onToggle: () => void; actions?: ReactNode; children: ReactNode;
 }) {
   const errors = issues.filter((x) => x.kind === "error").length;
@@ -136,6 +136,7 @@ function Step({ i, name, image, uses, onFailure, timeout, issues, checked, open,
       : <span className="pl-image">{image || "No image"}</span>],
     ["timeout", timeout && `${timeout} timeout`],
     ["failure", failureChip(onFailure)],
+    ["when", when && `Only ${when}`],
   ];
   return (
     <li className={`pl-step${errors ? " error" : warnings ? " warning" : ""}`} id={`pl-s${i}`}>
@@ -238,6 +239,7 @@ export function ProjectPipeline({ p }: { p: Project }) {
               <Fragment key={i}>
                 {headings[i] && <StageHeading name={headings[i]} />}
                 <Step i={i} name={s.name} image={s.image} uses={s.uses ?? ""} onFailure={s.on_failure} timeout={secondsText(s.timeout_secs)} issues={own} checked={!check?.problem}
+                  when={whenText(whenFields(s.when))}
                   open={!folded.has(i)} onToggle={() => fold(i, !folded.has(i))}
                   actions={may && <Link to={`/projects/${p.id}/edit?step=${i + 1}`} className="btn"><Icon name="pencil" />Edit<span className="sr"> step {i + 1}</span></Link>}>
                   {s.uses ? <Given uses={s.uses} inputs={s.with ?? {}} headers={s.headers ?? {}} />
@@ -351,6 +353,40 @@ function OnFailure({ value, onChange, disabled }: { value: string; onChange: (va
   );
 }
 
+const TRIGGERS = [
+  { value: "push", label: "Push to a branch" }, { value: "tag", label: "Tag" },
+  { value: "pull_request", label: "Pull request" }, { value: "manual", label: "Started by hand" },
+];
+const PATTERNS = [
+  ["branch", "Branches", "main, release/*"],
+  ["tag", "Tags", "v*"],
+  ["paths", "Changed paths", "src/**, *.toml"],
+] as const;
+
+/** When the step runs: fixed filters, all of which must hold. Folded away for a step that always runs. */
+function Conditions({ id, when, disabled, wrong, described, onChange }: {
+  id: string; when: StepFields["when"]; disabled: boolean; wrong: boolean; described: { "aria-invalid"?: boolean; "aria-describedby"?: string };
+  onChange: (when: StepFields["when"]) => void;
+}) {
+  const [shown, setShown] = useState(() => !!whenText(when));
+  return (
+    <details className="pl-when" open={shown || wrong} onToggle={(e) => setShown(e.currentTarget.open)}>
+      <summary><Icon name="chevron_right" />Run conditions<span>{whenText(when) ? `Only ${whenText(when)}` : "Runs every time"}</span></summary>
+      <p className="muted pl-hint">All that is filled in must hold; a branch or a tag is enough for those two. Separate several with commas. <code>*</code> stands for any text.</p>
+      <div className="pl-fields">
+        {PATTERNS.map(([key, label, example], n) => (
+          <label key={key}>{label}, optional<input id={n ? undefined : id} value={when[key] ?? ""} placeholder={`Such as ${example}`} disabled={disabled} maxLength={1024}
+            spellCheck={false} autoCapitalize="off" {...described} onChange={(e) => onChange({ ...when, [key]: e.target.value })} /></label>
+        ))}
+        <label>Triggers, optional
+          <Select multiple block clearable placeholder="Any" disabled={disabled} options={TRIGGERS} value={whenList(when.trigger)}
+            onChange={(v) => onChange({ ...when, trigger: v.join(", ") })} />
+        </label>
+      </div>
+    </details>
+  );
+}
+
 /** The first sentence of a type's description: the rest is said by its form. */
 const oneLine = (about: string) => `${about.split(". ")[0]!.replace(/\.$/, "")}.`;
 
@@ -453,7 +489,7 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
   const builtin = !!block.uses;
   const of = (field: Field | null) => issues.filter((x) => x.field === field);
   // What has no field of its own here is said at the top.
-  const placed: (Field | null)[] = ["name", "stage", "timeout", "on_failure", ...(builtin ? [] : ["image", "run"] as const)];
+  const placed: (Field | null)[] = ["name", "stage", "timeout", "on_failure", "when", ...(builtin ? [] : ["image", "run"] as const)];
   const props = (field: Field) => ({
     "aria-invalid": of(field).some((x) => x.kind === "error") || undefined,
     "aria-describedby": of(field).map((_, n) => `pl-s${i}-${field}-${n}`).join(" ") || undefined,
@@ -461,7 +497,8 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
   const notes = (field: Field) => of(field).map((issue, n) => <Note key={n} id={`pl-s${i}-${field}-${n}`} issue={issue} />);
   const run = props("run");
   return (
-    <Step i={i} name={block.name} image={block.image} uses={block.uses} onFailure={block.on_failure} timeout={block.timeout} issues={issues} checked={checked} open={open} onToggle={onToggle}
+    <Step i={i} name={block.name} image={block.image} uses={block.uses} onFailure={block.on_failure} timeout={block.timeout} when={whenText(block.when)}
+      issues={issues} checked={checked} open={open} onToggle={onToggle}
       actions={<>
         <button type="button" className="pl-icon" title="Move up" aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => onMove(-1)}><Icon name="arrow_up" /></button>
         <button type="button" className="pl-icon" title="Move down" aria-label={`Move step ${i + 1} down`} disabled={i === count - 1} onClick={() => onMove(1)}><Icon name="arrow_down" /></button>
@@ -497,6 +534,9 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
           {notes("on_failure")}
         </div>
       </div>
+      <Conditions id={`pl-s${i}-when`} when={block.when} disabled={locked} wrong={of("when").length > 0} described={props("when")}
+        onChange={(when) => onChange({ when })} />
+      {notes("when")}
       {(builtin || Object.keys(block.with).length > 0 || block.headers.length > 0) && (
         <fieldset className="pl-commands pl-inputs" disabled={locked}>
           <legend className="sr">Inputs of step {i + 1}</legend>

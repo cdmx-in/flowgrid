@@ -713,6 +713,7 @@ fn router(app: App) -> Router {
             let gate = middleware::from_fn_with_state((app.clone(), need, usage), auth::authorize);
             router.route(path, method.layer(gate))
         })
+        .fallback(web::missing)
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -1279,6 +1280,22 @@ mod tests {
         // The same request from our own origin reaches the login handler.
         let code = status(&app, post("origin", "https://ci.example")?).await?;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unknown_address_gets_the_app_or_the_apis_error() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        for (uri, kind) in [
+            ("/no/such/page", "text/html"),
+            ("/api/v1/nothing", "application/json"),
+        ] {
+            let response = router(app.clone()).oneshot(page(uri, "")?).await?;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+            let sent = response.headers()[header::CONTENT_TYPE].to_str()?;
+            assert!(sent.starts_with(kind), "{uri}: {sent}");
+        }
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

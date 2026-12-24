@@ -135,7 +135,7 @@ function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; bl
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}>
         {blocks.map((b, i) => <LogBlock key={i} {...b} />)}
-        {blocks.length === 0 && <span className="quiet">{quiet(step.state)}</span>}
+        {blocks.length === 0 && <span className="quiet">{step.skip_reason ? `Not part of this run: ${step.skip_reason}.` : quiet(step.state)}</span>}
         {running && <span className="cursor" aria-hidden="true" />}
       </pre>
     </details>

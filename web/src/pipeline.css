@@ -148,12 +148,13 @@ button.pl-remove:hover:enabled { --fg: var(--bad); }
   .pl-step:not(:last-child)::before { left: calc(0.75rem - 1px); }
   .pl-node { width: 1.5rem; height: 1.5rem; margin-top: var(--space-5); font-size: var(--text-xs); }
   .pl button.pl-add { margin-left: 0; }
-  /* A row each: the name, its state, the actions. Sharing one crushed the state to a letter a line. */
-  .pl-head { grid-template-columns: minmax(0, 1fr); }
-  button.pl-toggle { gap: var(--space-2); }
+  /* The name across, then its state and the actions, which take a row of their own where both do not fit
+     (the editor has four). Sharing a row that is too narrow crushes one of the three to a letter a line. */
+  .pl-head { display: flex; flex-wrap: wrap; }
+  button.pl-toggle { flex-basis: 100%; gap: var(--space-2); }
   .pl-chips { justify-content: flex-start; padding-left: var(--space-1); }
   .pl-chips:empty { display: none; }
-  .pl-actions { justify-self: end; }
+  .pl-actions { margin-left: auto; }
   .pl-stepbody { padding: var(--space-3); }
   .pl-fields { grid-template-columns: minmax(0, 1fr); }
   /* The button keeps its name for a screen reader; only the icon is drawn, so that the file's name has the room. */
@@ -163,6 +164,13 @@ button.pl-remove:hover:enabled { --fg: var(--bad); }
 }
 
 .pl-hint { margin: 0; font-size: var(--text-sm); }
+/* When a step runs, folded to one line for one that always does. */
+.pl-when { min-width: 0; padding-top: var(--space-2); border-top: 1px dashed var(--line); }
+.pl-when > * + * { margin-top: var(--space-3); }
+.pl-when > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--tap); font-weight: 600; }
+.pl-when > summary .ico { flex: none; width: 1rem; height: 1rem; color: var(--muted); transition: transform var(--ease); }
+.pl-when[open] > summary .ico { transform: rotate(90deg); }
+.pl-when > summary span { min-width: 0; color: var(--muted); font-size: var(--text-sm); font-weight: 400; overflow-wrap: anywhere; }
 
 /* ---- The types to add a step of */
 .pl-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }

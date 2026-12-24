@@ -170,6 +170,31 @@ async fn a_bad_pipeline_is_neither_stored_nor_recorded() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What is said about `when` is about how the project's runs start: by hand for one added by
+/// URL, by pushes and pull requests for one on a forge.
+#[tokio::test]
+async fn validating_for_a_forge_project_warns_as_for_a_forge() -> anyhow::Result<()> {
+    let (app, dir, admin) = project().await?;
+    let forge = fixtures::github_project(&app.db, "o/r", 1, 9).await?;
+    let source = "steps:\n  - {name: a, image: alpine, run: a, when: {trigger: push}}\n";
+    for (uri, warned) in [
+        ("/api/v1/pipeline/validate".to_owned(), true),
+        ("/api/v1/projects/1/pipeline/validate".to_owned(), true),
+        (format!("/api/v1/projects/{forge}/pipeline/validate"), false),
+    ] {
+        let (code, answer) = post(&app, &admin, &uri, json!({"source": source})).await?;
+        assert_eq!(code, StatusCode::OK, "{uri}");
+        let warnings = answer["warnings"].to_string();
+        assert_eq!(
+            warnings.contains("when_never_by_hand"),
+            warned,
+            "{uri}: {warnings}"
+        );
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_run_keeps_the_pipeline_it_was_started_with() -> anyhow::Result<()> {
     let (app, dir, admin) = project().await?;

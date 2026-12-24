@@ -117,6 +117,7 @@ live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to ge
 That answer holds at most the newest 256 KiB of each step's log, and the steps of a run share 2 MiB
 (so a run of 33 steps gets about 62 KiB each): a step with `skipped` above 0 left that many bytes out.
 The whole log of one step, up to the 10 MiB the server keeps, is `GET /runs/{id}/steps/{idx}/log`: plain text, read in chunks by the server.
+A step whose `when` left it out of the run is `skipped` from the start, and its `skip_reason` says why; it is empty for every other step.
 
 `/mcp` is for agents and speaks the Model Context Protocol, not REST: setup in
 [GETTING_STARTED.md](GETTING_STARTED.md#connect-an-agent-mcp). It takes a token and nothing else.

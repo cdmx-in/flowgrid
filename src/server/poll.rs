@@ -4,6 +4,7 @@
 //! repository to be polled now (`ask`), and a repository whose hook has delivered is polled
 //! rarely (`interval`). Nothing here reads a webhook's payload.
 
+use super::db::runs::{self, Like};
 use super::db::{self, Access};
 use super::repo::{Repo, Status};
 use super::{App, hooks, now, queue};
@@ -217,9 +218,62 @@ pub struct Seen {
     pub pull: Option<answers::Pull>,
 }
 
+/// The paths a push or a pull request changed, for steps that run only `when` some did.
+/// `None` when that cannot be told, and then no step is left out for its paths.
+async fn changed(
+    app: &App,
+    access: &Access,
+    project: &Project,
+    repo: &str,
+    seen: &Seen,
+    head: &str,
+    token: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let base = match &seen.pull {
+        Some(pull) => pull.base.clone(),
+        // Since the last commit of this branch that was built and passed, not the last one
+        // seen: what failed, or was not built, since then is not forgotten.
+        None if seen.kind == "branch" => {
+            let like = Like {
+                project_id: project.id,
+                before: i64::MAX,
+                kind: seen.kind,
+                ref_name: &seen.name,
+                limit: 1,
+            };
+            let last = runs::baseline(&app.store, access, like).await;
+            let last = last.map_err(other)?.into_iter().next();
+            last.map(|run| run.sha).unwrap_or_default()
+        }
+        // A tag says nothing about what it is new against.
+        None => String::new(),
+    };
+    // The same commit again (a branch put back) would read as no change at all.
+    if base.is_empty() || base == head {
+        return Ok(None);
+    }
+    match project
+        .repo
+        .changed(app, repo, &base, head, seen.pull.as_ref(), token)
+        .await
+    {
+        Ok(files) => Ok(files),
+        Err(error @ Error::RateLimited(_)) => Err(error),
+        Err(error) => {
+            tracing::warn!(
+                project_id = project.id,
+                %error,
+                "changed files unknown: no step is left out for its paths"
+            );
+            Ok(None)
+        }
+    }
+}
+
 /// What a change becomes. `None` if the commit has no pipeline file.
 async fn plan(
     app: &App,
+    access: &Access,
     project: &Project,
     repo: &str,
     seen: &Seen,
@@ -269,8 +323,25 @@ async fn plan(
     };
     run.author = commit.author;
     run.message = commit.message;
+    if commit.skip_ci {
+        let why = "[skip ci] in the commit message: nothing is built";
+        return Ok(Some((run, queue::Plan::Skipped(why))));
+    }
     let plan = match pipeline::parse(&file, app.max_step_timeout) {
-        Ok(p) => queue::Plan::Run(p),
+        Ok(p) => {
+            // Asked only when a step wants to know.
+            let files = if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
+                changed(app, access, project, repo, seen, &run.sha, token).await?
+            } else {
+                None
+            };
+            run.skips = p.skips(pipeline::Change {
+                kind: run.kind,
+                ref_name: &run.ref_name,
+                files: files.as_deref(),
+            });
+            queue::Plan::Run(p)
+        }
         Err(e) => queue::Plan::Invalid(e.to_string()),
     };
     Ok(Some((run, plan)))
@@ -338,7 +409,7 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         if known.get(&key) == Some(&item.sha) {
             continue;
         }
-        let planned = match plan(app, project, &name, item, &token).await {
+        let planned = match plan(app, access, project, &name, item, &token).await {
             Ok(planned) => planned,
             Err(error @ Error::RateLimited(_)) => return Err(error.into()),
             // One change that cannot be read must not hold back the others. It is not
@@ -538,15 +609,22 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
         if repo.blocked_until(app).is_some() || app.status_paused(row.project) {
             continue;
         }
+        // What is recorded is the run's own status; what is sent may be that of the run that
+        // holds it back. That run is due whenever it moves, and finds nothing to hold it then,
+        // so the success goes out from there.
         let status = status_of(&row.state);
+        let (run, number, state) = match (row.held_by, row.held_number, &row.held_state) {
+            (Some(run), Some(number), Some(state)) => (run, number, state.as_str()),
+            _ => (row.run, row.number, row.state.as_str()),
+        };
         let update = Status {
-            state: status,
+            state: status_of(state),
             context: format!("flowgrid/{}", row.kind),
-            description: format!("run #{}: {}", row.number, row.state),
+            description: format!("run #{number}: {state}"),
             url: app
                 .external_url
                 .as_ref()
-                .map(|url| format!("{url}/runs/{}", row.run)),
+                .map(|url| format!("{url}/runs/{run}")),
         };
         let sent = async {
             let token = repo.token(app).await?;

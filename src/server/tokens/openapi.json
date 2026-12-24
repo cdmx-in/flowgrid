@@ -578,7 +578,8 @@
                       "log": "Cloning into 'workspace'...\n",
                       "skipped": 0,
                       "stage": "",
-                      "on_failure": ""
+                      "on_failure": "",
+                      "skip_reason": ""
                     },
                     {
                       "idx": 1,
@@ -588,7 +589,8 @@
                       "log": "",
                       "skipped": 0,
                       "stage": "",
-                      "on_failure": ""
+                      "on_failure": "",
+                      "skip_reason": ""
                     }
                   ],
                   "signature": "running0.success.running",
@@ -1402,6 +1404,40 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "when": {
+                      "type": "object",
+                      "description": "The step's conditions; left out when it has none",
+                      "properties": {
+                        "branch": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "tag": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "trigger": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "paths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "when_odd": {
+                      "type": "boolean",
+                      "description": "`when` is written in a way the step editor cannot hold. Left out when false"
                     }
                   }
                 }
@@ -1551,6 +1587,10 @@
               "ignore"
             ],
             "description": "What a failure does. Empty: the run ends. continue: the rest run and the run fails. ignore: the rest run and it can succeed"
+          },
+          "skip_reason": {
+            "type": "string",
+            "description": "Why the step's `when` left it out of this run, such as `no changed file matches src/**`; its state is then skipped. Empty: the step is part of the run"
           }
         },
         "required": [
@@ -1561,7 +1601,8 @@
           "log",
           "skipped",
           "stage",
-          "on_failure"
+          "on_failure",
+          "skip_reason"
         ],
         "additionalProperties": false
       },
