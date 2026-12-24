@@ -9,9 +9,11 @@
 use super::api;
 use super::auth;
 use super::db;
+use super::db::audit::names;
 use super::sessions_list::Client;
 use super::{App, Fail, audit, now};
 use crate::oidc::{self, Alg, Discovery, Expect, Identity, Jwk, Kind, Pick, Secret, Why};
+use audit::events;
 use axum::Extension;
 use axum::extract::{ConnectInfo, Path, Query, State as Axum};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -727,10 +729,13 @@ pub async fn callback(
     match outcome {
         Ok(done) => {
             auth::end_session(&app, &headers).await?;
+            let is_admin = names::user_is_admin(&app.store, done.user).await?;
             let tx = app.store.begin().await?;
             let target = audit::user(done.user);
             let actor = Some((done.user, done.email.as_str()));
             audit::record(&tx, actor, "sso_login", target, &done.provider).await?;
+            let who = audit::Actor::signed_in(done.user, &done.email, is_admin);
+            events::signed_in(&tx, who, &address).await?;
             tx.commit().await?;
             Ok(see_other(
                 &done.next,

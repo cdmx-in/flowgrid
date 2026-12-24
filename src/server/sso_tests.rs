@@ -3600,6 +3600,14 @@ async fn a_session_behind_a_proxy_records_the_client_and_the_provider() -> anyho
     let rows: Value = serde_json::from_str(&text)?;
     assert_eq!(rows[0]["address"], "203.0.113.40");
     assert_eq!(rows[0]["provider"], "google sso");
+    // The sign-in event too, under the person, so that their activity lists it.
+    let seen: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT client_address FROM events WHERE action = 'auth.signed_in'
+         AND actor_id = (SELECT user_id FROM user_identities)",
+    )
+    .fetch_all(&env.app.db)
+    .await?;
+    assert_eq!(seen, [Some("203.0.113.40".to_owned())]);
     env.done();
     Ok(())
 }

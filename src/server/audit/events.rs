@@ -91,6 +91,18 @@ pub async fn record(db: &impl Conn, ev: Event) -> db::Result<()> {
     put(db, &ev).await
 }
 
+/// Every way of signing in writes this one, with the client's address: a person's activity
+/// shows from it when, and from where, they signed in.
+pub async fn signed_in(db: &impl Conn, who: Actor, address: &str) -> db::Result<()> {
+    record(
+        db,
+        Event::new("auth.signed_in")
+            .actor(who)
+            .address(Some(address)),
+    )
+    .await
+}
+
 async fn put(c: &impl Conn, ev: &Event) -> db::Result<()> {
     write::insert_event(c, &prepare::event(ev, now())).await
 }
