@@ -53,6 +53,7 @@ esac"#;
 /// - Trivy has no flag to switch its inline ignore comments off. It reads one by its first word,
 ///   `trivy:` or `tfsec:`, and whatever may stand between that and `ignore`: the word is changed,
 ///   byte by byte whatever the file's encoding.
+///
 /// At a new image of a scanner, check again what it reads from the repository.
 // ponytail: one grep for each file. Batch them if a large repository makes this step slow.
 const PREPARE: &str = r#"set -eu
