@@ -1,6 +1,7 @@
 // Artwork drawn for Flowgrid. Colours and motion are in style.css.
 import { useEffect, useRef } from "react";
 import type { State } from "./api";
+import { stateView } from "./jobs-logic";
 import { mill } from "./scene";
 
 /** The mark: a sluice gate, lifted, with the water running under it. */
@@ -23,27 +24,16 @@ export function Scene() {
   return <canvas ref={ref} className="scene" role="img" aria-label="A watermill, water falling onto its turning wheel" />;
 }
 
-export const glyphs: Record<State, string> = {
-  pending: "M3 8h10",
-  queued: "M4 3v10M8 3v10M12 3v10",
-  running: "M8 2a6 6 0 1 1-6 6",
-  success: "M3 8.5 6.5 12 13 4.5",
-  failure: "M4 4l8 8M12 4l-8 8",
-  timed_out: "M8 4v4.5l3 2M8 1.5a6.5 6.5 0 1 0 .01 0",
-  cancelled: "M4 4h8v8H4z",
-  lost: "M5.5 6a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M8 12.5v.5",
-  skipped: "M3 4l5 4-5 4M9 4l5 4-5 4",
-};
-
 /** "timed out" becomes "Timed out". */
 export const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A run or step state, as shape and word, so that colour is never the only sign. */
 export function Pill({ state }: { state: State }) {
+  const v = stateView(state);
   return (
     <span className={"pill s-" + state}>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d={glyphs[state]} /></svg>
-      {sentence(state.replace("_", " "))}
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d={v.icon} /></svg>
+      {v.label}
     </span>
   );
 }

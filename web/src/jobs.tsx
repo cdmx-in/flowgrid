@@ -132,14 +132,15 @@ function StatePill({ job }: { job: Job }) {
   );
 }
 
-function CancelButton({ job, done }: { job: Job; done: () => Promise<unknown> }) {
+/** Cancels a run, after asking. The one way for every page that offers it. */
+export function CancelButton({ job, done, text = "Cancel" }: { job: Pick<Job, "id" | "number" | "project">; done: () => unknown; text?: string }) {
   const action = useAction();
   const [asking, setAsking] = useState(false);
   const name = `run ${job.number} of ${job.project}`;
   return (
     <>
       <button type="button" className="danger" disabled={action.busy} aria-label={`Cancel ${name}`} onClick={() => setAsking(true)}>
-        {action.busy ? "Cancelling…" : "Cancel"}
+        {action.busy ? "Cancelling…" : text}
       </button>
       {action.error && <span className="jb-fail" role="alert">{action.error}</span>}
       <ConfirmDialog open={asking} title={`Cancel ${name}?`} tone="danger" confirm="Cancel run" busy={action.busy} error={action.error}

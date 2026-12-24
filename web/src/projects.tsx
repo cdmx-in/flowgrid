@@ -1,8 +1,9 @@
 // The Projects list: one row for each project the person may see, in the shared table (search, filters, sorting, pages).
 import { type Me, type ProjectRow, type State } from "./api";
-import { Pill, sentence } from "./art";
+import { Pill } from "./art";
 import { type DataColumn, DataTable } from "./datatable";
 import { Chip, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
+import { stateView } from "./jobs-logic";
 import { shortSource } from "./format";
 import { Icon } from "./icons";
 import { asRole, roleName } from "./roles";
@@ -13,7 +14,7 @@ import { Alert, labelClass, Link, Loading, Title, useData } from "./ui";
 export type Row = ProjectRow & { last_number?: number | null; last_at?: number | null; steps?: number | null };
 
 const STATES = ["running", "queued", "pending", "success", "failure", "timed_out", "lost", "cancelled", "skipped", "none"];
-const stateName = (s: string) => (s === "none" ? "No runs yet" : sentence(s.replace("_", " ")));
+const stateName = (s: string) => (s === "none" ? "No runs yet" : stateView(s).label);
 const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
 
 /** `labels`: every runner label in use, for its filter. */

@@ -38,11 +38,14 @@ export const ICONS = {
   tag: "M2 8.5V3h5.5L14 9.5 8.5 15zM5 5.5h.01",
   pr: "M4.5 2.5v11M11.5 13.5V8c0-2-1.5-3-3-3M10 3.5 8.5 5 10 6.5M4.5 2a1 1 0 1 0 .01 0M4.5 14a1 1 0 1 0 .01 0M11.5 14a1 1 0 1 0 .01 0",
   hand: "M5 3l8 5-8 5z",
+  pending: "M3 8h10",
 } as const;
 
 export interface StateView { label: string; tone: Tone; icon: string }
 
-const VIEWS: Record<JobState, StateView> = {
+/** The word, the tone and the icon of every state of a run or a step: the one place, for every page. */
+const VIEWS: Record<JobState | "pending", StateView> = {
+  pending: { label: "Pending", tone: "muted", icon: ICONS.pending },
   queued: { label: "Queued", tone: "queued", icon: ICONS.queued },
   running: { label: "Running", tone: "run", icon: ICONS.running },
   success: { label: "Succeeded", tone: "ok", icon: ICONS.success },
@@ -53,7 +56,7 @@ const VIEWS: Record<JobState, StateView> = {
   skipped: { label: "Skipped", tone: "muted", icon: ICONS.skipped },
 };
 
-/** The word, the tone and the icon of a state. A state this page does not know is muted. */
+/** A state's word, tone and icon. A state this UI does not know is muted. */
 export function stateView(state: string): StateView {
   return VIEWS[state as JobState] ?? { label: state.replace(/_/g, " "), tone: "muted", icon: ICONS.lost };
 }

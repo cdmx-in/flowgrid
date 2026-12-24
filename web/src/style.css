@@ -957,26 +957,32 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   grid-template-areas: "state when when" "run run run" "what what what" "note note note" "runner dur act"; }
 .jb-when { justify-self: end; }
 .jb-dur { justify-self: end; }
-.jb-bar input[type="search"] { grid-column: 1 / -1; }
+.jb-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: var(--space-1); margin: calc(var(--space-1) * -1) calc(var(--space-1) * -1) var(--space-2); }
+.jb-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); }
+.jb-bar > * { grid-column: span 3; }
+.jb-bar > .select { grid-column: span 2; }
+.jb-bar .select-trigger { padding-inline: var(--space-2); gap: var(--space-1); }
 
 /* Middle: the run and its times, then what it built, the runner and the action. Nothing wraps. */
 @container jb (min-width: 34rem) {
   .jb-sel { grid-column: auto; }
-  .jb-bar { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
-  .jb-bar input[type="search"] { grid-column: auto; }
+  .jb-chips { flex-wrap: wrap; overflow: visible; padding: 0; margin: 0 0 var(--space-3); }
+  .jb-bar { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: var(--space-2); }
+  .jb-bar > *, .jb-bar > .select { grid-column: auto; }
+  .jb-bar .select-trigger { padding-inline: var(--space-3); gap: var(--space-2); }
   .jb-sel-pop { right: auto; min-width: 100%; width: max-content; max-width: min(24rem, calc(100cqw - 1rem)); }
-  .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0;
+  .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0; padding-block: var(--space-1); min-height: 3.25rem;
     grid-template-areas: "state run when dur" ". what runner act" ". note note note"; }
   .jb-when, .jb-dur { justify-self: start; }
-  .jb-run, .jb-what { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .jb-run { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
   .jb-runner { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .jb-project { overflow: hidden; text-overflow: ellipsis; }
-  .jb-trigger { flex: none; max-width: 45%; }
+  /* Two lines: the message, then what started the run, its commit and who wrote it. What does not fit on the
+     second line wraps to a third, which is not there: an author is shown whole or not at all. */
+  .jb-what { align-content: flex-start; max-height: 2.5rem; overflow: hidden; line-height: 1.25rem; }
+  .jb-msg { order: -1; flex: 0 0 100%; }
+  .jb-trigger, .jb-sha, .jb-author { flex: none; max-width: 100%; font-size: var(--text-sm); }
   .jb-trigger > span, .jb-msg, .jb-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .jb-sha { flex: none; }
-  /* The author gives way before the message does. */
-  .jb-msg { flex: 1 1 8rem; }
-  .jb-author { min-width: 0; flex: 0 100 auto; }
   /* A focus ring inside a cell that clips is drawn inside it. */
   .jb-run a:focus-visible { outline-offset: -2px; }
 }
@@ -986,15 +992,12 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 
 /* Wide: one line each, under a header of column names. Every row has the same tracks as the header, so they line up. */
 @container jb (min-width: 56rem) {
-  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 5fr) minmax(0, 6fr) minmax(0, 3fr) 6.5rem 8.5rem var(--act, 0px); column-gap: var(--space-3); }
+  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 5fr) minmax(0, 8fr) minmax(6.5rem, 3fr) 6.5rem 6rem var(--act, 0px); column-gap: var(--space-3); }
+  /* The state says what kind of time it is, and the column says that it is one: the word is for screen readers. */
+  .jb-dur-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* 4px at the left: the panel's border and the row's coloured edge. */
   .jb-head { display: grid; padding: 0 var(--space-3) var(--space-1); border-left: 4px solid transparent; border-right: 1px solid transparent; color: var(--muted); font-size: var(--text-sm); font-weight: 500; margin-top: var(--space-2); }
   .jb-row { grid-template-areas: "state run what runner when dur act" ". note note note note note note"; }
-}
-
-/* Too narrow for the author beside the message: the run's page names them. */
-@container jb (min-width: 56rem) and (max-width: 72rem) {
-  .jb-author { display: none; }
 }
 
 @media (max-width: 48rem), (pointer: coarse) {

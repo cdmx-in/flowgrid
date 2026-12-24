@@ -117,10 +117,10 @@ test("a run strip keeps the newest ten, oldest first, each with words", () => {
   assert.equal(marks.length, 10);
   assert.equal(marks[0].key, 4);
   assert.equal(marks[9].key, 13);
-  assert.equal(marks[9].label, "Run 13: passed, just now");
+  assert.equal(marks[9].label, "Run 13: succeeded, just now");
   assert.equal(stripMarks([], 0).length, 0);
   // Every state has words, and one this code does not know still shows as text.
-  for (const [state, word] of [["success", "passed"], ["failure", "failed"], ["timed_out", "timed out"], ["lost", "lost"],
+  for (const [state, word] of [["success", "succeeded"], ["failure", "failed"], ["timed_out", "timed out"], ["lost", "lost"],
     ["cancelled", "cancelled"], ["skipped", "skipped"], ["running", "running"], ["queued", "queued"]]) {
     assert.equal(stateWord(state), word);
   }
@@ -129,11 +129,11 @@ test("a run strip keeps the newest ten, oldest first, each with words", () => {
 
 test("the text alternative of a strip", () => {
   assert.equal(stripSummary([]), "No runs yet");
-  assert.equal(stripSummary([mark(1, "success")]), "Last 1 run: 1 passed");
+  assert.equal(stripSummary([mark(1, "success")]), "Last 1 run: 1 succeeded");
   const runs = [mark(1, "success"), mark(2, "success"), mark(3, "failure"), mark(4, "cancelled"), mark(5, "timed_out")];
-  assert.equal(stripSummary(runs), "Last 5 runs: 2 passed, 1 failed, 1 cancelled, 1 timed out");
+  assert.equal(stripSummary(runs), "Last 5 runs: 2 succeeded, 1 failed, 1 cancelled, 1 timed out");
   const many = Array.from({ length: 30 }, (_, i) => mark(i, "success"));
-  assert.equal(stripSummary(many), "Last 10 runs: 10 passed");
+  assert.equal(stripSummary(many), "Last 10 runs: 10 succeeded");
 });
 
 test("a project's source, short", () => {
