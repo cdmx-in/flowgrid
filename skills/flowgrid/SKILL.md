@@ -54,6 +54,9 @@ too.
 
 ## Why did a run fail
 
+If this server's MCP tools are connected (`/mcp`), read logs with `read_step_log`: it returns a
+searched tail with what looks like a secret hidden. The REST log below hides nothing.
+
 Paths take ids. A user's "run #7 of api-server" is a project name and a run `number`, so look
 both up:
 

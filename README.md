@@ -61,6 +61,8 @@ assistant on.
   model says is acted on. The "slow" answer works from times the server measured.
 - **Your agent can read your CI.** An MCP server at `/mcp`: projects, runs, timing and step logs,
   and with a write token start and cancel. It has your token's permissions and never more.
+- **Or hand it the API.** An [agent skill](skills/flowgrid/SKILL.md) teaches a coding agent to
+  find why a run failed, using your API token.
 - **Timing without a model.** Queue wait, each step against its usual time, and "slower than
   usual" on every run page.
 
