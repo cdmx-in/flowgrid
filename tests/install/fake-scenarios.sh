@@ -8,7 +8,8 @@ PASSED=0
 FAILED=0
 ok() { PASSED=$((PASSED + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAILED=$((FAILED + 1)); printf 'FAIL %s\n' "$1"; }
-has() { printf '%s' "$1" | grep -qF -- "$2"; }
+# No grep: a needle that is a token would be on its command line, where the sampler would find it.
+has() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 says() { if has "$2" "$3"; then ok "$1"; else bad "$1 (wanted: $3)"; printf '%s\n' "$2" | sed 's/^/       | /' | tail -8; fi; }
 lacks() { if has "$2" "$3"; then bad "$1 (found: $3)"; else ok "$1"; fi; }
 expect() { d=$1; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
