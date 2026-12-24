@@ -21,8 +21,8 @@ export const ROLE_TONE: Record<Role, Tone> = { viewer: "muted", operator: "teal"
 export const ROLE_ICON: Record<Role, string> = { viewer: "eye", operator: "play", maintainer: "tools", admin: "shield_check" };
 
 /** A state or a role as a soft chip: the `tag` of the tables, with an icon, in a tone. */
-export const Chip = ({ tone = "muted", icon, children }: { tone?: Tone; icon?: string; children: ReactNode }) => (
-  <span className={`tag ent-chip ent-t-${tone}`}>{icon && <Icon name={icon} />}{children}</span>
+export const Chip = ({ tone = "muted", icon, className = "", children }: { tone?: Tone; icon?: string; className?: string; children: ReactNode }) => (
+  <span className={`tag ent-chip ent-t-${tone}${className && ` ${className}`}`}>{icon && <Icon name={icon} />}{children}</span>
 );
 
 /** The header card. `tile` is what the page is about: an avatar, or an `Icon`. `tabs` sit along its foot. */

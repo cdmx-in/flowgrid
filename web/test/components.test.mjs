@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { components, draw, React, shim } from "./render.mjs";
 
-const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs, ProjectPipeline } = components;
+const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs, ProjectPipeline, labelClass } = components;
 const h = React.createElement;
 
 test("Select: a field, a filter, a multiple choice, the form, and its states", () => {
@@ -74,7 +75,13 @@ const table = (props = {}) => h(DataTable, { tableKey: "t", rows: people, rowId:
 test("DataTable: the table, the pages, the sort, the filters and the selection", () => {
   shim("?size=10");
   let html = draw(table({ bulkActions: [{ id: "x", label: "Do", run() {} }] }));
-  assert.match(html, /<table class="dt comfortable"/);
+  assert.match(html, /<table class="dt"/);
+  // One density, and an Export button unless the table says no.
+  assert.doesNotMatch(html, />Compact</);
+  assert.match(html, /Export CSV/);
+  assert.doesNotMatch(draw(table({ noExport: true })), /Export CSV/);
+  // The first column takes the spare room; the others are as wide as what is in them.
+  assert.match(html, /<th scope="col" class="col-p1  grow card-lead"/);
   assert.match(html, /<th scope="col"[^>]*aria-sort="none"/);
   assert.match(html, /Showing 1 to 10 of 25/);
   assert.match(html, /Page 1 of 3/);
@@ -165,4 +172,35 @@ test("Avatar: initials from the name, else the address, with the picture over th
   assert.match(named, /class="avatar av[0-5] large" aria-hidden="true">GH<img src="\/api\/v1\/users\/3\/avatar\?v=ab12" alt=""\/><\/span>$/);
   // The colour follows the address, not the name.
   assert.equal(bare.match(/av[0-5]"/)[0], draw(h(Avatar, { user: { email: "ada.lovelace@example.com", name: "Someone Else" } })).match(/av[0-5]"/)[0]);
+});
+
+test("a label keeps one colour, one of eight", () => {
+  const names = ["linux", "gpu", "docker", "arm64", "macos", "high-memory", "ssd", "release", "x86_64", "région-ouest"];
+  for (const n of names) assert.match(labelClass(n), /^lbl lbl-[0-7]$/);
+  assert.equal(labelClass("linux"), labelClass("linux"));
+  assert.ok(new Set(names.map(labelClass)).size > 3, "names spread over the colours");
+});
+
+test("SessionList: the device in words and the whole user agent, how it was signed in, and an end for each", () => {
+  const agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0 Safari/537.36";
+  const row = { id: "a", current: true, user_agent: agent, address: "203.0.113.7", provider: null, created_at: 1, last_seen_at: 1, expires_at: 2 };
+  const rows = [row, { ...row, id: "b", current: false, user_agent: "<img src=x>", address: "", provider: "Okta" }];
+  const html = draw(h(components.SessionList, { rows, verb: "Revoke", busy: false, question: () => "", onEnd: async () => {} }));
+  assert.match(html, /<strong>Chrome 148 on Windows<\/strong><span class="badge">This device<\/span>/);
+  assert.ok(html.includes(`<bdi>${agent}</bdi>`), "the whole user agent is on the page");
+  assert.ok(html.includes("&lt;img src=x&gt;") && !html.includes("<img"), "and only ever as text");
+  assert.match(html, /203\.0\.113\.7/);
+  assert.match(html, />Password<\/td>/);
+  assert.match(html, />Okta<\/td>/);
+  assert.match(html, /aria-label="Revoke this device"/);
+  assert.match(html, /aria-label="Revoke Unknown browser, unknown address"/);
+});
+
+// A server render draws each state once, so it cannot see a hook that only some renders reach.
+test("DataTable: every hook runs before it can return early", () => {
+  const src = readFileSync(new URL("../src/datatable.tsx", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("export function DataTable"));
+  const early = body.indexOf("  if (error) {");
+  assert.ok(early > 0);
+  assert.doesNotMatch(body.slice(early, body.indexOf("\n}\n")), /\buse[A-Z]\w*[(<]/);
 });

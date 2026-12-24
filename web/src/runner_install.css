@@ -3,8 +3,8 @@
 .ri { display: grid; gap: var(--space-4); min-width: 0; }
 .ri > h3 { margin: 0; }
 .ri p, .ri ul, .ri ol, .ri h4, .ri h5 { margin: 0; }
-.ri h4 { font-size: 0.9375rem; font-weight: 600; color: var(--bright); }
-.ri h5 { font-size: 0.875rem; font-weight: 600; color: var(--bright); }
+.ri h4 { font-size: var(--text-md); font-weight: 600; color: var(--bright); }
+.ri h5 { font-size: var(--text-md); font-weight: 600; color: var(--bright); }
 .ri p + p, .ri .ri-notice p + ol, .ri .ri-notice p + .ri-code { margin-top: var(--space-2); }
 .ri code { overflow-wrap: anywhere; }
 
@@ -62,7 +62,7 @@
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); min-width: 0;
   border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--log-bg);
 }
-.ri-code pre { margin: 0; min-width: 0; padding-block: var(--space-0); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 0.8125rem; line-height: 1.6; color: var(--ink); }
+.ri-code pre { margin: 0; min-width: 0; padding-block: var(--space-0); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--text-sm); line-height: 1.6; color: var(--ink); }
 .ri-code code { font-size: inherit; }
 .ri-code button { min-height: var(--tap); padding: var(--space-0) var(--space-3); }
 /* Not ready to run: the same text, outlined and quiet, under the notice that says why. */
@@ -72,10 +72,10 @@
 /* The three steps: the number sits in front of the title, so that what follows has the whole width. */
 .ri-flow { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-5); counter-reset: ri-step; }
 .ri-flow > li { counter-increment: ri-step; display: grid; gap: var(--space-3); min-width: 0; }
-.ri-flow > li > h4 { display: flex; align-items: center; gap: var(--space-3); font-size: 1rem; }
+.ri-flow > li > h4 { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-lg); }
 .ri-flow > li > h4::before {
   content: counter(ri-step); flex: none; display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
-  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); font-size: 0.8125rem; font-weight: 600; color: var(--ink);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-pill); font-size: var(--text-sm); font-weight: 600; color: var(--ink);
 }
 .ri-blocks { display: grid; gap: var(--space-4); min-width: 0; }
 .ri-blocks > div { display: grid; gap: var(--space-1); min-width: 0; }

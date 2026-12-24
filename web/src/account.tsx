@@ -6,9 +6,9 @@ import { setPrefs, setTheme, useTheme, usePrefs } from "./appearance";
 import { Select } from "./select";
 import { setTimePrefs } from "./time";
 import { Time, useTimePrefs } from "./timeview";
-import { describeAgent } from "./format";
 import { type Role, asRole, explain, roleName } from "./roles";
 import { PasswordForm } from "./settings";
+import { SessionList } from "./sessions";
 import { hasPassword, signInLabel } from "./signin";
 import { AmbientToggle } from "./ambient-toggle";
 import { Alert, Empty, Link, Title, useAction, useData } from "./ui";
@@ -92,22 +92,8 @@ function SessionRows({ rows, reload }: { rows: SessionInfo[]; reload: () => Prom
   return (
     <>
       <Alert>{action.error}</Alert>
-      <ul className="ulist">
-        {rows.map((r) => (
-          <li key={r.id} className="ucard srow">
-            <div className="srow-main">
-              <h4 className="wrap">{describeAgent(r.user_agent)} {r.current && <span className="badge">This device</span>}</h4>
-              <dl className="srow-meta muted">
-                <div><dt>Address</dt><dd>{r.address || "unknown"}</dd></div>
-                <div><dt>Signed in</dt><dd><Time at={r.created_at} relative /></dd></div>
-                <div><dt>Last active</dt><dd><Time at={r.last_seen_at} relative /></dd></div>
-                <div><dt>Expires</dt><dd><Time at={r.expires_at} /></dd></div>
-              </dl>
-            </div>
-            <button type="button" disabled={action.busy} aria-label={`Sign out ${r.current ? "this device" : describeAgent(r.user_agent)}`} onClick={() => end(r)}>Sign out</button>
-          </li>
-        ))}
-      </ul>
+      <SessionList rows={rows} verb="Sign out" busy={action.busy} onEnd={end}
+        question={(r) => (r.current ? "You are signed out here and need to log in again." : "That browser needs to log in again.")} />
       {said && <p className="notice" role="status">{said}</p>}
       {others > 0 && (
         <ConfirmAction label="Sign out all other sessions" confirm="Yes, sign them out" busy={action.busy}

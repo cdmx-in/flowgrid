@@ -143,6 +143,16 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/users/{id}/sessions/revoke_all",
+        Elsewhere("session.all_revoked"),
+    ),
+    (
+        "POST",
+        "/api/v1/users/{id}/sessions/{session}/revoke",
+        Elsewhere("session.revoked"),
+    ),
+    (
+        "POST",
         "/api/v1/account/sessions/revoke_others",
         Elsewhere("session.others_revoked"),
     ),

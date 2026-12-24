@@ -1,8 +1,8 @@
-// One entry of the audit log or of the event log, in the shared drawer (dialog.tsx): who did what to
+// One entry of the audit log or of the event log, in the shared drawer or dialog (dialog.tsx): who did what to
 // what, when, and for the audit log what changed, from what to what, and whether the chain vouches for it.
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { Drawer } from "./dialog";
+import { Dialog, Drawer } from "./dialog";
 import { Icon } from "./icons";
 import {
   actionTitle, browserOf, chainState, listDiff, parseStoredDiff, sentenceCase, typedValue, words,
@@ -31,6 +31,8 @@ export interface DialogProps {
   /** The address of this entry, for Copy link. */
   link: string;
   views: boolean;
+  /** A centred dialog, not the drawer at the side: for a table that is part of another page. */
+  modal?: boolean;
   onPrev: () => void;
   onNext: () => void;
   onClose: () => void;
@@ -55,6 +57,7 @@ export function EntryDialog(p: DialogProps) {
     return () => clearTimeout(t);
   }, [said]);
 
+  const Box = p.modal ? Dialog : Drawer;
   const audit = p.kind === "audit" ? (detail as AuditDetail | null) : null;
   const row: LogRow | null = audit ? audit.entry : p.kind === "events" ? ((detail as LogRow | null) ?? p.row) : p.row;
   const copy = async (text: string, what: string) => setSaid((await copyText(text)) ? `${what} copied.` : `Could not copy ${what.toLowerCase()}.`);
@@ -76,7 +79,7 @@ export function EntryDialog(p: DialogProps) {
     </>
   );
   return (
-    <Drawer open onClose={p.onClose} title={`${p.kind === "audit" ? "Audit entry" : "Event"} ${p.id}`} size="lg" footer={footer}>
+    <Box open onClose={p.onClose} title={`${p.kind === "audit" ? "Audit entry" : "Event"} ${p.id}`} size="lg" footer={footer}>
       <div className="al-dlg"
         onKeyDown={(e) => {
           const t = e.target as HTMLElement;
@@ -126,7 +129,7 @@ export function EntryDialog(p: DialogProps) {
           )}
         </div>
       </div>
-    </Drawer>
+    </Box>
   );
 }
 
@@ -169,7 +172,7 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
           {kind === "audit" && a.kind === "user" && <Fact label="Role at the time">{a.role ? <span className="al-role">{a.role}</span> : <span className="muted">Not recorded</span>}{a.is_admin ? <span className="muted"> · instance admin</span> : null}</Fact>}
           {kind === "audit" && <Fact label="Signed in by">{a.via && a.via !== "none" ? (a.via === "sso" ? "SSO" : words(a.via)) : <span className="muted">Not signed in</span>}{a.credential_id !== null ? <span className="muted"> · credential {a.credential_id}</span> : null}</Fact>}
           <Fact label="Address">{row.client_address ? <code>{row.client_address}</code> : <span className="muted">Kept only for sign-ins and refusals</span>}</Fact>
-          {kind === "audit" && row.client_address && <Fact label="Browser">{agent ? <span title={row.user_agent}>{agent}</span> : <span className="muted">Not sent</span>}</Fact>}
+          {kind === "audit" && row.client_address && <Fact label="Browser">{agent ? <span className="al-moment"><strong>{agent}</strong><span className="muted wrap">{row.user_agent}</span></span> : <span className="muted">Not sent</span>}</Fact>}
           {a.kind === "user" && a.id !== null && see(`actor=user:${a.id}`) && <Fact label="Everything they did">{see(`actor=user:${a.id}`)}</Fact>}
         </dl>
       </section>

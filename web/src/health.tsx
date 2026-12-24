@@ -8,7 +8,7 @@ import {
 } from "./stats";
 import { sentence } from "./art";
 import { Time } from "./timeview";
-import { Link, Loading, Title, useData } from "./ui";
+import { labelClass, Link, Loading, Title, useData } from "./ui";
 
 const glyphs = {
   ok: "M4 12.5l5 5L20 6.5",
@@ -206,7 +206,7 @@ function RunnerTable({ rows }: { rows: RunnerRow[] }) {
               <Meter value={r.in_use} max={Math.max(1, r.capacity)} tone="ok" label={`${r.name}: ${r.in_use} of ${r.capacity} slots in use`} />
             </td>
             <td data-label="Labels">
-              {r.labels ? r.labels.split(",").map((l, i) => <span key={`${i}-${l}`} className="h-tag">{l}</span>) : <span className="muted">None</span>}
+              {r.labels ? r.labels.split(",").map((l, i) => <span key={`${i}-${l}`} className={`h-tag ${labelClass(l)}`}>{l}</span>) : <span className="muted">None</span>}
             </td>
           </tr>
         ))}

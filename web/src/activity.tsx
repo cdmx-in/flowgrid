@@ -5,11 +5,12 @@ import { type Me, type Project } from "./api";
 import { Pill, sentence } from "./art";
 import { AuditLog } from "./auditlog";
 import { type LogRoute } from "./auditlib";
+import { useRemember } from "./entities";
 import { Chip, EntityHeader, Meta, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
 import { Icon } from "./icons";
 import { LogTable } from "./logtable";
 import { TabLabel } from "./tabs";
-import { Empty, labelList, Link, Loading, Title, go, useData } from "./ui";
+import { Empty, labelClass, Link, Loading, Title, go, useData } from "./ui";
 
 const ADMIN = { facets: true, actor: true, via: false, errorKind: false, action: true, project: true, outcome: false, from: true, views: true };
 // A member filters by what the route gives them: search, category and time. Nothing that names
@@ -56,7 +57,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
         <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
         {p.github && <Meta icon="file_code">Steps from <code>.flowgrid.yml</code></Meta>}
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}
-        {p.labels && <Meta icon="tag">Labels <code>{labelList(p.labels)}</code></Meta>}
+        {p.labels && <Meta icon="tag">Labels {p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</Meta>}
       </>}
       actions={actions} tabs={<ProjectTabs id={String(p.id)} at={at} runs={p.runs.length} />} />
   );
@@ -64,6 +65,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
 
 export function ProjectActivity({ me, id, eventId }: { me: Me; id: string; eventId?: number }) {
   const { data: p, error } = useData<Project>(`/projects/${id}`);
+  useRemember("project", id, p?.name);
   if (!p) return <Loading error={error} />;
   return (
     <>

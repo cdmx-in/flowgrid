@@ -105,7 +105,7 @@ export function percent(rate: number | null | undefined): string {
 export interface RunMark { run_id: number; number: number; state: string; at: number }
 
 const words: Record<string, string> = {
-  success: "passed", failure: "failed", timed_out: "timed out", lost: "lost",
+  success: "succeeded", failure: "failed", timed_out: "timed out", lost: "lost",
   cancelled: "cancelled", skipped: "skipped", running: "running", queued: "queued", pending: "pending",
 };
 /** The state in plain words. A state this UI does not know shows as it came, as text. */

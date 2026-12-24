@@ -2,6 +2,7 @@
 // the person's menu), and the page. The user portal and the admin portal are the same frame, drawn
 // differently so that nobody mistakes which one they are in.
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Me } from "./api";
 import { Logo } from "./art";
 import { useNames } from "./entities";
@@ -200,8 +201,14 @@ export function Shell({ me, path, portal, version, onLogout, children }: {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const side = useRef<HTMLDivElement>(null);
-  const close = (refocus: boolean) => { setOpen(false); if (refocus) menu.current?.focus(); };
+  // Flushed first: the page is inert while the drawer is open, and nothing inert takes focus.
+  const close = (refocus: boolean) => { flushSync(() => setOpen(false)); if (refocus) menu.current?.focus(); };
   useEffect(() => setOpen(false), [path]);
+  // In a short window the sidebar scrolls: the current page's link is brought into sight. A frame later, when its group is open.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => side.current?.querySelector("nav:not(.switch) a[aria-current]")?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [path]);
   useEffect(() => {
     if (!open) return;
     side.current?.querySelector<HTMLElement>("nav a[aria-current], nav a, nav summary")?.focus();

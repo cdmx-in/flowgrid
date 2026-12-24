@@ -23,6 +23,6 @@ test("a project with a repository, a last run and labels", () => {
   const html = table([row({ repo_url: "https://github.com/example-co/web.git", last_state: "success", labels: "linux,gpu", last_number: 12, steps: 3 })]);
   const text = html.replace(/<[^>]+>/g, " ");
   assert.match(text, /github\.com\/example-co\/web/);
-  assert.match(text, /Success/);
+  assert.match(text, /Succeeded/);
   assert.match(text, /linux\s+gpu/);
 });

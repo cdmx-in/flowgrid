@@ -21,9 +21,11 @@ export interface Me {
 }
 export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null; /** Providers to offer on the sign-in page. */ sso?: Button[]; /** Whether the sign-in page takes a password; absent is yes. */ password?: boolean; /** The version of the server. */ version?: string }
 export interface ProjectRow { id: number; name: string; repo_url: string; last_state: State | null; role: Role; labels: string }
-/** A session of the user's own, as `/account/sessions` lists it. `id` is its public id. */
+/** A session, as `/account/sessions` lists your own and `/users/{id}/sessions` a user's. `id` is its public id. */
 export interface SessionInfo {
   id: string; current: boolean; user_agent: string; address: string;
+  /** The single sign-on provider it was made through; `null` for a password. */
+  provider: string | null;
   created_at: number; last_seen_at: number; expires_at: number;
 }
 /** `/home`: one scoped read for the dashboard. */

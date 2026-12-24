@@ -63,7 +63,7 @@ flowgrid/
 │   │   ├── auth.rs          ★  ✓ passwords, sessions, roles, the permission gate, the login limit
 │   │   ├── users.rs         ★  ✓ users, names and pictures, project access, own password
 │   │   ├── home.rs             ✓ the home dashboard (its reads are `db/runs_home.rs`)
-│   │   ├── sessions_list.rs ★  ✓ a user's own sessions: list, end one, end the others, last-seen time; their linked sign-ins (reads and writes are `db/sessions.rs`)
+│   │   ├── sessions_list.rs ★  ✓ sessions: your own (list, end one, end the others), a user's for an admin, last-seen time; linked sign-ins (reads and writes are `db/sessions.rs`)
 │   │   ├── userpages_tests.rs  ✓ home scoping, tiles, sessions, and the database's names
 │   │   ├── sso.rs           ★  ✓ SSO start and callback, flow state, who the subject is here, provider logout
 │   │   ├── sso_admin.rs     ★  ✓ providers, their check, linked sign-ins, the password sign-in switch
@@ -173,7 +173,7 @@ flowgrid/
 │                                 (every time), ui.tsx, api.ts, entities.ts, user.ts, appearance.ts and prefs.ts (theme), style.css
 │                               ✓ the user's pages: home.tsx, account.tsx, help.tsx, userui.tsx, format.ts, roles.ts, signin.ts, helptext.ts;
 │                                 jobs.tsx and jobs-logic.ts (the Jobs page); projects.tsx (the Projects list); tokenpages.tsx, tokens.ts, tokens.css, apihelp.tsx, openapi.ts
-│                               ✓ the admin portal: users.tsx, userlogic.ts, runners.tsx, runner_install.tsx and runner_commands.ts,
+│                               ✓ the admin portal: users.tsx, usertabs.tsx, sessions.tsx, userpage.css, userlogic.ts, runners.tsx, runner_install.tsx and runner_commands.ts,
 │                                 mgmtprojects.tsx, health.tsx and stats.ts (the Overview), pages.tsx (projects, GitHub, Bitbucket),
 │                                 notify.tsx and notifylogic.ts (Notifications), sso-page.tsx, sso-parts.tsx, sso.ts, sso.css (single sign-on),
 │                                 jenkins-page.tsx, jenkins.ts, jenkins.css, migrate-select.tsx and migrate-dialog.tsx (the Jenkins wizard),

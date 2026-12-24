@@ -6,7 +6,7 @@ import { sentence } from "./art";
 import { type DataColumn, DataTable } from "./datatable";
 import { ConfirmDialog, Dialog } from "./dialog";
 import { useRemember } from "./entities";
-import { BigNumber, Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, LinkCard, Meta, ROLE_ICON, ROLE_TONE, When } from "./entity-ui";
+import { Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, Meta, ROLE_ICON, ROLE_TONE, When } from "./entity-ui";
 import { Icon } from "./icons";
 import type { MenuEntry } from "./menu";
 import { asRole, summary } from "./roles";
@@ -18,6 +18,7 @@ import { panelId, type TabItem, Tabs } from "./tabs";
 import { Time } from "./timeview";
 import { Alert, Empty, EntityLink, Link, Loading, navigate, Title, useAction, useData, useLocation, useQueryState } from "./ui";
 import { displayName, fullName } from "./user";
+import { UserActivity, UserSessions } from "./usertabs";
 import { addUserWhy, generatePassword, lengthMeter, nameProblem, NAME_MAX, passwordProblem, PASSWORD_MAX, emailProblem, EMAIL_MAX, userChanges, whyNot } from "./userlogic";
 
 const ROLE_OPTIONS = [
@@ -346,7 +347,7 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
           {user.id === me.id && <Chip tone="accent" icon="user">You</Chip>}
         </>}
         summary={<>
-          {user.name && <Meta icon="mail" title="Email">{user.email}</Meta>}
+          {user.name && <Meta icon="mail" title="Email"><span className="wrap">{user.email}</span></Meta>}
           <Meta icon="key" title="How they sign in">Signs in with {methods.join(", ")}</Meta>
           <Meta icon="clock">{user.last_login_at ? <>Last sign-in <Time at={user.last_login_at} relative /></> : "Never signed in"}</Meta>
           <Meta icon="calendar">{user.created_at ? <>Created <Time at={user.created_at} /></> : "Creation date not recorded"}</Meta>
@@ -422,28 +423,23 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
       )}
       {tabName === "sessions" && (
         <div {...panel("sessions")}>
-          <FactGrid fill>
-            <FactCard icon="monitor" tone="warn" title="Open sessions">
-              <BigNumber value={user.sessions} unit={user.sessions === 1 ? "session open now" : "sessions open now"} />
-              <p className="ent-note">Disabling the account, or resetting the password, ends them all at once.</p>
-            </FactCard>
-            <FactCard icon="key" tone="accent" title="Sign-in">
-              <FactList>
-                <Fact label="Methods">{methods.map((m) => <Chip key={m} icon={m === "Password" ? "lock" : "plug"}>{m}</Chip>)}</Fact>
-                <Fact label="Last sign-in" none="Never signed in">{user.last_login_at ? <When at={user.last_login_at} /> : null}</Fact>
-              </FactList>
-            </FactCard>
-            <SignIns user={user} sso={sso} />
-          </FactGrid>
+          <UserSessions key={user.id} user={user} me={me} onChanged={users.reload}>
+            <FactGrid fill>
+              <FactCard icon="key" tone="accent" title="Sign-in">
+                <FactList>
+                  <Fact label="Methods">{methods.map((m) => <Chip key={m} icon={m === "Password" ? "lock" : "plug"}>{m}</Chip>)}</Fact>
+                  <Fact label="Last sign-in" none="Never signed in">{user.last_login_at ? <When at={user.last_login_at} /> : null}</Fact>
+                </FactList>
+                <p className="ent-note">Disabling the account, or resetting the password, ends every session at once.</p>
+              </FactCard>
+              <SignIns user={user} sso={sso} onUnlinked={users.reload} />
+            </FactGrid>
+          </UserSessions>
         </div>
       )}
       {tabName === "activity" && (
         <div {...panel("activity")}>
-          <FactGrid fill>
-            <LinkCard to={`/mgmt/audit?target=user:${user.id}`} icon="shield_check" tone="rose" title={`What was done to ${who}`}>Sign-ins, role and access changes, password resets.</LinkCard>
-            <LinkCard to={`/mgmt/audit?actor=user:${user.id}`} icon="pencil" tone="accent" title={`What ${who} did`}>Every change they made.</LinkCard>
-            <LinkCard to={`/mgmt/activity?actor=user:${user.id}`} icon="activity" tone="teal" title="Their activity">What happened because of them: runs, runners and polling.</LinkCard>
-          </FactGrid>
+          <UserActivity key={user.id} user={user} me={me} />
         </div>
       )}
       {/* Your own name and address are also in the top bar, which reads the session: load the page again. */}
@@ -481,11 +477,11 @@ export function Users({ me }: { me: Me }) {
           {u.id === me.id && <span className="badge">You</span>}
         </span>
       ) },
-    { id: "role", header: "Role", accessor: (u) => (u.admin ? "admin" : "member"), sortable: true,
-      filter: { type: "select", label: "Role", options: [{ value: "admin", label: "Admin" }, { value: "member", label: "Member" }] },
+    { id: "role", header: "Role", card: "bare", accessor: (u) => (u.admin ? "admin" : "member"), sortable: true,
+      filter: { type: "select", label: "Role", options: [{ value: "admin", label: "Admin", dot: "violet" }, { value: "member", label: "Member", dot: "muted" }] },
       render: (u) => <Tag tone={u.admin ? "violet" : "muted"}>{u.admin ? "Admin" : "Member"}</Tag> },
-    { id: "status", header: "Status", accessor: (u) => (u.disabled ? "disabled" : "active"), sortable: true,
-      filter: { type: "select", label: "Status", options: [{ value: "active", label: "Active" }, { value: "disabled", label: "Disabled" }] },
+    { id: "status", header: "Status", card: "badge", accessor: (u) => (u.disabled ? "disabled" : "active"), sortable: true,
+      filter: { type: "select", label: "Status", options: [{ value: "active", label: "Active", dot: "ok" }, { value: "disabled", label: "Disabled", dot: "bad" }] },
       render: (u) => <Tag tone={u.disabled ? "bad" : "ok"}>{u.disabled ? "Disabled" : "Active"}</Tag> },
     { id: "signin", header: "Sign-in", accessor: signIns, priority: 2,
       filter: { type: "multi", label: "Sign-in", options: [{ value: "Password", label: "Password" }, ...providerNames.map((n) => ({ value: n, label: n }))] },

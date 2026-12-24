@@ -1,7 +1,6 @@
 // Small pieces shared by the user pages (home, account, help).
 import { type ReactNode, useEffect, useState } from "react";
-import { type State } from "./api";
-import { glyphs } from "./art";
+import { stateView } from "./jobs-logic";
 import { ConfirmDialog } from "./dialog";
 
 /** Where the admin portal lives. */
@@ -22,7 +21,7 @@ export function useTick(on: boolean, ms = 1000): number {
 
 /** One run in a history strip: a shape, a colour, and words for those who cannot see either. */
 export function Mark({ state, label }: { state: string; label: string }) {
-  const path = glyphs[state as State] ?? glyphs.pending;
+  const path = stateView(state).icon;
   return (
     <li className={`mark s-${state}`} title={label}>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d={path} /></svg>

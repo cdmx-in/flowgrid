@@ -136,6 +136,13 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/users/{id}", Admin),
         ("POST", "/api/v1/users/{id}/access", Admin),
         ("GET", "/api/v1/users/{id}/avatar", User),
+        ("GET", "/api/v1/users/{id}/sessions", Admin),
+        ("POST", "/api/v1/users/{id}/sessions/revoke_all", Admin),
+        (
+            "POST",
+            "/api/v1/users/{id}/sessions/{session}/revoke",
+            Admin,
+        ),
         ("GET", "/api/v1/audit", Admin),
         ("GET", "/api/v1/audit/integrity", Admin),
         ("GET", "/api/v1/audit/facets", Admin),

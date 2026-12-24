@@ -48,7 +48,7 @@ export function SignInButtons({ providers, next }: { providers: Button[]; next: 
 export const useIdentities = () => useData<Identities>("/sso/identities");
 
 /** On a user's card: the sign-ins linked to them. */
-export function SignIns({ user, sso }: { user: User; sso: ReturnType<typeof useIdentities> }) {
+export function SignIns({ user, sso, onUnlinked }: { user: User; sso: ReturnType<typeof useIdentities>; onUnlinked?: () => Promise<void> }) {
   const action = useAction();
   const [unlinking, setUnlinking] = useState<Linked>();
   const { data, reload } = sso;
@@ -71,7 +71,7 @@ export function SignIns({ user, sso }: { user: User; sso: ReturnType<typeof useI
         </ul>
       )}
       <ConfirmDialog open={!!unlinking} onClose={() => setUnlinking(undefined)} title={`Unlink ${unlinking?.provider ?? ""}?`} tone="danger" confirm="Unlink" busy={action.busy} error={action.error}
-        onConfirm={() => action.run(async () => { await api(`/sso/identities/${unlinking!.id}/unlink`, {}); setUnlinking(undefined); await reload(); })}>
+        onConfirm={() => action.run(async () => { await api(`/sso/identities/${unlinking!.id}/unlink`, {}); setUnlinking(undefined); await reload(); await onUnlinked?.(); })}>
         <p>Their sessions through it end at once.</p>
       </ConfirmDialog>
     </section>

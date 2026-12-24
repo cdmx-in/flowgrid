@@ -3574,3 +3574,40 @@ async fn password_sign_in_goes_off_only_from_sso_and_comes_back_without_a_provid
     env.done();
     Ok(())
 }
+
+/// Behind a reverse proxy the session of a single sign-on records the client, not the proxy,
+/// and the list of sessions names the provider it came through.
+#[tokio::test]
+async fn a_session_behind_a_proxy_records_the_client_and_the_provider() -> anyhow::Result<()> {
+    let mut env = Env::new().await?;
+    std::sync::Arc::get_mut(&mut env.app)
+        .ok_or_else(|| anyhow::anyhow!("shared"))?
+        .trusted_proxies = vec!["10.0.0.0/8".parse().map_err(|_| anyhow::anyhow!("cidr"))?];
+    let id = env.provider("google", |_| {}).await?;
+    let mut me = Browser::at("10.0.0.2");
+    let started = me.start(&env.app, id, "").await?;
+    let callback = Browser::at_provider(&started.location)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the provider refused"))?;
+    let callback = callback
+        .strip_prefix("https://ci.example")
+        .unwrap_or(&callback);
+    me.get_with(&env.app, callback, &[("x-forwarded-for", "203.0.113.40")])
+        .await?;
+    assert!(me.signed_in());
+    let (code, text) = reply(&env.app, page("/api/v1/account/sessions", &me.cookie())?).await?;
+    assert_eq!(code, StatusCode::OK, "{text}");
+    let rows: Value = serde_json::from_str(&text)?;
+    assert_eq!(rows[0]["address"], "203.0.113.40");
+    assert_eq!(rows[0]["provider"], "google sso");
+    // The sign-in event too, under the person, so that their activity lists it.
+    let seen: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT client_address FROM events WHERE action = 'auth.signed_in'
+         AND actor_id = (SELECT user_id FROM user_identities)",
+    )
+    .fetch_all(&env.app.db)
+    .await?;
+    assert_eq!(seen, [Some("203.0.113.40".to_owned())]);
+    env.done();
+    Ok(())
+}

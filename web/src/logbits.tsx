@@ -2,6 +2,7 @@
 // sentence, who, when, and how an outcome looks.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
+import { usePlaced } from "./menu";
 import { actorLabel, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
 import { Avatar as UserAvatar } from "./shell";
@@ -74,16 +75,26 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
   return <UserAvatar user={{ email: name }} />;
 }
 
+/** An address too long for its column breaks after the "@", not in the middle of a word. */
+export function breakable(name: string): ReactNode {
+  const [user, ...host] = name.split("@");
+  return host.length ? <>{user}@<wbr />{host.join("@")}</> : name;
+}
+
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
   const a = row.actor;
   const label = actorLabel(a, me);
-  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : "";
+  // That a token did it, not the person at a keyboard, is never folded away: the compact table hides the rest.
+  const token = a.via === "api_token";
+  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", token ? "" : via].filter(Boolean).join(" · ");
   return (
     <span className="al-who">
       <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
       <span className="al-who-text">
-        <span className="wrap al-who-name">{label}</span>
+        <span className="wrap al-who-name" title={label}>{breakable(label)}</span>
         {detail && <span className="muted al-who-sub">{detail}</span>}
+        {token && <span className="muted al-who-token">{via}</span>}
       </span>
     </span>
   );
@@ -153,6 +164,10 @@ function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; ro
 /** A button with a small panel under it, closed by a click outside or Escape. */
 export function Menu({ icon, label, children }: { icon: string; label: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const button = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  usePlaced(open, button, panel);
   useEffect(() => {
     const away = (e: Event) => { if (ref.current?.open && !ref.current.contains(e.target as Node)) ref.current.open = false; };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && ref.current?.open) { ref.current.open = false; ref.current.querySelector("summary")?.focus(); } };
@@ -161,9 +176,9 @@ export function Menu({ icon, label, children }: { icon: string; label: string; c
     return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", esc); };
   }, []);
   return (
-    <details className="al-menu" ref={ref}>
-      <summary><Icon name={icon} />{label}</summary>
-      <div className="al-menu-pop">{children}</div>
+    <details className={`al-menu al-${label.toLowerCase()}`} ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary ref={button}><Icon name={icon} />{label}</summary>
+      <div ref={panel} className="al-menu-pop menu-drop">{children}</div>
     </details>
   );
 }

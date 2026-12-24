@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "re
 import { api, ApiError, type Run, type State, type Step } from "./api";
 import { Pill } from "./art";
 import { failureChip } from "./catalog";
+import { CancelButton } from "./jobs";
 import { Chip } from "./entity-ui";
 import { Explain } from "./explain";
 import { append, type Block } from "./log";
@@ -9,7 +10,7 @@ import { useRemember } from "./entities";
 import { bytes } from "./format";
 import { stageHeadings } from "./steps";
 import { TimingPanel } from "./timing";
-import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
+import { Alert, EntityLink, Loading, nth, Title } from "./ui";
 
 /** The run and its logs, kept live over the event stream while the run is. */
 function useRun(id: string) {
@@ -96,7 +97,7 @@ const LogBlock = memo(({ text, start, lines }: Block) => {
 function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; blocks: Block[]; cut: number; live: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(() => globalThis.matchMedia?.("(max-width: 40rem)").matches ?? false);
   const [copied, setCopied] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;
@@ -144,12 +145,12 @@ function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; bl
 const quiet = (state: State) =>
   state === "pending" ? "Waiting for earlier steps."
   : state === "running" ? "Running. No output yet."
+  : state === "queued" ? "Not started yet."
   : state === "skipped" ? "Skipped."
   : "No output.";
 
 export function RunPage({ id }: { id: string }) {
   const { run, logs, cut, error, status, refresh } = useRun(id);
-  const action = useAction();
   // The title and the breadcrumbs say "Run #7 of api-server", not 3.
   useRemember("project", run?.project_id, run?.project);
   useRemember("run", id, run && `Run #${run.number}`, run && { type: "project", id: run.project_id });
@@ -158,12 +159,9 @@ export function RunPage({ id }: { id: string }) {
   return (
     <>
       <Title aside={run.live && !run.cancelling && run.role !== "viewer" && (
-        <button type="button" className="danger" disabled={action.busy} onClick={() => action.run(async () => {
-          await api(`/runs/${id}/cancel`, {});
-          refresh();
-        })}>Cancel run</button>
+        <CancelButton job={{ id: Number(id), number: run.number, project: run.project }} done={refresh} text="Cancel run" />
       )}>Run {run.number} of <EntityLink type="project" id={run.project_id}>{run.project}</EntityLink></Title>
-      <Alert>{action.error || error}</Alert>
+      <Alert>{error}</Alert>
       <p className="meta" aria-live="polite">
         <Pill state={run.state} />
         {run.cancelling && <span>Cancelling…</span>}

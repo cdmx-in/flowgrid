@@ -1,11 +1,11 @@
-// A table of rows with everything a list of things needs: search, filters, sorting, columns, density, pages,
+// A table of rows with everything a list of things needs: search, filters, sorting, columns, pages,
 // selection with bulk actions, row actions, CSV, and a view that lives in the address. The logic is in tablelogic.ts.
 //
 // To use it: give it `rows`, a `rowId`, and `columns`. A column is { id, header, accessor, render? } and, to taste,
 // sortable, searchable, filter ({ type, label, options }), hideable, defaultHidden, align, priority (3 = first to go
-// on a narrower screen). Row actions are `rowActions(row)`; bulk actions are `bulkActions`.
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { MenuButton, type MenuEntry } from "./menu";
+// when the table does not fit). Row actions are `rowActions(row)`; bulk actions are `bulkActions`.
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MenuButton, type MenuEntry, usePlaced } from "./menu";
 import { FilterSelect, Select } from "./select";
 import {
   activeFilterCount, applyView, type Cell, type ColumnBase, chosen, countSelected, decodeView, emptyView, encodeView, highlightPlan, isSelected, joinValues,
@@ -22,11 +22,16 @@ export interface DataColumn<T> extends ColumnBase<T> {
   defaultHidden?: boolean;
   /** 1 stays; 3 is the first to go when the screen is narrower than a table. */
   priority?: 1 | 2 | 3;
+  /** Takes the room the other columns leave: those are as wide as what is in them. Default: the first column. */
+  grow?: boolean;
+  /** On a phone's card, where the first column is the heading: "badge" stands beside it, "line" has a line of its
+   * own, "bare" is among the details without its name. Default: among the details, named. */
+  card?: "badge" | "line" | "bare";
 }
 export interface BulkAction<T> { id: string; label: string; tone?: "danger"; run: (rows: T[]) => void }
 
 export interface DataTableProps<T> {
-  /** Names the table for what is kept in the browser: columns, density, page size, sort. */
+  /** Names the table for what is kept in the browser: columns, page size, sort. */
   tableKey: string;
   rows: T[] | undefined;
   rowId: (row: T) => string;
@@ -52,13 +57,15 @@ export interface DataTableProps<T> {
   highlightId?: string;
   onHighlighted?: () => void;
   csvName?: string;
+  /** A list that is for finding things, not for taking away: no Export button. */
+  noExport?: boolean;
   /** More in the toolbar: next to Export. */
   toolbarExtra?: ReactNode;
   defaultSort?: View["sorts"];
 }
 
 const DEFAULT_PREFS = (columns: DataColumn<never>[], sorts: View["sorts"]): Prefs => ({
-  hidden: columns.filter((c) => c.defaultHidden).map((c) => c.id), density: "comfortable", size: 25, sorts,
+  hidden: columns.filter((c) => c.defaultHidden).map((c) => c.id), size: 25, sorts,
 });
 
 function usePrefs<T>(key: string, columns: DataColumn<T>[], sorts: View["sorts"]) {
@@ -78,7 +85,7 @@ function usePrefs<T>(key: string, columns: DataColumn<T>[], sorts: View["sorts"]
 const cellText = (v: Cell) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
 
 export function DataTable<T>(p: DataTableProps<T>) {
-  const { tableKey, rows, rowId, columns, noun, error, onRetry, rowActions, bulkActions, selectable, rowHref, onRowClick, emptyText, emptyAction, highlightId, onHighlighted, csvName, toolbarExtra } = p;
+  const { tableKey, rows, rowId, columns, noun, error, onRetry, rowActions, bulkActions, selectable, rowHref, onRowClick, emptyText, emptyAction, highlightId, onHighlighted, csvName, noExport, toolbarExtra } = p;
   const label = (row: T) => p.rowLabel?.(row) ?? rowId(row);
   const [prefs, savePrefs] = usePrefs(tableKey, columns, p.defaultSort ?? []);
   const defaults: View = { ...emptyView(prefs.size), sorts: prefs.sorts };
@@ -148,6 +155,30 @@ export function DataTable<T>(p: DataTableProps<T>) {
   const bulkRows = () => { const ids = new Set(chosen(selection, pickableIds)); return all.filter((r) => ids.has(rowId(r))); };
   const sortLabel = (id: string) => { const s = view.sorts.find((x) => x.id === id); return s ? (s.dir === "asc" ? "ascending" : "descending") : "none"; };
 
+  // The least important columns go until the table fits its card, then names are cut shorter, and only then does it
+  // scroll. Measured, because the width a table needs depends on what is in it, and the width it has on the sidebar.
+  const card = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const box = card.current;
+    if (!box) return;
+    const table = box.querySelector("table")!;
+    let seen = "";
+    const size = () => `${box.clientWidth} ${table.offsetWidth}`;
+    const fit = () => {
+      delete box.dataset.drop;
+      for (const drop of ["3", "3 tight", "3 2 tight", "3 2 tight x"]) {
+        if (table.offsetWidth <= box.clientWidth) break;
+        box.dataset.drop = drop;
+      }
+      seen = size();
+    };
+    fit();
+    const watch = new ResizeObserver(() => { if (size() !== seen) fit(); });
+    watch.observe(box);
+    watch.observe(table);
+    return () => watch.disconnect();
+  });
+
   if (error) {
     return <Empty title={`Could not load the ${noun[1]}`}><span role="alert">{error}</span>{onRetry && <> <button type="button" onClick={onRetry}>Try again</button></>}</Empty>;
   }
@@ -155,32 +186,35 @@ export function DataTable<T>(p: DataTableProps<T>) {
     return <Empty title={`No ${noun[1]} yet`} action={emptyAction}>{emptyText}</Empty>;
   }
 
+  const cellClass = (c: DataColumn<T>) => `col-p${c.defaultHidden ? 1 : c.priority ?? 1} ${c.align ?? ""}${c.grow ?? c === columns[0] ? " grow" : ""}${c === columns[0] ? " card-lead" : c.card ? ` card-${c.card}` : ""}`;
+
   return (
-    <section className="dt-wrap" aria-label={noun[1]}>
+    <section ref={card} className="dt-wrap" aria-label={noun[1]}>
       <div className="dt-bar">
         <input type="search" className="dt-search" aria-label={`Search ${noun[1]}`} placeholder={`Search ${noun[1]}`} value={typed} onChange={(e) => setTyped(e.target.value)} />
-        <div className="dt-filters" role="group" aria-label="Filters">
-          {columns.filter((c) => c.filter).map((c) => (
-            <FilterControl key={c.id} column={c} value={view.filters[c.id] ?? ""} onChange={(v) => setFilter(c.id, v)} />
-          ))}
-        </div>
-        <div className="dt-tools">
-          <ColumnsMenu columns={columns} hidden={prefs.hidden} onChange={(hidden) => savePrefs({ ...prefs, hidden })} />
-          <button type="button" aria-pressed={prefs.density === "compact"} onClick={() => savePrefs({ ...prefs, density: prefs.density === "compact" ? "comfortable" : "compact" })}>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>Compact
-          </button>
-          <button type="button" onClick={exportCsv} disabled={!matching.length}>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>Export CSV
-          </button>
-          {toolbarExtra}
-        </div>
-        <div className="dt-sortbar">
-          <Select size="md" label="Sort by" value={view.sorts[0]?.id ?? ""} placeholder="Default order"
-            options={[{ value: "", label: "Default order" }, ...columns.filter((c) => c.sortable).map((c) => ({ value: c.id, label: c.header }))]}
-            onChange={(id) => setView({ ...view, sorts: id ? [{ id, dir: view.sorts[0]?.dir ?? "asc" }] : [] })} />
-          <button type="button" disabled={!view.sorts[0]} onClick={() => setView({ ...view, sorts: view.sorts.map((s, i) => (i ? s : { ...s, dir: s.dir === "asc" ? "desc" : "asc" })) })}>
-            {view.sorts[0]?.dir === "desc" ? "Descending" : "Ascending"}
-          </button>
+        <div className="dt-controls">
+          <div className="dt-filters" role="group" aria-label="Filters">
+            {columns.filter((c) => c.filter).map((c) => (
+              <FilterControl key={c.id} column={c} value={view.filters[c.id] ?? ""} onChange={(v) => setFilter(c.id, v)} />
+            ))}
+          </div>
+          <div className="dt-tools">
+            <ColumnsMenu columns={columns} hidden={prefs.hidden} onChange={(hidden) => savePrefs({ ...prefs, hidden })} />
+            {!noExport && (
+              <button type="button" onClick={exportCsv} disabled={!matching.length}>
+                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>Export CSV
+              </button>
+            )}
+            {toolbarExtra}
+          </div>
+          <div className="dt-sortbar">
+            <Select size="md" label="Sort by" value={view.sorts[0]?.id ?? ""} placeholder="Default order"
+              options={[{ value: "", label: "Default order" }, ...columns.filter((c) => c.sortable).map((c) => ({ value: c.id, label: c.header }))]}
+              onChange={(id) => setView({ ...view, sorts: id ? [{ id, dir: view.sorts[0]?.dir ?? "asc" }] : [] })} />
+            <button type="button" disabled={!view.sorts[0]} onClick={() => setView({ ...view, sorts: view.sorts.map((s, i) => (i ? s : { ...s, dir: s.dir === "asc" ? "desc" : "asc" })) })}>
+              {view.sorts[0]?.dir === "desc" ? "Descending" : "Ascending"}
+            </button>
+          </div>
         </div>
       </div>
       <div className="dt-meta">
@@ -199,64 +233,66 @@ export function DataTable<T>(p: DataTableProps<T>) {
         <p className="dt-more">All {pageIds.length} on this page are selected. <button type="button" className="ghost" onClick={() => setSelection(selectAllMatching())}>Select all {pickableIds.length} matching</button></p>
       )}
 
-      <table className={`dt ${prefs.density}`} aria-busy={loading}>
-        <caption className="sr">{noun[1]}</caption>
-        <thead>
-          <tr>
-            {(bulkActions || selectable) && (
-              <th scope="col" className="sel">
-                <input ref={head} type="checkbox" aria-label="Select this page" checked={state === "all"} onChange={(e) => setSelection(togglePage(selection, pageIds, e.target.checked))} disabled={!pageIds.length} />
-              </th>
-            )}
-            {shown.map((c) => (
-              <th key={c.id} scope="col" className={`col-p${c.priority ?? 1} ${c.align ?? ""}`} aria-sort={c.sortable ? ({ ascending: "ascending", descending: "descending", none: "none" } as const)[sortLabel(c.id) as "ascending"] : undefined}>
-                {c.sortable
-                  ? <button type="button" className="ghost sort" title="Click to sort. Shift and click to add a second key." onClick={(e) => setView({ ...view, sorts: toggleSort(view.sorts, c.id, e.shiftKey), page: 1 })}>
-                      {c.header}<span className="arrow" aria-hidden="true">{view.sorts.find((s) => s.id === c.id)?.dir === "asc" ? "↑" : view.sorts.find((s) => s.id === c.id)?.dir === "desc" ? "↓" : ""}</span>
-                    </button>
-                  : c.header}
-              </th>
-            ))}
-            {rowActions && <th scope="col" className="act"><span className="sr">Actions</span></th>}
-          </tr>
-        </thead>
-        <tbody>
-          {loading && Array.from({ length: 6 }, (_, i) => (
-            <tr key={i} className="skeleton" aria-hidden="true">
-              {(bulkActions || selectable) && <td className="sel" />}
-              {shown.map((c) => <td key={c.id} className={`col-p${c.priority ?? 1}`}><span className="bone" /></td>)}
-              {rowActions && <td className="act" />}
+      <div className="dt-scroll">
+        <table className="dt" aria-busy={loading}>
+          <caption className="sr">{noun[1]}</caption>
+          <thead>
+            <tr>
+              {(bulkActions || selectable) && (
+                <th scope="col" className="sel">
+                  <input ref={head} type="checkbox" aria-label="Select this page" checked={state === "all"} onChange={(e) => setSelection(togglePage(selection, pageIds, e.target.checked))} disabled={!pageIds.length} />
+                </th>
+              )}
+              {shown.map((c) => (
+                <th key={c.id} scope="col" className={cellClass(c)} aria-sort={c.sortable ? ({ ascending: "ascending", descending: "descending", none: "none" } as const)[sortLabel(c.id) as "ascending"] : undefined}>
+                  {c.sortable
+                    ? <button type="button" className="ghost sort" title="Click to sort. Shift and click to add a second key." onClick={(e) => setView({ ...view, sorts: toggleSort(view.sorts, c.id, e.shiftKey), page: 1 })}>
+                        {c.header}<span className="arrow" aria-hidden="true">{view.sorts.find((s) => s.id === c.id)?.dir === "asc" ? "↑" : view.sorts.find((s) => s.id === c.id)?.dir === "desc" ? "↓" : ""}</span>
+                      </button>
+                    : c.header}
+                </th>
+              ))}
+              {rowActions && <th scope="col" className="act"><span className="sr">Actions</span></th>}
             </tr>
-          ))}
-          {pageRows.map((row) => {
-            const id = rowId(row);
-            const on = isSelected(selection, id) && pickable(row);
-            return (
-              <tr key={id} id={`row-${tableKey}-${id}`} className={(on ? "picked " : "") + (id === highlightId ? "hl " : "") + (onRowClick || rowHref ? "click" : "")}
-                onClick={(e) => {
-                  if ((e.target as HTMLElement).closest("a, button, input, label, select")) return;
-                  if (rowHref) navigate(rowHref(row)); else onRowClick?.(row);
-                }}>
-                {(bulkActions || selectable) && (
-                  <td className="sel">
-                    <input type="checkbox" aria-label={`Select ${label(row)}`} checked={on} disabled={!pickable(row)} onChange={() => setSelection(toggleRow(selection, id, pickableIds))} />
-                  </td>
-                )}
-                {shown.map((c, i) => {
-                  const body = c.render ? c.render(row) : cellText(c.accessor(row));
-                  return (
-                    <td key={c.id} data-label={c.header} className={`col-p${c.priority ?? 1} ${c.align ?? ""}`}>
-                      {i === 0 && rowHref ? <Link to={rowHref(row)} className="row-open">{body}</Link>
-                        : i === 0 && onRowClick ? <button type="button" className="row-open" onClick={() => onRowClick(row)}>{body}</button> : body}
-                    </td>
-                  );
-                })}
-                {rowActions && <td className="act" data-label="Actions"><MenuButton label={`Actions for ${label(row)}`} entries={rowActions(row)} /></td>}
+          </thead>
+          <tbody>
+            {loading && Array.from({ length: 6 }, (_, i) => (
+              <tr key={i} className="skeleton" aria-hidden="true">
+                {(bulkActions || selectable) && <td className="sel" />}
+                {shown.map((c) => <td key={c.id} className={cellClass(c)}><span className="bone" /></td>)}
+                {rowActions && <td className="act" />}
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            ))}
+            {pageRows.map((row) => {
+              const id = rowId(row);
+              const on = isSelected(selection, id) && pickable(row);
+              return (
+                <tr key={id} id={`row-${tableKey}-${id}`} className={(on ? "picked " : "") + (id === highlightId ? "hl " : "") + (onRowClick || rowHref ? "click" : "")}
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest("a, button, input, label, select")) return;
+                    if (rowHref) navigate(rowHref(row)); else onRowClick?.(row);
+                  }}>
+                  {(bulkActions || selectable) && (
+                    <td className="sel">
+                      <input type="checkbox" aria-label={`Select ${label(row)}`} checked={on} disabled={!pickable(row)} onChange={() => setSelection(toggleRow(selection, id, pickableIds))} />
+                    </td>
+                  )}
+                  {shown.map((c, i) => {
+                    const body = c.render ? c.render(row) : cellText(c.accessor(row));
+                    return (
+                      <td key={c.id} data-label={c.header} className={cellClass(c)}>
+                        {i === 0 && rowHref ? <Link to={rowHref(row)} className="row-open">{body}</Link>
+                          : i === 0 && onRowClick ? <button type="button" className="row-open" onClick={() => onRowClick(row)}>{body}</button> : body}
+                      </td>
+                    );
+                  })}
+                  {rowActions && <td className="act" data-label="Actions"><MenuButton label={`Actions for ${label(row)}`} entries={rowActions(row)} /></td>}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
 
       {rows && matching.length === 0 && (
         <div className="dt-none"><Empty title={`No ${noun[1]} match`}><button type="button" onClick={clear}>Clear filters</button></Empty></div>
@@ -303,21 +339,24 @@ function FilterControl<T>({ column, value, onChange }: { column: DataColumn<T>; 
 function ColumnsMenu<T>({ columns, hidden, onChange }: { columns: DataColumn<T>[]; hidden: string[]; onChange: (h: string[]) => void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  usePlaced(open, button, panel);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
     addEventListener("pointerdown", away); addEventListener("keydown", esc);
     return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", esc); };
   }, [open]);
   const choices = columns.filter((c) => c.hideable !== false);
   return (
     <div className="menu-wrap" ref={wrap}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 5v14" /></svg>Columns
       </button>
       {open && (
-        <div className="menu-panel small cols" role="group" aria-label="Columns">
+        <div ref={panel} className="menu-panel small cols menu-drop" role="group" aria-label="Columns">
           {choices.map((c) => (
             <label key={c.id} className="check">
               <input type="checkbox" checked={!hidden.includes(c.id)} onChange={(e) => onChange(e.target.checked ? hidden.filter((h) => h !== c.id) : [...hidden, c.id])} />{c.header}

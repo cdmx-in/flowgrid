@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me, type ProjectRow } from "./api";
 import {
   ACTIVE, ENDED, ICONS, KINDS, RANGES, apiQuery, began, chipCount, feedStates, groupByDay,
-  isFiltered, unseen, parseFilters, patch, rangeFrom, shortSha, stateView, sumCounts, summary,
+  chipTone, isFiltered, unseen, parseFilters, patch, rangeFrom, shortSha, stateView, sumCounts, summary,
   ticks, timing, toSearch, trigger, visibleChips, NO_FILTERS,
   type Filters, type Job, type JobsReply,
 } from "./jobs-logic";
@@ -132,17 +132,18 @@ function StatePill({ job }: { job: Job }) {
   );
 }
 
-function CancelButton({ job, done }: { job: Job; done: () => Promise<unknown> }) {
+/** Cancels a run, after asking. The one way for every page that offers it. */
+export function CancelButton({ job, done, text = "Cancel" }: { job: Pick<Job, "id" | "number" | "project">; done: () => unknown; text?: string }) {
   const action = useAction();
   const [asking, setAsking] = useState(false);
   const name = `run ${job.number} of ${job.project}`;
   return (
     <>
       <button type="button" className="danger" disabled={action.busy} aria-label={`Cancel ${name}`} onClick={() => setAsking(true)}>
-        {action.busy ? "Cancelling…" : "Cancel"}
+        {action.busy ? "Cancelling…" : text}
       </button>
       {action.error && <span className="jb-fail" role="alert">{action.error}</span>}
-      <ConfirmDialog open={asking} title={`Cancel ${name}?`} tone="danger" confirm="Cancel run" busy={action.busy} error={action.error}
+      <ConfirmDialog open={asking} title={`Cancel ${name}?`} tone="danger" confirm="Cancel run" keep="Keep it running" busy={action.busy} error={action.error}
         onClose={() => setAsking(false)}
         onConfirm={() => void action.run(async () => { await api(`/runs/${job.id}/cancel`, {}); await done(); }).then(() => setAsking(false))}>
         <p>A queued run is cancelled at once. A running one is stopped when its runner next hears from the server.</p>
@@ -165,7 +166,7 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
         {job.cancelling && <span className="jb-cancelling">Cancelling…</span>}
       </div>
       <div className="jb-run">
-        <Link to={`/projects/${job.project_id}`} className="jb-project">{job.project}</Link>
+        <Link to={`/projects/${job.project_id}`} className="jb-project"><span title={job.project}>{job.project}</span></Link>
         <Link to={`/runs/${job.id}`} className="jb-num"><span aria-hidden="true">#{job.number}</span><span className="sr">Run {job.number} of {job.project}</span></Link>
       </div>
       <div className="jb-what">
@@ -175,7 +176,7 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
         {job.message && <span className="jb-msg" title={job.message}>{job.message}</span>}
         {job.author && <span className="jb-author">{job.author}</span>}
       </div>
-      {note && <p className={`jb-note t-${note.tone}`}>{note.text}</p>}
+      {note && <p className={`jb-note t-${note.tone}`} title={note.text}>{note.text}</p>}
       <div className="jb-runner">
         <span className="sr">Runner: </span>
         {job.runner && job.runner_id !== null
@@ -217,7 +218,7 @@ function Summary({ counts }: { counts?: Record<string, number> }) {
   const { running, queued } = summary(counts);
   return (
     <p className="jb-summary">
-      <span className={"jb-live" + (running ? " is-live" : "")}><span className="jb-dot t-run" aria-hidden="true" />Running now <strong>{running}</strong></span>
+      <span className={"jb-live" + (running ? " is-live" : "")}><span className="jb-dot t-run" aria-hidden="true" />Running <strong>{running}</strong></span>
       <span className="jb-live"><span className="jb-dot t-queued" aria-hidden="true" />Queued <strong>{queued}</strong></span>
     </p>
   );
@@ -282,15 +283,19 @@ export function JobsPage({ me }: { me: Me }) {
   const noProjects = projects.data?.length === 0;
   const known = !filters.project || (projects.data?.some((p) => String(p.id) === filters.project) ?? true);
 
+  // The column of the Cancel button takes room only while a run can be cancelled.
+  const acts = [...active.items, ...main.items].some((j) => j.can_cancel);
+
   return (
-    <div className="jb">
+    <div className={acts ? "jb has-act" : "jb"}>
       <Title aside={<Summary counts={figures} />}>Jobs</Title>
 
       <div className="jb-chips" role="group" aria-label="Filter by state">
         {visibleChips(figures ?? {}, filters.state).map((c) => (
-          <button key={c.key} type="button" className="jb-chip" aria-pressed={filters.state === c.key} onClick={() => change({ state: c.key })}>
+          <button key={c.key} type="button" className={`jb-chip t-${chipTone(c)}`} aria-pressed={filters.state === c.key} onClick={() => change({ state: c.key })}>
+            {c.states.length > 0 && <span className="jb-dot" aria-hidden="true" />}
             {c.label}
-            {figures && <span className="jb-count">{chipCount(c, figures)}</span>}
+            {figures && <span className={chipCount(c, figures) ? "jb-count" : "jb-count zero"}>{chipCount(c, figures)}</span>}
           </button>
         ))}
       </div>

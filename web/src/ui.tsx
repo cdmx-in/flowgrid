@@ -189,6 +189,13 @@ export function Alert({ children }: { children: ReactNode }) {
   return children ? <p ref={ref} className="alert" role="alert">{children}</p> : null;
 }
 
+/** A label has one colour wherever it is shown: picked by its name from the eight of style.css (.lbl-0 to .lbl-7). */
+export function labelClass(name: string) {
+  let h = 2166136261; // FNV-1a
+  for (const c of name) h = Math.imul(h ^ c.codePointAt(0)!, 16777619) >>> 0;
+  return `lbl lbl-${h % 8}`;
+}
+
 /** "linux,gpu" as "linux, gpu", so that a long list wraps between labels and not inside one. */
 export const labelList = (labels: string) => labels.split(",").join(", ");
 
@@ -203,7 +210,8 @@ export const NoAccess = () => (
 export function Loading({ error, status }: { error: string; status?: number }) {
   if (status === 403 || status === 404) return <NoAccess />;
   return error
-    ? <Empty title="Could not load this page"><span role="alert">{error}</span>. <Link to="/projects">Back to your projects</Link></Empty>
+    ? <Empty title="Could not load this page" action={<button type="button" onClick={() => location.reload()}>Try again</button>}>
+      <span role="alert">{error}</span>. <Link to="/projects">Back to your projects</Link></Empty>
     : <Spinner />;
 }
 

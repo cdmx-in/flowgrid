@@ -11,7 +11,7 @@ import { Icon } from "./icons";
 import type { MenuEntry } from "./menu";
 import { RunnerInstall } from "./runner_install";
 import { Time } from "./timeview";
-import { Alert, Empty, EntityLink, Link, Loading, navigate, Title, useAction, useData } from "./ui";
+import { Alert, Empty, EntityLink, labelClass, Link, Loading, navigate, Title, useAction, useData } from "./ui";
 
 const states = (r: Runner) => runnerStates(r.status);
 const tone = (r: Runner) => (r.revoked ? "bad" : states(r).includes("online") ? "ok" : states(r).includes("outdated") ? "violet" : "muted");
@@ -85,19 +85,19 @@ export function Runners() {
   const list = runners.data;
   const labelSet = useMemo(() => [...new Set((list ?? []).flatMap(labels))].sort(), [list]);
   const columns = useMemo<DataColumn<Runner>[]>(() => [
-    { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true, hideable: false, render: (r) => <strong className="wrap">{r.name}</strong> },
-    { id: "status", header: "Status", accessor: (r) => states(r), sortBy: (r) => r.status, sortable: true,
-      filter: { type: "select", label: "Status", options: ["online", "paused", "offline", "outdated", "revoked"].map((v) => ({ value: v, label: sentence(v) })) },
+    { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true, hideable: false, grow: true, render: (r) => <strong className="one-line" title={r.name}>{r.name}</strong> },
+    { id: "status", header: "Status", card: "badge", accessor: (r) => states(r), sortBy: (r) => r.status, sortable: true,
+      filter: { type: "select", label: "Status", options: ["online", "paused", "offline", "outdated", "revoked"].map((v) => ({ value: v, label: sentence(v), dot: v === "online" ? "ok" : v === "outdated" ? "violet" : v === "revoked" ? "bad" : "muted" })) },
       render: (r) => <span className={`tag ${tone(r)}`}>{sentence(r.status.replaceAll(",", ", "))}</span> },
-    { id: "labels", header: "Labels", accessor: labels, searchable: true, priority: 2,
-      filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l })) },
-      render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className="tag">{l}</span>)}</span> : <span className="muted">Any</span> },
+    { id: "labels", header: "Labels", card: "line", accessor: labels, searchable: true, priority: 2, grow: true,
+      filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
+      render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span> },
     { id: "capacity", header: "In use", accessor: (r) => r.in_use, sortable: true, align: "end", priority: 2, render: (r) => `${r.in_use} of ${r.capacity}` },
     { id: "protocol", header: "Protocol", accessor: (r) => r.protocol, sortable: true, align: "end", priority: 3, defaultHidden: true },
     { id: "seen", header: "Last seen", accessor: (r) => r.last_seen, sortable: true, priority: 3, render: (r) => (r.last_seen ? <Time at={r.last_seen} relative /> : <span className="muted">Never</span>) },
-    { id: "scope", header: "Projects", accessor: (r) => (r.restricted ? "dedicated" : "all"), priority: 2, sortBy: (r) => (r.restricted ? r.projects.length : 1e6),
+    { id: "scope", header: "Projects", card: "line", accessor: (r) => (r.restricted ? "dedicated" : "all"), priority: 3, sortBy: (r) => (r.restricted ? r.projects.length : 1e6),
       filter: { type: "select", label: "Scope", options: [{ value: "all", label: "Every project" }, { value: "dedicated", label: "Dedicated" }] },
-      render: (r) => !r.restricted ? <span className="muted">Every project</span> : <span>{r.projects.length === 0 ? "None" : r.projects.length === 1 ? "1 project" : `${r.projects.length} projects`}</span> },
+      render: (r) => !r.restricted ? <span className="muted">Every project</span> : <span>{r.projects.length === 0 ? "No projects" : r.projects.length === 1 ? "1 project" : `${r.projects.length} projects`}</span> },
   ], [labelSet]);
   if (!list) return <Loading error={runners.error} status={runners.status} />;
   const send = (r: Runner, verb: string) => action.run(async () => { await api(`/runners/${r.id}/${verb}`, {}); await runners.reload(); });
@@ -195,7 +195,7 @@ export function RunnerPage({ id }: { id: string }) {
         <FactCard icon="folder" tone="accent" title="Scope">
           <FactList>
             <Fact label="Projects" none="None: it takes no runs">{!runner.restricted ? "Every project" : runner.projects.length === 0 ? null : named.length ? <ul className="ent-list">{named.map((p) => <li key={p.id}><EntityLink type="project" id={p.id}>{p.name}</EntityLink></li>)}</ul> : `${runner.projects.length} ${runner.projects.length === 1 ? "project" : "projects"}`}</Fact>
-            <Fact label="Labels" none="Takes runs with any label">{runner.labels ? labels(runner).map((l) => <Chip key={l} icon="tag">{l}</Chip>) : null}</Fact>
+            <Fact label="Labels" none="Takes runs with any label">{runner.labels ? labels(runner).map((l) => <Chip key={l} icon="tag" className={labelClass(l)}>{l}</Chip>) : null}</Fact>
           </FactList>
         </FactCard>
       </FactGrid>

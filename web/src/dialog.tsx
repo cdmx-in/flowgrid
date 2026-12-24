@@ -85,8 +85,8 @@ export const Drawer = (props: Omit<DialogProps, "drawer">) => <Dialog {...props}
  * Asks before something that cannot be undone. `tone="danger"` for a destructive one; `requireText` makes the person
  * type that text (a name) before the button works. This is what every "Are you sure?" in the app uses.
  */
-export function ConfirmDialog({ open, title, children, confirm = "Confirm", tone = "default", requireText, busy, error, onConfirm, onClose }: {
-  open: boolean; title: string; children: ReactNode; confirm?: string; tone?: "default" | "danger"; requireText?: string;
+export function ConfirmDialog({ open, title, children, confirm = "Confirm", keep = "Cancel", tone = "default", requireText, busy, error, onConfirm, onClose }: {
+  open: boolean; title: string; children: ReactNode; confirm?: string; keep?: string; tone?: "default" | "danger"; requireText?: string;
   busy?: boolean; error?: string; onConfirm: () => void; onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
@@ -95,7 +95,7 @@ export function ConfirmDialog({ open, title, children, confirm = "Confirm", tone
   return (
     <Dialog open={open} onClose={onClose} title={title} size="sm" busy={busy} error={error} dirty={!!typed}
       footer={<>
-        <button type="button" data-autofocus={requireText ? undefined : ""} disabled={busy} onClick={onClose}>Cancel</button>
+        <button type="button" data-autofocus={requireText ? undefined : ""} disabled={busy} onClick={onClose}>{keep}</button>
         <button type="button" className={tone === "danger" ? "danger solid" : "primary"} disabled={busy || !ready} onClick={onConfirm}>{busy ? "Working…" : confirm}</button>
       </>}>
       <div className="stack">

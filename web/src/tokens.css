@@ -5,7 +5,7 @@
 .tk-lead { max-width: 68ch; margin: 0 0 var(--space-4); }
 .tk-head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; justify-content: space-between; margin: var(--space-5) 0 var(--space-3); }
 .tk-head h2 { margin: 0; }
-.tk-count { color: var(--muted); font-size: 0.875rem; }
+.tk-count { color: var(--muted); font-size: var(--text-md); }
 .tk-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 
 /* One system for the small coloured tags: a shape, a word, and a tone. */
@@ -14,7 +14,7 @@
   padding: var(--space-0) var(--space-2) var(--space-0) var(--space-2); border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: color-mix(in srgb, var(--tone, var(--muted)) 16%, transparent);
-  color: var(--tone, var(--muted)); font-size: 0.8125rem; font-weight: 600; line-height: 1.5;
+  color: var(--tone, var(--muted)); font-size: var(--text-sm); font-weight: 600; line-height: 1.5;
 }
 .tk-pill svg, .tk-method svg { width: 0.9rem; height: 0.9rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tk-ok { --tone: var(--ok); }
@@ -38,14 +38,14 @@
 .tk-top { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; min-width: 0; }
 .tk-id { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
 .tk-pills { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.tk-name { font-size: 1.0625rem; font-weight: 600; color: var(--bright); overflow-wrap: anywhere; min-width: 0; }
+.tk-name { font-size: var(--text-lg); font-weight: 600; color: var(--bright); overflow-wrap: anywhere; min-width: 0; }
 .tk-prefix { padding: var(--space-0) var(--space-2); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 .tk-grow { margin-left: auto; }
 .tk-grow button { border-radius: var(--radius-pill); --bd: transparent; --bd-hover: transparent; --bg: color-mix(in srgb, var(--bad) 13%, transparent); }
 .tk-grow .ico { width: 1.05rem; height: 1.05rem; }
-.tk-card .ent-facts dd small { flex-basis: 100%; color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
+.tk-card .ent-facts dd small { flex-basis: 100%; color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
 .tk-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
-.tk-chip { padding: 0 var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 0.8125rem; font-weight: 500; overflow-wrap: anywhere; }
+.tk-chip { padding: 0 var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: var(--text-sm); font-weight: 500; overflow-wrap: anywhere; }
 .tk-tone-warning { color: var(--accent); font-weight: 600; }
 .tk-tone-danger { color: var(--bad); font-weight: 600; }
 .tk-tone-warning svg, .tk-tone-danger svg { width: 0.95rem; height: 0.95rem; margin-right: var(--space-1); vertical-align: -0.15em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -54,9 +54,9 @@
 .tk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .tk-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .tk-form legend { padding: 0; margin-bottom: var(--space-2); font-weight: 600; color: var(--bright); }
-.tk-form .tk-hint { margin: var(--space-2) 0 0; color: var(--muted); font-size: 0.875rem; }
+.tk-form .tk-hint { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--text-md); }
 .tk-form label { margin-bottom: 0; }
-.tk-form .tk-error { margin: var(--space-2) 0 0; color: var(--bad); font-size: 0.875rem; font-weight: 600; }
+.tk-form .tk-error { margin: var(--space-2) 0 0; color: var(--bad); font-size: var(--text-md); font-weight: 600; }
 .tk-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: var(--space-2); }
 .tk-choice {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-0) var(--space-3); align-items: start; margin: 0; padding: var(--space-3) var(--space-4);
@@ -67,7 +67,7 @@
 .tk-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tk-choice input { appearance: auto; accent-color: var(--accent); width: 1.15rem; height: 1.15rem; min-height: 0; margin: var(--space-0) 0 0; padding: 0; }
 .tk-choice strong { color: var(--bright); font-weight: 600; }
-.tk-choice span { display: block; grid-column: 2; color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+.tk-choice span { display: block; grid-column: 2; color: var(--muted); font-size: var(--text-md); line-height: 1.45; }
 .tk-presets { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .tk-presets .tk-choice { padding: var(--space-2) var(--space-4); grid-template-columns: auto auto; align-items: center; }
 .tk-picker { display: grid; gap: 0; max-height: 14rem; overflow: auto; margin-top: var(--space-2); padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
@@ -80,15 +80,15 @@
 .tk-notice { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); font-weight: 600; }
 .tk-notice svg { width: 1.2rem; height: 1.2rem; flex: none; margin-top: var(--space-0); fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tk-secret { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: var(--space-3) var(--space-4); background: var(--log-bg); border: 1px solid var(--line-strong, var(--line)); border-radius: var(--radius-md); }
-.tk-secret code { flex: 1 1 18rem; min-width: 0; font-size: 0.9375rem; overflow-wrap: anywhere; user-select: all; color: var(--bright); }
+.tk-secret code { flex: 1 1 18rem; min-width: 0; font-size: var(--text-md); overflow-wrap: anywhere; user-select: all; color: var(--bright); }
 
 /* Code, and what to copy */
 .tk-snippet { margin: 0; min-width: 0; }
 .tk-box { position: relative; }
-.tk-snippet pre { font-size: 0.8125rem; margin: 0; padding: var(--space-3) var(--space-4); padding-right: var(--space-8); overflow-x: auto; background: var(--log-bg); border: 1px solid var(--line); border-radius: var(--radius-md); line-height: 1.55; tab-size: 2; }
-.tk-box > button { position: absolute; top: 0.4rem; right: 0.4rem; min-height: 1.75rem; padding: var(--space-0) var(--space-3); font-size: 0.8125rem; }
+.tk-snippet pre { font-size: var(--text-sm); margin: 0; padding: var(--space-3) var(--space-4); padding-right: var(--space-8); overflow-x: auto; background: var(--log-bg); border: 1px solid var(--line); border-radius: var(--radius-md); line-height: 1.55; tab-size: 2; }
+.tk-box > button { position: absolute; top: 0.4rem; right: 0.4rem; min-height: 1.75rem; padding: var(--space-0) var(--space-3); font-size: var(--text-sm); }
 .tk-snippet pre code { font-size: inherit; overflow-wrap: normal; }
-.tk-snippet .tk-label { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: 0.8125rem; }
+.tk-snippet .tk-label { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: var(--text-sm); }
 
 /* Admin */
 .tk-filters { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: end; margin-bottom: var(--space-4); }
@@ -103,18 +103,21 @@
 .tk-doc p, .tk-doc li { max-width: 72ch; }
 .tk-doc .tk-snippet { margin: var(--space-2) 0 var(--space-4); }
 .tk-scroll { overflow-x: auto; margin: var(--space-2) 0 var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); }
-.tk-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.tk-table { width: 100%; border-collapse: collapse; font-size: var(--text-md); }
 .tk-table th, .tk-table td { padding: var(--space-2) var(--space-3); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 .tk-table tr:last-child td { border-bottom: 0; }
 .tk-table th { color: var(--muted); font-weight: 600; white-space: nowrap; background: var(--raised); }
 .tk-table td:first-child { white-space: nowrap; }
+/* An error code is one word: it is not broken to fit, the table scrolls. */
+.tk-table code { overflow-wrap: normal; }
+@media (max-width: 40rem) { .tk-table th, .tk-table td { padding-inline: var(--space-2); } }
 .tk-op { margin: 0 0 var(--space-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
 .tk-op > summary { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); cursor: pointer; }
 .tk-op > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-lg); }
 .tk-op .tk-path { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .tk-op .tk-what { color: var(--muted); flex: 1 1 14rem; min-width: 0; }
 .tk-op-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: 0 var(--space-4) var(--space-4); }
-.tk-op-body h4 { margin: var(--space-2) 0 0; font-size: 0.9375rem; color: var(--bright); }
+.tk-op-body h4 { margin: var(--space-2) 0 0; font-size: var(--text-md); color: var(--bright); }
 .tk-op-body p { margin: 0; }
 .tk-status { font-weight: 600; }
 

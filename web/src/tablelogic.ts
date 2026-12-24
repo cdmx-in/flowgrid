@@ -245,7 +245,7 @@ export function decodeView<T>(query: Record<string, string>, columns: ColumnBase
 
 // ---- preferences kept in the browser
 
-export interface Prefs { hidden: string[]; density: "comfortable" | "compact"; size: number; sorts: Sort[] }
+export interface Prefs { hidden: string[]; size: number; sorts: Sort[] }
 /** What was stored, made safe to use: a column that is gone, a size that is not offered, or a value of the wrong kind is dropped. */
 export function sanitizePrefs<T>(raw: unknown, columns: ColumnBase<T>[], defaults: Prefs): Prefs {
   if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { return defaults; } }
@@ -261,7 +261,6 @@ export function sanitizePrefs<T>(raw: unknown, columns: ColumnBase<T>[], default
     : defaults.sorts;
   return {
     hidden,
-    density: r.density === "compact" || r.density === "comfortable" ? r.density : defaults.density,
     size: (PAGE_SIZES as readonly number[]).includes(r.size as number) ? (r.size as number) : defaults.size,
     sorts,
   };

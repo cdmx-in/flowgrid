@@ -9,15 +9,15 @@
   --gap: 1rem;
   min-width: 0;
 }
-.jenkins h2 { font-size: 1.05rem; font-weight: 600; color: var(--bright); margin: var(--space-5) 0 var(--space-3); }
-.jenkins h3 { font-size: 0.95rem; font-weight: 600; color: var(--bright); margin: var(--space-4) 0 var(--space-2); }
+.jenkins h2 { font-size: var(--text-lg); font-weight: 600; color: var(--bright); margin: var(--space-5) 0 var(--space-3); }
+.jenkins h3 { font-size: var(--text-md); font-weight: 600; color: var(--bright); margin: var(--space-4) 0 var(--space-2); }
 .jenkins .jcard h2, .jenkins .panel h2:first-child { margin-top: 0; }
-.jenkins button, .jenkins a.button, .jenkins input, .jenkins textarea { border-radius: var(--radius-sm); font-size: 0.875rem; }
+.jenkins button, .jenkins a.button, .jenkins input, .jenkins textarea { border-radius: var(--radius-sm); font-size: var(--text-md); }
 .jenkins button { font-weight: 600; min-height: var(--tap); }
 .jenkins input:not([type="checkbox"]) { min-height: var(--tap); font-family: var(--sans); }
-.jenkins textarea { font-family: var(--mono); font-size: 0.8rem; }
-.jenkins label { font-size: 0.875rem; font-weight: 600; color: var(--ink); }
-.jenkins label small { font-size: 0.8rem; font-weight: 400; color: var(--muted); }
+.jenkins textarea { font-family: var(--mono); font-size: var(--text-sm); }
+.jenkins label { font-size: var(--text-md); font-weight: 600; color: var(--ink); }
+.jenkins label small { font-size: var(--text-sm); font-weight: 400; color: var(--muted); }
 .jenkins .panel, .jenkins .jcard { border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
 .jenkins .panel::before, .jenkins .panel::after { content: none; }
 .jenkins .lead { max-width: 68ch; color: var(--muted); }
@@ -47,7 +47,7 @@
 .jenkins .tone-info { --tone: var(--tone-info); }
 .jenkins .tone-muted { --tone: var(--tone-muted); }
 .jenkins .tag {
-  display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; font-size: 0.8rem; font-weight: 600;
+  display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; font-size: var(--text-sm); font-weight: 600;
   color: var(--tone, var(--tone-muted)); background: color-mix(in srgb, var(--tone, var(--tone-muted)) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--tone, var(--tone-muted)) 50%, transparent); border-radius: var(--radius-sm); padding: var(--space-0) var(--space-2) var(--space-0) var(--space-2);
 }
@@ -55,7 +55,7 @@
 .jenkins .chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; min-width: 0; }
 .jenkins ul.chips { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
 .jenkins .chip {
-  display: inline-block; font-size: 0.8rem; font-weight: 500; color: var(--ink); background: var(--raised);
+  display: inline-block; font-size: var(--text-sm); font-weight: 500; color: var(--ink); background: var(--raised);
   border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-0) var(--space-2); overflow-wrap: anywhere;
 }
 .jenkins button.chip { cursor: pointer; min-height: 0; padding: var(--space-1) var(--space-2); }
@@ -90,7 +90,7 @@
 .jenkins .pair { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); align-items: start; }
 .jenkins form.panel { max-width: none; }
 .jenkins .panel > p { max-width: 68ch; }
-.jenkins label.check { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; font-weight: 500; font-size: 0.875rem; }
+.jenkins label.check { display: flex; align-items: flex-start; gap: var(--space-2); margin: 0; font-weight: 500; font-size: var(--text-md); }
 .jenkins input[type="checkbox"] { accent-color: var(--accent); }
 .jenkins label.check input { flex: none; width: 1.1rem; height: 1.1rem; min-height: 0; margin: var(--space-0) 0 0; }
 .jenkins label.check small { display: block; margin-top: var(--space-0); }
@@ -114,8 +114,8 @@
 .jenkins .bulk { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-3); }
 .jenkins .tablewrap { container: jk / inline-size; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-1); }
 .jenkins .jtable { width: 100%; border-collapse: collapse; table-layout: auto; }
-.jenkins .jtable th, .jenkins .jtable td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-3); font-size: 0.875rem; font-weight: 400; min-width: 0; }
-.jenkins .jtable thead th { color: var(--muted); font-size: 0.8rem; font-weight: 600; border-bottom: 1px solid var(--line); background: var(--raised); white-space: nowrap; padding-block: var(--space-2); }
+.jenkins .jtable th, .jenkins .jtable td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-3); font-size: var(--text-md); font-weight: 400; min-width: 0; }
+.jenkins .jtable thead th { color: var(--muted); font-size: var(--text-sm); font-weight: 600; border-bottom: 1px solid var(--line); background: var(--raised); white-space: nowrap; padding-block: var(--space-2); }
 .jenkins .jtable thead th:first-child { border-top-left-radius: var(--radius-md); }
 .jenkins .jtable thead th:last-child { border-top-right-radius: var(--radius-md); }
 .jenkins .jtable thead th { position: sticky; top: 0; z-index: 1; }
@@ -128,7 +128,7 @@
 .jenkins .jtable td.found .chips { max-width: 18rem; }
 .jenkins .jtable td.kind { color: var(--muted); }
 .jenkins .jtable tbody button.link { min-height: 1.75rem; display: inline-flex; align-items: center; }
-.jenkins .jtable .why { display: block; font-size: 0.8rem; font-weight: 400; }
+.jenkins .jtable .why { display: block; font-size: var(--text-sm); font-weight: 400; }
 .jenkins .jtable .pickcol { width: 2.6rem; }
 .jenkins .jtable thead th.pickcol { vertical-align: middle; }
 .jenkins .jtable .pickcol input { width: 1.1rem; height: 1.1rem; min-height: 0; margin: var(--space-0) 0 0; }
@@ -157,7 +157,7 @@
 .jenkins .facts dd { margin: 0; min-width: 0; }
 .jenkins .outline { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
 .jenkins .valid { display: flex; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-2); }
-.jenkins .problem { text-align: left; font-size: 0.85rem; font-family: var(--sans); margin-bottom: var(--space-3); }
+.jenkins .problem { text-align: left; font-size: var(--text-md); font-family: var(--sans); margin-bottom: var(--space-3); }
 
 /* Import and report. */
 .jenkins .plan { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: var(--space-3); }

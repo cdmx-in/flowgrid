@@ -74,7 +74,7 @@ An MCP client other than the inspector. No security audit of these parts.
 | Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout, a name and picture from the provider, a `why` word on the sign-in page for a refusal. **Tried only against a fake provider.** See below |
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
-| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). Listing and ending another user's sessions. A host CLI password reset |
+| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
 | Step timing | Each step's start and end by the server's clock, queue wait and why a run waited, each step's share, median and p90 of the last 20 successful runs of the same trigger, "slower than usual", first run on a runner, pipeline changed. On the run page and `GET /api/v1/runs/{id}/timing`. No model involved. See [AI features](#ai-features-what-was-verified) |
 | AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. **Tried only against fake model servers, never a real model** |
 | MCP server | `POST /mcp` with an API token: list projects and runs, get a run, its timing, a step's log, and with write scope start and cancel. Revision 2026-07-28 and the `initialize` handshake of older ones |
@@ -607,7 +607,7 @@ What the merge changed, beyond putting the parts side by side:
 - **Paths:** the old ones (`/settings/*`, `/runners`, `/github`, `/health`, `/mgmt/tokens`, `/mgmt/integrations/sso` and
   `/mgmt/integrations/log-shipping`) redirect in `routes.ts`; the server's `/mgmt/{*page}` serves every admin page.
 
-Not done: an admin cannot list or end another user's sessions one by one (the user page says how many are open, and
+Not done at the time (built since: the user page's Sessions tab): an admin could not list or end another user's sessions one by one (the user page says how many are open, and
 disabling the account or resetting the password ends them); the data layer was reworked afterwards: see [The schema](#the-schema-what-was-verified).
 
 ## The data layer: what was verified
@@ -801,7 +801,7 @@ to fail with the fix taken out; the rest add something the old code does not hav
 
 Left as it is, on purpose: the token cards and the Jenkins jobs table are not `DataTable`s (the admin token list is paged by the server and
 `DataTable` filters only what it holds, which is the very flaw of the page today; the Jenkins table has a selection that spans filters
-and pages, which `DataTable` does not have); admin lists and ends of another user's sessions (more than 150 lines with the routes, the
+and pages, which `DataTable` does not have); admin lists and ends of another user's sessions (built since; left then because it was more than 150 lines with the routes, the
 audit entries, the guard table and the leak matrix, and the page says what is true); moving `.github/gitleaks.toml` to the root (every
 workflow passes `--config`, so discovery gains nothing).
 

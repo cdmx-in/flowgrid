@@ -374,7 +374,13 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   (`session_revoked`, `sessions_revoked_others`), with the first eight characters of the public
   id at most. `last_seen_at` is written at most once a minute per session (a log stream does not
   count), so a busy page costs no write per request. The browser name on the page is parsed from
-  a fixed list in the UI; the raw string is never put into the page.
+  a fixed list in the UI; the `User-Agent` itself is shown beside it, as text only.
+- **Another user's sessions:** an admin lists them and ends one or all
+  (`GET /api/v1/users/{id}/sessions`, `POST .../{session}/revoke`, `POST .../revoke_all`), and no
+  API token reaches these. They answer with the same fields as above, never a token or its hash,
+  and a session is found only under the user it belongs to. Each end is audited
+  (`session.revoked`, `session.all_revoked`). The admin sees each user's addresses and browsers
+  while the session lives.
 - **Password reset:** none by email in v0.1, which removes the reset-token attack surface. An
   admin resets another user's password in the UI, which ends that user's sessions. A host CLI
   reset for a sole admin who forgot theirs is not built.
