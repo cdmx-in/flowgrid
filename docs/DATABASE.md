@@ -154,7 +154,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 |---|---|---|
 | `github_app`, `bitbucket_workspace` | The one GitHub App and the one Bitbucket workspace, with sealed keys and tokens | |
 | `bitbucket_clone_scopes` | The scopes Bitbucket reported for the clone token, as it listed them | CASCADE |
-| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant | RESTRICT while it has runs |
+| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant. `default_branch` is the forge's, as the poller last saw it (`''`: not known) | RESTRICT while it has runs |
 | `project_labels` | The labels a runner must all have to take its runs; none means any runner | CASCADE |
 | `project_url_sources`, `project_github_sources`, `project_bitbucket_sources` | Where the code comes from, one table per kind | CASCADE |
 | `project_polls` | `baselined`, the last poll error and the last webhook error of a forge project | CASCADE |

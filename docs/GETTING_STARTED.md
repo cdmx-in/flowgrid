@@ -570,7 +570,7 @@ The server's limits:
 | Option (variable) | Default | What it sets |
 |---|---|---|
 | `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 and no more than `--artifact-project-mb`: the server does not start otherwise |
-| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed |
+| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed, but another branch, tag or PR never removes the default branch's newest |
 | `--artifact-store-mb` (`FLOWGRID_ARTIFACT_STORE_MB`) | 5120 | all stored archives together |
 | `--artifact-days` (`FLOWGRID_ARTIFACT_DAYS`) | 30 | how long one is kept. 0: until someone removes it |
 

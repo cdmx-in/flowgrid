@@ -119,6 +119,16 @@ impl Repo {
         }
     }
 
+    /// The name of the default branch. Empty: it has none, or the forge did not say.
+    pub async fn default_branch(&self, app: &App, token: &str) -> Result<String, Error> {
+        match self {
+            Repo::Github { id, .. } => app.github.default_branch(*id, token).await,
+            Repo::Bitbucket { workspace, uuid } => {
+                app.bitbucket.default_branch(workspace, uuid, token).await
+            }
+        }
+    }
+
     pub async fn list(&self, app: &App, name: &str, token: &str) -> Result<Vec<Seen>, Error> {
         let (branches, tags, pulls) = match self {
             Repo::Github { .. } => (

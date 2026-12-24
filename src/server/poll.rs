@@ -388,6 +388,11 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
     {
         anyhow::bail!("the repository was renamed during the poll");
     }
+    // Asked when something changed: runs follow changes, and their kept files follow runs.
+    if differs {
+        let default = project.repo.default_branch(app, &token).await?;
+        db::forge::default_branch(&app.store, access, project.id, &default).await?;
+    }
 
     if !project.baselined {
         // What is already there is recorded and not built.

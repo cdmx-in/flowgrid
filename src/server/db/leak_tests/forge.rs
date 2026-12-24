@@ -177,6 +177,12 @@ pub fn entries() -> Vec<Entry> {
             |f, a, i| async move { Ok(forge::poll_result(&f.db, &a, f.pid(i), "boom").await?) },
         ),
         Entry::write(
+            "forge::default_branch",
+            Role::Admin,
+            false,
+            |f, a, i| async move { Ok(forge::default_branch(&f.db, &a, f.pid(i), "main").await?) },
+        ),
+        Entry::write(
             "forge::github_renamed",
             Role::Admin,
             false,

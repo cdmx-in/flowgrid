@@ -187,6 +187,9 @@ CREATE TABLE projects (
   source_kind TEXT NOT NULL DEFAULT 'url' CHECK (source_kind IN ('url', 'github', 'bitbucket')),
   -- Whether the AI assistant may be asked about this project's runs. An admin can switch it off.
   ai_allowed INTEGER NOT NULL DEFAULT 1 CHECK (ai_allowed IN (0, 1)),
+  -- The forge's default branch, as the poller last saw it: its newest kept files are not pushed
+  -- out by another ref's. '': not known, or a project by URL.
+  default_branch TEXT NOT NULL DEFAULT '',
   UNIQUE (id, source_kind)
 ) STRICT;
 

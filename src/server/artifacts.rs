@@ -118,14 +118,22 @@ fn pinned() -> HashSet<i64> {
     HashSet::new()
 }
 
+/// What an upload by the run `uploader` may not remove: what is pinned, and the newest files of
+/// the default branch, which no other ref may push out.
+async fn spared(app: &App, project_id: i64, uploader: i64) -> anyhow::Result<HashSet<i64>> {
+    let system = Access::system();
+    let mut keep = pinned();
+    keep.extend(repo::of_default_branch(&app.store, &system, project_id, uploader).await?);
+    Ok(keep)
+}
+
 fn size_of(artifact: &repo::Artifact) -> u64 {
     u64::try_from(artifact.size).unwrap_or(0)
 }
 
 /// Whether the upload of `len` bytes, pending already, fits: in its project's limit once the
 /// oldest there are removed, in the store's, and with disk to spare.
-async fn room(app: &App, project_id: i64, len: u64) -> anyhow::Result<bool> {
-    let keep = pinned();
+async fn room(app: &App, project_id: i64, len: u64, keep: &HashSet<i64>) -> anyhow::Result<bool> {
     let mine = repo::of_project(&app.store, &Access::system(), project_id).await?;
     let total: u64 = mine.iter().map(size_of).sum();
     let kept: u64 = mine
@@ -291,7 +299,8 @@ pub async fn upload(
         // A row without its file, as after a disk restored without it: take the bytes again.
         repo::delete(&app.store, &Access::system(), stored.id).await?;
     }
-    if !room(&app, run.project_id, len).await? {
+    let keep = spared(&app, run.project_id, run_id).await?;
+    if !room(&app, run.project_id, len, &keep).await? {
         drain(body).await;
         return Err(Fail::Status(
             StatusCode::INSUFFICIENT_STORAGE,
@@ -345,7 +354,12 @@ pub async fn upload(
             return Err(error.into());
         }
         // Stored whatever becomes of this: the next upload of the project tries again.
-        if let Err(error) = evict(&app, (run.project_id, &run.name), id, &pinned()).await {
+        // Asked again: the default branch may have kept newer files while this one arrived.
+        let evicted = async {
+            let keep = spared(&app, run.project_id, run_id).await?;
+            evict(&app, (run.project_id, &run.name), id, &keep).await
+        };
+        if let Err(error) = evicted.await {
             tracing::warn!(
                 error = format!("{error:#}"),
                 "cannot remove a project's old files"
