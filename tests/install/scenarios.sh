@@ -25,8 +25,9 @@ FAILED=0
 
 ok() { PASSED=$((PASSED + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAILED=$((FAILED + 1)); printf 'FAIL %s\n' "$1"; }
-# has TEXT NEEDLE: the needle, literally, is in the text.
-has() { printf '%s' "$1" | grep -qF -- "$2"; }
+# has TEXT NEEDLE: the needle, literally, is in the text. No process is started: a needle that is a
+# token would be on its command line, where the sampler below finds it and reports the installer.
+has() { case $1 in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 check() { if "$@"; then ok "$DESC"; else bad "$DESC"; fi; }
 expect() { DESC=$1; shift; check "$@"; }
 says() {
