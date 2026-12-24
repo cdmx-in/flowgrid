@@ -1509,6 +1509,17 @@ async fn behind_a_trusted_proxy_a_session_records_the_client() -> anyhow::Result
     let rows = get(&app, "/api/v1/account/sessions", &cookie).await?.json();
     assert_eq!(rows[0]["address"], "203.0.113.20");
 
+    // The sign-in event keeps it too: the row, and the detail that a click on the row opens.
+    let list = get(&app, "/api/v1/events", &cookie).await?.json();
+    let event = list["entries"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["action"] == "auth.signed_in"))
+        .context("no sign-in event")?;
+    assert_eq!(event["client_address"], "203.0.113.20");
+    let id = event["id"].as_i64().context("no id")?;
+    let detail = get(&app, &format!("/api/v1/events/{id}"), &cookie).await?;
+    assert_eq!(detail.json()["client_address"], "203.0.113.20");
+
     let change = through(
         "/api/v1/password",
         &cookie,

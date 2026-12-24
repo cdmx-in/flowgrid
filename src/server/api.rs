@@ -244,7 +244,8 @@ pub async fn login(
         let actor = Actor::signed_in(id, &email, admin);
         let entry = Entry::new("auth.login", actor.clone()).target(Subject::user(id, &email));
         audit::change(&app.store, entry).await?;
-        events::record(&app.store, LogEvent::new("auth.signed_in").actor(actor)).await?;
+        let event = LogEvent::new("auth.signed_in").actor(actor);
+        events::record(&app.store, event.address(Some(&address))).await?;
         return Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response());
     }
     app.metrics.login_failed();
