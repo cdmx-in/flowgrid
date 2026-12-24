@@ -77,7 +77,7 @@ LC_ALL=C find . -path ./.git -prune -o -type f -exec grep -qE '(trivy|tfsec):' {
 /// its SHA-256, which tells two secrets apart and lets neither be read.
 const GITLEAKS_REPORT: &str = r#"{"runs":[{"results":[
 {{- range $i, $f := . }}{{ if $i }},{{ end }}
-{"ruleId":{{ toJson $f.RuleID }},"message":{"text":{{ toJson $f.Description }}},"partialFingerprints":{"secretSha256":"{{ sha256sum $f.Secret }}"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":{{ toJson $f.File }}},"region":{"startLine":{{ $f.StartLine }}}}}]}
+{"ruleId":{{ toJson $f.RuleID }},"message":{"text":{{ toJson $f.Description }}},"partialFingerprints":{"secretSha256":"{{ sha256sum $f.Secret }}"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":{{ toJson (replace "\x01" "." $f.File) }}},"region":{"startLine":{{ $f.StartLine }}}}}]}
 {{- end }}
 ]}]}"#;
 
@@ -87,9 +87,35 @@ const GITLEAKS_RULES: &str = include_str!("gitleaks.toml");
 
 /// `$1` is the report's template, `$2` the rules. `--config` comes before anything of the
 /// repository in gitleaks' order: its `.gitleaks.toml`, whatever that is, is not read.
+///
+/// gitleaks scans a copy, for two things it silently passes over:
+/// - A file with `.gz`, `.zip`, `.br`, `.tar` and the like anywhere in its name (or ending in `.lz`
+///   or `.mz`) is taken for an archive: `app.zip.env`, `db.browser.js`. In the copy that dot is the
+///   byte 1, which the report's template turns back. The names are those of the archive library of
+///   the pinned version, in any case, with its `İ` that lowers to `i`.
+/// - A token in UTF-16: a file with a byte order mark loses its NULs.
 // ponytail: gitleaks also leaves out a file whose first bytes say it is a program, a database, a
 // PDF or an archive (not an image), and has no switch for that.
-const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl && printf %s "$2" > /tmp/rules.toml &&
+const GITLEAKS_SCAN: &str = r#"set -eu
+export LC_ALL=C
+printf %s "$1" > /tmp/report.tmpl
+printf %s "$2" > /tmp/rules.toml
+mkdir /tmp/tree
+find . -mindepth 1 -maxdepth 1 ! -name .git -exec sh -ec 'cp -RP -- "$@" /tmp/tree/' sh {} +
+cd /tmp/tree
+find . -type f \( -iname '*.7z*' -o -iname '*.br*' -o -iname '*.bz2*' -o -iname '*.gz*' \
+  -o -iname '*.lz*' -o -iname '*.mz*' -o -iname '*.rar*' -o -iname '*.s[2z]*' -o -iname '*.tar*' \
+  -o -iname '*.xz*' -o -iname '*.z*' \) -exec sh -ec 'mark=$(printf "\001")
+  for f do
+    name=${f##*/}
+    new=$(printf "%s/" "$name" | sed -E "s/\.(7z|br|bz2|gz|lz|mz|rar|s2|sz|tar|xz|z(i|İ)p|zz|zst)/$mark\1/gI")
+    [ "$new" != "$name/" ] || continue
+    to=${f%/*}/${new%/}
+    if [ -e "$to" ] || [ -L "$to" ]; then echo "flowgrid: no name to scan $f by" >&2; exit 1; fi
+    mv -- "$f" "$to"
+  done' sh {} +
+find . -type f -exec grep -q -e "^$(printf '\377\376')" -e "^$(printf '\376\377')" {} \; \
+  -exec sh -ec 'for f do tr -d "\000" < "$f" > /tmp/narrow; cat /tmp/narrow > "$f"; done' sh {} +
 exec gitleaks dir . --config /tmp/rules.toml --no-banner --exit-code 0 --ignore-gitleaks-allow \
   --report-format template --report-template /tmp/report.tmpl --report-path -"#;
 
@@ -104,7 +130,8 @@ exec gitleaks dir . --config /tmp/rules.toml --no-banner --exit-code 0 --ignore-
 ///
 /// No `.semgrepignore` of the repository is read, and none of Semgrep's own list of paths to
 /// leave out (tests, `node_modules`): only `.git`. Semgrep ends with 0 when a part of it could
-/// not run, and then it has not read the files: that fails the step.
+/// not run, and then it has not read the files: that fails the step. It also says nothing of a
+/// file or directory whose name is not UTF-8, which it does not read: one fails the step.
 const SEMGREP_SCAN: &str = r#"semgrep scan --config p/default --disable-nosem --no-git-ignore \
   --x-ignore-semgrepignore-files --exclude=.git --disable-version-check --metrics=off --max-target-bytes=1000000 --timeout=30 --jobs=1 \
   --verbose --sarif-output=/tmp/report.sarif --json-output=/tmp/report.json . >/dev/null 2>/tmp/said
@@ -112,7 +139,16 @@ code=$?
 sed -n '/Scan Summary/,$p' /tmp/said >&2
 grep -qE 'RPC response indicated an error|incorrect kind of RPC response' /tmp/said && code=2
 [ "$code" = 0 ] || { tail -n 40 /tmp/said >&2; exit "$code"; }
-exec python3 -I -c 'import json, sys
+exec python3 -I -c 'import json, os, sys
+def stop(error):
+    raise error
+for top, dirs, files in os.walk(b".", onerror=stop):
+    dirs[:] = [d for d in dirs if d != b".git"]
+    for name in dirs + files:
+        try:
+            name.decode()
+        except UnicodeDecodeError:
+            sys.exit(f"flowgrid: Semgrep does not read a name that is not UTF-8: {os.path.join(top, name)!r}")
 report = json.load(open("/tmp/report.sarif"))
 run = report["runs"][0]
 said = run["invocations"][0]["toolExecutionNotifications"]
@@ -340,6 +376,8 @@ fn webhook(with: &BTreeMap<String, String>, headers: &BTreeMap<String, String>) 
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -401,16 +439,28 @@ mod tests {
         Ok(())
     }
 
-    /// [`SEMGREP_SCAN`] run for real but for Semgrep itself, which says `said`, ends with 0 and
-    /// reports no finding, and `skipped` as what it left out. Its report, where the step passes.
-    fn semgrep_step(said: &str, skipped: Value) -> anyhow::Result<Option<String>> {
+    /// A new folder of a test's own.
+    fn scratch(name: &str) -> std::io::Result<std::path::PathBuf> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "target/test-data/semgrep-{}-{}",
+            "target/test-data/{name}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    /// [`SEMGREP_SCAN`] run for real but for Semgrep itself, which says `said`, ends with 0 and
+    /// reports no finding, and `skipped` as what it left out, in a workspace with a file at each
+    /// of `names`. Its report, where the step passes.
+    fn semgrep_step(said: &str, skipped: Value, names: &[&[u8]]) -> anyhow::Result<Option<String>> {
+        let dir = scratch("semgrep")?;
+        for name in names {
+            let path = dir.join(OsStr::from_bytes(name));
+            std::fs::create_dir_all(path.parent().context("a parent")?)?;
+            std::fs::write(path, "eval(x)\n")?;
+        }
         let empty = json!({"runs": [{"tool": {"driver": {"rules": []}}, "results": [],
             "invocations": [{"toolExecutionNotifications": []}]}]});
         std::fs::write(dir.join("report.sarif"), empty.to_string())?;
@@ -439,7 +489,7 @@ mod tests {
             {"path": "a b.py", "reason": "exceeded_size_limit"},
             {"path": "c.js", "reason": "semgrepignore_patterns_match"},
         ]);
-        let report = semgrep_step("", skipped)?.context("the step failed")?;
+        let report = semgrep_step("", skipped, &[])?.context("the step failed")?;
         let tag = |data: &[u8]| String::from_utf8_lossy(data).into_owned();
         let (found, unscanned) = crate::server::sarif::parse("semgrep", report.as_bytes(), tag)
             .map_err(anyhow::Error::msg)?;
@@ -466,8 +516,154 @@ mod tests {
     #[test]
     fn semgrep_that_could_not_run_fails_the_step() -> anyhow::Result<()> {
         let said = "[ERROR]: RPC response indicated an error: Failed to list the files";
-        assert_eq!(semgrep_step(said, json!([]))?, None);
-        assert!(semgrep_step("Scan Summary", json!([]))?.is_some());
+        assert_eq!(semgrep_step(said, json!([]), &[])?, None);
+        assert!(semgrep_step("Scan Summary", json!([]), &[])?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_semgrep_would_pass_over_fails_the_step() -> anyhow::Result<()> {
+        let step = |name: &[u8]| semgrep_step("", json!([]), &[name]);
+        // Latin-1, a surrogate, a character written too long, and in a folder's name.
+        for name in [
+            &b"caf\xe9.js"[..],
+            b"s\xed\xa0\x80.js",
+            b"o\xc0\xaf.js",
+            b"d\xff/a.js",
+        ] {
+            assert_eq!(step(name)?, None, "{name:?}");
+        }
+        assert!(step("caf\u{e9}/new\nline.js".as_bytes())?.is_some());
+        // Git's own folder is not scanned, whatever is in it.
+        assert!(step(b".git/refs/caf\xe9")?.is_some());
+        Ok(())
+    }
+
+    /// The copy gitleaks would have scanned, by its names, and the workspace.
+    type Copy = (BTreeMap<String, Vec<u8>>, std::path::PathBuf);
+
+    /// [`GITLEAKS_SCAN`] run for real but for gitleaks itself, in a workspace with `files`.
+    /// `None`: the step failed.
+    fn gitleaks_step(files: &[(&str, &[u8])]) -> anyhow::Result<Option<Copy>> {
+        let dir = scratch("gitleaks")?;
+        let workspace = dir.join("workspace");
+        for (name, text) in files {
+            let path = workspace.join(name);
+            std::fs::create_dir_all(path.parent().context("a parent")?)?;
+            std::fs::write(path, text)?;
+        }
+        let script = GITLEAKS_SCAN
+            .replace("/tmp/", &format!("{}/", dir.display()))
+            .replace("exec gitleaks ", ": ");
+        let done = std::process::Command::new("/bin/sh")
+            .args(["-c", &script, "sh", "template", "rules"])
+            .current_dir(&workspace)
+            .output()?;
+        if !done.status.success() {
+            std::fs::remove_dir_all(dir)?;
+            return Ok(None);
+        }
+        let mut copy = BTreeMap::new();
+        let tree = dir.join("tree");
+        let mut folders = vec![tree.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let name = path.strip_prefix(&tree)?.to_str().context("a name")?;
+                    copy.insert(name.to_owned(), std::fs::read(&path)?);
+                }
+            }
+        }
+        Ok(Some((copy, dir)))
+    }
+
+    /// gitleaks takes a file for an archive by its name and passes over it, and finds no token in
+    /// UTF-16: what it is given has neither, under names that the report turns back.
+    #[test]
+    fn gitleaks_is_given_no_name_or_text_it_passes_over() -> anyhow::Result<()> {
+        // As the archive library of the pinned gitleaks tells an archive from a name.
+        let passed_over = |name: &str| {
+            let base = name.rsplit('/').next().unwrap_or(name);
+            let base = base.replace('\u{130}', "i").to_lowercase();
+            let anywhere = [
+                ".7z", ".br", ".bz2", ".gz", ".lz4", ".rar", ".sz", ".s2", ".tar", ".xz", ".zip",
+                ".zz", ".zst",
+            ];
+            anywhere.iter().any(|e| base.contains(e))
+                || base.ends_with(".lz")
+                || base.ends_with(".mz")
+        };
+        let names = [
+            "config.brand.env",
+            "db.browser.js",
+            "prod.target.env",
+            "app.zip.env",
+            "notes.gz.txt",
+            "env.xz.local",
+            "api.s2.conf",
+            "keys.rar.md",
+            "settings.zst.yaml",
+            "x.bz2.sh",
+            "a.7z.py",
+            "k.zz.ini",
+            "m.lz4.env",
+            "n.sz.env",
+            "a.lz",
+            "a.mz",
+            "UP.ZIP.env",
+            "z.z\u{130}p.env",
+            ".gz",
+            "x.tar.gz",
+            "new\nline.gz",
+            "trail.gz\n",
+            "-dash.br",
+            "sub.zip/a.br",
+        ];
+        let other = ["main.tf", "a.zsh", ".gitignore", "sub.zip/plain"];
+        let utf16 = b"\xff\xfea\x00=\x001\x00\n\x00";
+        let utf16_be = b"\xfe\xff\x00a\x00=\x001\x00\n";
+        let mut files: Vec<(&str, &[u8])> = names
+            .iter()
+            .chain(&other)
+            .map(|&n| (n, &b"x\0"[..]))
+            .collect();
+        files.extend([
+            ("le.txt", &utf16[..]),
+            ("be.txt", &utf16_be[..]),
+            (".git/config", &b"x"[..]),
+        ]);
+        let (copy, dir) = gitleaks_step(&files)?.context("the step failed")?;
+
+        assert!(names.iter().all(|n| passed_over(n)));
+        assert!(!copy.keys().any(|n| passed_over(n)), "{:?}", copy.keys());
+        // Nothing is left out or added but git's own folder, and the names are turned back.
+        let mut back: Vec<String> = copy.keys().map(|n| n.replace('\u{1}', ".")).collect();
+        back.sort();
+        let mut committed: Vec<&str> = files
+            .iter()
+            .map(|f| f.0)
+            .filter(|n| !n.starts_with(".git/"))
+            .collect();
+        committed.sort_unstable();
+        assert_eq!(back, committed);
+        assert!(GITLEAKS_REPORT.contains(r#"replace "\x01" "." $f.File"#));
+        assert_eq!(copy["le.txt"], b"\xff\xfea=1\n");
+        assert_eq!(copy["be.txt"], b"\xfe\xffa=1\n");
+        assert_eq!(copy["main.tf"], b"x\0", "only marked files lose bytes");
+        // The workspace, which the other scanners read, is as it was.
+        for (name, text) in &files {
+            assert_eq!(
+                std::fs::read(dir.join("workspace").join(name))?,
+                *text,
+                "{name}"
+            );
+        }
+        std::fs::remove_dir_all(dir)?;
+        // A file of the name the copy would take is not written over.
+        assert!(gitleaks_step(&[("a.zip", b"x"), ("a\u{1}zip", b"y")])?.is_none());
         Ok(())
     }
 
