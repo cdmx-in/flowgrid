@@ -607,7 +607,7 @@ What the merge changed, beyond putting the parts side by side:
 - **Paths:** the old ones (`/settings/*`, `/runners`, `/github`, `/health`, `/mgmt/tokens`, `/mgmt/integrations/sso` and
   `/mgmt/integrations/log-shipping`) redirect in `routes.ts`; the server's `/mgmt/{*page}` serves every admin page.
 
-Not done: an admin cannot list or end another user's sessions one by one (the user page says how many are open, and
+Not done at the time (built since: the user page's Sessions tab): an admin could not list or end another user's sessions one by one (the user page says how many are open, and
 disabling the account or resetting the password ends them); the data layer was reworked afterwards: see [The schema](#the-schema-what-was-verified).
 
 ## The data layer: what was verified
@@ -801,7 +801,7 @@ to fail with the fix taken out; the rest add something the old code does not hav
 
 Left as it is, on purpose: the token cards and the Jenkins jobs table are not `DataTable`s (the admin token list is paged by the server and
 `DataTable` filters only what it holds, which is the very flaw of the page today; the Jenkins table has a selection that spans filters
-and pages, which `DataTable` does not have); admin lists and ends of another user's sessions (more than 150 lines with the routes, the
+and pages, which `DataTable` does not have); admin lists and ends of another user's sessions (built since; left then because it was more than 150 lines with the routes, the
 audit entries, the guard table and the leak matrix, and the page says what is true); moving `.github/gitleaks.toml` to the root (every
 workflow passes `--config`, so discovery gains nothing).
 
