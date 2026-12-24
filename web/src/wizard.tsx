@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, type Me, type Project, type Runner } from "./api";
 import { CodeEditor, selectLine } from "./code";
 import { takers } from "./editor";
 import starter from "./starter.yml?raw";
 import { useRemember } from "./entities";
+import { Chip } from "./entity-ui";
 import { Icon } from "./icons";
-import { fileMarks, Problems, StepsEditor, type Target, ViewSwitch } from "./pipeline-ui";
+import { fileMarks, noBubble, Problems, RepoSource, StepMark, StepsEditor, type Target, ViewSwitch, Wrong } from "./pipeline-ui";
 import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep } from "./steps";
 import { Alert, Empty, go, guardLeaving, labelList, Link, Loading, Title, useAction, useData, useQuery } from "./ui";
 
 interface Fields { name: string; repo_url: string; labels: string; pipeline: string }
 
-const stages = ["Source", "Runners", "Pipeline", "Review"];
+const stages = [
+  { name: "Source", hint: "Name and repository", about: "The name of the project and the repository it builds." },
+  { name: "Runners", hint: "Where it runs", about: "Which runners may take this project's runs." },
+  { name: "Pipeline", hint: "What it does", about: "The steps of a run, in order. Each one runs in its own container." },
+  { name: "Review", hint: "Check and finish", about: "Check what is here before it is saved." },
+];
 
 /** Create (`p` absent, admins) or edit a project, one stage at a time. */
 function Steps({ me, p }: { me: Me; p?: Project }) {
@@ -35,6 +41,14 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
   const good = useRef<Form | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const action = useAction();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const was = useRef(at);
+  // The first two stages put the focus in their first field by themselves; the others give it to their heading.
+  useEffect(() => {
+    if (was.current === at) return;
+    was.current = at;
+    if (at >= 2) heading.current?.focus();
+  }, [at]);
   const canAdmin = me.admin;
   const set = (key: keyof Fields) => (value: string) => setNow((n) => ({ ...n, [key]: value }));
   const dirty = (Object.keys(now) as (keyof Fields)[]).some((k) => now[k] !== saved[k]);
@@ -119,105 +133,144 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
     go(made ? `/runs/${made.id}` : `/projects/${id}`);
   });
 
+  const last = stages.length - 1;
+  const stage = stages[at]!;
+  const open = at === 2 && canScript;
   return (
     <>
       <Title aside={p && <Link to={`/projects/${p.id}`} className="btn ghost">Back to the project</Link>}>{p ? `Edit ${p.name}` : "New project"}</Title>
-      <ol className="stepper">
-        {stages.map((name, i) => (
-          <li key={name}>
-            <button type="button" aria-current={i === at ? "step" : undefined} disabled={i > reached}
-              onClick={() => setAt(i)}><b>{i + 1}</b><span className="step-name">{name}</span></button>
+      <ol className="pw-steps">
+        {stages.map(({ name, hint }, i) => (
+          <li key={name} className={i < at ? "done" : undefined}>
+            <button type="button" aria-current={i === at ? "step" : undefined} disabled={i > reached} onClick={() => setAt(i)}>
+              <b aria-hidden="true">{i < at ? <Icon name="check" /> : i + 1}</b>
+              <span>
+                <span className="sr">Step {i + 1}{i < at ? ", done" : ""}: </span>
+                <span>{name}</span>
+                <small>{hint}</small>
+              </span>
+            </button>
           </li>
         ))}
       </ol>
-      <form className={at === 2 && canScript ? "pw" : "panel pw"} onSubmit={(e) => { e.preventDefault(); if (at < stages.length - 1) next(); }}>
+      <form className={open ? "pw pw-open" : "pw pw-card"} onInvalidCapture={noBubble}
+        onSubmit={(e) => { e.preventDefault(); if (at < last) next(); }}>
+        <header className="pw-head">
+          <h2 ref={heading} tabIndex={-1}>{stage.name}</h2>
+          <p>{stage.about}</p>
+        </header>
         <Alert>{action.error}</Alert>
-        {at === 0 && (
-          <>
-            <label>Name<input value={now.name} onChange={(e) => set("name")(e.target.value)} required maxLength={64}
-              readOnly={!canAdmin || github} autoFocus /></label>
-            <label>Repository URL<input value={now.repo_url} onChange={(e) => set("repo_url")(e.target.value)} type="url" required
-              maxLength={512} pattern="https://[^@\s]+" title="An https address without a user name or password" placeholder="https://"
-              readOnly={!canAdmin || github} /></label>
-            <p className="muted">
-              {github ? "Name and repository come from the forge."
-                : !canAdmin ? "Only an admin changes these."
-                : <>The server does not contact the repository: the first run's checkout does. For private GitHub repositories and builds on push, use <a href="/mgmt/integrations/github">Integrations, GitHub</a>.</>}
-            </p>
-          </>
-        )}
-        {at === 1 && (
-          <>
-            <label>Runner labels, optional<input value={now.labels} onChange={(e) => set("labels")(e.target.value)}
-              maxLength={512} readOnly={!canAdmin} placeholder="linux,gpu" autoFocus />
-              <small>Only a runner that has all of them takes this project's runs. Separate with commas.</small></label>
-            {!canAdmin && <p className="muted">Only an admin chooses where this project runs.</p>}
-            {me.admin && <Takers labels={now.labels} id={p?.id ?? 0} />}
-          </>
-        )}
-        {at === 2 && (github ? (
-          <p className="notice">The steps come from <code>.flowgrid.yml</code> in the repository. Change them there.</p>
-        ) : (
-          <div className="pl">
-            <div className="pl-bar"><ViewSwitch view={view} onView={(v) => { setTarget(undefined); setView(v); }} /></div>
-            {checked && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
-            {changed && (
-              <div className="alert pl-differs" role="alert">
-                <span>The server reads this differently from what the form shows, so it cannot be saved.</span>
-                <button type="button" onClick={undo}>Undo the change</button>
-              </div>
-            )}
-            {view === "yaml" ? (
-              <>
-                <CodeEditor name=".flowgrid.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
-                  marks={fileMarks(issues)} invalid={!!bad} />
-                <p className="muted pl-hint">Escape, then Tab, leaves the editor.</p>
-              </>
-            ) : live ? (
-              <>
-                <StepsEditor form={live} issues={issues} checked={!!checked && !bad} target={target} onChange={change} />
-                <p className="muted pl-hint">Comments, cache and clone settings stay as written. The YAML view changes them.</p>
-              </>
-            ) : fresh ? (
-              <p className="pl-note warning">
-                <Icon name="alert_triangle" />
-                <span>These steps cannot be shown as forms: {fresh.problem?.message ?? "they are written in a form that only the YAML view changes"}. Use the YAML view.</span>
+        <div className="pw-body" key={at}>
+          {at === 0 && (
+            <div className="pw-fields">
+              <label>Name<input value={now.name} onChange={(e) => set("name")(e.target.value)} required maxLength={64}
+                readOnly={!canAdmin || github} autoFocus /><Wrong>Enter a name.</Wrong></label>
+              <label>Repository URL<input value={now.repo_url} onChange={(e) => set("repo_url")(e.target.value)} type="url" required
+                maxLength={512} pattern="https://[^@\s]+" title="An https address without a user name or password" placeholder="https://"
+                readOnly={!canAdmin || github} /><Wrong>Enter an https address without a user name or password.</Wrong></label>
+              <p className="pw-say">
+                <Icon name="info" />
+                <span>
+                  {github ? "Name and repository come from the forge."
+                    : !canAdmin ? "Only an admin changes these."
+                    : <>The server does not contact the repository: the first run's checkout does. For private GitHub repositories and builds on push, use <a href="/mgmt/integrations/github">Integrations, GitHub</a>.</>}
+                </span>
               </p>
-            ) : <Loading error="" />}
-          </div>
-        ))}
-        {at === 3 && (
-          <>
-            <dl className="review">
-              <dt>Name</dt><dd>{now.name}</dd>
-              <dt>Repository</dt><dd>{now.repo_url}</dd>
-              <dt>Runner labels</dt><dd>{now.labels ? labelList(now.labels) : "Any runner"}</dd>
-              <dt>Pipeline</dt>
-              <dd>{github ? "From .flowgrid.yml" : checked && <Outline steps={checked.result.steps} />}</dd>
-            </dl>
-            {canScript && checked && issues.length > 0 && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
-            {p && !dirty && <p className="muted">Nothing has changed.</p>}
-          </>
-        )}
-        <div className="actions">
-          {at > 0 && <button type="button" onClick={() => setAt(at - 1)}>Back</button>}
-          {at < stages.length - 1 ? <button type="submit" className="primary" key="next" disabled={action.busy}>Next</button> : (
-            <>
-              <button type="button" key="save" disabled={action.busy || !!bad || changed || (!!p && !dirty)} onClick={() => save(false)}>
-                {p ? "Save" : "Create"}
-              </button>
-              {!github && (
-                <button type="button" className="primary" key="run" disabled={action.busy || !!bad || changed} onClick={() => save(true)}>
-                  {p ? (dirty ? "Save and run" : "Run") : "Create and run"}
-                </button>
+            </div>
+          )}
+          {at === 1 && (
+            <div className="pw-fields">
+              <label>Runner labels, optional<input value={now.labels} onChange={(e) => set("labels")(e.target.value)}
+                maxLength={512} readOnly={!canAdmin} placeholder="linux,gpu" autoFocus />
+                <small>Only a runner that has all of them takes this project's runs. Separate with commas.</small></label>
+              {!canAdmin && <p className="pw-say"><Icon name="lock" /><span>Only an admin chooses where this project runs.</span></p>}
+              {me.admin && <Takers labels={now.labels} id={p?.id ?? 0} />}
+            </div>
+          )}
+          {at === 2 && (github ? <RepoSource /> : (
+            <div className="pl">
+              <div className="pl-bar"><ViewSwitch view={view} onView={(v) => { setTarget(undefined); setView(v); }} /></div>
+              {checked && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
+              {changed && (
+                <div className="alert pl-differs" role="alert">
+                  <span>The server reads this differently from what the form shows, so it cannot be saved.</span>
+                  <button type="button" onClick={undo}>Undo the change</button>
+                </div>
               )}
+              {view === "yaml" ? (
+                <>
+                  <CodeEditor name=".flowgrid.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
+                    marks={fileMarks(issues)} invalid={!!bad} />
+                  <p className="muted pl-hint">Escape, then Tab, leaves the editor.</p>
+                </>
+              ) : live ? (
+                <>
+                  <StepsEditor form={live} issues={issues} checked={!!checked && !bad} target={target} onChange={change} />
+                  <p className="muted pl-hint">Comments, cache and clone settings stay as written. The YAML view changes them.</p>
+                </>
+              ) : fresh ? (
+                <div className="pw-say warn">
+                  <Icon name="alert_triangle" />
+                  <span>These steps cannot be shown as forms: {fresh.problem?.message ?? "they are written in a form that only the YAML view changes"}. Use the YAML view.</span>
+                  <button type="button" onClick={() => setView("yaml")}>Open the YAML view</button>
+                </div>
+              ) : <Loading error="" />}
+            </div>
+          ))}
+          {at === last && (
+            <>
+              {canScript && checked && issues.length > 0 && <Problems steps={checked.result.steps.length} issues={issues} onPick={pick} />}
+              <Summary title="Source" onChange={() => setAt(0)}>
+                <dl className="review">
+                  <dt>Name</dt><dd>{now.name}</dd>
+                  <dt>Repository</dt><dd>{now.repo_url}</dd>
+                </dl>
+              </Summary>
+              <Summary title="Runners" onChange={() => setAt(1)}>
+                <dl className="review">
+                  <dt>Runner labels</dt>
+                  <dd>{now.labels ? <span className="pw-tags">{labelList(now.labels).split(", ").filter(Boolean).map((l, i) => <Chip key={i} icon="tag">{l}</Chip>)}</span> : "Any runner"}</dd>
+                </dl>
+              </Summary>
+              <Summary title="Pipeline" onChange={() => setAt(2)}>
+                {github ? <p className="muted">From .flowgrid.yml</p> : checked && <Outline steps={checked.result.steps} />}
+              </Summary>
             </>
           )}
+        </div>
+        <div className="pw-foot">
+          {at > 0 && <button type="button" onClick={() => setAt(at - 1)}><Icon name="chevron_left" />Back</button>}
+          <div className="pw-go">
+            {at === last && p && !dirty && <span className="muted">Nothing has changed.</span>}
+            {at < last ? <button type="submit" className="primary" key="next" disabled={action.busy}>Next<Icon name="chevron_right" /></button> : (
+              <>
+                <button type="button" key="save" disabled={action.busy || !!bad || changed || (!!p && !dirty)} onClick={() => save(false)}>
+                  {p ? "Save" : "Create"}
+                </button>
+                {!github && (
+                  <button type="button" className="primary" key="run" disabled={action.busy || !!bad || changed} onClick={() => save(true)}>
+                    <Icon name="play" />{p ? (dirty ? "Save and run" : "Run") : "Create and run"}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </form>
     </>
   );
 }
+
+/** One part of the review, with the way back to where it is set. */
+const Summary = ({ title, onChange, children }: { title: string; onChange: () => void; children: ReactNode }) => (
+  <section className="pw-sum" aria-label={title}>
+    <header>
+      <h3>{title}</h3>
+      <button type="button" className="ghost" onClick={onChange}><Icon name="pencil" />Change<span className="sr"> {title}</span></button>
+    </header>
+    {children}
+  </section>
+);
 
 /** Admins only: the runners page is theirs. */
 function Takers({ labels, id }: { labels: string; id: number }) {
@@ -225,19 +278,32 @@ function Takers({ labels, id }: { labels: string; id: number }) {
   if (!data) return null;
   const n = takers(data, labels, id);
   return (
-    <p className={n ? "muted" : "notice"} role="status">
-      {n ? `${n} online runner${n === 1 ? "" : "s"} would take it now.` : "No online runner would take it now. Its runs would wait."}
+    <p className={n ? "pw-say ok" : "pw-say warn"} role="status">
+      <Icon name={n ? "check_circle" : "alert_triangle"} />
+      <span>{n ? `${n} online runner${n === 1 ? "" : "s"} would take it now.` : "No online runner would take it now. Its runs would wait."}</span>
     </p>
   );
 }
 
 const Outline = ({ steps }: { steps: ServerStep[] }) => (
-  <ol className="outline">
-    {steps.map((s, i) => <li key={i}><strong>{s.name}</strong> <code>{s.uses || s.image}</code>{s.timeout_secs ? ` ${secondsText(s.timeout_secs)}` : ""}</li>)}
+  <ol className="pw-outline">
+    {steps.map((s, i) => (
+      <li key={i}>
+        <span className="pw-no" aria-hidden="true">{i + 1}</span>
+        <StepMark name={s.name} uses={s.uses ?? ""} />
+        <span className="pw-what">
+          <strong>{s.name || "Unnamed step"}</strong>
+          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}</span>
+        </span>
+      </li>
+    ))}
   </ol>
 );
 
-export const NewProject = ({ me }: { me: Me }) => <Steps me={me} />;
+/** The column the wizard sits in. */
+const Wizard = (props: { me: Me; p?: Project }) => <div className="pw-page"><Steps {...props} /></div>;
+
+export const NewProject = ({ me }: { me: Me }) => <Wizard me={me} />;
 
 export function EditProject({ me, id }: { me: Me; id: string }) {
   // Loaded once: a reload must not overwrite what is being typed.
@@ -245,5 +311,5 @@ export function EditProject({ me, id }: { me: Me; id: string }) {
   useRemember("project", id, p?.name);
   if (!p) return <Loading error={error} status={status} />;
   const may = p.role === "admin" || (p.role === "maintainer" && !p.github);
-  return may ? <Steps me={me} p={p} /> : <Empty title="Nothing here to edit"><Link to={`/projects/${id}`}>Back to the project</Link></Empty>;
+  return may ? <Wizard me={me} p={p} /> : <Empty title="Nothing here to edit"><Link to={`/projects/${id}`}>Back to the project</Link></Empty>;
 }

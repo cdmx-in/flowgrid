@@ -1,5 +1,5 @@
-/* The pipeline as steps and as code (code.tsx, pipeline-ui.tsx, the wizard). Every rule starts with `pl-` or `.pw`, the
-   project wizard. Flat soft controls without outlines; colours, radii, shadows and space are the tokens of style.css. */
+/* The pipeline as steps and as code (code.tsx, pipeline-ui.tsx) and the project wizard (wizard.tsx). Every rule starts
+   with `pl-` or `pw`, or sits under one. Colours, radii, shadows and space are the tokens of style.css. */
 
 /* ---- Code: a file tab, numbered lines, a foot */
 .pl-code { margin: 0; min-width: 0; border-radius: var(--radius-lg); overflow: clip; background: var(--log-bg); box-shadow: var(--shadow-1); }
@@ -49,47 +49,66 @@ textarea.pl-input:focus-visible { outline: none; }
 .pl-switch { display: inline-flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-md); background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .pl-switch button { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted); min-height: 2rem; }
 .pl-switch button[aria-pressed="true"] { --bg: color-mix(in srgb, var(--accent) 18%, var(--surface)); --bd: transparent; --fg: var(--bright); }
-.pl .btn, button.pl-icon, .pw .actions button:not(.primary) { --bg: color-mix(in srgb, var(--ink) 8%, transparent); --bd: transparent; --bd-hover: transparent; }
+.pl .btn, button.pl-icon { --bg: color-mix(in srgb, var(--ink) 8%, transparent); --bd: transparent; --bd-hover: transparent; }
 
 .pl-source { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--pad-card); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--teal) 8%, var(--surface)); box-shadow: var(--shadow-1); }
 .pl-source div { min-width: 0; overflow-wrap: anywhere; }
 .pl-source p { margin: var(--space-1) 0 0; color: var(--muted); }
 
-.pl-problems { --tone: var(--accent); display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--tone) 9%, var(--surface)); }
+.pl-problems { --tone: var(--accent); display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); border-radius: var(--radius-md); background: color-mix(in srgb, var(--tone) 8%, var(--surface)); }
 .pl-problems:has(.pl-problem.error) { --tone: var(--bad); }
 .pl-problems.fine { --tone: var(--ok); }
 .pl-count { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-weight: 600; }
 .pl-count .ico { flex: none; width: 1.1rem; height: 1.1rem; color: var(--tone); }
-.pl-problems ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.pl-problems ul { display: grid; margin: 0; padding: 0; list-style: none; }
 button.pl-more { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted); justify-self: start; min-height: 2rem; padding: var(--space-0) var(--space-2); }
-button.pl-problem { --bg: transparent; --bd: transparent; --bd-hover: transparent; --tone: var(--bad); justify-content: flex-start; align-items: flex-start; width: 100%; padding: var(--space-1) var(--space-2); text-align: left; white-space: normal; font-weight: 400; }
+button.pl-problem { --bg: transparent; --bd: transparent; --bd-hover: transparent; --tone: var(--bad); justify-content: flex-start; align-items: flex-start; width: 100%; min-height: 2rem; padding: var(--space-1) var(--space-1); text-align: left; white-space: normal; font-weight: 400; }
 button.pl-problem.warning { --tone: var(--accent); }
 button.pl-problem .ico { width: 1rem; height: 1rem; color: var(--tone); }
 button.pl-problem span { min-width: 0; overflow-wrap: anywhere; }
 
-.pl-steps { display: grid; gap: var(--space-4); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.pl-tools { display: flex; justify-content: flex-end; margin-bottom: calc(-1 * var(--space-3)); }
+.pl-tools button { min-height: 2rem; padding-inline: var(--space-2); }
+.pl-tools .ico { width: 1rem; height: 1rem; }
+
+.pl-steps { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .pl-step { position: relative; display: grid; grid-template-columns: 2rem minmax(0, 1fr); align-items: start; gap: var(--space-3); }
 /* The line that ties a step to the next. */
-.pl-step:not(:last-child)::before { content: ""; position: absolute; left: calc(1rem - 1px); top: calc(var(--space-3) + 2rem); bottom: calc(-1 * (var(--space-4) + var(--space-3))); width: 2px; background: var(--line); }
-.pl-node { display: grid; place-items: center; width: 2rem; height: 2rem; margin-top: var(--space-3); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--tone) 22%, var(--surface)); color: var(--tone); font: 600 0.875rem/1 var(--mono); }
-.pl-card { min-width: 0; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--tone) 6%, var(--surface)); box-shadow: var(--shadow-1); }
-.pl-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3); }
-button.pl-toggle { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--bright); flex: 0 1 auto; justify-content: flex-start; max-width: 100%; min-width: 0; padding: 0 var(--space-2) 0 0; text-align: left; white-space: normal; }
+.pl-step:not(:last-child)::before { content: ""; position: absolute; left: calc(1rem - 1px); top: calc(var(--space-4) + 2rem); bottom: calc(-1 * var(--space-4)); width: 2px; background: var(--line); }
+.pl-node { display: grid; place-items: center; width: 2rem; height: 2rem; margin-top: var(--space-4); border: 2px solid var(--line); border-radius: var(--radius-pill); background: var(--surface); color: var(--ink); font: 600 0.8125rem/1 var(--mono); }
+.pl-step.warning .pl-node { border-color: var(--accent); }
+.pl-step.error .pl-node { border-color: var(--bad); }
+.pl-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-1); transition: border-color var(--ease); }
+.pl-step.warning .pl-card { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.pl-step.error .pl-card { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+.pl-card:focus-within { border-color: var(--line-strong); }
+/* The name and its line of facts, the state, the actions. */
+.pl-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3); }
+button.pl-toggle { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--bright); justify-content: flex-start; width: 100%; min-width: 0; gap: var(--space-3); padding: var(--space-1); text-align: left; white-space: normal; }
 button.pl-toggle > .ico { flex: none; width: 1rem; height: 1rem; color: var(--muted); }
-button.pl-toggle .ent-ico { width: 2rem; height: 2rem; }
-button.pl-toggle strong { min-width: 0; overflow-wrap: anywhere; font-size: 1rem; }
-/* The chips take what is left and wrap among themselves, so that the actions stay at the end of the first row. */
-.pl-chips { display: flex; flex: 1 1 8rem; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
-/* A long image reference wraps: a box then, not a pill. */
-.pl-chips .tag:has(.pl-image) { min-width: 0; border-radius: var(--radius-md); white-space: normal; }
-.pl-image { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); }
-.pl-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; }
-.pl-stepbody { display: grid; gap: var(--space-3); min-width: 0; padding: 0 var(--space-3) var(--space-3); }
+.pl-title { display: grid; gap: var(--space-0); min-width: 0; }
+.pl-title strong { overflow-wrap: anywhere; font-size: 1rem; line-height: 1.3; }
+.pl-meta { display: flex; flex-wrap: wrap; column-gap: var(--space-2); min-width: 0; color: var(--muted); font-size: 0.8125rem; font-weight: 400; line-height: 1.4; }
+.pl-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.pl-meta > span + span::before { content: "·"; margin-right: var(--space-2); }
+.pl-image { font-family: var(--mono); }
+.pl-todo { color: var(--accent); }
+.pl-todo .ico { width: 0.9rem; height: 0.9rem; margin-right: var(--space-1); vertical-align: -0.125rem; }
+.pl-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.pl-chips .ent-t-ok { background: transparent; }
+.pl-actions { display: flex; gap: var(--space-0); }
+.pl-head button.pl-icon { --bg: transparent; --fg: var(--muted); }
+.pl-head button.pl-icon:hover:enabled { --fg: var(--bright); }
+.pl-stepbody { display: grid; gap: var(--space-4); min-width: 0; padding: var(--space-4); border-top: 1px solid var(--line); }
 .pl-stepbody[hidden] { display: none; }
 
-/* A heading above the steps of one stage. The rail stops before it. */
-.pl-stage h3 { color: var(--muted); font-size: 0.875rem; }
+/* A heading above the steps of one stage, ruled to the edge. The rail stops before it. */
+.pl-stage { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding-top: var(--space-2); }
+.pl-stage:first-child { padding-top: 0; }
+.pl-stage h3 { min-width: 0; font-size: 0.875rem; }
+.pl-stage::after { content: ""; flex: 1 1 2rem; height: 1px; background: var(--line); }
 .pl-step:has(+ .pl-stage)::before { display: none; }
+.pl-stepbody .review { margin: 0; }
 .pl-stepbody .review code { white-space: pre-wrap; }
 
 /* ---- Messages and fields of a step */
@@ -97,53 +116,144 @@ button.pl-toggle strong { min-width: 0; overflow-wrap: anywhere; font-size: 1rem
 .pl-note.warning { --tone: var(--accent); color: var(--ink); }
 .pl-note .ico { flex: none; width: 1rem; height: 1rem; color: var(--tone); }
 .pl-note span { min-width: 0; overflow-wrap: anywhere; }
-.pl-fields { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
-/* The image reference is the long one. */
-.pl-fields > div { display: grid; flex: 2 1 16rem; align-content: start; gap: var(--space-1); min-width: 0; }
-.pl-fields > div.pl-wide { flex: 3 1 18rem; }
-.pl-fields > div:last-child { flex: 1 1 16rem; }
-.pl-fields label { margin: 0; }
-.pl-fields input[aria-invalid] { border-color: var(--bad); }
-.pl-timeout { display: flex; align-items: flex-end; gap: var(--space-2); }
+/* Who the step is: its name, and the image of a script. */
+.pl-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--space-3); }
+/* :where, so that the timeout's own row (.pl-timeout) still wins in the dialog, where nothing wraps it. */
+:where(.pl-fields, .pl-settings) > div { display: grid; align-content: start; gap: var(--space-1); min-width: 0; }
+.pl-fields label, .pl-settings label { margin: 0; }
+.pl-fields input[aria-invalid], .pl-settings input[aria-invalid] { border-color: var(--bad); }
+/* How it runs, under a rule: stage, timeout, what a failure does. */
+.pl-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); align-items: start; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px dashed var(--line); }
+.pl-timeout { display: flex; align-items: flex-end; gap: var(--space-1); }
 .pl-timeout label { flex: 1; margin: 0; }
-.pl-timeout .select { flex: none; width: 8.5rem; }
+.pl-timeout .select { flex: none; width: 8rem; }
 fieldset.pl-commands { min-width: 0; margin: 0; padding: 0; border: 0; }
 fieldset.pl-commands:disabled { opacity: 0.7; }
 fieldset.pl-inputs { display: grid; gap: var(--space-3); }
-.pl-pair > label { align-content: start; }
+.pl-inputs label { margin-bottom: 0; }
+.pl-pair { row-gap: var(--space-3); }
+.pl-pair > label { align-content: start; margin: 0; }
 .pl-pair label.check small { display: block; }
 button.pl-icon { min-width: var(--tap); padding: 0; }
 button.pl-icon .ico { width: 1rem; height: 1rem; }
 button.pl-remove:hover:enabled { --fg: var(--bad); }
-button.pl-add { --bg: color-mix(in srgb, var(--accent) 14%, transparent); --bd: transparent; --bd-hover: transparent; --fg: var(--accent); justify-self: start; margin-top: var(--space-3); margin-left: calc(2rem + var(--space-3)); }
+.pl-head button.pl-remove:hover:enabled { --fg: var(--bad); }
+/* The empty place at the end of the rail, where the next step goes. */
+.pl button.pl-add { --bg: transparent; --bd: var(--edge); --bd-hover: var(--accent); --fg: var(--accent); min-height: 3rem; margin-left: calc(2rem + var(--space-3)); border-style: dashed; }
 
 @media (max-width: 40rem) {
   .pl-step { grid-template-columns: 1.5rem minmax(0, 1fr); gap: var(--space-2); }
   .pl-step:not(:last-child)::before { left: calc(0.75rem - 1px); }
-  .pl-node { width: 1.5rem; height: 1.5rem; margin-top: var(--space-4); font-size: 0.75rem; }
-  button.pl-add { margin-left: 0; }
-  .pl-head { gap: var(--space-2); }
+  .pl-node { width: 1.5rem; height: 1.5rem; margin-top: var(--space-5); font-size: 0.75rem; }
+  .pl button.pl-add { margin-left: 0; }
+  /* The name has the whole first row; the state and the actions share the second. */
+  .pl-head { grid-template-columns: minmax(0, 1fr) auto; }
+  button.pl-toggle { grid-column: 1 / -1; gap: var(--space-2); }
+  .pl-chips { grid-column: 1; justify-content: flex-start; padding-left: var(--space-1); }
+  .pl-actions { grid-column: 2; }
+  .pl-stepbody { padding: var(--space-3); }
+  .pl-fields { grid-template-columns: minmax(0, 1fr); }
   /* The button keeps its name for a screen reader; only the icon is drawn, so that the file's name has the room. */
   button.pl-copy { gap: 0; min-width: var(--tap); padding: 0; font-size: 0; }
-  /* The name and the actions on one row, the facts under them at full width (they hold nothing to tab to). */
-  .pl-actions { order: 1; }
-  .pl-chips { order: 2; flex-basis: 100%; }
   /* The word is still read out: only the pencil is drawn. */
   .pl .pl-actions .btn { min-width: var(--tap); gap: 0; padding: 0; font-size: 0; }
 }
 
-/* ---- The pipeline stage of the project wizard (`.pw`) */
-.pw .actions { justify-content: start; margin-top: var(--space-4); }
 .pl-hint { margin: 0; font-size: 0.8125rem; }
 
-/* ---- The types to add a step of, and the headers of a webhook */
-.pl-types { display: grid; gap: var(--space-2); }
-button.pl-type { --bg: color-mix(in srgb, var(--ink) 6%, transparent); --bd: transparent; justify-content: flex-start; width: 100%; padding: var(--space-2) var(--space-3); text-align: left; white-space: normal; }
-button.pl-type .ico { flex: none; width: 1.25rem; height: 1.25rem; color: var(--accent); }
-button.pl-type span { display: grid; min-width: 0; }
-button.pl-type small { color: var(--muted); font-weight: 400; }
+/* ---- The types to add a step of */
+.pl-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.pl-types h3 { grid-column: 1 / -1; color: var(--muted); font-size: 0.875rem; }
+button.pl-type { --bg: color-mix(in srgb, var(--ink) 4%, transparent); --bd: var(--line); --bd-hover: var(--line-strong); justify-content: flex-start; align-items: flex-start; gap: var(--space-3); width: 100%; padding: var(--space-3); text-align: left; white-space: normal; }
+button.pl-type span:last-child { display: grid; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
+button.pl-type strong { color: var(--bright); font-weight: 600; }
+button.pl-type small { color: var(--muted); font-size: 0.8125rem; font-weight: 400; line-height: 1.4; }
+.pl-new label { margin: 0; }
+button.pl-back { margin-right: auto; }
+@media (max-width: 40rem) { .pl-types { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---- The headers of a webhook */
 fieldset.pl-headers { display: grid; justify-items: start; gap: var(--space-2); margin: 0; }
-.pl-header { display: flex; gap: var(--space-2); width: 100%; }
-.pl-header input { flex: 1; }
-.pl-header input + input { flex: 2; }
+.pl-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: var(--space-2); width: 100%; }
+.pl-header small { grid-column: 1 / -1; }
 .alert.pl-differs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0; }
+@media (max-width: 40rem) {
+  .pl-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .pl-header input + input { grid-column: 1; grid-row: 2; }
+  .pl-header button { grid-column: 2; grid-row: 1; }
+}
+
+/* ---- The project wizard: the stages across the top, one stage under them */
+.pw-page { max-width: 62rem; min-width: 0; margin-inline: auto; }
+.pw-steps { display: flex; margin: 0 0 var(--space-5); padding: 0; list-style: none; }
+.pw-steps li { position: relative; flex: 1 1 0; min-width: 0; }
+.pw-steps li:not(:last-child)::after { content: ""; position: absolute; top: calc(var(--space-2) + 1rem - 1px); left: calc(50% + 1.5rem); right: calc(-50% + 1.5rem); height: 2px; border-radius: var(--radius-pill); background: var(--line); }
+.pw-steps li.done::after { background: var(--accent); }
+.pw-steps button, .pw-steps button[aria-current] { --bg: transparent; --bd: transparent; --bd-hover: transparent; --fg: var(--muted); flex-direction: column; justify-content: flex-start; gap: var(--space-2); width: 100%; padding: var(--space-2) var(--space-1); white-space: normal; }
+.pw-steps button:enabled { --fg: var(--ink); }
+.pw-steps button[aria-current] { --fg: var(--bright); }
+.pw-steps button:disabled { opacity: 1; }
+.pw-steps b { display: grid; place-items: center; width: 2rem; height: 2rem; border: 2px solid var(--line); border-radius: var(--radius-pill); background: var(--surface); font: 600 0.875rem/1 var(--sans); }
+.pw-steps b .ico { width: 1rem; height: 1rem; }
+.pw-steps li.done b { border-color: var(--accent); color: var(--accent); }
+.pw-steps button[aria-current] b { border-color: var(--accent); background: var(--accent); color: var(--on-accent); outline: 4px solid color-mix(in srgb, var(--accent) 22%, transparent); }
+.pw-steps button > span { display: grid; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
+.pw-steps small { color: var(--muted); font-size: 0.75rem; font-weight: 400; }
+
+.pw { min-width: 0; }
+.pw-card { padding: var(--pad-card); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-1); }
+.pw-head { display: grid; gap: var(--space-1); margin-bottom: var(--space-5); }
+.pw-head h2 { margin: 0; }
+.pw-head h2:focus { outline: none; }
+.pw-head p { margin: 0; color: var(--muted); }
+.pw-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; animation: rise 0.2s ease-out; }
+.pw-fields { display: grid; gap: var(--space-4); width: 100%; max-width: 36rem; }
+.pw-fields label { margin: 0; }
+.pw-fields input[readonly] { color: var(--muted); border-style: dashed; }
+
+/* A thing to know: an icon, the words, and at times a way on. */
+.pw-say { --tone: var(--teal); display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2) var(--space-3); margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: color-mix(in srgb, var(--tone) 9%, transparent); font-size: 0.875rem; line-height: 1.5; }
+.pw-say.ok { --tone: var(--ok); }
+.pw-say.warn { --tone: var(--accent); }
+.pw-say > .ico { flex: none; width: 1.1rem; height: 1.1rem; margin-top: var(--space-0); color: var(--tone); }
+.pw-say > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+
+/* What the browser holds to be wrong, once the field was used or the form sent. */
+label small.pw-wrong, small.pw-wrong { display: none; align-items: center; gap: var(--space-1); color: var(--bad); font-size: 0.8125rem; font-weight: 400; line-height: 1.4; }
+label small.pw-wrong .ico, small.pw-wrong .ico { flex: none; width: 0.9rem; height: 0.9rem; }
+label:has(:user-invalid) small.pw-wrong, .pl-header:has(:user-invalid) small.pw-wrong { display: flex; }
+.pw input:user-invalid, .pl-new input:user-invalid { border-color: var(--bad); }
+
+/* The actions, under a rule: back on the left, on to the right. Under a long list of steps they stay in reach. */
+.pw-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.pw-go { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-left: auto; }
+.pw-foot button:not(.primary) { --bg: color-mix(in srgb, var(--ink) 8%, transparent); --bd: transparent; --bd-hover: transparent; }
+.pw-foot .ico { width: 1rem; height: 1rem; }
+.pw-open .pw-foot { position: sticky; bottom: 0; z-index: 2; padding-bottom: var(--space-4); background: color-mix(in srgb, var(--bg) 92%, transparent); }
+/* A field or a step brought into sight is not left under that bar. */
+html:has(.pw-open) { scroll-padding-bottom: 6rem; }
+
+/* The review: one box for each stage, with the way back to it. */
+.pw-sum { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-4) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.pw-sum header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.pw-sum h3 { font-size: 0.9375rem; }
+.pw-sum header button { min-height: 2rem; padding-inline: var(--space-2); }
+.pw-sum header .ico { width: 0.95rem; height: 0.95rem; }
+.pw-sum p, .pw-sum .review { margin: 0; }
+.pw-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.pw-outline { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.pw-outline li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+.pw-no { flex: none; width: 1.25rem; color: var(--muted); font: 500 0.8125rem/1 var(--mono); text-align: right; }
+.pw-outline .ent-ico { width: 2rem; height: 2rem; }
+.pw-what { display: grid; flex: 1 1 10rem; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
+.pw-what strong { color: var(--bright); font-weight: 600; }
+.pw-what > span { color: var(--muted); font-size: 0.8125rem; }
+
+@media (max-width: 40rem) {
+  .pw-steps small { display: none; }
+  .pw-steps li:not(:last-child)::after { left: calc(50% + 1.375rem); right: calc(-50% + 1.375rem); }
+  .pw-steps button > span { font-size: 0.8125rem; }
+  .pw-card { padding: var(--space-4); }
+  .pw-sum .review { grid-template-columns: minmax(0, 1fr); gap: var(--space-0); }
+  .pw-sum .review dd { margin-bottom: var(--space-2); }
+}
