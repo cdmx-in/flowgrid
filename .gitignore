@@ -6,6 +6,9 @@
 /web/node_modules
 /web/dist
 
+# Claude Code's local folder: agent worktrees and personal settings.
+/.claude/
+
 # Credentials and keys of a local run: never committed (the repository is public).
 .env
 .env.*
