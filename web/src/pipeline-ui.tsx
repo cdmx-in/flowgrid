@@ -1,9 +1,9 @@
 // The pipeline as numbered steps: to read on a project's page, to change in the wizard. Errors and warnings are shown in a
 // list above the steps, on the step, under the field and on the line. A state is an icon and words, never colour alone.
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "./api";
-import { failureChip, type Input, ON_FAILURE, STAGES, type StepType, TYPES, typeOf } from "./catalog";
+import { failureChip, type Input, ON_FAILURE, type Stage, STAGES, type StepType, TYPES, typeOf } from "./catalog";
 import { CodeBlock, CodeEditor, type Marks } from "./code";
 import { ConfirmDialog, Dialog } from "./dialog";
 import { Chip, type Tone } from "./entity-ui";
@@ -17,10 +17,49 @@ import { Link } from "./ui";
 
 /** Not an image anyone has: what the Jenkins import writes where it cannot know (src/jenkins/draft.rs). */
 const PLACEHOLDER = "replace-with-your-build-image";
-const TONES: Tone[] = ["teal", "violet", "rose", "accent"];
+/** A colour says what kind of step it is: a built-in one by its stage, a script the accent. */
+const STAGE_TONES: Record<Stage, Tone> = { QA: "violet", Security: "teal", Notify: "rose" };
 const stepIcon = (name: string) =>
   /test|spec/i.test(name) ? "check_circle" : /lint|check|scan|audit/i.test(name) ? "shield_check" : /deploy|release|publish|ship/i.test(name) ? "rocket"
     : /build|compile|package|make/i.test(name) ? "tools" : "play";
+
+/** A step's icon on a tile in the colour of its kind: in the list of types, on its card and in the review. */
+export function StepMark({ name, uses }: { name: string; uses: string }) {
+  const type = typeOf(uses);
+  return <span className={`ent-ico ent-t-${type ? STAGE_TONES[type.stage] : "accent"}`} aria-hidden="true"><Icon name={type?.icon ?? stepIcon(name)} /></span>;
+}
+
+/** What is wrong with a field, under it. Drawn only once the browser holds the field to be wrong (pipeline.css). */
+export const Wrong = ({ children }: { children: string }) => <small className="pw-wrong" aria-hidden="true"><Icon name="x_circle" />{children}</small>;
+
+/** A form's `onInvalidCapture`: the browser still checks, but says nothing in a bubble (`Wrong` does), and the first field gets the focus. */
+export function noBubble(e: FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+  const field = e.target as HTMLElement;
+  if (field !== e.currentTarget.querySelector("input:invalid, textarea:invalid")) return;
+  // The bubble was also how a screen reader heard why: the words under the field are tied to it until it changes.
+  const wrong = field.closest("label, .pl-header")?.querySelector(".pw-wrong");
+  if (wrong) {
+    wrong.id ||= `pw-wrong-${++said}`;
+    field.setAttribute("aria-describedby", wrong.id);
+    field.addEventListener("input", () => field.removeAttribute("aria-describedby"), { once: true });
+  }
+  // Left and entered again, so that a field that had the focus already is read anew.
+  field.blur();
+  field.focus();
+}
+let said = 0;
+
+/** A project built from a forge: there are no steps to change here. */
+export const RepoSource = () => (
+  <div className="pl-source">
+    <span className="ent-ico ent-t-teal" aria-hidden="true"><Icon name="file_code" /></span>
+    <div>
+      <strong>Steps come from <code>.flowgrid.yml</code> in the repository</strong>
+      <p>Flowgrid reads the file at each commit it builds. Change the steps there.</p>
+    </div>
+  </div>
+);
 
 /** The lines of a text with something wrong, for the code to mark. */
 export const fileMarks = (issues: Issue[]): Marks => {
@@ -90,22 +129,28 @@ function Step({ i, name, image, uses, onFailure, timeout, issues, checked, open,
   const errors = issues.filter((x) => x.kind === "error").length;
   const warnings = issues.length - errors;
   const type = typeOf(uses);
+  // The one line under the name: what runs it, then what is not the default.
+  const facts: [string, ReactNode][] = [
+    ["what", uses ? (type ? (type.name === name ? "Built-in step" : type.name) : uses)
+      : image === PLACEHOLDER ? <span className="pl-todo"><Icon name="alert_triangle" />Choose an image</span>
+      : <span className="pl-image">{image || "No image"}</span>],
+    ["timeout", timeout && `${timeout} timeout`],
+    ["failure", failureChip(onFailure)],
+  ];
   return (
-    <li className={`pl-step ent-t-${TONES[i % TONES.length]}`} id={`pl-s${i}`}>
+    <li className={`pl-step${errors ? " error" : warnings ? " warning" : ""}`} id={`pl-s${i}`}>
       <span className="pl-node" aria-hidden="true">{i + 1}</span>
       <div className="pl-card">
         <div className="pl-head">
           <button type="button" className="pl-toggle" aria-expanded={open} aria-controls={`pl-s${i}-body`} onClick={onToggle}>
             <Icon name={open ? "chevron_down" : "chevron_right"} />
-            <span className="ent-ico" aria-hidden="true"><Icon name={type?.icon ?? stepIcon(name)} /></span>
-            <strong><span className="sr">Step {i + 1}: </span>{name || "Unnamed step"}</strong>
+            <StepMark name={name} uses={uses} />
+            <span className="pl-title">
+              <strong><span className="sr">Step {i + 1}: </span>{name || "Unnamed step"}</strong>
+              <span className="pl-meta">{facts.map(([key, fact]) => fact && <span key={key}>{fact}</span>)}</span>
+            </span>
           </button>
           <div className="pl-chips">
-            {uses ? <Chip icon={type?.icon ?? "tools"}>{type?.name ?? uses}</Chip>
-              : image === PLACEHOLDER ? <Chip tone="accent" icon="alert_triangle">Choose an image</Chip>
-              : <Chip icon="server"><span className="pl-image" title={image}>{image || "No image"}</span></Chip>}
-            {failureChip(onFailure) && <Chip icon="skip">{failureChip(onFailure)}</Chip>}
-            {timeout && <Chip icon="clock"><span className="sr">Timeout </span>{timeout}</Chip>}
             {errors > 0 && <Chip tone="bad" icon="x_circle">{errors} {errors === 1 ? "error" : "errors"}</Chip>}
             {warnings > 0 && <Chip tone="accent" icon="alert_triangle">{warnings} {warnings === 1 ? "warning" : "warnings"}</Chip>}
             {checked && !issues.length && <Chip tone="ok" icon="check_circle">Ready</Chip>}
@@ -169,17 +214,7 @@ export function ProjectPipeline({ p }: { p: Project }) {
   const issues = useMemo(() => issuesOf(check), [check]);
   const steps = check?.steps.every((s) => s.run !== undefined) ? check.steps : [];
   const may = p.role === "admin" || p.role === "maintainer";
-  if (p.github) {
-    return (
-      <div className="pl-source">
-        <span className="ent-ico ent-t-teal" aria-hidden="true"><Icon name="file_code" /></span>
-        <div>
-          <strong>Steps come from <code>.flowgrid.yml</code> in the repository</strong>
-          <p>Flowgrid reads the file at each commit it builds. Change the steps there.</p>
-        </div>
-      </div>
-    );
-  }
+  if (p.github) return <RepoSource />;
   const steppable = steps.length > 0;
   const headings = stageHeadings(steps.map((s) => s.stage));
   const shown = steppable ? view : "yaml";
@@ -206,7 +241,7 @@ export function ProjectPipeline({ p }: { p: Project }) {
                   open={!folded.has(i)} onToggle={() => fold(i, !folded.has(i))}
                   actions={may && <Link to={`/projects/${p.id}/edit?step=${i + 1}`} className="btn"><Icon name="pencil" />Edit<span className="sr"> step {i + 1}</span></Link>}>
                   {s.uses ? <Given uses={s.uses} inputs={s.with ?? {}} headers={s.headers ?? {}} />
-                    : <CodeBlock name={s.name} lang="shell" text={s.run!} marks={commandMarks(p.pipeline, s, own)} />}
+                    : <CodeBlock name="Commands" what={`commands of step ${i + 1}`} lang="shell" text={s.run!} marks={commandMarks(p.pipeline, s, own)} />}
                   {own.map((issue, n) => <Note key={n} issue={issue} />)}
                 </Step>
               </Fragment>
@@ -265,6 +300,7 @@ function InputField({ f, value, onChange, strict }: { f: Input; value: string; o
         : f.multiple ? <Select multiple block clearable placeholder={f.placeholder} options={options} value={value ? value.split(",") : []} onChange={(v) => onChange(v.join(","))} />
           : <Select block clearable placeholder={f.placeholder} options={options} value={value} onChange={onChange} />}
       {f.hint && <small>{f.hint}</small>}
+      {strict && (f.required || f.pattern) && <Wrong>{f.wrong ?? "This is required."}</Wrong>}
     </label>
   );
 }
@@ -281,6 +317,7 @@ function Headers({ rows, onChange, strict }: { rows: [string, string][]; onChang
             required={strict} pattern={strict ? "[A-Za-z0-9_\\-]+" : undefined} onChange={(e) => set(n, [e.target.value, value])} />
           <input aria-label={`Value of header ${n + 1}`} placeholder="Value" value={value} maxLength={1024} spellCheck={false} onChange={(e) => set(n, [name, e.target.value])} />
           <button type="button" className="pl-icon pl-remove" title="Remove" aria-label={`Remove header ${n + 1}`} onClick={() => onChange(rows.filter((_, i) => i !== n))}><Icon name="trash" /></button>
+          {strict && <Wrong>A header needs a name of letters, digits, - and _.</Wrong>}
         </div>
       ))}
       <button type="button" disabled={rows.length >= 16} onClick={() => onChange([...rows, ["", ""]])}><Icon name="plus" />Add header</button>
@@ -314,6 +351,22 @@ function OnFailure({ value, onChange, disabled }: { value: string; onChange: (va
   );
 }
 
+/** The first sentence of a type's description: the rest is said by its form. */
+const oneLine = (about: string) => `${about.split(". ")[0]!.replace(/\.$/, "")}.`;
+
+/** The arrows go from type to type, as Tab does. */
+function arrows(e: KeyboardEvent<HTMLDivElement>) {
+  const all = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(".pl-type")];
+  const at = all.indexOf(e.target as HTMLButtonElement);
+  const to = ({ ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 } as Record<string, number>)[e.key];
+  if (at < 0 || to === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  all[(to + all.length) % all.length]!.focus();
+}
+
+/** The dialog keeps the scroll of the list of types when the form takes its place: the form starts at its top. */
+const fromTop = (form: HTMLFormElement | null) => { form?.parentElement?.scrollTo(0, 0); };
+
 /** A new step: first its type, under its stage, then its name and what it needs. */
 function AddStep({ open, number, image, onClose, onAdd }: {
   open: boolean; number: number; image: string; onClose: () => void; onAdd: (fields: StepFields) => void;
@@ -321,37 +374,46 @@ function AddStep({ open, number, image, onClose, onAdd }: {
   const [draft, setDraft] = useState<StepFields>();
   const [dirty, setDirty] = useState(false);
   const [wrong, setWrong] = useState("");
+  // The type that was chosen: "Back" returns the focus to it.
+  const [last, setLast] = useState("");
   const type = draft && typeOf(draft.uses);
   const back = () => { setDraft(undefined); setDirty(false); setWrong(""); };
-  const close = () => { back(); onClose(); };
+  const close = () => { back(); setLast(""); onClose(); };
   const set = (fields: Partial<StepFields>) => { setDraft((d) => d && { ...d, ...fields }); setDirty(true); setWrong(""); };
-  const pick = (t?: StepType) => setDraft(t ? { ...BLANK, name: t.name, stage: t.stage, uses: t.uses }
-    : { ...BLANK, name: `step ${number}`, image, run: 'echo "replace with your commands"\n' });
-  const choice = (icon: string, name: string, about: string, t?: StepType) => (
-    <button type="button" key={name} className="pl-type" autoFocus={!t} data-autofocus={t ? undefined : ""} onClick={() => pick(t)}>
-      <Icon name={icon} /><span><strong>{name}</strong><small>{about}</small></span>
-    </button>
-  );
+  const pick = (t?: StepType) => {
+    setLast(t?.uses ?? "");
+    setDraft(t ? { ...BLANK, name: t.name, stage: t.stage, uses: t.uses }
+      : { ...BLANK, name: `step ${number}`, image, run: 'echo "replace with your commands"\n' });
+  };
+  const choice = (t?: StepType) => {
+    const uses = t?.uses ?? "";
+    return (
+      <button type="button" key={uses} className="pl-type" autoFocus={uses === last} data-autofocus={uses === last ? "" : undefined} onClick={() => pick(t)}>
+        <StepMark name="" uses={uses} />
+        <span><strong>{t?.name ?? "Script"}</strong><small>{t ? oneLine(t.about) : "Your own commands, in the image you choose."}</small></span>
+      </button>
+    );
+  };
   // Outside the page's own <form>: a form cannot hold another.
   return createPortal(
-    <Dialog open={open} onClose={close} title={draft ? `New step: ${type?.name ?? "Script"}` : "Add step"} dirty={dirty} error={wrong}
+    <Dialog open={open} onClose={close} size="lg" title={draft ? `New step: ${type?.name ?? "Script"}` : "Add step"} dirty={dirty} error={wrong}
       footer={<>
-        {draft && <button type="button" onClick={back}>Back</button>}
+        {draft && <button type="button" className="pl-back" onClick={back}><Icon name="chevron_left" />Back</button>}
         <button type="button" onClick={close}>Cancel</button>
         {draft && <button type="submit" form="pl-add" className="primary">Add step</button>}
       </>}>
       {!draft ? (
-        <div className="stack">
-          {choice("play", "Script", "Your own commands, in the image you choose.")}
+        <div className="stack" onKeyDown={arrows}>
+          {choice()}
           {STAGES.map((stage) => (
-            <section className="pl-types" key={stage}>
+            <section className="pl-types" key={stage} aria-label={stage}>
               <h3>{stage}</h3>
-              {TYPES.filter((t) => t.stage === stage).map((t) => choice(t.icon, t.name, t.about, t))}
+              {TYPES.filter((t) => t.stage === stage).map(choice)}
             </section>
           ))}
         </div>
       ) : (
-        <form id="pl-add" className="stack" onSubmit={(e) => {
+        <form ref={fromTop} id="pl-add" className="stack pl-new" onInvalidCapture={noBubble} onSubmit={(e) => {
           e.preventDefault();
           e.stopPropagation(); // React's events go by its own tree: the page's form is not to hear of it.
           if (new Set(draft.headers.map(([name]) => name)).size < draft.headers.length) return setWrong("Two headers have the same name.");
@@ -359,18 +421,20 @@ function AddStep({ open, number, image, onClose, onAdd }: {
           close();
         }} onKeyDown={(e) => { if (e.key === "Escape" && e.target instanceof HTMLTextAreaElement) e.preventDefault(); }}>
           <div className="pair pl-pair">
-            <label>Name<input autoFocus value={draft.name} required maxLength={64} onChange={(e) => set({ name: e.target.value })} /></label>
+            <label>Name<input autoFocus value={draft.name} required maxLength={64} onChange={(e) => set({ name: e.target.value })} /><Wrong>Enter a name.</Wrong></label>
             <label>Stage, optional<input value={draft.stage} maxLength={32} onChange={(e) => set({ stage: e.target.value })} /></label>
           </div>
           {draft.uses ? <Inputs step={draft} strict onChange={set} /> : (
             <>
               <label>Image<input value={draft.image} required maxLength={256} placeholder="Such as alpine:3" spellCheck={false} autoCapitalize="off"
-                onChange={(e) => set({ image: e.target.value })} /></label>
-              <CodeEditor name={draft.name || "step"} lang="shell" label="Commands" value={draft.run.replace(/\n$/, "")} onChange={(v) => set({ run: `${v}\n` })} />
+                onChange={(e) => set({ image: e.target.value })} /><Wrong>Enter the image the step runs in.</Wrong></label>
+              <CodeEditor name="Commands" lang="shell" label="Commands" value={draft.run.replace(/\n$/, "")} onChange={(v) => set({ run: `${v}\n` })} />
             </>
           )}
-          <Timeout id="pl-add-timeout" value={draft.timeout} disabled={false} onChange={(timeout) => set({ timeout })} />
-          <OnFailure value={draft.on_failure} onChange={(on_failure) => set({ on_failure })} />
+          <div className="pl-settings">
+            <Timeout id="pl-add-timeout" value={draft.timeout} disabled={false} onChange={(timeout) => set({ timeout })} />
+            <OnFailure value={draft.on_failure} onChange={(on_failure) => set({ on_failure })} />
+          </div>
         </form>
       )}
     </Dialog>,
@@ -412,11 +476,13 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
           <label>Name<input id={`pl-s${i}-name`} value={block.name} disabled={locked} maxLength={64} {...props("name")} onChange={(e) => onChange({ name: e.target.value })} /></label>
           {notes("name")}
         </div>
-        {!builtin && <div className="pl-wide">
+        {!builtin && <div>
           <label>Image<input id={`pl-s${i}-image`} value={block.image === PLACEHOLDER ? "" : block.image} placeholder="Choose an image, such as alpine:3" disabled={locked}
             maxLength={256} spellCheck={false} autoCapitalize="off" {...props("image")} onChange={(e) => onChange({ image: e.target.value })} /></label>
           {notes("image")}
         </div>}
+      </div>
+      <div className="pl-settings">
         <div>
           <label>Stage, optional<input id={`pl-s${i}-stage`} value={block.stage} disabled={locked} maxLength={32} {...props("stage")} onChange={(e) => onChange({ stage: e.target.value })} /></label>
           {notes("stage")}
@@ -442,7 +508,7 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
           <fieldset className="pl-commands" disabled={locked} onFocus={() => { entered.current = true; }}>
             <legend className="sr">Commands of step {i + 1}</legend>
             {/* The newline that ends the block is not drawn as an empty line; each change puts it back. */}
-            <CodeEditor id={`pl-s${i}-run`} name={block.name || `step ${i + 1}`} lang="shell" label={`Commands of step ${i + 1}`} value={block.run.replace(/\n$/, "")} box={commands}
+            <CodeEditor id={`pl-s${i}-run`} name="Commands" what={`commands of step ${i + 1}`} lang="shell" label={`Commands of step ${i + 1}`} value={block.run.replace(/\n$/, "")} box={commands}
               onChange={(value) => onChange({ run: `${value}\n` })} marks={commandMarks(source, { line: block.start + 1, end_line: block.end }, issues)}
               invalid={run["aria-invalid"]} describedBy={run["aria-describedby"]} />
           </fieldset>
@@ -473,10 +539,18 @@ export function StepsEditor({ form, issues, checked, target, onChange }: {
     reveal(target.step, target.field);
   }, [target?.n]);
   const asked = asking && form.blocks[asking.step];
+  const allFolded = form.blocks.every((b) => folded.has(b.key));
   const lost = asking?.kind === "remove" && asked ? asked.start - leadOf(form, asking.step) + innerComments(form, asking.step).length : 0;
   const splittable = asking?.kind === "split" && asked && asking.at > 0 && asked.run.split("\n").slice(asking.at).join("").trim() !== "";
   return (
     <>
+      {n > 1 && (
+        <div className="pl-tools">
+          <button type="button" className="ghost" onClick={() => form.blocks.forEach((b) => fold(b.key, !allFolded))}>
+            <Icon name={allFolded ? "chevron_down" : "chevron_up"} />{allFolded ? "Expand all" : "Collapse all"}
+          </button>
+        </div>
+      )}
       <ol className="pl-steps">
         {form.blocks.map((block, i) => (
           <Fragment key={block.key}>
@@ -493,7 +567,7 @@ export function StepsEditor({ form, issues, checked, target, onChange }: {
       <AddStep open={adding} number={n + 1} image={image === PLACEHOLDER ? "" : image} onClose={() => setAdding(false)}
         onAdd={(fields) => { onChange(addStep(form, fields), true); reveal(n, "name"); }} />
       <ConfirmDialog open={asking?.kind === "remove"} onClose={() => setAsking(undefined)} title={`Remove the step ${asked?.name || "without a name"}?`} tone="danger" confirm="Remove"
-        onConfirm={() => { if (asking) onChange(removeStep(form, asking.step), true); setAsking(undefined); }}>
+        onConfirm={() => { if (asking) { onChange(removeStep(form, asking.step), true); reveal(Math.min(asking.step, n - 2)); } setAsking(undefined); }}>
         <p>{asked?.uses ? "It leaves" : "Its commands leave"} the pipeline{lost ? `, and ${lost === 1 ? "1 comment line" : `${lost} comment lines`} of it` : ""}. Nothing is stored until you save.</p>
       </ConfirmDialog>
       <ConfirmDialog open={asking?.kind === "split"} onClose={() => setAsking(undefined)} title="Split this step?" confirm={splittable ? "Split" : "OK"}

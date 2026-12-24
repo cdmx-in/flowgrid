@@ -10,12 +10,12 @@ export const ON_FAILURE = [
 export const failureChip = (on?: string) => (on === "continue" ? "Continues on failure" : on === "ignore" ? "Failure ignored" : "");
 
 /**
- * One key of `with:`. `options`: value and label. `multiple`: the value is the chosen ones, comma separated.
+ * One key of `with:`. `wrong`: what the dialog says under a field the browser does not take. `options`: value and label. `multiple`: the value is the chosen ones, comma separated.
  * `yesNo`: a checkbox, "true" or "false"; `yesNo` is what it is when not given, and that is not written.
  */
 export interface Input {
   key: string; label: string; required?: boolean; placeholder?: string; hint?: string;
-  type?: "url"; pattern?: string; options?: [string, string][]; multiple?: boolean; area?: boolean; yesNo?: boolean;
+  type?: "url"; pattern?: string; wrong?: string; options?: [string, string][]; multiple?: boolean; area?: boolean; yesNo?: boolean;
 }
 export type Stage = "QA" | "Security" | "Notify";
 /** `about` is one line for the list of types. `note` is what the form says besides. */
@@ -33,12 +33,12 @@ export const TYPES: StepType[] = [
     { key: "environment", label: "Environment", placeholder: "tests/staging.postman_environment.json" },
   ] },
   { uses: "browser-test", name: "Browser tests", stage: "QA", icon: "monitor", about: "Runs npm ci, then npx playwright test.", inputs: [
-    { key: "version", label: "Playwright version", required: true, placeholder: "1.56.1", pattern: "\\d+\\.\\d+\\.\\d+", hint: "The version the project depends on." },
+    { key: "version", label: "Playwright version", required: true, placeholder: "1.56.1", pattern: "\\d+\\.\\d+\\.\\d+", wrong: "Enter a version, such as 1.56.1.", hint: "The version the project depends on." },
     { key: "directory", label: "Directory", placeholder: "." },
   ] },
   { uses: "qa-sephire", name: "QA Sephire test plan", stage: "QA", icon: "check_circle", about: "Runs a test plan in QA Sephire.",
     note: "The address and API key are set on the runner host, not here: FLOWGRID_QASEPHIRE_URL and FLOWGRID_QASEPHIRE_KEY. The plan runs with its saved settings, so it needs a default agent there.", inputs: [
-      { key: "plan", label: "Test plan id", required: true, pattern: ID },
+      { key: "plan", label: "Test plan id", required: true, pattern: ID, wrong: "Enter an id: letters, digits and hyphens." },
       WAIT,
     ] },
   { uses: "secret-scan", name: "Secret scan", stage: "Security", icon: "key", about: "Looks for committed secrets with Gitleaks. Nothing to set.", inputs: [] },
@@ -50,16 +50,16 @@ export const TYPES: StepType[] = [
   ] },
   { uses: "zscan", name: "ZScan", stage: "Security", icon: "search", about: "Runs a scan profile in ZScan.",
     note: "The address and API key are set on the runner host, not here: FLOWGRID_ZSCAN_URL and FLOWGRID_ZSCAN_KEY.", inputs: [
-      { key: "profile", label: "Scan profile id", required: true, pattern: ID },
+      { key: "profile", label: "Scan profile id", required: true, pattern: ID, wrong: "Enter an id: letters, digits and hyphens." },
       { key: "kind", label: "Kind of scan", placeholder: "Web app scan", options: [["web", "Web app scan"], ["code", "Code scan"]] },
       { key: "fail_on", label: "Fail the step at", placeholder: "High", options: [["critical", "Critical"], ["high", "High"], ["medium", "Medium"], ["low", "Low"], ["none", "Never for findings"]] },
       WAIT,
     ] },
   { uses: "webhook", name: "Webhook", stage: "Notify", icon: "link", headers: true,
     about: "Sends an HTTP request. After a failed step it runs only where that step continues or ignores its failure.", inputs: [
-      { key: "url", label: "URL", required: true, type: "url", pattern: "https?://.+", placeholder: "https://hooks.example.com/x" },
+      { key: "url", label: "URL", required: true, type: "url", pattern: "https?://.+", wrong: "Enter an http or https address.", placeholder: "https://hooks.example.com/x" },
       { key: "method", label: "Method", placeholder: "POST", options: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].map((m) => [m, m]) },
-      { key: "expect", label: "Expected status", pattern: "\\d{3}", placeholder: "Any 2xx" },
+      { key: "expect", label: "Expected status", pattern: "\\d{3}", wrong: "Three digits, such as 204.", placeholder: "Any 2xx" },
       { key: "body", label: "Body", area: true },
     ] },
 ];

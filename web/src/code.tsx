@@ -34,13 +34,14 @@ function Copy({ text, what }: { text: string; what: string }) {
   );
 }
 
-function Frame({ name, lang, text, children }: { name: string; lang: Lang; text: string; children: ReactNode }) {
+/** `name` is on the tab. `what`, where that does not tell one box from another, is what a screen reader calls it. */
+function Frame({ name, what = name, lang, text, children }: { name: string; what?: string; lang: Lang; text: string; children: ReactNode }) {
   const count = text ? text.replace(/\n$/, "").split("\n").length : 0;
   return (
     <figure className="pl-code">
       <div className="pl-strip">
         <span className="pl-tab"><Icon name={LANG[lang].icon} /><span>{name}</span></span>
-        <Copy text={text} what={name} />
+        <Copy text={text} what={what} />
       </div>
       {children}
       <figcaption className="pl-foot"><span>{LANG[lang].name}</span><span>{count} {count === 1 ? "line" : "lines"}</span></figcaption>
@@ -73,18 +74,18 @@ export function selectLine(box: HTMLTextAreaElement | null, line: number) {
   box.parentElement?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
-export function CodeBlock({ name, lang, text, marks }: { name: string; lang: Lang; text: string; marks?: Marks }) {
+export function CodeBlock({ name, what = name, lang, text, marks }: { name: string; what?: string; lang: Lang; text: string; marks?: Marks }) {
   // A file ends with a newline, which is not a line of its own.
   const tokens = useMemo(() => LANG[lang].colour(text.replace(/\n$/, "")), [lang, text]);
   return (
-    <Frame name={name} lang={lang} text={text}>
-      <div className="pl-body" tabIndex={0} role="group" aria-label={name}><Rows tokens={tokens} marks={marks} /></div>
+    <Frame name={name} what={what} lang={lang} text={text}>
+      <div className="pl-body" tabIndex={0} role="group" aria-label={what}><Rows tokens={tokens} marks={marks} /></div>
     </Frame>
   );
 }
 
-export function CodeEditor({ name, lang, label, value, onChange, box, marks, invalid, describedBy, id }: {
-  name: string; lang: Lang; label: string; value: string; onChange: (value: string) => void;
+export function CodeEditor({ name, what, lang, label, value, onChange, box, marks, invalid, describedBy, id }: {
+  name: string; what?: string; lang: Lang; label: string; value: string; onChange: (value: string) => void;
   box?: RefObject<HTMLTextAreaElement | null>; marks?: Marks; invalid?: boolean; describedBy?: string; id?: string;
 }) {
   // Escape hands Tab back to the browser, so that the keyboard is never trapped.
@@ -102,7 +103,7 @@ export function CodeEditor({ name, lang, label, value, onChange, box, marks, inv
     onChange(el.value);
   };
   return (
-    <Frame name={name} lang={lang} text={value}>
+    <Frame name={name} what={what} lang={lang} text={value}>
       <div className="pl-body">
         <div className="pl-edit">
           <div aria-hidden="true"><Rows tokens={tokens} marks={marks} /></div>
