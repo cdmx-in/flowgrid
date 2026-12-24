@@ -171,6 +171,8 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/test", No),
+    // Agents: a read token may call it, and its tools that change something ask for write scope.
+    ("POST", "/mcp", Read),
     // Sends data of a run out and may cost money: not for scripts.
     ("POST", "/api/v1/runs/{id}/explain", No),
     // What runs and where: admin work, not offered to tokens.

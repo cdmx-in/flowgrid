@@ -196,6 +196,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("GET", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/test", Admin),
+        ("POST", "/mcp", Need::Mcp),
         ("POST", "/api/v1/runs/{id}/explain", Need::Run(Operator)),
         ("GET", "/api/v1/runners", Admin),
         ("POST", "/api/v1/runners/token", Admin),
@@ -326,7 +327,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             let cookie = session(&app, id).await?;
             let (code, body) = call(&app, request(&cookie, "")?).await?;
             let refusal = match need {
-                Runner => Some(StatusCode::UNAUTHORIZED),
+                Runner | Need::Mcp => Some(StatusCode::UNAUTHORIZED),
                 Admin | Need::Metrics if role != Some(Role::Admin) => Some(StatusCode::FORBIDDEN),
                 Need::Project(min) | Need::Run(min) => match role {
                     None => Some(StatusCode::NOT_FOUND),

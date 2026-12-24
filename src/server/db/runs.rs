@@ -764,6 +764,22 @@ pub struct RunBrief {
     pub message: String,
 }
 
+/// The id of run number `number` of a project.
+pub async fn id_by_number(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    number: i64,
+) -> Result<Option<i64>> {
+    Sql::new("SELECT id FROM runs WHERE project_id = ")
+        .bind(project_id)
+        .text(" AND number = ")
+        .bind(number)
+        .within(access, "project_id")
+        .scalar(c)
+        .await
+}
+
 /// The runs of a project below run `before`, newest first, at most `limit`.
 pub async fn project_runs(
     c: &impl Conn,

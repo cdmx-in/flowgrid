@@ -33,6 +33,9 @@ mod jenkins;
 #[cfg(test)]
 mod jenkins_tests;
 mod logs;
+mod mcp;
+#[cfg(test)]
+mod mcp_tests;
 mod metrics;
 #[cfg(test)]
 mod metrics_tests;
@@ -74,7 +77,7 @@ use auth::{Need, Role};
 use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
@@ -514,6 +517,8 @@ fn routes() -> Vec<Route> {
         g("/api/v1/ai/settings", Admin, get(ai::settings)),
         p("/api/v1/ai/settings", Admin, post(ai::save)),
         p("/api/v1/ai/test", Admin, post(ai::test)),
+        // Outside /api/v1: it is its own protocol.
+        p("/mcp", Need::Mcp, post(mcp::handle)),
         p(
             "/api/v1/runs/{id}/explain",
             run(Operator),
@@ -756,7 +761,17 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
             // The body arrives at the client's pace. All of it, on every route, has a deadline.
             request = request.map(|body| edge::bounded(body, app.limits.body));
         }
-        if safe || outside || token || same_origin(&app, &request) {
+        // `/mcp` takes a token and never a cookie, so there is nothing to forge: what it refuses
+        // is a browser page of another origin, whatever it holds, as its protocol asks.
+        let headers = request.headers();
+        let allowed = if path == "/mcp" {
+            let browser =
+                headers.contains_key(header::ORIGIN) || headers.contains_key("sec-fetch-site");
+            !browser || same_origin(&app, headers)
+        } else {
+            safe || outside || token || same_origin(&app, headers)
+        };
+        if allowed {
             next.run(request).instrument(span).await
         } else {
             error_response(
@@ -811,8 +826,8 @@ fn busy() -> Response {
     response
 }
 
-fn same_origin(app: &Inner, request: &Request) -> bool {
-    let get = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+fn same_origin(app: &Inner, headers: &HeaderMap) -> bool {
+    let get = |name| headers.get(name).and_then(|v| v.to_str().ok());
     if let Some(site) = get("sec-fetch-site") {
         return site == "same-origin";
     }

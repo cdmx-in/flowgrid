@@ -174,15 +174,19 @@ fn capped(text: &str, cap: usize, keep: Keep) -> &str {
     }
 }
 
+/// A text without terminal escapes or control characters, and with what either scanner takes for
+/// a secret hidden. A heuristic.
+pub(super) fn cleaned(raw: &str) -> String {
+    let text = ai::plain(&raw.replace("\r\n", "\n").replace('\r', "\n"));
+    audit::redact::redact(&crate::jenkins::scan::redact(&text))
+}
+
 /// The one way out: no terminal escapes or control characters, then secrets hidden by both
 /// scanners, then no addresses of people and not the author's name, then cut to size. With how
 /// many things were hidden.
 fn prepare(raw: &str, author: &str, cap: usize, keep: Keep) -> (String, usize) {
-    let text = ai::plain(&raw.replace("\r\n", "\n").replace('\r', "\n"));
-    let before = marks(&text);
-    let text = crate::jenkins::scan::redact(&text);
-    let text = audit::redact::redact(&text);
-    let mut text = without_emails(&text);
+    let before = marks(raw);
+    let mut text = without_emails(&cleaned(raw));
     if author.chars().count() >= 3 {
         text = text.replace(author, AUTHOR_MARK);
     }

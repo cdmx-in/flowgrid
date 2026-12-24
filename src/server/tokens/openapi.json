@@ -781,6 +781,65 @@
           }
         }
       }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "summary": "Model Context Protocol server, for agents",
+        "description": "JSON-RPC 2.0 over one POST, answered with plain JSON: revision 2026-07-28 of the protocol, and the initialize handshake of older clients. Tools: list_projects, list_runs, get_run, get_run_timing and read_step_log with either scope; start_run and cancel_run are listed for and answer only a token of write scope. A request whose Origin is not this server's is refused.",
+        "tags": [
+          "Agents"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ]
+              },
+              "example": {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A JSON-RPC response"
+          },
+          "202": {
+            "description": "A notification was taken"
+          },
+          "400": {
+            "description": "A JSON-RPC error: not a request, or headers that do not match it"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "A method this server does not have"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
     }
   },
   "components": {

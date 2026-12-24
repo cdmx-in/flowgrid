@@ -279,6 +279,17 @@ pub fn entries() -> Vec<Entry> {
             }
             Ok(seen)
         }),
+        Entry::read("runs::id_by_number", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                if let Some(run) = runs::id_by_number(&f.db, &a, f.pid(index), 1).await?
+                    && mine(run)
+                {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
         Entry::read("runs::signature", 2, |f, a| async move {
             let mut seen = Vec::new();
             for index in 0..=3 {

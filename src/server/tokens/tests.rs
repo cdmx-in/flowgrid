@@ -556,7 +556,9 @@ async fn a_read_token_is_refused_on_every_write_route() -> anyhow::Result<()> {
     let read = token(&app, &admin, "read", None).await?;
     let mut tried = 0;
     for (method, path, need, _) in routes() {
-        if method == Method::GET || matches!(need, Need::Public | Need::Runner) {
+        // `/mcp` takes a read token: each of its tools asks for the scope it needs, which
+        // the MCP tests check.
+        if method == Method::GET || matches!(need, Need::Public | Need::Runner | Need::Mcp) {
             continue;
         }
         let uri = path.replace("{id}", "1");
@@ -853,12 +855,15 @@ fn every_route_declares_what_a_token_may_do() {
         let usage = declared(&method, path);
         if usage != TokenUse::None {
             assert!(
-                matches!(need, Need::User | Need::Project(_) | Need::Run(_)),
+                matches!(
+                    need,
+                    Need::User | Need::Project(_) | Need::Run(_) | Need::Mcp
+                ),
                 "{method} {path} is open to tokens and asks {need:?}"
             );
         }
         // A route that changes something needs a token that may write.
-        if usage == TokenUse::Read {
+        if usage == TokenUse::Read && need != Need::Mcp {
             assert_eq!(
                 method,
                 Method::GET,
@@ -1022,7 +1027,8 @@ async fn the_role_matrix_holds_for_token_principals() -> anyhow::Result<()> {
     let mut n = 0;
     for (method, path, need, _) in routes() {
         // The metrics page has a gate of its own (its own secret, and 404 while off): no token is asked.
-        if need == Need::Public || need == Need::Metrics {
+        // What a token may do through `/mcp` is per tool: see the MCP tests.
+        if matches!(need, Need::Public | Need::Metrics | Need::Mcp) {
             continue;
         }
         let usage = declared(&method, path);
