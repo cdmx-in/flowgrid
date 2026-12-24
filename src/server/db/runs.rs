@@ -394,16 +394,11 @@ pub struct Built {
     pub kind: String,
     pub ref_name: String,
     pub fork: bool,
-    /// Whether its runner is limited to named projects.
-    pub restricted: bool,
 }
 
 pub async fn built(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Built>> {
     Sql::new(
-        "SELECT project_id, job, kind, ref_name, fork, \
-                COALESCE((SELECT restricted FROM runners WHERE id = runs.runner_id), 0) \
-                    AS restricted \
-         FROM runs WHERE state = 'running' AND id = ",
+        "SELECT project_id, job, kind, ref_name, fork FROM runs WHERE state = 'running' AND id = ",
     )
     .bind(run_id)
     .within(access, "project_id")

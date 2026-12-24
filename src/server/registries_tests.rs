@@ -442,10 +442,12 @@ async fn a_login_goes_only_to_a_runner_limited_to_projects() -> anyhow::Result<(
     let job = w.claim().await?;
     assert_eq!(signed(&job), [("ghcr.io/acme/app:1", "")]);
     assert_eq!(job.steps[0].refused, "");
-    assert!(!w.hides_after_restart(job.run_id).await?);
     w.scope(true, &[1]).await?;
     let job = w.claim().await?;
     assert_eq!(signed(&job)[0].1, "ghcr.io");
+    // Widened while it holds the run: a masker made again after a restart still hides what was
+    // sent.
+    w.scope(false, &[]).await?;
     assert!(w.hides_after_restart(job.run_id).await?);
     Ok(())
 }
