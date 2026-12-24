@@ -468,6 +468,12 @@ pub struct StatusDue {
     pub error: String,
     /// A gate run the server gave a verdict: a failure's `error` is then its own words.
     pub judged: bool,
+    /// Set for a build that passed while another build of the same kind and commit has not: a
+    /// forge keeps one status per kind and commit, so that other run's status is the one to send.
+    /// Never for a check: the newest one's verdict is the commit's.
+    pub held_by: Option<i64>,
+    pub held_number: Option<i64>,
+    pub held_state: Option<String>,
 }
 
 /// The runs of the projects the access sees whose status differs from what was sent, by run.
@@ -479,10 +485,21 @@ pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDu
                 p.id AS project, COALESCE(g.full_name, b.full_name, '') AS full_name,
                 p.source_kind AS forge, g.github_installation_id AS installation, g.github_repo_id,
                 b.bitbucket_repo_uuid AS bitbucket_uuid,
-                (SELECT slug FROM bitbucket_workspace) AS workspace
+                (SELECT slug FROM bitbucket_workspace) AS workspace,
+                h.id AS held_by, h.number AS held_number, h.state AS held_state
          FROM runs r JOIN projects p ON p.id = r.project_id
          LEFT JOIN project_github_sources g ON g.project_id = p.id
          LEFT JOIN project_bitbucket_sources b ON b.project_id = p.id
+         LEFT JOIN runs h ON h.id = CASE WHEN r.state = 'success' AND r.gate = '' THEN (
+             SELECT s.id FROM runs s
+             WHERE s.sha = r.sha AND s.project_id = r.project_id AND s.kind = r.kind
+               -- A check and a deploy of the commit have no part in a build's status.
+               AND s.pool = r.pool AND s.state NOT IN ('success', 'skipped')
+             ORDER BY CASE
+               WHEN s.state IN ('failure', 'timed_out') THEN 0
+               WHEN s.state IN ('queued', 'running') THEN 2
+               ELSE 1 END, s.id DESC
+             LIMIT 1) END
          WHERE p.source_kind != 'url' AND r.sha != '' AND r.state != 'skipped'
            AND r.pool != 'deploy'
            AND r.status_sent != CASE

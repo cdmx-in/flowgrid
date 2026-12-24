@@ -14,6 +14,8 @@ use std::sync::Arc;
 pub const BITBUCKET_PURPOSE: &str = "bitbucket_workspace.token";
 /// What the sealed Bitbucket clone token is bound to.
 pub const BITBUCKET_CLONE_PURPOSE: &str = "bitbucket_workspace.clone_token";
+/// Most paths a change may touch and still be filtered by.
+const MAX_CHANGED: usize = 1000;
 
 /// The admin token, opened for one use and not kept. It reads, sets build statuses and manages
 /// hooks, and it never leaves the server.
@@ -189,6 +191,46 @@ impl Repo {
             Repo::Github { .. } => Ok((sha.to_owned(), app.github.commit(name, sha, token).await?)),
             Repo::Bitbucket { workspace, uuid } => {
                 app.bitbucket.commit(workspace, uuid, sha, token).await
+            }
+        }
+    }
+
+    /// The paths that changed from `base` to `head`; of a pull request, what its head did
+    /// since it left the base. `None` when the forge does not list every one of them, and for
+    /// a pull request into any branch but the default one: that branch may hold changes of its
+    /// own that are not in the default one yet, and retargeting it makes no new run.
+    pub async fn changed(
+        &self,
+        app: &App,
+        name: &str,
+        base: &str,
+        head: &str,
+        pull: Option<&answers::Pull>,
+        token: &str,
+    ) -> Result<Option<Vec<String>>, Error> {
+        if let Some(pull) = pull {
+            let default = match self {
+                Repo::Github { .. } => pull.default_branch.clone(),
+                Repo::Bitbucket { .. } => self.default_branch(app, token).await?,
+            };
+            if default.is_empty() || pull.into != default {
+                return Ok(None);
+            }
+        }
+        let pull = pull.is_some();
+        match self {
+            Repo::Github { .. } => {
+                let c = app.github.compare(name, base, head, token).await?;
+                // For a push that rewrote the branch, GitHub lists what changed since the two
+                // parted: what was undone would be missing.
+                Ok(c.files.filter(|_| pull || c.forward))
+            }
+            Repo::Bitbucket { workspace, uuid } => {
+                let files = app
+                    .bitbucket
+                    .diffstat(workspace, uuid, head, base, pull, token)
+                    .await?;
+                Ok((files.len() <= MAX_CHANGED).then_some(files))
             }
         }
     }

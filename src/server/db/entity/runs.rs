@@ -33,6 +33,7 @@ pub struct Model {
     pub judged_at: Option<i64>,
     pub on_default_at: Option<i64>,
     pub by_hand: bool,
+    pub fork: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

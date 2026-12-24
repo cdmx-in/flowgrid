@@ -158,6 +158,22 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/openapi.json", No),
     ("GET", "/api/v1/me", Read),
     ("GET", "/api/v1/projects", Read),
+    // Secrets: a value only goes in, and by a person with a session.
+    ("GET", "/api/v1/projects/{id}/secrets", No),
+    ("POST", "/api/v1/projects/{id}/secrets", No),
+    ("POST", "/api/v1/projects/{id}/secrets/{name}/delete", No),
+    // Registry logins are admin work, and a password only goes in by a person with a session.
+    ("GET", "/api/v1/registries", No),
+    ("POST", "/api/v1/registries", No),
+    ("POST", "/api/v1/registries/{id}", No),
+    ("POST", "/api/v1/registries/{id}/delete", No),
+    ("POST", "/api/v1/registries/{id}/grants", No),
+    (
+        "POST",
+        "/api/v1/registries/{id}/grants/{project}/delete",
+        No,
+    ),
+    ("GET", "/api/v1/projects/{id}/registries", No),
     ("GET", "/api/v1/projects/{id}", Read),
     ("GET", "/api/v1/projects/{id}/runs", Read),
     ("POST", "/api/v1/projects/{id}/runs", Write),
@@ -190,6 +206,9 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
         "/api/v1/projects/{id}/findings/{finding}/rating",
         No,
     ),
+    // The files a step kept. Removing them stays in the UI.
+    ("GET", "/api/v1/runs/{id}/steps/{idx}/artifact", Read),
+    ("POST", "/api/v1/runs/{id}/steps/{idx}/artifact/delete", No),
     // The AI assistant: its connection is admin work.
     ("GET", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/settings", No),
@@ -220,6 +239,7 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/log", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/report", No),
+    ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/artifact", No),
     ("POST", "/api/v1/runner/runs/{id}/finish", No),
 ];
 

@@ -65,11 +65,47 @@ const TABLE: &[(&str, &str, Cover)] = &[
         "/api/v1/projects/{id}/pipeline/validate",
         Exempt("parses the text it is sent and stores nothing"),
     ),
+    ("POST", "/api/v1/registries", Audit("registry.created")),
+    (
+        "POST",
+        "/api/v1/registries/{id}",
+        Audit("registry.replaced"),
+    ),
+    (
+        "POST",
+        "/api/v1/registries/{id}/grants",
+        Audit("registry.granted"),
+    ),
+    (
+        "POST",
+        "/api/v1/registries/{id}/grants/{project}/delete",
+        Audit("registry.revoked"),
+    ),
+    (
+        "POST",
+        "/api/v1/registries/{id}/delete",
+        Audit("registry.deleted"),
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/secrets",
+        Audit("secret.created"),
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/secrets/{name}/delete",
+        Audit("secret.deleted"),
+    ),
     ("POST", "/api/v1/projects/{id}/runs", Audit("run.triggered")),
     (
         "POST",
         "/api/v1/runs/{id}/cancel",
         Audit("run.cancel_requested"),
+    ),
+    (
+        "POST",
+        "/api/v1/runs/{id}/steps/{idx}/artifact/delete",
+        Audit("artifact.deleted"),
     ),
     (
         "POST",
@@ -374,6 +410,11 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/runner/runs/{id}/steps/{idx}/artifact",
+        Exempt("the files a step of a held run leaves: output of the run, as its log is"),
+    ),
+    (
+        "POST",
         "/api/v1/runner/runs/{id}/finish",
         Exempt(
             "how a run ended is the event run.succeeded, run.failed and the like, written by the queue",
@@ -503,6 +544,59 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         )
     );
     prove!(
+        "POST /api/v1/projects/{id}/secrets",
+        "secret.created",
+        post(
+            "/api/v1/projects/1/secrets",
+            &admin,
+            &json!({"name": "NPM_TOKEN", "value": "a-long-enough-value", "only": []})
+        )
+    );
+    prove!(
+        "POST /api/v1/projects/{id}/secrets/{name}/delete",
+        "secret.deleted",
+        post(
+            "/api/v1/projects/1/secrets/NPM_TOKEN/delete",
+            &admin,
+            &json!({})
+        )
+    );
+    let login =
+        json!({"registry": "ghcr.io", "username": "bot", "password": "a-long-enough-token"});
+    prove!(
+        "POST /api/v1/registries",
+        "registry.created",
+        post("/api/v1/registries", &admin, &login)
+    );
+    prove!(
+        "POST /api/v1/registries/{id}",
+        "registry.replaced",
+        post(
+            "/api/v1/registries/1",
+            &admin,
+            &json!({"username": "bot", "password": "another-long-enough-token"})
+        )
+    );
+    prove!(
+        "POST /api/v1/registries/{id}/grants",
+        "registry.granted",
+        post(
+            "/api/v1/registries/1/grants",
+            &admin,
+            &json!({"project_id": 1, "pull": "acme/*"})
+        )
+    );
+    prove!(
+        "POST /api/v1/registries/{id}/grants/{project}/delete",
+        "registry.revoked",
+        post("/api/v1/registries/1/grants/1/delete", &admin, &json!({}))
+    );
+    prove!(
+        "POST /api/v1/registries/{id}/delete",
+        "registry.deleted",
+        post("/api/v1/registries/1/delete", &admin, &json!({}))
+    );
+    prove!(
         "POST /api/v1/users/{id}/access",
         "member.added",
         post(
@@ -568,6 +662,19 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
             &admin,
             &json!({"right": true})
         )
+    );
+    // Kept files of the run's checkout, as if a runner had left them.
+    sqlx::query(
+        "INSERT INTO artifacts (run_id, step_index, name, sha256, size, created_at) \
+         VALUES (1, 0, 'checkout', ?, 1, 0)",
+    )
+    .bind("0".repeat(64))
+    .execute(&app.db)
+    .await?;
+    prove!(
+        "POST /api/v1/runs/{id}/steps/{idx}/artifact/delete",
+        "artifact.deleted",
+        post("/api/v1/runs/1/steps/0/artifact/delete", &admin, &json!({}))
     );
     prove!(
         "POST /api/v1/users/{id}",

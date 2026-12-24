@@ -105,6 +105,7 @@ token into one for everything.
 | `GET /api/v1/runs` | read | viewer, per project |
 | `GET /api/v1/runs/{id}` | read | viewer |
 | `GET /api/v1/runs/{id}/steps/{idx}/log` | read | viewer |
+| `GET /api/v1/runs/{id}/steps/{idx}/artifact` | read | viewer |
 | `POST /api/v1/runs/{id}/cancel` | write | operator |
 | `GET /api/v1/runs/{id}/timing` | read | viewer |
 | `GET /api/v1/runs/{id}/findings` | read | viewer |
@@ -115,11 +116,13 @@ token into one for everything.
 
 Every other route is closed to tokens, and a token on one gets **403 `token_not_allowed`**
 whoever its user is: making, listing and revoking tokens, passwords, users, roles and
-memberships, settings, runners and registration tokens, exceptions to the security check and ratings
-of the AI's answers, GitHub connections, the audit log, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
+memberships, settings, project secrets, runners and registration tokens, exceptions to the security
+check and ratings of the AI's answers, GitHub connections, the audit log, removing a run's kept
+files, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
 That answer holds at most the newest 256 KiB of each step's log, and the steps of a run share 2 MiB
 (so a run of 33 steps gets about 62 KiB each): a step with `skipped` above 0 left that many bytes out.
 The whole log of one step, up to the 10 MiB the server keeps, is `GET /runs/{id}/steps/{idx}/log`: plain text, read in chunks by the server.
+A step whose `when` left it out of the run is `skipped` from the start, and its `skip_reason` says why; it is empty for every other step.
 
 `/mcp` is for agents and speaks the Model Context Protocol, not REST: setup in
 [GETTING_STARTED.md](GETTING_STARTED.md#connect-an-agent-mcp). It takes a token and nothing else.
@@ -272,6 +275,40 @@ Admins only, with a session, **not a token**.
 Each end is audited (`session.revoked`, `session.all_revoked`). Ending your own current session
 this way is logging out.
 
+## Project secrets
+
+Maintainers of the project and admins, with a session, **not a token**. A value goes in and no
+route returns it. Rules for names and values:
+[GETTING_STARTED.md](GETTING_STARTED.md#secrets).
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/projects/{id}/secrets` | `[{name, only: [{kind, pattern}], updated_at, updated_by}]` |
+| `POST /api/v1/projects/{id}/secrets` | `{name, value, only, replace}`, answered `204`. `only` is required: `[]` for every branch, tag and pull request, or up to 20 of `{kind: "branch" \| "tag", pattern}`. `409` if the name exists and `replace` is not `true` |
+| `POST /api/v1/projects/{id}/secrets/{name}/delete` | `204`. `404` for an unknown name |
+
+Audited as `secret.created`, `secret.replaced` and `secret.deleted`.
+
+## Registry logins
+
+Admins, with a session, **not a token**; the last route is for the project's maintainers too. A
+password goes in and no route returns it. A login is sent only to a runner limited to named
+projects. What each login is for:
+[GETTING_STARTED.md](GETTING_STARTED.md#private-images).
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/registries` | `[{id, registry, username, updated_at, updated_by, grants: [{project_id, project, pull}]}]` |
+| `POST /api/v1/registries` | `{registry, username, password}`, answered `{id}`. `registry` is a host, with its port if any (`docker.io`, `ghcr.io`). `409` if that registry and user have a login |
+| `POST /api/v1/registries/{id}` | `{username, password}`, answered `204`. Grants stay |
+| `POST /api/v1/registries/{id}/delete` | `204`. Its grants go with it |
+| `POST /api/v1/registries/{id}/grants` | `{project_id, pull}`, answered `204`. `pull` is a repository or a pattern, `*` any text. Again for the same project changes the pattern. `409` if the project has another login for that registry |
+| `POST /api/v1/registries/{id}/grants/{project}/delete` | `204` |
+| `GET /api/v1/projects/{id}/registries` | `[{registry, username, pull}]` |
+
+Audited as `registry.created`, `registry.replaced`, `registry.deleted`, `registry.granted` and
+`registry.revoked`.
+
 ## Signing in
 
 For the UI, and for whoever scripts an admin's session. **None of these takes a token.**
@@ -318,6 +355,15 @@ run=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs?limit=1" | j
 curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r '.steps[] | "=== \(.name): \(.state)\n\(.log)"'
 # All of step 1:
 curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run/steps/1/log"
+```
+
+The files a step kept (`artifacts:`), a `.tar.gz`. In `GET /runs/{id}`, `steps[].artifacts` is what
+the step was asked to keep and `steps[].artifact` is `null` or its `size`, `sha256` and `expires_at`:
+
+```sh
+want=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r '.steps[1].artifact.sha256')
+curl -fsS -H "$AUTH" -o files.tar.gz "$FLOWGRID/api/v1/runs/$run/steps/1/artifact"
+echo "$want  files.tar.gz" | sha256sum -c
 ```
 
 From GitHub Actions, with the token in a repository secret (never in the workflow file):

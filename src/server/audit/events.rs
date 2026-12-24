@@ -194,6 +194,26 @@ pub async fn run_started(app: &App, run_id: i64, runner_id: i64) {
     }
 }
 
+/// What a runner was given: after a host is compromised, what to replace. Names, never values.
+pub async fn secrets_sent(app: &App, run_id: i64, runner_id: i64, names: &str) {
+    let done = async {
+        let Some(facts) = names::run_facts(&app.store, &system(), run_id).await? else {
+            return Ok(());
+        };
+        let name = names::runner_name(&app.store, runner_id).await?;
+        let ev = Event::new("run.secrets_sent")
+            .actor(Actor::runner(runner_id, &name))
+            .target(Subject::run(run_id, facts.number))
+            .project(facts.project_id, &facts.project_name)
+            .value(names);
+        put(&app.store, &ev).await
+    }
+    .await;
+    if let Err(error) = done {
+        tracing::warn!(error = %error, run_id, "secrets sent not recorded");
+    }
+}
+
 /// After a run was ended: `state` is how.
 pub async fn run_ended(app: &App, run_id: i64, state: &str, error: &str) {
     let action = match state {

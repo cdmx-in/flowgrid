@@ -62,11 +62,13 @@ An MCP client other than the inspector. No security audit of these parts.
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Bitbucket Cloud | Paste an access token and a read-only clone token (both sealed; runners get only the clone token), pick repositories, polling of branches, tags and open pull requests, one run per change, build status (in progress, successful, failed), fork pull requests `skipped`, the clone token as the clone credential. Same polling code as GitHub (`server/poll.rs`), one `Repo` type in `server/repo.rs` for what differs. Polling is no faster than 700 requests an hour allow. Branches, tags and pull requests are three requests per round: the git `info/refs` design in PLAN.md is **not** built |
 | Webhooks | `POST /api/v1/hooks/<key>` for both forges: per-repository secret, signature checked in constant time before anything is parsed, 1 MiB cap, and then only an immediate fetch of that repository through the poller's code path. Registered through the forge's API when a repository is connected (and retried hourly for those without), removed by *Disconnect*. Only with an `https` `--external-url`. A repository whose hook has delivered is polled every 15 minutes (GitHub) or hour (Bitbucket) instead of every `--poll-secs`, and goes back to the fast rate when the hook is removed or misses a change |
-| Pipeline file | `.flowgrid.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `flowgrid lint`. **`when` filters are not built** |
+| Pipeline file | `.flowgrid.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `flowgrid lint`, `when` run conditions and `[skip ci]` ([what was verified](#run-conditions-what-was-verified)) |
 | Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.flowgrid.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
 | Jenkins importer | `flowgrid migrate jenkins` and Admin > Integrations > Jenkins import (`/mgmt/integrations/jenkins`, admins only): a read-only client, a safe reader of `config.xml`, a reader of declarative Jenkinsfiles that never runs Groovy, a class and coded findings per job, a draft `.flowgrid.yml` read back by the strict parser, a secret scanner, a six-step wizard that previews and then creates projects through the New project code, reports in Markdown and CSV. Eleven `jenkins_` tables, new crate `roxmltree` 0.21.2. Run once, read-only and from the command line, against a real Jenkins (225 jobs, with the first, less strict version of the rules, not repeated); the wizard never. See [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
 | Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
-| Secrets at rest | The GitHub App key, the Bitbucket token and every webhook secret, AES-256-GCM. GitHub installation tokens are kept in memory only |
+| Secrets at rest | The GitHub App key, the Bitbucket token, every webhook secret and every step secret, AES-256-GCM. GitHub installation tokens are kept in memory only |
+| Step secrets | `secrets:` on a script or `browser-test` step. Set on a project's Secrets tab by maintainers, write-only, for every branch, tag and pull request or for listed branches and tags. Masked by the runner and again by the server. Runner protocol 5. Environment secrets, fork approval and `rotate-key` are **not** built. See [SECURITY.md](SECURITY.md#5-secrets) |
+| Registry logins | Private step images from Docker Hub, ghcr.io and other registries. Set by admins under Integrations, sealed, granted per project with a pattern of repositories. A login is sent only to a runner limited to named projects, and the projects of one runner share its images. Runner protocol 5. Tried against a `registry:2` with a password on Docker 29.3.1; **not** against Docker Hub or ghcr.io themselves, and the end-to-end tests run in CI only. Pushing images is **not** built. See [SECURITY.md](SECURITY.md#private-images-on-a-runner) |
 | Log shipping | Step logs, audit events and run events to OpenSearch 2.x, off by default, with a wizard and a status page. Checkpointed, at least once, no duplicates. Daily, monthly or yearly indices. See below |
 | User pages | Home, Account and Help for every signed-in user, over `GET /api/v1/home` and the user's own session list. See below |
 | Health and metrics | `/healthz`, `/readyz`, `flowgrid healthcheck` and an image `HEALTHCHECK`, a token-guarded Prometheus `/metrics`, and an admin-only Health page. Built and tested, **never scraped by a real Prometheus**. See below and [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics) |
@@ -74,7 +76,8 @@ An MCP client other than the inspector. No security audit of these parts.
 | Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout, a name and picture from the provider, a `why` word on the sign-in page for a refusal. **Tried only against a fake provider.** See below |
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
-| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run (a security check can be run again). Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
+| Kept files | `artifacts:` on a step: one `.tar.gz` a step, uploaded by the runner, downloaded from the run page and the API, removed by age. See [below](#kept-files-artifacts-what-was-verified) |
+| Not built | Fork approval, environment secrets and `rotate-key` (Phase 3). Shell executor, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run (a security check can be run again). Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
 | Step timing | Each step's start and end by the server's clock, queue wait and why a run waited, each step's share, median and p90 of the last 20 successful runs of the same trigger, "slower than usual", first run on a runner, pipeline changed. On the run page and `GET /api/v1/runs/{id}/timing`. No model involved. See [AI features](#ai-features-what-was-verified) |
 | AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. Findings of the security check are asked about without a press. **Tried only against fake model servers, never a real model** |
 | MCP server | `POST /mcp` with an API token: list projects and runs, get a run, its timing, a step's log, and with write scope start and cancel. Revision 2026-07-28 and the `initialize` handshake of older ones |
@@ -882,7 +885,29 @@ On 2026-12-22, on one Linux amd64 host, Rust 1.100.1, Docker 29.10.2.
 Also not tried: arm64 since the skeleton, rootless Docker or Podman, and a run with inbound
 internet traffic blocked at a firewall.
 
+## Kept files (artifacts): what was verified
+
+On 2026-12-24, one Linux amd64 host, Docker 29.3.1.
+
+| Check | Result |
+|---|---|
+| Router tests (`server::artifacts_tests`) | Store, download, headers, delete and audit; a wrong length, digest, step or runner leaves nothing; an archive with `../` or an absolute path, or one that unpacks past the limit, is refused; size, project and store limits, the oldest removed and needed ones kept; a step limit above the project's stops the start; one upload a step; a step or run that ends during its upload stores nothing; a row whose file is gone takes it again; who may download and remove; expiry, orphan files; an old runner's run says its files were not kept |
+| Archive and script tests (`runner::archive`, `runner::keep`) | Hostile entries (links, devices, `..`, a second gzip member, long names, pax, data another `tar` would read as headers, data after the end, duplicates); the packing script run by the host's `sh` and GNU tar, without the right to read what a mode forbids, against links, `.git`, line breaks and names that look like options |
+| A real run (real runner, server and Docker) | A step's directory, cache file and `*.md` downloaded and listed; the digest on the page equals the download's; links out of the workspace left out with a line in the log; too large fails the step; nothing matched is noted; a failed step's files are kept; long names and hard links from the image's BusyBox `tar` accepted; a file of mode 000 left out; a cache path turned into `/bin` not mounted (seen to replace the packing container's `sh` without the check); with a full store the step passes and the run says its files were not kept. `tests/e2e.rs`: `a_step_s_files_are_kept_and_downloaded`, `a_full_store_leaves_the_step_passed_and_says_so` |
+| Browser, 1280 and 390 px wide | The run page's Files section and remove dialog, the pipeline view, the step editor with a refused path. No sideways scroll |
+
+**This host cannot create Docker networks**, so for the real runs only, the runner was a temporary
+build, never committed, that put step containers on Docker's default bridge. The packing container,
+upload and download were the code as it is. The rest of `tests/e2e.rs` was not run.
+
+Not tried: Podman or gVisor, an archive of hundreds of MiB, a slow link, a reverse proxy in front.
+The keep container needs `alpine/git`'s `sh`, `find`, `stat`, `readlink` and `tar` (BusyBox).
+
 ## Deviations from the design documents
+
+- Kept files were built on their own, before the rest of Phase 4. One archive per step, not one
+  per run, so that a step's files have one digest and one row. The server reads through each
+  archive to refuse a hostile one, though the design had it opaque: it still writes none out.
 
 - The UI is a React application, not server-rendered pages, at the project owner's request.
 - A runner's labels and capacity are fixed at `register`, not set in the service unit.
@@ -890,8 +915,9 @@ internet traffic blocked at a firewall.
   (`/install/runner.sh`) do, and neither enables or starts it before a registration.
 - The checkout step also runs `chmod -R a+rwX` on the workspace, and steps run with `umask 000`,
   so that images with a non-root user can write. The volume is private to the run.
-- The server speaks **only the current** runner protocol (now 3). The "current and previous"
-  rule starts at the first release: a version 2 runner cannot run a version 3 job.
+- The server speaks **only the current** runner protocol (now 5): upgrade the server, then every
+  runner. A version 3 runner is given no work, because it would run a step without its secrets
+  and print them unmasked.
 - `/github/created` changes state on a GET, because GitHub's redirect is one. A single-use
   `state` protects it. So does `/api/auth/oidc/{id}/callback`, which signs someone in: a
   single-use `state` and a cookie of the browser that started it protect it, and it is in the
@@ -901,7 +927,22 @@ internet traffic blocked at a firewall.
 - A commit without `.flowgrid.yml` creates no run.
 - A second direct dependency on the YAML parser (`granit-parser`, already used by
   `serde-saphyr`) refuses anchors, aliases and tags before deserialisation.
-- `when` filters, listed for v0.1 in PLAN.md section 3 but in no phase's checks, are not built.
+
+## Run conditions: what was verified
+
+`when` (`branch`, `tag`, `trigger`, `paths`) and `[skip ci]`, by the test suite, against the
+**fake** GitHub and Bitbucket: the parser and matcher, the warnings, the comparison base (the last
+passed run of the branch; the base of a pull request into the default branch), every case where the
+changed files are unknown, that a step left out is in no job, the runner's numbering of the steps
+that remain, and that a commit is not reported as passed while another run of the same kind on it
+has not passed.
+
+- **Not tried** against real GitHub or Bitbucket. The compare and diffstat routes are written from
+  their API descriptions.
+- **Not run:** a real runner executing a job with a step left out (no free Docker network). The
+  runner is unchanged: it gets a shorter list of steps.
+- The Jenkins importer does not turn a Jenkins `when` into this one.
+
 ## Known weaknesses
 
 - The AI assistant's redaction is a heuristic, and its answers can be wrong
@@ -1117,8 +1158,8 @@ behaviour was pinned down. LESSONS.md was corrected against source.
 | 0 | Repository and guardrails | M1 | **Done** 2026-12-22 |
 | 1 | Server and native runner | M1 | In progress: 11 of 14 checks, see above |
 | 2 | Pipelines as code + GitHub by polling | M1 | In progress: 10 of 14 checks, see above |
-| 3 | Secrets, roles, fork trust | M2 | Roles, audit and login limit done. Secrets and fork approval not started |
-| 4 | Deploy to end systems | M3 | Not started |
+| 3 | Secrets, roles, fork trust | M2 | Roles, audit and login limit done, project secrets for steps built. Fork approval and environment secrets not started |
+| 4 | Deploy to end systems | M3 | Kept files (`artifacts:`) built, 2 of its checks. Deploy not started |
 | 5 | Bitbucket Cloud | M4 | Connect, polling, statuses, fork rule, budget-aware interval and webhooks built against a fake. Not tried against Bitbucket Cloud. The git `info/refs` design, measuring 10, 25 and 50 repositories, and the 429 check against the real API are open |
 | 6 | v0.1 release | M4 | Not started |
 ## Security review log

@@ -241,7 +241,9 @@
                         "on_failure": "",
                         "uses": "",
                         "with": {},
-                        "headers": {}
+                        "headers": {},
+                        "secrets": [],
+                        "artifacts": []
                       }
                     ],
                     "warnings": []
@@ -582,7 +584,10 @@
                       "log": "Cloning into 'workspace'...\n",
                       "skipped": 0,
                       "stage": "",
-                      "on_failure": ""
+                      "on_failure": "",
+                      "skip_reason": "",
+                      "artifacts": [],
+                      "artifact": null
                     },
                     {
                       "idx": 1,
@@ -592,7 +597,12 @@
                       "log": "",
                       "skipped": 0,
                       "stage": "",
-                      "on_failure": ""
+                      "on_failure": "",
+                      "skip_reason": "",
+                      "artifacts": [
+                        "target/release/api"
+                      ],
+                      "artifact": null
                     }
                   ],
                   "signature": "running0.success.running",
@@ -1052,6 +1062,56 @@
           },
           "404": {
             "description": "A method this server does not have"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/steps/{idx}/artifact": {
+      "get": {
+        "operationId": "getStepArtifact",
+        "summary": "Download the files a step kept",
+        "description": "The files a step named under `artifacts:`, as one `.tar.gz` with their paths in the workspace. A build wrote what is inside: treat it as you would the build. A step's `artifact` in the run's answer holds the size and the SHA-256 to check it against.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/StepIdx"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -1565,7 +1625,7 @@
               "object",
               "null"
             ],
-            "description": "What `pipeline` says when read, or null without a text. `problem` is what stops it from running: null, or `line`, `message`, `step` (from 0, or null) and `field` (`name`, `image`, `run`, `timeout` or null). `warnings` never block: at most 50 of `step`, `field`, `line`, `code` and `message`. Lines count from 1",
+            "description": "What `pipeline` says when read, or null without a text. `problem` is what stops it from running: null, or `line`, `message`, `step` (from 0, or null) and `field` (`name`, `stage`, `uses`, `image`, `run`, `with`, `headers`, `on_failure`, `timeout`, `artifacts` or null). `warnings` never block: at most 50 of `step`, `field`, `line`, `code` and `message`. Lines count from 1",
             "properties": {
               "problem": {
                 "type": [
@@ -1629,6 +1689,54 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "when": {
+                      "type": "object",
+                      "description": "The step's conditions; left out when it has none",
+                      "properties": {
+                        "branch": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "tag": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "trigger": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "paths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "when_odd": {
+                      "type": "boolean",
+                      "description": "`when` is written in a way the step editor cannot hold. Left out when false"
+                    },
+                    "secrets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Names of the project's secrets the step is given. The values are never returned"
+                    },
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Paths of the workspace whose files are kept when the step ends"
                     }
                   }
                 }
@@ -1783,6 +1891,47 @@
               "ignore"
             ],
             "description": "What a failure does. Empty: the run ends. continue: the rest run and the run fails. ignore: the rest run and it can succeed"
+          },
+          "skip_reason": {
+            "type": "string",
+            "description": "Why the step's `when` left it out of this run, such as `no changed file matches src/**`; its state is then skipped. Empty: the step is part of the run"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths of the workspace whose files the step was to keep. Empty: none"
+          },
+          "artifact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The stored archive of those files, at `/api/v1/runs/{id}/steps/{idx}/artifact`. null: there is none",
+            "properties": {
+              "size": {
+                "type": "integer",
+                "description": "Bytes of the .tar.gz"
+              },
+              "sha256": {
+                "type": "string",
+                "description": "Of the .tar.gz, 64 hex digits"
+              },
+              "expires_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "Unix seconds, when retention removes it. null: it stays until someone deletes it"
+              }
+            },
+            "required": [
+              "size",
+              "sha256",
+              "expires_at"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1793,7 +1942,10 @@
           "log",
           "skipped",
           "stage",
-          "on_failure"
+          "on_failure",
+          "skip_reason",
+          "artifacts",
+          "artifact"
         ],
         "additionalProperties": false
       },

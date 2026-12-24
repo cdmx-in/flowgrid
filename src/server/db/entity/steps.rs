@@ -17,6 +17,7 @@ pub struct Model {
     pub finished_at: Option<i64>,
     pub reported_at: Option<i64>,
     pub unscanned: i64,
+    pub skip_reason: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -4,6 +4,7 @@
 //! repository to be polled now (`ask`), and a repository whose hook has delivered is polled
 //! rarely (`interval`). Nothing here reads a webhook's payload.
 
+use super::db::runs::{self, Like};
 use super::db::{self, Access};
 use super::queue::PROJECT_CHECKS_CAP;
 use super::repo::{Repo, Status};
@@ -229,12 +230,64 @@ pub struct Seen {
     pub pull: Option<answers::Pull>,
 }
 
+/// The paths a push or a pull request changed, for steps that run only `when` some did.
+/// `None` when that cannot be told, and then no step is left out for its paths.
+async fn changed(
+    app: &App,
+    access: &Access,
+    project: &Project,
+    repo: &str,
+    seen: &Seen,
+    head: &str,
+    token: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let base = match &seen.pull {
+        Some(pull) => pull.base.clone(),
+        // Since the last commit of this branch that was built and passed, not the last one
+        // seen: what failed, or was not built, since then is not forgotten.
+        None if seen.kind == "branch" => {
+            let like = Like {
+                project_id: project.id,
+                before: i64::MAX,
+                kind: seen.kind,
+                ref_name: &seen.name,
+                gate: "",
+                pool: "build",
+                limit: 1,
+            };
+            let last = runs::baseline(&app.store, access, like).await;
+            let last = last.map_err(other)?.into_iter().next();
+            last.map(|run| run.sha).unwrap_or_default()
+        }
+        // A tag says nothing about what it is new against.
+        None => String::new(),
+    };
+    // The same commit again (a branch put back) would read as no change at all.
+    if base.is_empty() || base == head {
+        return Ok(None);
+    }
+    match project
+        .repo
+        .changed(app, repo, &base, head, seen.pull.as_ref(), token)
+        .await
+    {
+        Ok(files) => Ok(files),
+        Err(error @ Error::RateLimited(_)) => Err(error),
+        Err(error) => {
+            tracing::warn!(
+                project_id = project.id,
+                %error,
+                "changed files unknown: no step is left out for its paths"
+            );
+            Ok(None)
+        }
+    }
+}
+
 /// A change as the forge lists it, made whole: the branch, and the commit in full.
 struct Change {
+    /// `run.fork`: nothing of a fork is fetched or parsed. Approval arrives with roles.
     run: queue::NewRun,
-    /// A pull request from a fork: nothing of it is fetched or parsed. Approval arrives with
-    /// roles.
-    fork: bool,
     /// The commit, once it has been asked for.
     commit: Option<answers::Commit>,
 }
@@ -259,17 +312,16 @@ impl Change {
             },
             ..queue::NewRun::default()
         };
-        let mut fork = false;
         if let Some(pull) = &seen.pull {
             run.branch.clone_from(&pull.branch);
             run.author.clone_from(&pull.author);
             run.message.clone_from(&pull.title);
-            fork = pull.fork;
+            run.fork = pull.fork;
         }
         // A head that is only the start of a hash (Bitbucket's pull requests) is made whole
         // first.
         let mut commit = None;
-        if !fork && run.sha.len() < 40 {
+        if !run.fork && run.sha.len() < 40 {
             let (full, found) = project.repo.commit(app, repo, &run.sha, token).await?;
             // What the forge says must still be the commit the list named.
             if !full.starts_with(&run.sha) {
@@ -280,7 +332,7 @@ impl Change {
             run.sha = full;
             commit = Some(found);
         }
-        Ok(Change { run, fork, commit })
+        Ok(Change { run, commit })
     }
 
     /// Fills in the commit's author and message, asking once.
@@ -303,15 +355,17 @@ impl Change {
     }
 
     /// What the change becomes by the repository's pipeline file. `None` if the commit has
-    /// none.
+    /// none. Which steps it leaves out is written into the run.
     async fn build(
         &mut self,
         app: &App,
+        access: &Access,
         project: &Project,
         repo: &str,
+        seen: &Seen,
         token: &str,
     ) -> Result<Option<queue::Plan>, Error> {
-        if self.fork {
+        if self.run.fork {
             let why = "pull request from a fork: not run";
             return Ok(Some(queue::Plan::Skipped(why)));
         }
@@ -322,8 +376,26 @@ impl Change {
             return Ok(None);
         };
         self.describe(app, project, repo, token).await?;
+        // A build's alone: a commit does not ask out of its check.
+        if self.commit.as_ref().is_some_and(|c| c.skip_ci) {
+            let why = "[skip ci] in the commit message: nothing is built";
+            return Ok(Some(queue::Plan::Skipped(why)));
+        }
         Ok(Some(match pipeline::parse(&file, app.max_step_timeout) {
-            Ok(p) => queue::Plan::Run(p),
+            Ok(p) => {
+                // Asked only when a step wants to know.
+                let files = if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
+                    changed(app, access, project, repo, seen, &self.run.sha, token).await?
+                } else {
+                    None
+                };
+                self.run.skips = p.skips(pipeline::Change {
+                    kind: self.run.kind,
+                    ref_name: &self.run.ref_name,
+                    files: files.as_deref(),
+                });
+                queue::Plan::Run(p)
+            }
             Err(e) => queue::Plan::Invalid(e.to_string()),
         }))
     }
@@ -340,7 +412,7 @@ impl Change {
         token: &str,
         on_default: bool,
     ) -> Result<bool, Error> {
-        if self.fork {
+        if self.run.fork {
             return Ok(false);
         }
         let again = checked(app, project.id, &self.run.sha)
@@ -567,7 +639,11 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         if unchecked && app.clock.lock().is_ok_and(|c| c.built.contains(&ref_at)) {
             continue;
         }
-        let plan = or_next!(change.build(app, project, &name, &token).await);
+        let plan = or_next!(
+            change
+                .build(app, access, project, &name, item, &token)
+                .await
+        );
         let tx = app.store.begin().await?;
         let mut inserted = None;
         if let Some(plan) = &plan {
@@ -768,13 +844,17 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
         if repo.blocked_until(app).is_some() || app.status_paused(row.project) {
             continue;
         }
+        // What is recorded is the run's own status; what is sent may be that of the run that
+        // holds it back. That run is due whenever it moves, and finds nothing to hold it then,
+        // so the success goes out from there.
         let status = status_of(&row.state);
+        let (run, number, state) = match (row.held_by, row.held_number, &row.held_state) {
+            (Some(run), Some(number), Some(state)) => (run, number, state.as_str()),
+            _ => (row.run, row.number, row.state.as_str()),
+        };
         // A check has one status a commit, whatever showed the commit, and says what it found.
         let (context, description) = if row.gate.is_empty() {
-            (
-                row.kind.as_str(),
-                format!("run #{}: {}", row.number, row.state),
-            )
+            (row.kind.as_str(), format!("run #{number}: {state}"))
         } else {
             // Only the server's own words are published: a runner's error can name its hosts.
             let said = match (row.judged, row.state.as_str()) {
@@ -787,13 +867,13 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
             (row.gate.as_str(), format!("run #{}: {said}", row.number))
         };
         let update = Status {
-            state: status,
+            state: status_of(state),
             context: format!("flowgrid/{context}"),
             description,
             url: app
                 .external_url
                 .as_ref()
-                .map(|url| format!("{url}/runs/{}", row.run)),
+                .map(|url| format!("{url}/runs/{run}")),
         };
         let sent = async {
             let token = repo.token(app).await?;

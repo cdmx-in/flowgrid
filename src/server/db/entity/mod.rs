@@ -8,6 +8,7 @@ pub mod ai_settings;
 pub mod api_settings;
 pub mod api_token_projects;
 pub mod api_tokens;
+pub mod artifacts;
 pub mod audit_chain;
 pub mod audit_changes;
 pub mod audit_entries;
@@ -45,9 +46,13 @@ pub mod project_hooks;
 pub mod project_labels;
 pub mod project_polls;
 pub mod project_refs;
+pub mod project_secret_refs;
+pub mod project_secrets;
 pub mod project_url_sources;
 pub mod projects;
 pub mod registration_tokens;
+pub mod registry_grants;
+pub mod registry_logins;
 pub mod run_findings;
 pub mod runner_labels;
 pub mod runner_projects;
@@ -73,6 +78,7 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<api_settings::Entity>(),
         describe::<api_token_projects::Entity>(),
         describe::<api_tokens::Entity>(),
+        describe::<artifacts::Entity>(),
         describe::<audit_chain::Entity>(),
         describe::<audit_changes::Entity>(),
         describe::<audit_entries::Entity>(),
@@ -110,9 +116,13 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<project_labels::Entity>(),
         describe::<project_polls::Entity>(),
         describe::<project_refs::Entity>(),
+        describe::<project_secret_refs::Entity>(),
+        describe::<project_secrets::Entity>(),
         describe::<project_url_sources::Entity>(),
         describe::<projects::Entity>(),
         describe::<registration_tokens::Entity>(),
+        describe::<registry_grants::Entity>(),
+        describe::<registry_logins::Entity>(),
         describe::<run_findings::Entity>(),
         describe::<runner_labels::Entity>(),
         describe::<runner_projects::Entity>(),

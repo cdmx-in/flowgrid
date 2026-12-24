@@ -236,6 +236,20 @@ impl Client {
         answers::commit(&body).map_err(|e| other(anyhow::anyhow!(e)))
     }
 
+    /// What `head` changed since it left `base`.
+    pub async fn compare(
+        &self,
+        repo: &str,
+        base: &str,
+        head: &str,
+        token: &str,
+    ) -> Result<answers::Compared, Error> {
+        // The files come whole with the first page; one commit of the other list is enough.
+        let path = format!("/repos/{repo}/compare/{base}...{head}?per_page=1");
+        let body = self.get(&path, token).await?;
+        answers::compare(&body).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
     pub async fn status(
         &self,
         repo: &str,

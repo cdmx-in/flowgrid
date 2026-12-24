@@ -84,7 +84,8 @@ test("DataTable: the table, the pages, the sort, the filters and the selection",
   assert.match(html, /<th scope="col" class="col-p1  grow card-lead"/);
   assert.match(html, /<th scope="col"[^>]*aria-sort="none"/);
   assert.match(html, /Showing 1 to 10 of 25/);
-  assert.match(html, /Page 1 of 3/);
+  // "Page" is a span of its own: a phone leaves it to a screen reader.
+  assert.match(html, /Page <\/span>1 of 3</);
   assert.equal((html.match(/<tr id="row-t-/g) ?? []).length, 10);
   assert.match(html, /aria-label="Select person01"/);
   assert.match(html, /aria-label="Select this page"/);
@@ -111,7 +112,7 @@ test("DataTable: the table, the pages, the sort, the filters and the selection",
   assert.match(html, /Clear filters/);
   // A page past the end is the last page.
   shim("?size=10&page=99");
-  assert.match(draw(table()), /Page 3 of 3/);
+  assert.match(draw(table()), /Page <\/span>3 of 3</);
   // Garbage in the address is ignored.
   shim("?size=7&sort=-nope&f.role=root&page=x");
   assert.match(draw(table()), /Showing 1 to 25 of 25/);
@@ -196,6 +197,72 @@ test("SessionList: the device in words and the whole user agent, how it was sign
   assert.match(html, /aria-label="Revoke Unknown browser, unknown address"/);
 });
 
+test("SecretDialog: who may read it is chosen, never assumed, and the value is never filled in", () => {
+  const { SecretDialog } = components;
+  const dialog = (props) => draw(h(SecretDialog, { id: "1", url: false, open: true, onClose() {}, onSaved: async () => {}, ...props }));
+  let html = dialog();
+  assert.match(html, /Every branch, tag and pull request of this repository/);
+  assert.match(html, /Only these branches and tags/);
+  assert.equal((html.match(/type="radio" name="reach"/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /checked=""/);
+  for (const hint of [
+    "Anyone who can push to this repository can read an unlimited secret.",
+    "Tags limit nothing unless the forge protects them.",
+    "Runs that get a limited secret use no cache.",
+  ]) assert.ok(html.includes(hint), hint);
+  // Replacing: the name is fixed, the value empty, the choice still to be made, and what holds now is said.
+  html = dialog({ secret: { name: "NPM_TOKEN", only: [{ kind: "tag", pattern: "v*" }], updated_at: 1, updated_by: "" } });
+  assert.match(html, /<input[^>]*readOnly=""[^>]*value="NPM_TOKEN"|<input[^>]*value="NPM_TOKEN"[^>]*readOnly=""/);
+  assert.match(html, /<textarea[^>]*><\/textarea>/);
+  assert.match(html, /Now: tag v\*\./);
+  assert.doesNotMatch(html, /checked=""/);
+  // A project added by URL has no branches to limit to.
+  html = dialog({ url: true });
+  assert.doesNotMatch(html, /type="radio"|Only these branches/);
+  assert.match(html, /can read an unlimited secret/);
+});
+
+test("secretBody: what is sent, and what is not", () => {
+  const { secretBody } = components;
+  const form = (over) => ({ name: "NPM_TOKEN", value: "12345678", reach: "every", only: [{ kind: "branch", pattern: "" }], ...over });
+  assert.deepEqual(secretBody(form(), false, false), { name: "NPM_TOKEN", value: "12345678", only: [], replace: false });
+  assert.deepEqual(secretBody(form({ reach: "only", only: [{ kind: "branch", pattern: " release/* " }, { kind: "tag", pattern: "" }] }), true, false),
+    { name: "NPM_TOKEN", value: "12345678", only: [{ kind: "branch", pattern: "release/*" }], replace: true });
+  // "Only these" with nothing listed must not turn into "every branch".
+  assert.match(secretBody(form({ reach: "only" }), false, false), /at least one/);
+  assert.match(secretBody(form({ reach: "" }), false, false), /Choose/);
+  assert.deepEqual(secretBody(form({ reach: "" }), false, true).only, []);
+  // A project disconnected from its forge: a replace would send no limits, and so remove them.
+  const limited = form({ reach: "", only: [{ kind: "branch", pattern: "main" }] });
+  assert.match(secretBody(limited, true, true), /delete it and add it again/);
+  assert.deepEqual(secretBody(form({ reach: "" }), true, true).only, []);
+  const two = [{ kind: "branch", pattern: "main" }, { kind: "branch", pattern: "main" }];
+  assert.match(secretBody(form({ reach: "only", only: two }), false, false), /twice/);
+  assert.match(secretBody(form({ reach: "only", only: Array.from({ length: 21 }, (_, i) => ({ kind: "tag", pattern: `v${i}` })) }), false, false), /At most 20/);
+  for (const name of ["", "npm", "1A", "A-B", "A".repeat(65)]) assert.match(secretBody(form({ name }), false, false), /capital letters/, name);
+  for (const name of ["CI", "PATH", "HOME", "FLOWGRID_X", "FG_X", "GIT_X"]) assert.match(secretBody(form({ name }), false, false), /reserved/, name);
+  assert.equal(typeof secretBody(form({ name: "CIRCLE" }), false, false), "object");
+  // Bytes, not characters.
+  for (const value of ["1234567", "x".repeat(16385)]) assert.match(secretBody(form({ value }), false, false), /8 bytes to 16 KiB/);
+  assert.equal(typeof secretBody(form({ value: "é".repeat(4) }), false, false), "object");
+  assert.match(secretBody(form({ value: "1234567\0" }), false, false), /NUL/);
+});
+
+test("StepSecrets: a name the project has not set is warned of, and nothing is where the names are not known", () => {
+  const { StepSecrets } = components;
+  const field = (props) => draw(h(StepSecrets, { value: ["NPM_TOKEN", "MISSING"], onChange() {}, ...props }));
+  assert.match(field(), /value="NPM_TOKEN, MISSING"/);
+  assert.doesNotMatch(field(), /Not set in this project/);
+  assert.match(field({ known: ["NPM_TOKEN"] }), /Not set in this project: MISSING\. The step fails until it is\./);
+  assert.doesNotMatch(field({ known: ["NPM_TOKEN", "MISSING"] }), /Not set/);
+});
+
+test("ProjectTabs: Secrets is there only for who keeps them", () => {
+  const { ProjectTabs } = components;
+  assert.doesNotMatch(draw(h(ProjectTabs, { id: "1", at: "runs" })), /Secrets/);
+  assert.match(draw(h(ProjectTabs, { id: "1", at: "secrets", secrets: true })), /href="\/projects\/1\?tab=secrets"[^>]*aria-current="page"/);
+});
+
 // A server render draws each state once, so it cannot see a hook that only some renders reach.
 test("DataTable: every hook runs before it can return early", () => {
   const src = readFileSync(new URL("../src/datatable.tsx", import.meta.url), "utf8");
@@ -203,4 +270,46 @@ test("DataTable: every hook runs before it can return early", () => {
   const early = body.indexOf("  if (error) {");
   assert.ok(early > 0);
   assert.doesNotMatch(body.slice(early, body.indexOf("\n}\n")), /\buse[A-Z]\w*[(<]/);
+});
+
+test("LoginDialog: the token is never filled in, and each registry says which token to make", () => {
+  const { LoginDialog, registryName } = components;
+  const dialog = (login) => draw(h(LoginDialog, { open: true, login, onClose() {}, onSaved: async () => {} }));
+  let html = dialog();
+  assert.match(html, /type="password"[^>]* value=""/);
+  assert.match(html, /Repository Read-only/);
+  // Replacing: the registry is fixed, the user is filled in, the token is not.
+  html = dialog({ id: 1, registry: "ghcr.io", username: "acme-bot", updated_at: 1, updated_by: "", grants: [] });
+  assert.match(html, /Replace the login for GitHub \(ghcr\.io\)/);
+  assert.match(html, /value="acme-bot"/);
+  assert.match(html, /type="password"[^>]* value=""/);
+  assert.match(html, /classic personal access token \(ghp_\) with read:packages/);
+  assert.equal(registryName("docker.io"), "Docker Hub");
+  assert.equal(registryName("registry.example.com:5000"), "registry.example.com:5000");
+});
+
+test("GrantsDialog: who may pull what, and who can then read it", () => {
+  const { GrantsDialog } = components;
+  const login = { id: 1, registry: "docker.io", username: "acme-bot", updated_at: 1, updated_by: "", grants: [{ project_id: 2, project: "api", pull: "acme/*" }] };
+  const html = draw(h(GrantsDialog, { login, projects: [{ id: 2, name: "api" }], onClose() {}, onChanged: async () => {} }));
+  assert.match(html, /Anyone who can push to a granted project/);
+  assert.match(html, /Projects that share a runner can run each other&#x27;s private images\./);
+  assert.match(html, /<code class="wrap">acme\/\*<\/code>/);
+  assert.match(html, /aria-label="Revoke from api"/);
+  // Nothing is chosen for them.
+  assert.match(html, /Choose a project/);
+});
+
+test("ScopeDialog: says who shares what, and a limited runner that would serve more is warned about", () => {
+  const { ScopeDialog, widens } = components;
+  const runner = { id: 1, name: "build-01", restricted: true, projects: [2] };
+  const html = draw(h(ScopeDialog, { runner, projects: [{ id: 2, name: "api" }], onClose() {}, onSaved: async () => {} }));
+  assert.match(html, /Projects that share a runner can run each other&#x27;s private images\./);
+  assert.doesNotMatch(html, /remove the pulled images/);
+  // Widened, or given a project it did not have. Not: the same, fewer, or an open runner being limited.
+  assert.ok(widens(runner, false, [2]));
+  assert.ok(widens(runner, true, [2, 3]));
+  assert.ok(!widens(runner, true, [2]));
+  assert.ok(!widens(runner, true, []));
+  assert.ok(!widens({ restricted: false, projects: [] }, true, [2]));
 });

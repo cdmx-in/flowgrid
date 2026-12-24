@@ -48,7 +48,11 @@ function TokenDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
   );
 }
 
-function ScopeDialog({ runner, projects, onClose, onSaved }: { runner: Runner | null; projects: ProjectRow[]; onClose: () => void; onSaved: () => Promise<void> }) {
+/** A limited runner that would serve more: what it pulled for its projects is still on its host, for the new ones to run. */
+export const widens = (runner: Pick<Runner, "restricted" | "projects">, restricted: boolean, picked: number[]) =>
+  runner.restricted && (!restricted || picked.some((id) => !runner.projects.includes(id)));
+
+export function ScopeDialog({ runner, projects, onClose, onSaved }: { runner: Runner | null; projects: ProjectRow[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [restricted, setRestricted] = useState(false);
   const [picked, setPicked] = useState<number[]>([]);
   const [seen, setSeen] = useState<number | null>(null);
@@ -61,12 +65,14 @@ function ScopeDialog({ runner, projects, onClose, onSaved }: { runner: Runner | 
       footer={<><button type="button" onClick={close} disabled={action.busy}>Cancel</button>
         <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () => { await api(`/runners/${runner!.id}/projects`, { restricted, projects: picked }); await onSaved(); close(); })}>Save</button></>}>
       <div className="stack">
+        <p className="muted">Only a runner limited to named projects is sent registry logins. Projects that share a runner can run each other's private images.</p>
         <label className="check"><input type="checkbox" checked={restricted} onChange={(e) => setRestricted(e.target.checked)} />Only the projects ticked below</label>
         <fieldset className="grants" disabled={!restricted}><legend>Projects</legend>
           {projects.map((p) => (
             <label key={p.id} className="check"><input type="checkbox" checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} />{p.name}</label>
           ))}
         </fieldset>
+        {runner && widens(runner, restricted, picked) && <p className="notice" role="status">Before you save: pause the runner, let its runs finish, then remove the pulled images from its host.</p>}
       </div>
     </Dialog>
   );

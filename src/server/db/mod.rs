@@ -15,6 +15,7 @@
 
 pub mod access;
 pub mod ai;
+pub mod artifacts;
 pub mod audit;
 pub mod bitbucket;
 mod entity;
@@ -25,10 +26,12 @@ pub mod health;
 pub mod jenkins;
 pub mod notify;
 pub mod projects;
+pub mod registries;
 pub mod runners;
 pub mod runs;
 pub mod runs_home;
 pub mod runs_list;
+pub mod secrets;
 pub mod sessions;
 pub mod shipping;
 pub mod sql;

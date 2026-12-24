@@ -12,7 +12,7 @@ use crate::server::auth::Role;
 use sea_orm::FromQueryResult;
 
 /// The rule of something a runner may do for a project it serves, and a user only with `min`.
-fn guard(q: &mut Sql, access: &Access, project: &'static str, min: Role) {
+pub(super) fn guard(q: &mut Sql, access: &Access, project: &'static str, min: Role) {
     if matches!(access, Access::Runner { .. }) {
         q.push_within(access, project);
     } else {
@@ -40,6 +40,8 @@ pub struct NewRun<'a> {
     pub sha: &'a str,
     pub author: &'a str,
     pub message: &'a str,
+    /// A pull request from a fork.
+    pub fork: bool,
     pub now: i64,
     pub finished: Option<i64>,
     /// `''` unless the server made it as a check: then the gate.
@@ -103,20 +105,21 @@ pub async fn queued_total(c: &impl Conn, pool: &str) -> Result<i64> {
     )
 }
 
-/// Makes the run, numbered after the project's newest, and its steps (the names, in order, all
-/// `queued`). `None` if the change already has a run (a unique index says so) or the project is
+/// Makes the run, numbered after the project's newest, and its steps, in order: of each the name
+/// and why it is not run. A step with no such reason is `queued`, the others `skipped`. `None` if
+/// the change already has a run (a unique index says so) or the project is
 /// not there for this access: the number comes from the same statement, so two runs cannot
 /// share one.
 pub async fn create(
     c: &impl Conn,
     access: &Access,
     run: &NewRun<'_>,
-    steps: &[&str],
+    steps: &[(&str, &str)],
 ) -> Result<Option<i64>> {
     let row: Option<Id> = Sql::new(
         "INSERT OR IGNORE INTO runs \
            (project_id, state, created_at, finished_at, error, job, kind, ref_name, branch, sha, \
-            author, message, gate, pool, on_default_at, by_hand, number) \
+            author, message, fork, gate, pool, on_default_at, by_hand, number) \
          SELECT ",
     )
     .bind(run.project_id)
@@ -143,6 +146,8 @@ pub async fn create(
     .text(", ")
     .bind(run.message)
     .text(", ")
+    .bind(run.fork)
+    .text(", ")
     .bind(run.gate)
     .text(", ")
     .bind(run.pool)
@@ -162,14 +167,23 @@ pub async fn create(
         return Ok(None);
     };
     // The steps belong to the run just made, which the statement above let in.
-    for (index, name) in (0i64..).zip(steps) {
-        Sql::new("INSERT INTO steps (run_id, step_index, name, state) VALUES (")
+    for (index, &(name, skip_reason)) in (0i64..).zip(steps) {
+        let state = if skip_reason.is_empty() {
+            "queued"
+        } else {
+            "skipped"
+        };
+        Sql::new("INSERT INTO steps (run_id, step_index, name, state, skip_reason) VALUES (")
             .bind(row.id)
             .text(", ")
             .bind(index)
             .text(", ")
-            .bind(*name)
-            .text(", 'queued')")
+            .bind(name)
+            .text(", ")
+            .bind(state)
+            .text(", ")
+            .bind(skip_reason)
+            .text(")")
             .exec(c)
             .await?;
     }
@@ -187,6 +201,9 @@ pub struct Claimable {
     pub ref_name: String,
     pub branch: String,
     pub sha: String,
+    pub fork: bool,
+    /// `''` for a build, else the gate this run judges: it is given no secret and no login.
+    pub gate: String,
     pub number: i64,
     pub project_id: i64,
     pub repo_url: String,
@@ -196,6 +213,8 @@ pub struct Claimable {
     pub github_repo_id: Option<i64>,
     pub bitbucket_repo: Option<String>,
     pub workspace: Option<String>,
+    /// Whether the runner that asks is limited to named projects.
+    pub restricted: bool,
 }
 
 /// The next queued run this runner may take, if any: one of the runner's own pool, whose
@@ -210,14 +229,19 @@ pub async fn next_claimable(
 ) -> Result<Option<Claimable>> {
     Sql::new(
         "SELECT r.id AS id, r.job AS job, r.kind AS kind, r.ref_name AS ref_name, \
-                r.branch AS branch, r.sha AS sha, r.number AS number, \
+                r.branch AS branch, r.sha AS sha, r.fork AS fork, r.gate AS gate, r.number AS number, \
                 p.id AS project_id, \
                 (SELECT repo_url FROM project_repo_urls WHERE project_id = p.id) AS repo_url, \
                 CASE p.source_kind WHEN 'url' THEN '' ELSE p.source_kind END AS forge, \
                 g.github_installation_id AS github_installation, \
                 g.github_repo_id AS github_repo_id, \
                 b.bitbucket_repo_uuid AS bitbucket_repo, \
-                (SELECT slug FROM bitbucket_workspace) AS workspace \
+                (SELECT slug FROM bitbucket_workspace) AS workspace, \
+                (SELECT restricted FROM runners WHERE id = ",
+    )
+    .bind(runner_id)
+    .text(
+        ") AS restricted \
          FROM runs r \
          JOIN projects p ON p.id = r.project_id \
          LEFT JOIN project_github_sources g ON g.project_id = p.id \
@@ -259,12 +283,14 @@ pub async fn next_claimable(
 }
 
 /// Gives the queued run to the runner, if it still can have it: one statement, so that pause,
-/// revoke, cancel, capacity and another runner's claim cannot race with it. Starts the run in the
-/// same statement.
+/// revoke, cancel, capacity, a change of the runner's scope and another runner's claim cannot race
+/// with it. `restricted` is as the claim read it, as what it sends depends on it. Starts the run in
+/// the same statement.
 pub async fn take(
     c: &impl Conn,
     access: &Access,
     runner_id: i64,
+    restricted: bool,
     run_id: i64,
     lease_until: i64,
     now: i64,
@@ -289,8 +315,10 @@ pub async fn take(
                 < (SELECT capacity FROM runners WHERE id = ",
         )
         .bind(runner_id)
+        .text(" AND paused = 0 AND revoked = 0 AND restricted = ")
+        .bind(restricted)
         .text(
-            " AND paused = 0 AND revoked = 0) \
+            ") \
               AND ((SELECT restricted FROM runners WHERE id = ",
         )
         .bind(runner_id)
@@ -393,23 +421,27 @@ pub async fn held_state(
     Ok(row.map(|r| r.state))
 }
 
-/// Whether the run has a step with this index.
-pub async fn step_exists(
-    c: &impl Conn,
-    access: &Access,
-    run_id: i64,
-    step_index: i64,
-) -> Result<bool> {
-    let found: Option<i64> = Sql::new(
-        "SELECT s.step_index FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ",
+/// What a running run was built from: the server works out from it again, after a restart, what
+/// it hides in the run's log.
+#[derive(FromQueryResult)]
+pub struct Built {
+    pub project_id: i64,
+    pub job: String,
+    pub kind: String,
+    pub ref_name: String,
+    pub fork: bool,
+    pub gate: String,
+}
+
+pub async fn built(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Built>> {
+    Sql::new(
+        "SELECT project_id, job, kind, ref_name, fork, gate FROM runs \
+         WHERE state = 'running' AND id = ",
     )
     .bind(run_id)
-    .text(" AND s.step_index = ")
-    .bind(step_index)
-    .within(access, "r.project_id")
-    .scalar(c)
-    .await?;
-    Ok(found.is_some())
+    .within(access, "project_id")
+    .one(c)
+    .await
 }
 
 /// Sets how a step stands, if it had not ended: `true` the first time. `running` stamps the
@@ -679,6 +711,7 @@ fn like(mut q: Sql, access: &Access, like: Like<'_>) -> Sql {
 
 #[derive(Clone, Debug, FromQueryResult)]
 pub struct Baseline {
+    pub sha: String,
     pub job: String,
     pub created_at: i64,
     pub started_at: Option<i64>,
@@ -688,8 +721,8 @@ pub struct Baseline {
 /// Newest first.
 pub async fn baseline(c: &impl Conn, access: &Access, of: Like<'_>) -> Result<Vec<Baseline>> {
     let q = Sql::new(
-        "SELECT b.job AS job, b.created_at AS created_at, b.started_at AS started_at, \
-                b.finished_at AS finished_at FROM runs b",
+        "SELECT b.sha AS sha, b.job AS job, b.created_at AS created_at, \
+                b.started_at AS started_at, b.finished_at AS finished_at FROM runs b",
     );
     like(q, access, of).all(c).await
 }
@@ -943,13 +976,16 @@ pub struct StepRow {
     pub exit_code: Option<i64>,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Why `when` left the step out; empty for a step of the job.
+    pub skip_reason: String,
 }
 
 /// The steps of a run, in order.
 pub async fn steps(c: &impl Conn, access: &Access, run_id: i64) -> Result<Vec<StepRow>> {
     Sql::new(
         "SELECT s.step_index AS idx, s.name AS name, s.state AS state, s.exit_code AS exit_code, \
-                s.started_at AS started_at, s.finished_at AS finished_at \
+                s.started_at AS started_at, s.finished_at AS finished_at, \
+                s.skip_reason AS skip_reason \
          FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ",
     )
     .bind(run_id)

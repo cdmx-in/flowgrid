@@ -9,6 +9,7 @@ steps:                     # in order, each in its own container, stopping at th
     image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
     run: CARGO_HOME=$PWD/.cargo-home cargo test --locked
     timeout: 30m           # optional: s, m or h, at most the server's --max-step-timeout (1h)
+    artifacts: [target/nextest, "*.log"]   # optional: files to download from the run
 `;
 
 /** What a queued run says it waits for, and what to do about it. The words are the server's own

@@ -1,6 +1,6 @@
 // The small parts the audit log, the activity pages and the dialog share: the address, the
 // sentence, who, when, and how an outcome looks.
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { usePlaced } from "./menu";
 import { actorLabel, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
@@ -75,10 +75,9 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
   return <UserAvatar user={{ email: name }} />;
 }
 
-/** An address too long for its column breaks after the "@", not in the middle of a word. */
+/** An address too long for its column breaks after an "@" or a "/", not in the middle of a word. */
 export function breakable(name: string): ReactNode {
-  const [user, ...host] = name.split("@");
-  return host.length ? <>{user}@<wbr />{host.join("@")}</> : name;
+  return name.split(/(?<=[@/])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
 }
 
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {

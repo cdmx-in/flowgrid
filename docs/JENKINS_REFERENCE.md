@@ -93,7 +93,7 @@ pipeline graph and REST API plugins.
 | `triggers`: `cron`, `pollSCM`, `upstream` | `ast: ModelASTTriggers.java`, `job: properties/PipelineTriggersJobProperty.java` | v0.1 polling / v0.2 cron | Polling is built in and always on. Schedules are read from the default branch only |
 | `tools` (auto-installed JDK, Maven and so on) | `ast: ModelASTTools.java`, `core: hudson/tools/ToolInstallation.java` | No | The image is the toolchain |
 | `libraries` (shared Groovy libraries) | `ast: ModelASTLibraries.java` | No | No scripting. Share a script or an image |
-| `when`: branch, tag, building tag, change request, changeset, changelog, environment, equals, triggered by, restarted run, all/any/not | `decl: when/impl/` | v0.1 subset | v0.1: branch, event, tag. Paths changed v0.2 |
+| `when`: branch, tag, building tag, change request, changeset, changelog, environment, equals, triggered by, restarted run, all/any/not | `decl: when/impl/` | v0.1 subset | `when`: branch, tag, trigger, paths. The importer does not convert `when` yet |
 | `when { expression }` and `script` blocks | `decl: when/impl/ExpressionConditional.java` | No | No expression language, by design |
 | `post`: always, success, failure, unstable, unsuccessful, changed, fixed, regression, aborted, cleanup, not built | `decl` module, `src/main/groovy/.../model/conditions/` | v0.2 | `when: { status: failure }` or `always`. **Missing from the first plan** |
 | `parallel` stages and `failFast` | `cps: steps/ParallelStep.java`, `ast: ModelASTParallel.java` | v0.3 | Moved up from "later". Same runner, shared workspace |
@@ -136,8 +136,8 @@ deploys), `build` (Later), `lock` and
 | Per-job trigger token in the URL | `core: hudson/model/BuildAuthorizationToken.java` | No | Scoped API tokens instead |
 | Cause recorded: user, timer, SCM, upstream, remote | `core: hudson/model/Cause.java` | v0.1 | Shown on the run and written to the audit log |
 | Quiet period (default 5 s) and folding of duplicate queue items | `core: hudson/model/Queue.java`, `jenkins/model/Jenkins.java` | v0.2 | As "cancel superseded runs on the same branch". No quiet period |
-| Skip by commit message, path or author | `git: hudson/plugins/git/extensions/impl/MessageExclusion.java`, `PathRestriction.java`, `UserExclusion.java` | v0.2 | `[skip ci]` and a paths filter |
-| Tags | `ghbs: TagDiscoveryTrait.java`, `decl: when/impl/BuildingTagConditional.java` | v0.1 | `when: { event: tag }` |
+| Skip by commit message, path or author | `git: hudson/plugins/git/extensions/impl/MessageExclusion.java`, `PathRestriction.java`, `UserExclusion.java` | v0.1 | `[skip ci]` and `when: { paths: … }` |
+| Tags | `ghbs: TagDiscoveryTrait.java`, `decl: when/impl/BuildingTagConditional.java` | v0.1 | `when: { tag: "v*" }`, or `when: { trigger: tag }` |
 
 ## 5. Parameters
 

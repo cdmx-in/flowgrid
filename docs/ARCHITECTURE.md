@@ -62,7 +62,7 @@ systemd service. The server hands out the binary itself, as packages and an inst
 | Selection | A run names labels. The server offers it only to runners that have every label **and** are assigned to that project |
 | Capacity | Runs at once. Fixed at one for the shell executor |
 | Lifecycle | Pause (no new work), revoke (credential dead), drain on service stop |
-| Versions | The runner sends its protocol version. The server accepts the current and previous one. Upgrade the server first |
+| Versions | The runner sends its protocol version. The server accepts only its own (now 5). Upgrade the server first, then every runner |
 ## Who calls the server
 
 Three kinds of caller reach `/api/v1`, and one gate decides each request (`auth::authorize`, from
@@ -84,17 +84,20 @@ Nothing else asks. The token store, the limits and the OpenAPI document are in
    compares them with the last state it saw. A change becomes a run, once.
 2. The server fetches the pipeline file at that commit through the forge API. It is parsed and
    validated. An invalid file creates a failed run with the error and line.
-3. Server-side policy decides: start now, or wait for approval (fork PR). It also decides which
-   secrets this run may use and which runners may take it.
-4. The run is queued in SQLite. A runner's long-poll returns it with a lease.
+3. Server-side policy decides: start now, or wait for approval (fork PR; approval is not built,
+   so it is skipped). It also decides which runners may take the run.
+4. The run is queued in SQLite. A runner's long-poll returns it with a lease. Which secrets each
+   step gets is decided now, and their values read.
 5. The runner prepares an empty workspace, attaches the project's cache (read-only for
-   untrusted runs), runs the fixed clone step (shallow by default), then each step in order.
-   It stops at the first failure. Every step gets the built-in variables: `CI`, commit, branch,
-   PR number, run number, run URL.
+   untrusted runs, none for a run given a secret limited to branches or tags), runs the fixed
+   clone step (shallow by default), then each step in order. It stops at the first failure.
+   Every step gets the built-in variables: `CI`, commit, branch, PR number, run number, run URL.
+   A step also gets the secrets it lists.
 6. Output is masked in the runner, sent in small batches, masked again and appended to a log
    file by the server, and pushed to open browsers over SSE.
-7. Paths listed under `artifacts:` are packed into one archive. The runner computes its
-   SHA-256 and uploads it. The server checks the digest and stores the file.
+7. After a step that lists `artifacts:`, the runner packs those paths into one archive (a
+   `.tar.gz` for that step), in a container that only reads the workspace. It computes the
+   SHA-256 and uploads it. The server checks the digest, reads through the archive and stores it.
 8. The runner reports the result and removes what it created. The server sets the commit status.
 
 If the pipeline has `deploy:` entries and the build succeeded, then for each entry, in order:
@@ -277,7 +280,7 @@ Why each risk exists, and what reduces it, is in [SECURITY.md](SECURITY.md#4-job
 
 A host that is about to become a runner does not have Flowgrid, so the server carries the runner
 and serves it. That keeps the runner at the version whose protocol the server speaks (the server
-accepts the current and the previous one, and refuses the rest with a message).
+accepts only its own, and refuses the rest with a message).
 
 | Route | Serves |
 |---|---|
@@ -323,9 +326,9 @@ One directory on the server holds everything:
 
 | Path | Content |
 |---|---|
-| `/data/flowgrid.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
+| `/data/flowgrid.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets and registry logins (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
 | `/data/logs/` | One append-only file per step. Log shipping reads them and never changes them |
-| `/data/artifacts/` | One opaque archive per upload, never unpacked on the server |
+| `/data/artifacts/` | One `.tar.gz` for each step that kept files, named by its row. Read through on arrival, never unpacked on the server |
 | `/data/master.key` | Only if no key was supplied from outside |
 
 On a runner host: its credential file, cache volumes or directories (safe to delete), and
@@ -335,8 +338,10 @@ Backup is a consistent SQLite snapshot plus the directories. The key is left out
 
 Retention: runs older than the configured age are pruned with their logs and artifacts,
 **except** the artifacts of the last five successful deploys of each environment. One global
-setting in v0.1, per-project settings and pinned runs in v0.2. Each log line is stored with
-its timestamp from the start, so the format does not have to change later.
+setting in v0.1, per-project settings and pinned runs in v0.2. Kept files have their own age
+(`--artifact-days`, 30) and are removed by the hour, and a project past `--artifact-project-mb`
+loses its oldest. Each log line is stored with its timestamp from the start, so the format does not
+have to change later.
 ## Log shipping
 
 An optional task inside the server sends three kinds of document to OpenSearch: step logs, audit

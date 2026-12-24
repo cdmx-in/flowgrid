@@ -32,13 +32,12 @@ flowgrid/
 │   ├── protocol.rs             ✓ messages between server and runner, protocol version, size caps
 │   ├── pipeline.rs          ★  ✓ YAML into a typed Pipeline, strict subset, errors with line numbers
 │   ├── checks.rs               ✓ what the editor and lint say beyond the parser: step lines, the field of an error, warnings
-│   ├── secrets.rs           ★  ✓ seal and open, key loading. Exposure rules later
+│   ├── secrets.rs           ★  ✓ seal and open, key loading. Who gets a step secret is `server/step_secrets.rs`
 │   ├── oidc/                   ✓ the OpenID Connect client
 │   │   ├── mod.rs           ★  ✓ discovery, keys, signatures, claim checks, PKCE, token request, userinfo
 │   │   ├── picture.rs       ★  ✓ fetching a person's picture: public addresses only, size cap, type by magic bytes
 │   │   └── token.rs         ★  ✓ a JWT read as data (fuzzed). `fixtures/` hold real discovery and key documents
-│   ├── mask.rs              ★  log masking, used by runner and server
-│   ├── archive.rs           ★  pack and safely unpack an artifact, SHA-256
+│   ├── mask.rs              ★  ✓ log masking, used by runner and server (fuzzed)
 │   ├── forge/
 │   │   ├── mod.rs           ★  ✓ what both forges share: one request at a time, rate-limit pause, answer cap
 │   │   ├── answers.rs       ★  ✓ what GitHub and Bitbucket answer, into checked types
@@ -112,8 +111,10 @@ flowgrid/
 │   │   ├── install_tests.rs    ✓ listing, hostile names, the download cap, hostile addresses
 │   │   ├── runner_api.rs    ★  ✓ register, claim, heartbeat, logs, status, version check
 │   │   ├── queue.rs         ★  ✓ run states, leases, which runner may take which run
+│   │   ├── step_secrets.rs  ★  ✓ project secrets: the routes, and which a step gets when its run is claimed
+│   │   ├── registries.rs    ★  ✓ registry logins: the routes, what is refused, and which login a step's image is pulled with
 │   │   ├── deploy.rs        ★  environments, allowed branches, approvals, deployment records
-│   │   ├── artifacts.rs        artifact files and digests
+│   │   ├── artifacts.rs     ★  ✓ kept files: the runner's upload, download, removal, expiry
 │   │   ├── logs.rs             ✓ log files and their cap, and what one page or one stream tick may read of them
 │   │   ├── timing.rs           ✓ where a run's time went and what is usual for it, in plain code
 │   │   ├── ai.rs            ★  ✓ the AI assistant's one endpoint: settings, the address rule, the client, the limits
@@ -140,11 +141,14 @@ flowgrid/
 │   │   │   ├── mod.rs          ✓ `Db` (the one pooled connection, SeaORM on the sqlx pool), `Tx`, `Conn`, `Error`; opens and migrates
 │   │   │   ├── access.rs    ★  ✓ `Access` (Admin, Member, Token, Runner, System) and the visibility rule: `condition` for the query builder, `Sql::within` / `within_role` for raw statements
 │   │   │   ├── sql.rs       ★  ✓ `Sql`: fixed `&'static str` fragments and bound values, the one raw-statement type
-│   │   │   ├── entity/         ✓ 59 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
+│   │   │   ├── entity/         ✓ 64 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
 │   │   │   ├── projects.rs, forge.rs, github.rs, bitbucket.rs  ✓ projects, sources, polls, hooks, refs, members; the forge settings; the role of a caller in a project or run
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
 │   │   │   ├── ai.rs           ✓ the AI assistant's settings and the per-project switch
+│   │   │   ├── secrets.rs      ✓ a project's step secrets: sealed values and their branch and tag limits
+│   │   │   ├── registries.rs   ✓ registry logins and their grants
+│   │   │   ├── artifacts.rs    ✓ the archives steps kept
 │   │   │   ├── gate.rs         ✓ the security check's runs, findings, exceptions and the model's opinions
 │   │   │   ├── notify.rs, jenkins.rs, shipping.rs, health.rs  ✓ channels and the outbox, the importer, log shipping, whole-server counts
 │   │   │   ├── audit/          ✓ both logs: `write.rs`, `read.rs`, `maintain.rs`, `names.rs` (the facts an entry names)
@@ -166,6 +170,8 @@ flowgrid/
 │   └── runner/
 │       ├── mod.rs              ✓ register, claim loop, heartbeat, drain
 │       ├── docker.rs        ★  ✓ container executor: network, workspace volume, limits, cleanup
+│       ├── keep.rs          ★  ✓ a step's `artifacts:`: the packing script, the file it lands in, the upload
+│       ├── archive.rs       ★  ✓ reading a kept `.tar.gz` as hostile input: the check and the unpack
 │       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
 │       ├── native.rs        ★  ✓ the built-in steps (`uses:`): a pinned image and a fixed command for each
 │       ├── trigger.js       ★  ✓ the `zscan` and `qa-sephire` steps: start a run, wait for its verdict
@@ -187,13 +193,13 @@ flowgrid/
 │                                 shipping*.ts(x), shipping.css (log shipping), auditlog.tsx, activity.tsx, logtable.tsx, logfilters.tsx,
 │                                 logbits.tsx, entrydialog.tsx, auditselect.tsx, icons.tsx, auditlib.ts, auditTime.ts, auditlog.css (the logs)
 │                               ✓ the background: ambient.ts, ambient-toggle.tsx, ambient.css; the project pages: run.tsx, wizard.tsx,
-│                                 editor.ts, log.ts, art.tsx (own SVG), scene.ts, starter.yml
+│                                 editor.ts, log.ts, art.tsx (own SVG), scene.ts, starter.yml, secrets.tsx (a project's Secrets tab), registries.tsx (registry logins and grants)
 │                               ✓ timing.tsx (the run page's timing), explain.tsx (asking the AI assistant), ai.tsx (its admin page),
 │                                 security.tsx (the security check: a project's tab, a run's findings, exceptions)
 │                               ✓ the pipeline as steps and code: pipeline-ui.tsx, steps.ts (edits one step's lines of the file),
 │                                 code.tsx (every code block and editor), highlight.ts, pipeline.css,
 │                                 catalog.ts (the built-in step types of the add-step wizard)
-├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers, ID token, Jenkins config, script and modules. Planned: archive, mask
+├── fuzz/                       ✓ fuzz targets and seeds: pipeline, forge answers, ID token, Jenkins config, script and modules, log masking. Planned: archive
 ├── clippy.toml                 ✓ tests may unwrap
 ├── tests/                      ✓ e2e.rs: real containers. health.rs: the binary on sockets, TLS and healthcheck, no Docker. jenkins_cli.rs:
 │                                 the command as a process. fake_github/, fake_bitbucket/, fake_oidc/, fake_jenkins/: the fake APIs.

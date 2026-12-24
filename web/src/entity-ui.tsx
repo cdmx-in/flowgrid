@@ -7,6 +7,7 @@ import { Icon } from "./icons";
 import { formatDateTime, formatDate, formatExact, formatRelative, isoOf } from "./time";
 import { useTimePrefs } from "./timeview";
 import { Link } from "./ui";
+import { shortSource } from "./format";
 import "./entity.css";
 
 /** The colours that mean something: ok, bad, warn (blue, running), violet (queued, admin), accent, teal, rose, sand. */
@@ -140,4 +141,9 @@ export const BigNumber = ({ value, unit }: { value: number | string; unit: strin
 /** How much of something is used: a bar and its words for those who cannot see it. */
 export const Usage = ({ used, of, label, tone = "accent" }: { used: number; of: number; label: string; tone?: Tone }) => (
   <progress className={`ent-bar ent-t-${tone}`} max={Math.max(of, 1)} value={Math.min(used, Math.max(of, 1))} aria-label={label}>{used} of {of}</progress>
+);
+
+/** A repository's address on one line. What does not fit is cut at its start: addresses that share a host and a group differ at their ends. */
+export const RepoAddress = ({ url, className = "" }: { url: string; className?: string }) => (
+  <span className={`one-line cut-start ${className}`} title={url}><bdi dir="ltr">{shortSource(url)}</bdi></span>
 );

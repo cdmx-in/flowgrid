@@ -21,6 +21,10 @@ const PENDING: &[&str] = &[];
 /// Files that make `Access::system()`: background work and startup, never a request.
 const SYSTEM_ACCESS: &[(&str, &str)] = &[
     (
+        "src/server/artifacts.rs",
+        "retention removes old kept files with no request, and a file that could not take its name takes its row back",
+    ),
+    (
         "src/server/poll.rs",
         "the poller and the commit-status sender are background loops: they watch every connected repository and report on every run of one, no request started them",
     ),

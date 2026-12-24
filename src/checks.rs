@@ -32,6 +32,14 @@ pub struct Step {
     pub uses: String,
     pub with: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "pipeline::When::is_empty")]
+    pub when: pipeline::When,
+    /// `when` is written in a way an editor cannot hold: not only the known keys, each with a
+    /// text or a list of texts.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub when_odd: bool,
+    pub secrets: Vec<String>,
+    pub artifacts: Vec<String>,
     /// First and last line of the step's list item, counted from 1.
     pub line: u64,
     pub end_line: u64,
@@ -55,6 +63,16 @@ pub struct Checked {
 }
 
 pub fn check(source: &str, max_timeout: u64) -> Checked {
+    checked(source, max_timeout, false)
+}
+
+/// [`check`] for the pipeline of a project added by URL: all its runs are started by hand, which
+/// is told apart in what is said about `when`.
+pub fn check_url(source: &str, max_timeout: u64) -> Checked {
+    checked(source, max_timeout, true)
+}
+
+fn checked(source: &str, max_timeout: u64, by_hand: bool) -> Checked {
     let parsed = pipeline::parse(source.as_bytes(), max_timeout);
     // Only text the parser's first pass takes is read again: size capped, no aliases, shallow.
     let found = if source.len() <= pipeline::MAX_BYTES && pipeline::strict(source).is_ok() {
@@ -74,7 +92,7 @@ pub fn check(source: &str, max_timeout: u64) -> Checked {
         }
         problem
     });
-    let warnings = warnings(&found);
+    let warnings = warnings(&found, by_hand);
     Checked {
         problem,
         steps: found.into_iter().map(|f| f.step).collect(),
@@ -221,6 +239,38 @@ fn text_map(node: &Node) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// `when` as far as the file says it, and whether it says more than that holds.
+fn read_when(node: &Node) -> (pipeline::When, bool) {
+    let mut when = pipeline::When::default();
+    let Body::Map { pairs, .. } = &node.body else {
+        return (when, true);
+    };
+    let mut odd = false;
+    for (key, value) in pairs {
+        let list = match scalar(key) {
+            "branch" => &mut when.branch,
+            "tag" => &mut when.tag,
+            "trigger" => &mut when.trigger,
+            "paths" => &mut when.paths,
+            _ => {
+                odd = true;
+                continue;
+            }
+        };
+        let items = match &value.body {
+            Body::Seq { items, .. } => items.as_slice(),
+            _ => std::slice::from_ref(value),
+        };
+        for item in items {
+            match scalar(item) {
+                "" => odd = true,
+                text => list.push(text.to_owned()),
+            }
+        }
+    }
+    (when, odd)
+}
+
 struct Found {
     step: Step,
     /// First and last line of each field that is there.
@@ -344,6 +394,10 @@ fn outline(source: &str) -> Vec<Found> {
             uses: String::new(),
             with: BTreeMap::new(),
             headers: BTreeMap::new(),
+            when: pipeline::When::default(),
+            when_odd: false,
+            secrets: Vec::new(),
+            artifacts: Vec::new(),
             line: line as u64,
             end_line: end_line as u64,
         };
@@ -393,6 +447,22 @@ fn outline(source: &str) -> Vec<Found> {
                     "headers" => {
                         step.headers = text_map(value);
                         "headers"
+                    }
+                    "when" => {
+                        (step.when, step.when_odd) = read_when(value);
+                        "when"
+                    }
+                    "secrets" => {
+                        if let Body::Seq { items, .. } = &value.body {
+                            step.secrets = items.iter().map(|n| scalar(n).to_owned()).collect();
+                        }
+                        "secrets"
+                    }
+                    "artifacts" => {
+                        if let Body::Seq { items, .. } = &value.body {
+                            step.artifacts = items.iter().map(|i| scalar(i).to_owned()).collect();
+                        }
+                        "artifacts"
                     }
                     _ => continue,
                 };
@@ -600,7 +670,49 @@ impl Warnings {
     }
 }
 
-fn warnings(found: &[Found]) -> Vec<Warning> {
+/// What a condition does that its author may not expect.
+fn when_warning(when: &pipeline::When, by_hand: bool) -> Option<(&'static str, &'static str)> {
+    if when.is_empty() {
+        return None;
+    }
+    if by_hand {
+        let manual = pipeline::Change {
+            kind: "manual",
+            ref_name: "",
+            files: None,
+        };
+        if when.skips(manual).is_some() {
+            return Some((
+                "when_never_by_hand",
+                "this project is built only when started by hand, and its conditions leave this step \
+                 out of such a run: it never runs here.",
+            ));
+        }
+        return (!when.branch.is_empty() || !when.paths.is_empty()).then_some((
+            "when_no_effect_by_hand",
+            "this project is built only when started by hand, which counts as any branch and \
+             any change: the branch and path conditions do not limit the step here.",
+        ));
+    }
+    if !when.trigger.is_empty() && when.trigger.iter().all(|t| t == "manual") {
+        return Some((
+            "when_only_by_hand",
+            "only a run started by hand meets this, and a project on GitHub or Bitbucket has \
+             none: there the step never runs.",
+        ));
+    }
+    // Changed files are known of a push to a branch and of a pull request, and of nothing else.
+    let may = |t: &str| when.trigger.is_empty() || when.trigger.iter().any(|x| x == t);
+    let push = may("push") && (!when.branch.is_empty() || when.tag.is_empty());
+    let pull_request = may("pull_request") && when.branch.is_empty() && when.tag.is_empty();
+    (!when.paths.is_empty() && !push && !pull_request).then_some((
+        "paths_never_checked",
+        "changed paths are known only for pushes to a branch and for pull requests: here the \
+         path condition never limits the step.",
+    ))
+}
+
+fn warnings(found: &[Found], by_hand: bool) -> Vec<Warning> {
     let mut all = Warnings(Vec::new());
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (i, f) in found.iter().enumerate() {
@@ -629,6 +741,9 @@ fn warnings(found: &[Found]) -> Vec<Warning> {
                  this step needs."
                     .to_owned(),
             );
+        }
+        if let Some((code, message)) = when_warning(&f.step.when, by_hand) {
+            all.add(i, "when", line_of("when"), code, message.to_owned());
         }
         if f.fields.contains_key("run") {
             script_warnings(&mut all, i, f, line_of("run"));
@@ -713,7 +828,11 @@ fn script_warnings(all: &mut Warnings, i: usize, f: &Found, run_line: u64) {
     }
     let mut seen = HashSet::new();
     for (name, n) in &script.reads {
-        if script.set.contains(name.as_str()) || !seen.insert(name.as_str()) {
+        // A secret the step lists is a variable it is given.
+        if script.set.contains(name.as_str())
+            || f.step.secrets.contains(name)
+            || !seen.insert(name.as_str())
+        {
             continue;
         }
         if let Some((_, mapped)) = scan::JENKINS_VARIABLES.iter().find(|(j, _)| j == name) {

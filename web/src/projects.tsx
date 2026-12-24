@@ -2,9 +2,8 @@
 import { type Me, type ProjectRow, type State } from "./api";
 import { Pill } from "./art";
 import { type DataColumn, DataTable } from "./datatable";
-import { Chip, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
+import { Chip, RepoAddress, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
 import { stateView } from "./jobs-logic";
-import { shortSource } from "./format";
 import { Icon } from "./icons";
 import { asRole, roleName } from "./roles";
 import { Time } from "./timeview";
@@ -22,7 +21,7 @@ export function projectColumns(labels: string[]): DataColumn<Row>[] {
   return [
     { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line lead-name" title={p.name}>{p.name}</strong> },
     { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true, card: "line",
-      render: (p) => (p.repo_url ? <span className="one-line" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
+      render: (p) => (p.repo_url ? <RepoAddress url={p.repo_url} /> : <span className="muted">No repository</span>) },
     { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true, card: "badge",
       filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s), dot: stateTone(s as State) })) },
       render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>) },

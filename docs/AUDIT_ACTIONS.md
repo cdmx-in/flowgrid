@@ -31,6 +31,15 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `project.github_connected` | projects | success | github | Priya connected the repository api-server |
 | `run.triggered` | runs | info | play | Priya started run #42 of api-server |
 | `run.cancel_requested` | runs | warning | ban | Priya cancelled run #42 of api-server |
+| `secret.created` | security | success | key | Priya added the secret NPM_TOKEN to api-server |
+| `secret.replaced` | security | warning | key | Priya replaced the secret NPM_TOKEN of api-server |
+| `secret.deleted` | security | warning | trash | Priya deleted the secret NPM_TOKEN of api-server |
+| `registry.created` | security | success | key | Priya added the registry login GitHub |
+| `registry.replaced` | security | warning | key | Priya replaced the registry login GitHub |
+| `registry.deleted` | security | warning | trash | Priya deleted the registry login GitHub |
+| `registry.granted` | security | warning | key | Priya let api-server pull with the registry login GitHub |
+| `registry.revoked` | security | info | key | Priya stopped api-server pulling with the registry login GitHub |
+| `artifact.deleted` | runs | warning | trash | Priya removed kept files of run #42 of api-server |
 | `runner.registered` | runners | success | server | Runner build-01 registered |
 | `runner.token_created` | runners | info | key | Priya created a dedicated runner registration token |
 | `runner.paused` | runners | warning | pause | Priya paused runner build-01 |
@@ -104,6 +113,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 |---|---|---|---|---|---|
 | `run.created` | runs | info | rocket | Run #42 of api-server was created (push to branch main) |
 | `run.started` | runs | info | play | Runner build-01 started run #42 of api-server |
+| `run.secrets_sent` | security | info | key | Runner build-01 was given NPM_TOKEN for run #42 of api-server |
 | `run.succeeded` | runs | success | check_circle | Run #42 of api-server succeeded after 3 min 12 s |
 | `run.failed` | runs | danger | x_circle | Run #42 of api-server failed after 3 min 12 s |
 | `run.timed_out` | runs | warning | clock | Run #42 of api-server timed out after 3 min 12 s |
@@ -132,6 +142,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `system.started` | system | info | activity | Flowgrid started (0.1.0) |
 | `system.setup_completed` | system | success | shield_check | raj was set up as the first admin |
 | `system.events_pruned` | system | neutral | scissors | 3 old events were removed |
+| `system.artifacts_expired` | system | neutral | scissors | 3 old sets of kept files were removed |
 | `audit.verified` | security | success | shield_check | The audit log was verified up to entry 1200 |
 | `audit.chain_broken` | security | danger | shield_alert | The audit log chain is broken at entry 1200 |
 

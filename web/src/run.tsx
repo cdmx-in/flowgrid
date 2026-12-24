@@ -2,16 +2,18 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "re
 import { api, ApiError, type Run, type State, type Step } from "./api";
 import { Pill } from "./art";
 import { failureChip } from "./catalog";
+import { ConfirmDialog } from "./dialog";
 import { CancelButton } from "./jobs";
-import { Chip } from "./entity-ui";
+import { Chip, Section, When } from "./entity-ui";
 import { Explain } from "./explain";
 import { append, type Block } from "./log";
 import { useRemember } from "./entities";
 import { bytes } from "./format";
+import { Icon } from "./icons";
 import { stageHeadings } from "./steps";
 import { RunAgain, RunFindings } from "./security";
 import { TimingPanel } from "./timing";
-import { Alert, EntityLink, Loading, nth, Title } from "./ui";
+import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
 
 /** The run and its logs, kept live over the event stream while the run is. */
 function useRun(id: string) {
@@ -136,7 +138,7 @@ function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; bl
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}>
         {blocks.map((b, i) => <LogBlock key={i} {...b} />)}
-        {blocks.length === 0 && <span className="quiet">{quiet(step.state)}</span>}
+        {blocks.length === 0 && <span className="quiet">{step.skip_reason ? `Not part of this run: ${step.skip_reason}.` : quiet(step.state)}</span>}
         {running && <span className="cursor" aria-hidden="true" />}
       </pre>
     </details>
@@ -149,6 +151,61 @@ const quiet = (state: State) =>
   : state === "queued" ? "Not started yet."
   : state === "skipped" ? "Skipped."
   : "No output.";
+
+/** The archives the run's steps kept: to download and, for a maintainer, to remove. */
+function Files({ run, done }: { run: Run; done: () => void }) {
+  const [asking, setAsking] = useState<Step>();
+  const action = useAction();
+  const asked = run.steps.filter((s) => s.artifacts.length > 0);
+  if (!asked.length) return null;
+  const kept = asked.filter((s) => s.artifact);
+  // Ended, and nothing to show for what it was to keep.
+  const none = asked.filter((s) => !s.artifact && !["pending", "queued", "running", "skipped"].includes(s.state));
+  const may = run.role === "admin" || run.role === "maintainer";
+  return (
+    <Section icon="download" title="Files">
+      {kept.length > 0 && (
+        <ul className="rows">
+          {kept.map((s) => (
+            <li key={s.idx} className="file">
+              <div>
+                <strong>{s.name}</strong>
+                <span>
+                  .tar.gz, {bytes(s.artifact!.size)}
+                  {s.artifact!.expires_at !== null && <>, kept until <When at={s.artifact!.expires_at} /></>}
+                </span>
+                <span>SHA-256 <code>{s.artifact!.sha256}</code></span>
+              </div>
+              <a className="btn" href={`/api/v1/runs/${run.id}/steps/${s.idx}/artifact`} download>
+                <Icon name="download" />Download<span className="sr"> the files of {s.name}</span>
+              </a>
+              {may && (
+                <button type="button" className="danger" onClick={() => { action.reset(); setAsking(s); }}>
+                  <Icon name="trash" />Remove<span className="sr"> the files of {s.name}</span>
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {kept.length === 0 && none.length === 0 && <p className="muted">A step's files are here once it ends.</p>}
+      {none.length > 0 && (
+        <p className="muted">
+          Nothing is kept for {none.map((s) => s.name).join(", ")}: no file matched, keeping them failed (the step's log says so), or they were removed.
+        </p>
+      )}
+      <ConfirmDialog open={!!asking} title={`Remove the files of ${asking?.name ?? ""}?`} tone="danger" confirm="Remove files" busy={action.busy} error={action.error}
+        onClose={() => setAsking(undefined)}
+        onConfirm={() => void action.run(async () => {
+          await api(`/runs/${run.id}/steps/${asking!.idx}/artifact/delete`, {});
+          setAsking(undefined);
+          done();
+        })}>
+        <p>They cannot be brought back. To get them again, run the pipeline again.</p>
+      </ConfirmDialog>
+    </Section>
+  );
+}
 
 export function RunPage({ id }: { id: string }) {
   const { run, logs, cut, error, status, refresh } = useRun(id);
@@ -189,6 +246,7 @@ export function RunPage({ id }: { id: string }) {
       {run.ai && !run.gate && ["failure", "timed_out", "lost"].includes(run.state) && (
         <Explain key={run.id} runId={run.id} about="failure" label="Why did it fail?" />
       )}
+      <Files run={run} done={refresh} />
       <TimingPanel run={run} />
       {run.steps.map((s, i) => (
         <Fragment key={s.idx}>

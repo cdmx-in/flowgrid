@@ -24,6 +24,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 mod ai;
+mod artifacts;
 mod audit;
 mod forge;
 mod gate;
@@ -31,8 +32,10 @@ mod health;
 mod jenkins;
 mod notify;
 mod projects;
+mod registries;
 mod runners;
 mod runs;
+mod secrets;
 mod sessions;
 mod shipping;
 mod sso;
@@ -328,8 +331,11 @@ async fn seed(db: Db) -> anyhow::Result<Fixture> {
     jenkins::seed(&fixture).await?;
     notify::seed(&fixture).await?;
     projects::seed(&fixture).await?;
+    registries::seed(&fixture).await?;
     runners::seed(&fixture).await?;
     runs::seed(&fixture).await?;
+    secrets::seed(&fixture).await?;
+    artifacts::seed(&fixture).await?;
     sessions::seed(&fixture).await?;
     shipping::seed(&fixture).await?;
     sso::seed(&fixture).await?;
@@ -420,6 +426,7 @@ impl Entry {
 pub fn entries() -> Vec<Entry> {
     let mut all = Vec::new();
     all.extend(ai::entries());
+    all.extend(artifacts::entries());
     all.extend(audit::entries());
     all.extend(forge::entries());
     all.extend(gate::entries());
@@ -427,8 +434,10 @@ pub fn entries() -> Vec<Entry> {
     all.extend(jenkins::entries());
     all.extend(notify::entries());
     all.extend(projects::entries());
+    all.extend(registries::entries());
     all.extend(runners::entries());
     all.extend(runs::entries());
+    all.extend(secrets::entries());
     all.extend(sessions::entries());
     all.extend(shipping::entries());
     all.extend(sso::entries());

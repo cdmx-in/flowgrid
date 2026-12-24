@@ -97,6 +97,8 @@ pub struct Limits {
     /// All of a request's body, from the moment the request is taken up. A body that is slow to
     /// arrive holds a task and its buffer until it is done or this is over.
     pub body: Duration,
+    /// The same for a runner's upload of kept files, which is much larger than any other body.
+    pub upload: Duration,
     /// Requests being served at once. A request over it is answered 503 at once, not queued.
     pub in_flight: Arc<Semaphore>,
     /// Open log streams (server-sent events). They last, so they are counted apart.
@@ -108,6 +110,8 @@ pub struct Limits {
 
 /// A 30 s body is a log chunk of 256 KiB at 70 kbit/s, or a webhook of 1 MiB at 280 kbit/s.
 const BODY_SECS: u64 = 30;
+/// 100 MiB, the largest upload by default, at 1.4 Mbit/s.
+const UPLOAD_SECS: u64 = 600;
 /// A Flowgrid for a team answers a few requests a second; this is what a mistake or an attack
 /// takes before the server says "busy" instead of running out of memory or file descriptors.
 const IN_FLIGHT: usize = 512;
@@ -118,6 +122,7 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             body: Duration::from_secs(BODY_SECS),
+            upload: Duration::from_secs(UPLOAD_SECS),
             in_flight: Arc::new(Semaphore::new(IN_FLIGHT)),
             streams: Arc::new(Semaphore::new(STREAMS)),
             redacting: Arc::new(Semaphore::new(REDACTING)),

@@ -966,6 +966,7 @@ async fn a_deploy_run_is_no_build() -> anyhow::Result<()> {
             sha: &sha(commit),
             author: "",
             message: "",
+            fork: false,
             now: 100,
             finished: Some(100 + seconds),
             gate: "",

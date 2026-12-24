@@ -113,6 +113,9 @@ input, textarea, select {
   padding: var(--space-1) var(--space-3); font: 400 var(--text-md)/1.4 var(--sans); color: inherit; transition: border-color var(--ease);
 }
 textarea { resize: vertical; padding-block: var(--space-2); }
+/* A number is typed: the browser's own up and down arrows are not drawn. */
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 input[type="date"], input[type="datetime-local"], input[type="time"] { width: auto; min-width: 11rem; }
 input[type="search"] { appearance: none; }
 input[type="search"]::-webkit-search-cancel-button { appearance: none; }
@@ -204,6 +207,11 @@ main { display: block; min-width: 0; max-width: 92rem; margin-inline: auto; padd
 .crumbs { flex: 1 1 0; min-width: 0; }
 .crumbs ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; font-size: var(--text-md); }
 .crumbs li { display: flex; align-items: center; min-width: 0; }
+.crumbs li:first-child { flex: none; }
+/* With the sidebar beside a small window the trail has little room: the person's role gives way to it (the sidebar says it too). */
+@media (min-width: 56.01rem) and (max-width: 75rem) { .user-btn .badge { display: none; } }
+/* Narrower still, a group of the sidebar (a name in the trail, not a page) goes too: the sidebar shows it. */
+@media (min-width: 56.01rem) and (max-width: 68rem) { .crumbs li:has(> span:not([aria-current])) { display: none; } }
 .crumbs li + li::before { content: ""; flex: none; width: 0.4rem; height: 0.4rem; margin: 0 var(--space-2); border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg) scale(0.8); }
 .crumbs li > * { display: block; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumbs a { display: block; min-width: var(--tap); min-height: 0; padding: 0; line-height: var(--tap); border-radius: 0; background: none; color: var(--muted); text-decoration: none; }
@@ -260,6 +268,11 @@ main { display: block; min-width: 0; max-width: 92rem; margin-inline: auto; padd
 
 /* Lists */
 .rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+/* A kept archive: what it is, then what can be done with it, on one line while there is room. */
+.file { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.file > div { flex: 1 1 16rem; min-width: 0; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+.file > div > span { color: var(--muted); font-size: var(--text-sm); }
+.ent-sec:has(+ .timing) { margin-bottom: var(--space-5); }
 .rows > li { min-width: 0; animation: rise 0.2s ease-out backwards; animation-delay: calc(var(--i) * 25ms); }
 .row {
   display: grid; grid-template-columns: minmax(7rem, 14rem) minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); align-items: center;
@@ -305,15 +318,18 @@ a.row:hover, a.row:focus-visible { border-color: var(--line-strong); background:
 .pill svg { flex: none; width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .pill.s-running svg { animation: spin 1.8s linear infinite; }
 
-/* The pipeline: one card per step, joined left to right. It scrolls inside its own box. */
-.race { list-style: none; display: flex; gap: var(--space-5); margin: var(--space-5) 0 var(--space-6); padding: 0 0 var(--space-2); overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* The pipeline: one card per step, joined left to right. */
+/* Stages that do not fit one row wrap onto the next. The clip hides the line that would lead in from the left of a row. */
+.race { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: var(--space-3) var(--space-5); margin: var(--space-5) 0 var(--space-6); padding: 0; overflow-x: clip; }
 .race li {
-  display: flex; flex: 1 0 10rem; max-width: 18rem; position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1);
+  display: flex; min-width: 0; max-width: 18rem; position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1);
   animation: rise 0.2s ease-out backwards; animation-delay: calc(var(--i) * 30ms);
 }
 .race li + li::before { content: ""; position: absolute; right: 100%; top: 50%; width: 1.6rem; height: 1px; background: var(--line-strong); opacity: 0.6; }
 .race li.s-running { border-color: color-mix(in srgb, var(--state) 60%, var(--line)); }
 .race a { flex: 1; min-width: 0; display: grid; grid-template-rows: 1fr auto; justify-items: start; gap: var(--space-2); padding: var(--space-3) var(--space-4); color: var(--ink); text-decoration: none; border-radius: var(--radius-lg); }
+/* Inside the card, so that clipping the wrapped rows' connectors leaves the focus ring whole. */
+.race a:focus-visible { outline-offset: -2px; }
 .race strong { overflow-wrap: anywhere; font-weight: 600; font-size: var(--text-md); line-height: 1.4; color: var(--bright); }
 
 /* Steps and their logs */
@@ -324,6 +340,11 @@ summary::-webkit-details-marker { display: none; }
 .step summary::before, .card summary::before { content: ""; flex: none; border: solid var(--muted); border-width: 0 2px 2px 0; width: 0.5rem; height: 0.5rem; transform: rotate(-45deg); transition: transform var(--ease); }
 .step[open] summary::before, .card[open] summary::before { transform: rotate(45deg); }
 .step h2 { margin: 0; flex: 1 1 8rem; min-width: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+/* On a phone the name, the state and the exit code are one row, and the log's buttons the next. */
+@media (max-width: 40rem) {
+  .step summary { gap: var(--space-2); padding-inline: var(--space-3); }
+  .step h2 { flex-basis: 5rem; }
+}
 .tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: end; padding: 0 var(--space-3) var(--space-2); }
 .log { margin: 0; background: var(--log-bg); border-top: 1px solid var(--line); padding: var(--space-3) 0; max-height: 65vh; overflow: auto; line-height: 1.55; tab-size: 4; }
 /* Under .log: a full-width Select has the class `block` too. */
@@ -431,7 +452,6 @@ summary::-webkit-details-marker { display: none; }
   .crumbs li:nth-last-child(-n + 2) { display: flex; }
   .crumbs li:nth-last-child(2)::before { display: none; }
   .crumbs li > * { max-width: 8rem; }
-  .race li { flex-basis: 8rem; }
   .row, .runner, .repo { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
   .row > .sub, .row > .clip { grid-column: 1 / -1; grid-row: 2; }
   .runner .actions { grid-column: 1 / -1; justify-content: start; }
@@ -530,6 +550,13 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .foot-why { flex: 1 0 100%; }
 }
 .plain { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+/* A person's access: a project, its role and the button, lined up down the dialog. On a phone the name has a row. */
+.access-row { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem 6.5rem; align-items: center; gap: var(--space-2); }
+.access-add { margin: 0; padding-bottom: var(--space-4); border-bottom: 1px solid var(--line); }
+@media (max-width: 30rem) {
+  .access-row { grid-template-columns: minmax(0, 1fr) 6.5rem; }
+  .access-row > :first-child { grid-column: 1 / -1; }
+}
 .who { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .who-text { display: grid; min-width: 0; text-align: left; line-height: 1.35; }
 .who-text .muted { font-size: var(--text-sm); font-weight: 400; }
@@ -673,6 +700,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt .sel input { height: 1.75rem; }
 .dt .kebab { min-height: 1.75rem; min-width: 1.75rem; }
 .source { display: flex; align-items: center; gap: var(--space-0) var(--space-2); }
+/* The ellipsis is at the left, so the end of an address is read. Its text stays left to right (the <bdi> in RepoAddress). */
+.cut-start { direction: rtl; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dt .act { width: 3.25rem; padding-inline: var(--space-2); text-align: right; }
 .dt tr.click { cursor: pointer; }
 .dt tbody tr:hover td { background: color-mix(in srgb, var(--ink) 4%, transparent); }
@@ -754,10 +783,21 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .dt tr:has(td.sel) td.card-lead { flex-basis: 14rem; }
   /* A name or an address is read whole on a card: it has the height. */
   .dt td.card-lead .who .clip { display: block; min-width: 0; max-width: 100%; overflow: visible; }
+  /* "You" goes under the address, which then has the card's width. */
+  .dt td.card-lead .who { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .dt td.card-lead .who > .badge { grid-column: 2; justify-self: start; }
   .dt-tools .menu-wrap { display: none; }
   .dt tbody tr:hover td, .dt tr.picked td { background: none; }
   .dt tr.picked { border-color: var(--accent); }
   .dialog-foot > button { flex: 1 1 auto; }
+}
+
+/* On a phone the pager is one row: "2 of 9" between the buttons, the word "Page" left to a screen reader. */
+@media (max-width: 40rem) {
+  .dt-pager { width: 100%; flex-wrap: nowrap; justify-content: space-between; gap: var(--space-1); }
+  .dt-pager button { padding-inline: var(--space-2); }
+  .dt-pager [aria-current] { white-space: nowrap; }
+  .dt-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* A phone has no room for who you are in words: the avatar, whose button says them to a screen reader. */
@@ -820,7 +860,10 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 }
 
 /* Week tiles */
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--space-3); margin: 0 0 var(--space-2); }
+/* Four tiles: two or one in a row, and four where there is room for all. Never three and one. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, 40%)), 1fr)); gap: var(--space-3); margin: 0 0 var(--space-2); }
+section:has(> .tiles) { container-type: inline-size; }
+@container (min-width: 43rem) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .tile { display: grid; gap: var(--space-0); align-content: start; margin: 0; padding: var(--space-4) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-1); min-width: 0; }
 .tile dt { color: var(--muted); font-size: var(--text-md); font-weight: 550; }
 .tile dd { margin: 0; font-size: var(--text-2xl); font-weight: 650; line-height: 1.2; color: var(--bright); font-variant-numeric: tabular-nums; }
@@ -919,6 +962,9 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .tabs.utabs > a { flex: none; flex-direction: row; min-height: var(--tap); padding-inline: var(--space-3); background: color-mix(in srgb, var(--ink) 7%, transparent); }
   .tabs.utabs > a::after { display: none; }
   .tabs.utabs > a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  /* The account has four short ones: they share the row. */
+  .tabs.utabs.atabs { flex-wrap: nowrap; gap: var(--space-1); }
+  .tabs.utabs.atabs > a { flex: 1 1 auto; justify-content: center; padding-inline: var(--space-1); text-align: center; }
 }
 kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--space-1); background: var(--raised); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--radius-sm); }
 
@@ -971,7 +1017,8 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-row[data-state="failure"], .jb-row[data-state="timed_out"], .jb-row[data-state="lost"] { --tone: var(--bad); }
 .jb-row[data-state="cancelled"], .jb-row[data-state="skipped"] { --tone: var(--muted); }
 .jb-state { grid-area: state; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
-.jb-run { grid-area: run; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+/* The name and its number are running text: a name over two lines is followed by the number, not faced by it. */
+.jb-run { grid-area: run; }
 .jb-what { grid-area: what; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
 .jb-note { grid-area: note; margin: 0; padding-left: var(--space-2); border-left: 2px solid var(--tone); color: var(--ink); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .jb-note.t-bad { color: var(--bad); }
@@ -991,7 +1038,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-pill.is-running .jb-ico { animation: jb-spin 1.8s linear infinite; }
 .jb-cancelling { color: var(--muted); font-size: var(--text-sm); }
 .jb-project { min-width: 0; font-weight: 600; color: var(--bright); overflow-wrap: anywhere; }
-.jb-num { flex: none; font-variant-numeric: tabular-nums; }
+.jb-num { margin-left: var(--space-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .jb-trigger { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 500; min-width: 0; max-width: 100%; }
 .jb-sha { color: var(--muted); }
 .jb-msg { min-width: 0; overflow-wrap: anywhere; }
@@ -1032,9 +1079,10 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0; padding-block: var(--space-1); min-height: 3.25rem;
     grid-template-areas: "state run when dur" ". what runner act" ". note note note"; }
   .jb-when, .jb-dur { justify-self: start; }
-  .jb-run { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
-  .jb-runner { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .jb-project { overflow: hidden; text-overflow: ellipsis; }
+  .jb-run { line-height: 1.25rem; }
+  .jb-runner { overflow: hidden; }
+  /* A name is told apart by the whole of it: a runner's has two lines, as the message beside it does. */
+  .jb-runner-link > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.25rem; }
   /* Two lines: the message, then what started the run, its commit and who wrote it. What does not fit on the
      second line wraps to a third, which is not there: an author is shown whole or not at all. */
   .jb-what { align-content: flex-start; max-height: 2.5rem; overflow: hidden; line-height: 1.25rem; }
@@ -1042,7 +1090,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-trigger, .jb-sha, .jb-author { flex: none; max-width: 100%; font-size: var(--text-sm); }
   .jb-trigger > span, .jb-msg, .jb-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A focus ring inside a cell that clips is drawn inside it. */
-  .jb-run a:focus-visible { outline-offset: -2px; }
+  .jb-runner a:focus-visible { outline-offset: -2px; }
 }
 
 /* Outside the query below: a container query cannot style its own container, which `.jb` is. */
@@ -1050,7 +1098,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 
 /* Wide: one line each, under a header of column names. Every row has the same tracks as the header, so they line up. */
 @container jb (min-width: 56rem) {
-  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 5fr) minmax(0, 8fr) minmax(6.5rem, 3fr) 6.5rem 6rem var(--act, 0px); column-gap: var(--space-3); }
+  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 7fr) minmax(0, 8fr) minmax(6.5rem, 3fr) 6.5rem 5.5rem var(--act, 0px); column-gap: var(--space-2); }
   /* The state says what kind of time it is, and the column says that it is one: the word is for screen readers. */
   .jb-dur-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* 4px at the left: the panel's border and the row's coloured edge. */
@@ -1061,8 +1109,9 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 @media (max-width: 48rem), (pointer: coarse) {
   .jb button, .jb input { min-height: 2.75rem; }
   .jb-opt { min-height: 2.75rem; }
-  .jb-project, .jb-num { display: inline-block; max-width: 100%; padding-block: var(--space-3); }
-  .jb-num { min-width: 2.75rem; }
+  /* Inline still, so that the number stays with the name: the padding is the tap target, and the cell makes its room. */
+  .jb-run, .jb-project, .jb-num { padding-block: var(--space-3) var(--space-4); }
+  .jb-num { margin-left: 0; padding-inline: var(--space-2) var(--space-5); }
   .jb-runner-link { display: flex; align-items: center; min-height: 2.75rem; }
 }
 @keyframes jb-spin { to { transform: rotate(360deg); } }
@@ -1195,7 +1244,9 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .h-runners tr { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--line); }
   .h-runners tbody tr:last-child { border-bottom: 0; }
   .h-runners th, .h-runners td { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-4); padding: 0; border: 0; }
-  .h-runners td::before { content: attr(data-label); color: var(--muted); font-size: var(--text-sm); }
+  /* The value, several labels included, stays together at the right. */
+  .h-runners td { justify-content: flex-end; column-gap: var(--space-2); }
+  .h-runners td::before { content: attr(data-label); margin-right: auto; color: var(--muted); font-size: var(--text-sm); }
   .h-runners td > .h-meter { display: none; }
 }
 
@@ -1203,6 +1254,8 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 @media (min-width: 56rem) { .h-cards.two, .h-cards.three { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 72rem) { .h-tiles { grid-template-columns: repeat(4, 1fr); } }
 @media (min-width: 80rem) { .h-cards.three { grid-template-columns: repeat(3, 1fr); } }
+/* Three cards in two columns: the third takes the row. */
+@media (min-width: 56rem) and (max-width: 79.99rem) { .h-cards.three > :last-child { grid-column: 1 / -1; } }
 /* ===== end of the health page ===== */
 
 /* Notifications (notify.tsx): the fieldset that says which projects may use a channel, and a project's choices. */
@@ -1224,9 +1277,12 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .template-params dd { margin: 0; color: var(--muted); }
 /* Two fields side by side keep their own height: a help line of two lines beside one of a single line does not stretch the field. */
 .channel-form .pair > label { align-content: start; }
+/* A table cell of the registry logins that says one thing to a line. */
+.rg-lines { display: grid; min-width: 0; }
 @media (max-width: 48rem) {
-  .row.notify { grid-template-columns: minmax(0, 1fr); }
-  .row.notify > * { grid-column: 1; grid-row: auto; }
+  .row.notify, .row.rg-grant { grid-template-columns: minmax(0, 1fr); }
+  .row.notify > *, .row.rg-grant > * { grid-column: 1; grid-row: auto; }
+  .row.rg-grant > button { justify-self: start; }
 }
 
 /* ==== Depth and light, in every page. Last in the file, so that it adds to the cards defined above. ==== */

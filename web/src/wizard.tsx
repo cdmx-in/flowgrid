@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { api, type Me, type Project, type Runner } from "./api";
+import { api, type Me, type Project, type Runner, type Secret } from "./api";
 import { failureChip } from "./catalog";
 import { CodeEditor, selectLine } from "./code";
 import { takers } from "./editor";
@@ -8,7 +8,7 @@ import { useRemember } from "./entities";
 import { Chip } from "./entity-ui";
 import { Icon } from "./icons";
 import { fileMarks, noBubble, Problems, RepoSource, StepMark, StepsEditor, type Target, ViewSwitch, Wrong } from "./pipeline-ui";
-import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep } from "./steps";
+import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep, whenFields, whenText } from "./steps";
 import { Alert, Empty, go, guardLeaving, labelClass, labelList, Link, Loading, Title, useAction, useData, useQuery } from "./ui";
 
 interface Fields { name: string; repo_url: string; labels: string; pipeline: string }
@@ -89,6 +89,11 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
     return () => { stale = true; clearTimeout(timer); };
   }, [now.pipeline]);
   useEffect(() => guardLeaving(dirty), [dirty]);
+  // The secrets' names, for the step form's warning. A new project has none to ask for, and then nothing is warned of.
+  const [known, setKnown] = useState<string[]>();
+  useEffect(() => {
+    if (p && !github) api<Secret[]>(`/projects/${p.id}/secrets`).then((all) => setKnown(all.map((s) => s.name)), () => {});
+  }, []);
 
   // What was read and what the forms hold count only while they are of the text as it is now.
   const fresh = checked?.source === now.pipeline ? checked.result : undefined;
@@ -222,7 +227,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
                   marks={fileMarks(issues)} invalid={!!bad} />
               ) : live ? (
                 <>
-                  <StepsEditor form={live} issues={issues} checked={!!checked && !bad} target={target} onChange={change} />
+                  <StepsEditor form={live} issues={issues} checked={!!checked && !bad} target={target} known={known} onChange={change} />
                   <p className="muted pl-hint">Comments, cache and clone settings stay as written. The YAML view changes them.</p>
                 </>
               ) : fresh ? (
@@ -312,7 +317,7 @@ const Outline = ({ steps }: { steps: ServerStep[] }) => (
         <StepMark name={s.name} uses={s.uses ?? ""} />
         <span className="pw-what">
           <strong>{s.name || "Unnamed step"}</strong>
-          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}</span>
+          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}{s.when && ` · Only ${whenText(whenFields(s.when))}`}{!!s.artifacts?.length && " · keeps files"}</span>
         </span>
       </li>
     ))}

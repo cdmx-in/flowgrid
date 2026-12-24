@@ -59,7 +59,8 @@
 .al-panel-body > p { margin: 0; max-width: 72ch; }
 .al-panel h3 { font-size: var(--text-md); color: var(--bright); margin: var(--space-2) 0 0; font-weight: 600; }
 .al-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-4); margin-bottom: var(--space-3); }
-.al-form label { display: grid; gap: var(--space-1); }
+.al-form label { display: grid; gap: var(--space-1); margin: 0; }
+.retention h3 { margin-top: var(--space-6); }
 .al-form input { width: 100%; }
 .al-form small { color: var(--muted); font-weight: 400; font-size: var(--text-sm); }
 .al-archive { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -320,6 +321,15 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-toolbar-extra .al-menu { position: static; }
   .al-menu-pop { left: 0; right: 0; min-width: 0; }
   .al .al-chips .al-sort-card { display: inline-flex; }
+}
+
+/* Between the two: the sentence across the card and the rest side by side under it, each under its name, not one below another. */
+@container al (min-width: 36.01rem) and (max-width: 52rem) {
+  .al-table .al-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--space-1) var(--space-3); align-items: start; padding-block: var(--space-2); }
+  .al-table .al-row td, .al-table .al-row td:first-child { display: block; padding: 0; }
+  .al-table .al-row td.c-action { order: -1; grid-column: 1 / -1; }
+  .al-row td:not(.c-action)::before { display: block; }
+  .al-pages { width: auto; margin-left: auto; }
 }
 
 /* A phone: what happened, then when and who in one line. The rest is in the entry's details, a tap away. */

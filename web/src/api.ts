@@ -87,6 +87,17 @@ export interface Findings {
   /** Of the project's rated answers, how many were right. Not of one run. */
   ratings: { right: number; rated: number } | null;
 }
+/** Where a project secret may be used. */
+export interface SecretRef { kind: "branch" | "tag"; pattern: string }
+/** A project secret. No route returns its value. `only: []`: every branch, tag and same-repository pull request. */
+export interface Secret { name: string; only: SecretRef[]; updated_at: number; updated_by: string }
+/** A login to a container registry, as an admin sees it. No route returns its password. `pull`: the repositories, `*` any text. */
+export interface RegistryLogin {
+  id: number; registry: string; username: string; updated_at: number; updated_by: string;
+  grants: { project_id: number; project: string; pull: string }[];
+}
+/** What a project may pull with, for its maintainers. */
+export interface ProjectRegistry { registry: string; username: string; pull: string }
 export interface Project {
   id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;
   labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;
@@ -105,6 +116,11 @@ export interface Step {
   stage: string; on_failure: string;
   /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
   skipped: number;
+  /** Why the step's `when` left it out of this run; "" for a step that is part of it. */
+  skip_reason: string;
+  /** The paths whose files the step was to keep, and the stored archive of them if there is one. */
+  artifacts: string[];
+  artifact: { size: number; sha256: string; expires_at: number | null } | null;
 }
 /** Seconds against what is usual; `null` is "not measured". */
 export interface Spread { seconds: number | null; median: number | null; p90: number | null; samples: number; slower: boolean }

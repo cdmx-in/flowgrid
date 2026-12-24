@@ -8,9 +8,10 @@ import { Icon } from "./icons";
 import { ProjectNotifications } from "./notify";
 import { nextOf, signInFailure, type Button } from "./sso";
 import { SignInButtons } from "./sso-parts";
-import { ProjectHeader } from "./activity";
+import { type ProjectAt, ProjectHeader } from "./activity";
 import { ProjectPipeline } from "./pipeline-ui";
 import { SecurityTab } from "./security";
+import { ProjectSecrets } from "./secrets";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
 import { EMAIL_MAX, emailProblem } from "./userlogic";
 
@@ -88,7 +89,9 @@ export function ProjectPage({ id }: { id: string }) {
   const [tab] = useQueryState("tab");
   useRemember("project", id, p?.name);
   if (!p) return <Loading error={error} status={status} />;
-  const secured = tab === "security" && !!p.forge;
+  // Who may see the secrets and the notifications of the project.
+  const keeps = p.role === "admin" || p.role === "maintainer";
+  const at: ProjectAt = tab === "pipeline" ? "pipeline" : tab === "security" && !!p.forge ? "security" : tab === "secrets" && keeps ? "secrets" : "runs";
   const runs = (
     <Section icon="rocket" tone="accent" title="Runs">
       {p.runs.length === 0 ? (
@@ -110,7 +113,7 @@ export function ProjectPage({ id }: { id: string }) {
   );
   return (
     <>
-      <ProjectHeader p={p} at={tab === "pipeline" ? "pipeline" : secured ? "security" : "runs"} actions={<>
+      <ProjectHeader p={p} at={at} actions={<>
         {!p.github && p.role !== "viewer" && (
           <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () =>
             go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
@@ -137,8 +140,8 @@ export function ProjectPage({ id }: { id: string }) {
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
       {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
       {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
-      {tab === "pipeline" ? <ProjectPipeline p={p} /> : secured ? <SecurityTab p={p} /> : runs}
-      {tab !== "pipeline" && !secured && (p.role === "admin" || p.role === "maintainer") && <ProjectNotifications id={id} admin={p.role === "admin"} />}
+      {at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : at === "security" ? <SecurityTab p={p} /> : runs}
+      {at === "runs" && keeps && <ProjectNotifications id={id} admin={p.role === "admin"} />}
     </>
   );
 }

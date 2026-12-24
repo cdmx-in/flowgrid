@@ -253,6 +253,7 @@ async fn the_tools_do_what_the_token_may_and_no_more() -> anyhow::Result<()> {
         1,
         0,
         format!("\u{1b}[31mbuilding\u{1b}[0m\nTOKEN={secret}\nerror: no\n").as_bytes(),
+        &Default::default(),
     )
     .await?;
 
