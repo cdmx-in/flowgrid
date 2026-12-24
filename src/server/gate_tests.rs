@@ -936,3 +936,75 @@ async fn another_branch_is_not_asked_about_what_the_default_branch_has() -> anyh
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }
+
+/// A run of the deploy pool has no gate, and is still no build: it is not the project's last run,
+/// not in the week's numbers, not what a build's time is compared with, and no commit status.
+#[tokio::test]
+async fn a_deploy_run_is_no_build() -> anyhow::Result<()> {
+    let w = world().await?;
+    let system = db::Access::system();
+    let mut made = Vec::new();
+    for (pool, state, commit, seconds) in [
+        ("build", "success", '3', 10),
+        ("deploy", "failure", '4', 90),
+        ("build", "success", '5', 30),
+    ] {
+        let run = db::runs::NewRun {
+            project_id: 1,
+            state,
+            error: "",
+            job: "",
+            kind: "manual",
+            ref_name: "",
+            branch: "",
+            sha: &sha(commit),
+            author: "",
+            message: "",
+            now: 100,
+            finished: Some(100 + seconds),
+            gate: "",
+            pool,
+            on_default_at: None,
+        };
+        let id = db::runs::create(&w.app.store, &system, &run, &[])
+            .await?
+            .context("no run")?;
+        sqlx::query("UPDATE runs SET started_at = 100 WHERE id = ?")
+            .bind(id)
+            .execute(&w.app.db)
+            .await?;
+        made.push(id);
+        // Looked at while the deploy is the newest run.
+        if pool == "deploy" {
+            let cards = db::runs_home::cards(&w.app.store, &system, 10).await?;
+            assert_eq!(cards[0].last_id, Some(made[0]));
+            let marks = db::runs_home::marks(&w.app.store, &system, 10, 10).await?;
+            assert_eq!(marks.iter().map(|m| m.id).collect::<Vec<_>>(), [made[0]]);
+            let failed = db::runs_home::failed(&w.app.store, &system, 10).await?;
+            assert!(failed.is_empty());
+            let projects = db::runs::projects(&w.app.store, &system).await?;
+            assert_eq!(projects[0].last_state.as_deref(), Some("success"));
+        }
+    }
+    let week = db::runs_home::counts(&w.app.store, &system, 0, 1000).await?;
+    assert_eq!((week.runs, week.failed), (2, 0));
+    let middle = db::runs_home::middle_durations(&w.app.store, &system, 0, 1000, 10).await?;
+    assert_eq!(middle, [10, 30]);
+    // Only a successful run is compared with: the deploy passes, and still is not.
+    sqlx::query("UPDATE runs SET state = 'success' WHERE id = ?")
+        .bind(made[1])
+        .execute(&w.app.db)
+        .await?;
+    let time = timing::of(&w.app, &system, made[2]).await?.context("run")?;
+    assert_eq!(time.baseline_runs, 1);
+
+    poll::statuses(&w.app).await?;
+    let told = |c: char| {
+        let data = w.fake.data.lock().unwrap();
+        data.statuses.iter().any(|s| s.0 == sha(c))
+    };
+    assert!(told('3'));
+    assert!(!told('4'), "a deploy run posted a commit status");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}

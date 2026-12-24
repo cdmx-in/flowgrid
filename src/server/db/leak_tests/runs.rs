@@ -162,6 +162,7 @@ fn like(f: &Fixture, index: usize) -> runs::Like<'static> {
         kind: "tag",
         ref_name: "",
         gate: "",
+        pool: "build",
         limit: 20,
     }
 }
@@ -491,6 +492,7 @@ pub fn entries() -> Vec<Entry> {
                     now: 5,
                     finished: None,
                     gate: "",
+                    pool: "build",
                     on_default_at: None,
                 };
                 Ok(runs::create(&f.db, &a, &run, &["checkout"])

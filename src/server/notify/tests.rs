@@ -3178,6 +3178,38 @@ async fn overlapping_runs_report_the_recovery_once() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn a_deploy_run_is_not_the_run_before_or_after_a_build() -> anyhow::Result<()> {
+    let env = env().await?;
+    let fake = FakeChat::start().await?;
+    let project = add_project(&env.app, "api").await?;
+    let channel = chat_channel(&env, "room", &fake).await?;
+    subscribe(&env, project, channel, "recovery").await?;
+    let deploy = async |sha: &str| -> anyhow::Result<i64> {
+        let id = run(&env.app, project, "main", sha).await?;
+        sqlx::query("UPDATE runs SET pool = 'deploy' WHERE id = ?")
+            .bind(id)
+            .execute(&env.app.db)
+            .await?;
+        Ok(id)
+    };
+    // A failed deploy of the branch is no failure that a build recovers from.
+    let failed_deploy = deploy("d1").await?;
+    assert!(end(&env.app, failed_deploy, "failure").await?);
+    let good = run(&env.app, project, "main", "a").await?;
+    assert!(end(&env.app, good, "success").await?);
+    assert_eq!(outbox(&env.app, good).await?, 0);
+    // And a later deploy that passed does not hide a build's recovery.
+    let broken = run(&env.app, project, "main", "f").await?;
+    assert!(end(&env.app, broken, "failure").await?);
+    let fixed = run(&env.app, project, "main", "b").await?;
+    let later = deploy("d2").await?;
+    assert!(end(&env.app, later, "success").await?);
+    assert!(end(&env.app, fixed, "success").await?);
+    assert_eq!(outbox(&env.app, fixed).await?, 1);
+    done(env.dir)
+}
+
+#[tokio::test]
 async fn a_channel_id_is_never_used_twice() -> anyhow::Result<()> {
     let env = env().await?;
     let fake = FakeChat::start().await?;

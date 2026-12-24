@@ -105,6 +105,12 @@ async fn insert_as(
         now: time,
         finished,
         gate: run.gate,
+        // A check has runners of its own.
+        pool: if run.gate.is_empty() {
+            "build"
+        } else {
+            run.gate
+        },
         on_default_at: run.on_default_at,
     };
     let Some(id) = runs::create(tx, access, &new, &steps).await? else {

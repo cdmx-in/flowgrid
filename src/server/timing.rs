@@ -150,6 +150,7 @@ pub async fn of(app: &App, access: &Access, run_id: i64) -> anyhow::Result<Optio
         kind: &run.kind,
         ref_name: &run.ref_name,
         gate: &run.gate,
+        pool: &run.pool,
         limit: BASELINE,
     };
     let steps = runs::steps(&app.store, access, run_id).await?;
@@ -201,6 +202,7 @@ mod tests {
         let run = Timed {
             project_id: 1,
             gate: String::new(),
+            pool: "build".into(),
             state: "running".into(),
             kind: "manual".into(),
             ref_name: String::new(),

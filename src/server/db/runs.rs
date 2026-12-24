@@ -42,8 +42,10 @@ pub struct NewRun<'a> {
     pub message: &'a str,
     pub now: i64,
     pub finished: Option<i64>,
-    /// `''` for a build. A gate is taken by a runner of the pool of its name.
+    /// `''` unless the server made it as a check: then the gate.
     pub gate: &'a str,
+    /// Only a runner of this pool may take it: `build` for a build.
+    pub pool: &'a str,
     /// A gate run of the commit at the head of the default branch: since when.
     pub on_default_at: Option<i64>,
 }
@@ -141,11 +143,7 @@ pub async fn create(
     .text(", ")
     .bind(run.gate)
     .text(", ")
-    .bind(if run.gate.is_empty() {
-        "build"
-    } else {
-        run.gate
-    })
+    .bind(run.pool)
     .text(", ")
     .bind(run.on_default_at)
     .text(", (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE project_id = ")
@@ -602,6 +600,7 @@ pub async fn set_waited(c: &impl Conn, access: &Access, run_id: i64, why: &str) 
 pub struct Timed {
     pub project_id: i64,
     pub gate: String,
+    pub pool: String,
     pub state: String,
     pub kind: String,
     pub ref_name: String,
@@ -617,7 +616,7 @@ pub struct Timed {
 pub async fn timed(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Timed>> {
     Sql::new(
         "SELECT r.project_id AS project_id, r.state AS state, r.kind AS kind, r.gate AS gate, \
-                r.ref_name AS ref_name, r.job AS job, r.created_at AS created_at, \
+                r.pool AS pool, r.ref_name AS ref_name, r.job AS job, r.created_at AS created_at, \
                 r.started_at AS started_at, r.finished_at AS finished_at, r.waited AS waited, \
                 CASE WHEN r.runner_id IS NULL THEN NULL ELSE NOT EXISTS \
                   (SELECT 1 FROM runs e WHERE e.project_id = r.project_id \
@@ -641,6 +640,8 @@ pub struct Like<'a> {
     pub ref_name: &'a str,
     /// `''` for a build: a check is never compared with one.
     pub gate: &'a str,
+    /// Nor is a run of another pool: a deploy has no gate either.
+    pub pool: &'a str,
     pub limit: i64,
 }
 
@@ -653,7 +654,9 @@ fn like(mut q: Sql, access: &Access, like: Like<'_>) -> Sql {
         .text(" AND b.kind = ")
         .bind(like.kind)
         .text(" AND b.gate = ")
-        .bind(like.gate);
+        .bind(like.gate)
+        .text(" AND b.pool = ")
+        .bind(like.pool);
     if like.kind == "branch" {
         q = q.text(" AND b.ref_name = ").bind(like.ref_name);
     }
@@ -732,7 +735,7 @@ pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>>
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN project_url_sources s ON s.project_id = p.id \
            LEFT JOIN runs lr ON lr.id = (SELECT MAX(id) FROM runs \
-                                         WHERE project_id = p.id AND gate = '') \
+                                         WHERE project_id = p.id AND pool = 'build') \
            LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ",
     )
     .bind(access.user().unwrap_or(0))

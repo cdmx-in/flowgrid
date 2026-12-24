@@ -644,6 +644,7 @@ async fn failure(
         kind: &run.kind,
         ref_name: &run.ref_name,
         gate: &run.gate,
+        pool: &run.pool,
         limit: 1,
     };
     match runs::baseline(&app.store, access, like).await?.first() {

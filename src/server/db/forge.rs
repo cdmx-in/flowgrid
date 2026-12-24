@@ -471,6 +471,7 @@ pub struct StatusDue {
 }
 
 /// The runs of the projects the access sees whose status differs from what was sent, by run.
+/// A deploy says nothing about its commit, so it has none.
 pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDue>> {
     Sql::new(
         "SELECT r.id AS run, r.state, r.number, r.kind, r.sha, r.gate, r.error,
@@ -483,6 +484,7 @@ pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDu
          LEFT JOIN project_github_sources g ON g.project_id = p.id
          LEFT JOIN project_bitbucket_sources b ON b.project_id = p.id
          WHERE p.source_kind != 'url' AND r.sha != '' AND r.state != 'skipped'
+           AND r.pool != 'deploy'
            AND r.status_sent != CASE
              WHEN r.state IN ('queued', 'running') THEN 'pending'
              WHEN r.state = 'success' THEN 'success'

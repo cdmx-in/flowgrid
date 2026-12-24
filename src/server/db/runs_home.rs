@@ -49,7 +49,7 @@ pub async fn cards(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Car
     .bind(user)
     .text(
         " LEFT JOIN runs lr ON lr.id = (SELECT id FROM runs WHERE project_id = p.id \
-                                        AND gate = '' AND state != 'skipped' \
+                                        AND pool = 'build' AND state != 'skipped' \
                                         ORDER BY id DESC LIMIT 1) \
          WHERE 1 = 1",
     )
@@ -79,8 +79,8 @@ pub async fn marks(c: &impl Conn, access: &Access, limit: i64, strip: i64) -> Re
         .text(
             ") SELECT r.project_id AS project_id, r.id AS id, r.number AS number, r.state AS state, \
                       r.created_at AS created_at \
-             FROM shown s JOIN runs r ON r.project_id = s.id AND r.gate = '' \
-               AND r.id >= COALESCE((SELECT id FROM runs WHERE project_id = s.id AND gate = '' \
+             FROM shown s JOIN runs r ON r.project_id = s.id AND r.pool = 'build' \
+               AND r.id >= COALESCE((SELECT id FROM runs WHERE project_id = s.id AND pool = 'build' \
                                      ORDER BY id DESC LIMIT 1 OFFSET ",
         )
         .bind(strip - 1)
@@ -109,7 +109,7 @@ pub async fn failed(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Fa
                 COALESCE(r.finished_at, r.created_at) AS at, COUNT(*) OVER () AS total \
          FROM projects p \
            JOIN runs r ON r.id = (SELECT id FROM runs WHERE project_id = p.id \
-                                  AND gate = '' AND state != 'skipped' ORDER BY id DESC LIMIT 1) \
+                                  AND pool = 'build' AND state != 'skipped' ORDER BY id DESC LIMIT 1) \
          WHERE r.state IN ('failure', 'timed_out', 'lost')",
     )
     .within(access, "p.id")
@@ -252,7 +252,7 @@ pub async fn counts(c: &impl Conn, access: &Access, since: i64, until: i64) -> R
         .bind(since)
         .text(" AND r.created_at <= ")
         .bind(until)
-        .text(" AND r.gate = '' AND r.state != 'skipped'")
+        .text(" AND r.pool = 'build' AND r.state != 'skipped'")
         .one(c)
         .await?;
     // An aggregate without GROUP BY always has a row.
@@ -291,7 +291,7 @@ pub async fn middle_durations(
             .text(" AND r.created_at <= ")
             .bind(until)
             .text(
-                " AND r.gate = '' AND r.state IN ('success', 'failure', 'timed_out') \
+                " AND r.pool = 'build' AND r.state IN ('success', 'failure', 'timed_out') \
                    AND r.started_at IS NOT NULL AND r.finished_at IS NOT NULL \
                    ORDER BY r.id DESC LIMIT ",
             )
