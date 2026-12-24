@@ -606,8 +606,9 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .select-opt { min-height: 2.75rem; }
   .select-search { min-height: 2.75rem; }
 }
-/* A phone's browser zooms into a field under 16px when it takes the focus. */
-@media (pointer: coarse) { input, textarea, select { font-size: var(--text-lg); } }
+/* 16px on a touch screen, or iOS zooms the page when a field takes focus. Important, because many fields are sized
+   by class. .pl-body goes with them: the editor's typed and coloured text must stay the same size. */
+@media (pointer: coarse) { input, textarea, select, .pl-body { font-size: var(--text-lg) !important; } }
 
 /* Menus and the table */
 .menu-wrap { position: relative; display: inline-block; }
