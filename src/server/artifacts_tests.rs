@@ -272,21 +272,14 @@ async fn an_upload_that_is_not_what_it_says_leaves_nothing() -> anyhow::Result<(
 async fn the_size_of_one_archive_and_of_all_of_them_is_limited() -> anyhow::Result<()> {
     let mut s = setup().await?;
     // One MiB an archive, two together.
-    let app = std::sync::Arc::get_mut(&mut s.app);
-    let Some(app) = app else {
-        anyhow::bail!("the app is shared");
-    };
-    app.artifacts = artifacts::Store::new(1, 1, 30);
+    s.set_limits(artifacts::Store::new(1, 1, 1, 30))?;
     let big = vec![0u8; (1 << 20) + 1];
     assert_eq!(
         s.upload(1, &big, &sha(&big)).await?,
         StatusCode::PAYLOAD_TOO_LARGE
     );
     // A store of one MiB has no room for it, whatever one archive may be.
-    let Some(app) = std::sync::Arc::get_mut(&mut s.app) else {
-        anyhow::bail!("the app is shared");
-    };
-    app.artifacts = artifacts::Store::new(2, 1, 30);
+    s.set_limits(artifacts::Store::new(2, 4, 1, 30))?;
     assert_eq!(
         s.upload(1, &big, &sha(&big)).await?,
         StatusCode::INSUFFICIENT_STORAGE
@@ -397,6 +390,172 @@ async fn old_archives_go_except_those_still_needed() -> anyhow::Result<()> {
         1
     );
     std::fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+/// `len` bytes that do not compress, different for each `seed`.
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 32) as u8
+        })
+        .collect()
+}
+
+impl Setup {
+    /// Another run of the project, held and with its steps running.
+    async fn another_run(&self) -> anyhow::Result<()> {
+        let trigger = form("/api/v1/projects/1/runs", &self.admin, "")?;
+        let response = router(self.app.clone()).oneshot(trigger).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(self.send("claim", "").await?.0, StatusCode::OK);
+        let run = self.count("SELECT MAX(id) FROM runs").await?;
+        for step in 0..=2 {
+            let running = r#"{"state":"running","exit_code":null}"#;
+            let path = format!("runs/{run}/steps/{step}");
+            assert_eq!(self.send(&path, running).await?.0, StatusCode::OK);
+        }
+        Ok(())
+    }
+
+    fn set_limits(&mut self, store: artifacts::Store) -> anyhow::Result<()> {
+        let Some(app) = std::sync::Arc::get_mut(&mut self.app) else {
+            anyhow::bail!("the app is shared");
+        };
+        app.artifacts = store;
+        Ok(())
+    }
+
+    /// An upload of step 1 of run 1 whose body is sent only when told: the request under way,
+    /// once the server reads its body, and the word to go on.
+    async fn held(
+        &self,
+        data: Vec<u8>,
+    ) -> anyhow::Result<(
+        tokio::task::JoinHandle<StatusCode>,
+        tokio::sync::oneshot::Sender<()>,
+    )> {
+        let (read, reading) = tokio::sync::oneshot::channel();
+        let (go, told) = tokio::sync::oneshot::channel::<()>();
+        let path = format!(
+            "/api/v1/runner/runs/1/steps/1/artifact?sha256={}",
+            sha(&data)
+        );
+        let length = data.len();
+        let body = Body::from_stream(futures_util::stream::once(async move {
+            let _ = read.send(());
+            let _ = told.await;
+            Ok::<_, std::io::Error>(data)
+        }));
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("flowgrid-protocol", VERSION.to_string())
+            .header("authorization", format!("Bearer {}", self.runner))
+            .header(header::CONTENT_LENGTH, length)
+            .body(body)?;
+        let under_way = router(self.app.clone()).oneshot(request);
+        let under_way = tokio::spawn(async move {
+            match under_way.await {
+                Ok(response) => response.status(),
+                Err(never) => match never {},
+            }
+        });
+        reading.await?;
+        Ok((under_way, go))
+    }
+}
+
+#[tokio::test]
+async fn a_project_over_its_limit_loses_its_oldest_archives_only() -> anyhow::Result<()> {
+    let mut s = setup().await?;
+    // One MiB a project, and no more than that in all: only its own old ones can make room.
+    s.set_limits(artifacts::Store::new(2, 1, 1, 30))?;
+    let archive = |seed| packed("a", &noise(seed, 400 * 1024));
+    for run in 1..=3 {
+        if run > 1 {
+            s.another_run().await?;
+        }
+        let data = archive(run)?;
+        let path = format!("runs/{run}/steps/1/artifact?sha256={}", sha(&data));
+        let length = Some(data.len());
+        let sent = s
+            .call(&s.runner, "", &path, Body::from(data), length)
+            .await?;
+        assert_eq!(sent.0, StatusCode::OK, "run {run}: {}", sent.1);
+    }
+    assert_eq!(s.files(), ["2.tar.gz", "3.tar.gz"]);
+    assert_eq!(s.get(DOWNLOAD).await?.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        s.count("SELECT count FROM events WHERE action = 'system.artifacts_expired'")
+            .await?,
+        1
+    );
+    // One larger than a project may keep removes nothing and is not taken.
+    s.another_run().await?;
+    let big = noise(9, 1 << 20 | 1);
+    let path = format!("runs/4/steps/1/artifact?sha256={}", sha(&big));
+    let length = Some(big.len());
+    let sent = s
+        .call(&s.runner, "", &path, Body::from(big), length)
+        .await?;
+    assert_eq!(sent.0, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(s.files(), ["2.tar.gz", "3.tar.gz"]);
+    // One that is still needed stays, however far over the project is.
+    s.set_limits(artifacts::Store::new(2, 0, 1, 30))?;
+    artifacts::evict(&s.app, (1, "app"), 0, &HashSet::from([2])).await?;
+    assert_eq!(s.files(), ["2.tar.gz"]);
+    std::fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_has_one_upload_under_way() -> anyhow::Result<()> {
+    let s = setup().await?;
+    let data = packed("a", b"x")?;
+    let (first, go) = s.held(data.clone()).await?;
+    // To be asked again: the runner retries a 503.
+    assert_eq!(
+        s.upload(1, &data, &sha(&data)).await?,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    // Dropped, as when it takes too long: the step is free again.
+    first.abort();
+    assert!(first.await.is_err());
+    drop(go);
+    let (second, go) = s.held(data.clone()).await?;
+    let _ = go.send(());
+    assert_eq!(second.await?, StatusCode::OK);
+    assert_eq!(s.files(), ["1.tar.gz"]);
+    // A row whose file is gone takes the bytes again.
+    std::fs::remove_file(s.dir.join("artifacts/1.tar.gz"))?;
+    assert_eq!(s.upload(1, &data, &sha(&data)).await?, StatusCode::OK);
+    assert_eq!(s.files(), ["2.tar.gz"]);
+    assert_eq!(s.count("SELECT COUNT(*) FROM artifacts").await?, 1);
+    std::fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_that_ends_during_its_upload_stores_nothing() -> anyhow::Result<()> {
+    for ends in [
+        "UPDATE steps SET state = 'success' WHERE step_index = 1",
+        "UPDATE runs SET state = 'lost'",
+        "UPDATE runs SET runner_id = NULL",
+    ] {
+        let s = setup().await?;
+        let (upload, go) = s.held(packed("a", b"x")?).await?;
+        sqlx::query(ends).execute(&s.app.db).await?;
+        let _ = go.send(());
+        assert_eq!(upload.await?, StatusCode::UNPROCESSABLE_ENTITY, "{ends}");
+        assert!(s.files().is_empty(), "{ends}: {:?}", s.files());
+        assert_eq!(s.count("SELECT COUNT(*) FROM artifacts").await?, 0);
+        std::fs::remove_dir_all(s.dir)?;
+    }
     Ok(())
 }
 

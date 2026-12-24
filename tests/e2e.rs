@@ -1173,21 +1173,22 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_step_s_files_are_kept_and_downloaded() -> anyhow::Result<()> {
-    let mut h = Harness::start().await?;
-    let script =
-        "mkdir dist && echo built > dist/app && ln -s /etc/passwd dist/leak && ln -s /etc out";
+/// Runs `script` once, with `cache` and `artifacts:` as written, and returns the finished run
+/// and the names in the archive of its step, which the download's digest is checked against.
+async fn kept(
+    h: &mut Harness,
+    cache: &str,
+    script: &str,
+    artifacts: &str,
+) -> anyhow::Result<(Value, Vec<String>)> {
     let pipeline = format!(
-        "steps:\n  - {{name: build, image: {}, run: {}, artifacts: [dist, out]}}\n",
+        "cache: {cache}\nsteps:\n  - {{name: build, image: {}, run: {}, artifacts: {artifacts}}}\n",
         json!(ALPINE),
         json!(script)
     );
     let form = json!({"name": "p", "repo_url": REPO, "pipeline": pipeline, "labels": ""});
     let (status, answer) = h.post("/api/v1/projects", &form).await?;
     ensure!(status == StatusCode::OK, "add project: {status} {answer}");
-    h.register("r", &[]).await?;
-    let _runner = h.start_runner("r")?;
     let run = h.run(&format!("/api/v1/projects/{}", answer["id"])).await?;
     let done = h.wait_state(&run, "success", 90).await?;
 
@@ -1197,18 +1198,54 @@ async fn a_step_s_files_are_kept_and_downloaded() -> anyhow::Result<()> {
         .header("cookie", &h.cookie)
         .send()
         .await?;
-    ensure!(response.status() == StatusCode::OK, "{}", response.status());
+    ensure!(response.status() == StatusCode::OK, "{}", logs(&done));
     let bytes = response.bytes().await?;
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &bytes);
     let digest: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
     ensure!(done["steps"][1]["artifact"]["sha256"] == digest, "{done}");
-    // The file, and neither link.
     let mut names = Vec::new();
     for entry in tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..])).entries()? {
         names.push(entry?.path()?.display().to_string());
     }
+    Ok((done, names))
+}
+
+#[tokio::test]
+async fn a_step_s_files_are_kept_and_downloaded() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+
+    // A long name and a second name of one file, as the runner's `tar` writes them; links out
+    // of the workspace; a file of no mode, which the packing container may not read; a cache.
+    let long = "d".repeat(120);
+    let script = format!(
+        "mkdir -p dist/{long} && echo built > dist/app && ln -s /etc/passwd dist/leak && \
+         ln -s /etc out && echo x > dist/{long}/f && ln dist/{long}/f dist/{long}/g && \
+         echo s > dist/closed && chmod 000 dist/closed && echo pkg > deps/pkg"
+    );
+    let (done, names) = kept(&mut h, "[deps]", &script, "[dist, out, deps]").await?;
+    let expected = [
+        "./deps/pkg".to_owned(),
+        "./dist/app".to_owned(),
+        format!("./dist/{long}/f"),
+        format!("./dist/{long}/g"),
+    ];
+    ensure!(names == expected, "{names:?}");
+    for said in ["not kept", "./dist/closed: cannot be read"] {
+        ensure!(logs(&done).contains(said), "{}", logs(&done));
+    }
+
+    // The path of the cache becomes /bin: mounted there, it would take the place of the
+    // packing container's shell.
+    let script = "mv sub old && ln -s / sub && mkdir dist && echo built > dist/app";
+    let (done, names) = kept(&mut h, "[sub/bin]", script, "[dist]").await?;
     ensure!(names == ["./dist/app"], "{names:?}");
-    ensure!(logs(&done).contains("not kept"), "{}", logs(&done));
+    ensure!(
+        logs(&done).contains("not a plain directory"),
+        "{}",
+        logs(&done)
+    );
     Ok(())
 }
 

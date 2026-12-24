@@ -52,6 +52,17 @@ pub async fn of_run(c: &impl Conn, access: &Access, run_id: i64) -> Result<Vec<A
         .await
 }
 
+/// A project's archives, the oldest first: what its limit removes in that order.
+pub async fn of_project(c: &impl Conn, access: &Access, project_id: i64) -> Result<Vec<Artifact>> {
+    select()
+        .text(" AND r.project_id = ")
+        .bind(project_id)
+        .within(access, "r.project_id")
+        .text(" ORDER BY a.created_at, a.id")
+        .all(c)
+        .await
+}
+
 /// Those stored at `before` or earlier.
 pub async fn stored_before(c: &impl Conn, access: &Access, before: i64) -> Result<Vec<Artifact>> {
     select()
@@ -72,12 +83,13 @@ pub async fn total(c: &impl Conn) -> Result<i64> {
 }
 
 /// Records the archive of a step, under the step's name as the database has it. `None`: the
-/// step has one already, or there is no such step for this access.
+/// step has one already, or it is not running now in a run `runner` holds: an upload can take
+/// long enough for the run to have ended or moved.
 pub async fn insert(
     c: &impl Conn,
     access: &Access,
-    run_id: i64,
-    step_index: i64,
+    runner: i64,
+    (run_id, step_index): (i64, i64),
     sha256: &str,
     size: i64,
     now: i64,
@@ -91,7 +103,12 @@ pub async fn insert(
     .bind(size)
     .text(", ")
     .bind(now)
-    .text(" FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ")
+    .text(
+        " FROM steps s JOIN runs r ON r.id = s.run_id \
+         WHERE s.state = 'running' AND r.state = 'running' AND r.runner_id = ",
+    )
+    .bind(runner)
+    .text(" AND s.run_id = ")
     .bind(run_id)
     .text(" AND s.step_index = ")
     .bind(step_index);

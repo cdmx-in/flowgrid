@@ -129,7 +129,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `system.started` | system | info | activity | Flowgrid started (0.1.0) |
 | `system.setup_completed` | system | success | shield_check | raj was set up as the first admin |
 | `system.events_pruned` | system | neutral | scissors | 3 old events were removed |
-| `system.artifacts_expired` | system | neutral | scissors | 3 expired sets of kept files were removed |
+| `system.artifacts_expired` | system | neutral | scissors | 3 old sets of kept files were removed |
 | `audit.verified` | security | success | shield_check | The audit log was verified up to entry 1200 |
 | `audit.chain_broken` | security | danger | shield_alert | The audit log chain is broken at entry 1200 |
 

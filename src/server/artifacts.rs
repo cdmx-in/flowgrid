@@ -1,7 +1,8 @@
 //! Kept files (`artifacts:`): received from the runner that holds the run, stored as they came,
-//! handed to whoever may read the run, and removed when they are old. The server reads through
-//! each one once, because a runner is not trusted to have looked, and never writes its files
-//! out: what is inside is the build's, and only ever a download.
+//! handed to whoever may read the run, and removed when they are old or their project keeps too
+//! much. The server reads through each one once, because a runner is not trusted to have
+//! looked, and never writes its files out: what is inside is the build's, and only ever a
+//! download.
 
 use super::audit::events::{self, Event};
 use super::audit::{self, Actor, Entry, Subject};
@@ -19,8 +20,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use std::collections::HashSet;
+use std::collections::hash_map::{Entry as Held, HashMap};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 use tokio::io::AsyncWriteExt;
 
@@ -34,22 +36,30 @@ const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 pub struct Store {
     /// The largest archive, and the most bytes of files, one step may keep.
     pub max: u64,
+    /// The bytes one project's archives may take: past it, its oldest go.
+    project_cap: u64,
     /// The bytes all stored archives may take together.
     cap: u64,
     /// Days an archive is kept. 0: until someone deletes it.
     days: u32,
-    /// Bytes of the uploads being received, which count against `cap` already.
-    pending: Mutex<u64>,
+    /// The uploads under way, one a step, and their bytes, which count against `cap` already.
+    pending: Mutex<HashMap<(i64, i64), u64>>,
 }
 
 impl Store {
-    pub fn new(max_mb: u32, store_mb: u32, days: u32) -> Store {
+    pub fn new(max_mb: u32, project_mb: u32, store_mb: u32, days: u32) -> Store {
         Store {
             max: u64::from(max_mb) * MIB,
+            project_cap: u64::from(project_mb) * MIB,
             cap: u64::from(store_mb) * MIB,
             days,
-            pending: Mutex::new(0),
+            pending: Mutex::default(),
         }
+    }
+
+    /// Nothing done under the lock can leave the map half changed.
+    fn pending(&self) -> MutexGuard<'_, HashMap<(i64, i64), u64>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// When an archive stored at `created_at` is removed, if ever.
@@ -60,7 +70,7 @@ impl Store {
 
 impl Default for Store {
     fn default() -> Self {
-        Store::new(100, 5120, 30)
+        Store::new(100, 2048, 5120, 30)
     }
 }
 
@@ -81,34 +91,96 @@ pub(super) async fn open(app: &Inner, id: i64) -> std::io::Result<Option<Body>> 
     }
 }
 
-/// Room held for an upload in progress.
-struct Reserved<'a>(&'a Store, u64);
+/// The one upload a step may have under way. Its bytes are pending while this lives.
+struct Slot(App, (i64, i64));
 
-impl Drop for Reserved<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut pending) = self.0.pending.lock() {
-            *pending = pending.saturating_sub(self.1);
+impl Slot {
+    fn take(app: &App, step: (i64, i64), len: u64) -> Option<Slot> {
+        match app.artifacts.pending().entry(step) {
+            Held::Vacant(free) => {
+                free.insert(len);
+                Some(Slot(app.clone(), step))
+            }
+            Held::Occupied(_) => None,
         }
     }
 }
 
-/// Room for `len` more bytes, under the store's limit and with disk to spare.
-async fn reserve(app: &App, len: u64) -> Result<Option<Reserved<'_>>, Fail> {
-    let pending = {
-        let mut pending = app
-            .artifacts
-            .pending
-            .lock()
-            .map_err(|_| anyhow::anyhow!("artifact store lock"))?;
-        *pending = pending.saturating_add(len);
-        *pending
-    };
-    let reserved = Reserved(&app.artifacts, len);
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.artifacts.pending().remove(&self.1);
+    }
+}
+
+/// Archives that neither age nor their project's limit may remove. None yet: deploys are to
+/// name the ones they still need here.
+fn pinned() -> HashSet<i64> {
+    HashSet::new()
+}
+
+fn size_of(artifact: &repo::Artifact) -> u64 {
+    u64::try_from(artifact.size).unwrap_or(0)
+}
+
+/// Whether the upload of `len` bytes, pending already, fits: in its project's limit once the
+/// oldest there are removed, in the store's, and with disk to spare.
+async fn room(app: &App, project_id: i64, len: u64) -> anyhow::Result<bool> {
+    let keep = pinned();
+    let mine = repo::of_project(&app.store, &Access::system(), project_id).await?;
+    let total: u64 = mine.iter().map(size_of).sum();
+    let kept: u64 = mine
+        .iter()
+        .filter(|a| keep.contains(&a.id))
+        .map(size_of)
+        .sum();
+    if kept.saturating_add(len) > app.artifacts.project_cap {
+        return Ok(false);
+    }
+    // What storing this one will remove.
+    let freed = total
+        .saturating_add(len)
+        .saturating_sub(app.artifacts.project_cap);
     let stored = u64::try_from(repo::total(&app.store).await?).unwrap_or(0);
     let disk = metrics::disk(app.data_dir.clone()).await;
-    let fits = stored.saturating_add(pending) <= app.artifacts.cap
-        && disk.is_none_or(|d| d.free.saturating_sub(pending) >= RESERVE);
-    Ok(fits.then_some(reserved))
+    let pending: u64 = app.artifacts.pending().values().sum();
+    Ok(
+        stored.saturating_sub(freed).saturating_add(pending) <= app.artifacts.cap
+            && disk.is_none_or(|d| d.free.saturating_sub(pending) >= RESERVE),
+    )
+}
+
+/// Removes a project's oldest archives until what it keeps is within its limit, sparing those
+/// in `keep` and the one just stored.
+pub(super) async fn evict(
+    app: &App,
+    project: (i64, &str),
+    stored: i64,
+    keep: &HashSet<i64>,
+) -> anyhow::Result<()> {
+    let system = Access::system();
+    let all = repo::of_project(&app.store, &system, project.0).await?;
+    let mut total: u64 = all.iter().map(size_of).sum();
+    let mut removed = 0;
+    for old in all
+        .iter()
+        .filter(|a| a.id != stored && !keep.contains(&a.id))
+    {
+        if total <= app.artifacts.project_cap {
+            break;
+        }
+        if repo::delete(&app.store, &system, old.id).await? {
+            remove(&path(app, old.id)).await;
+            removed += 1;
+        }
+        total = total.saturating_sub(size_of(old));
+    }
+    if removed > 0 {
+        let event = Event::new("system.artifacts_expired")
+            .project(project.0, project.1)
+            .count(removed);
+        events::emit(app, event).await;
+    }
+    Ok(())
 }
 
 /// A temporary file, removed unless it was renamed away first.
@@ -168,11 +240,10 @@ pub async fn upload(
     }
     let access = Access::runner(runner.id);
     // The pipeline as the run was made says which steps keep files.
-    let job = runs::detail(&app.store, &access, run_id)
+    let run = runs::detail(&app.store, &access, run_id)
         .await?
-        .ok_or_else(api::missing)?
-        .job;
-    let pipeline: crate::pipeline::Pipeline = serde_json::from_str(&job)?;
+        .ok_or_else(api::missing)?;
+    let pipeline: crate::pipeline::Pipeline = serde_json::from_str(&run.job)?;
     let keeps = usize::try_from(step_index - 1)
         .ok()
         .and_then(|i| pipeline.steps.get(i))
@@ -188,26 +259,38 @@ pub async fn upload(
             "this step is not running or keeps no files",
         ));
     }
-    let other = Fail::Status(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "this step's files are stored already, and these differ",
-    );
-    if let Some(stored) = repo::find(&app.store, &access, run_id, step_index).await? {
+    // Held to the end, also by the storing below, which outlives a dropped request.
+    let Some(slot) = Slot::take(&app, (run_id, step_index), len) else {
         drain(body).await;
-        // Sent again after an answer that was lost.
-        return if stored.sha256 == claimed.sha256 {
-            Ok(())
-        } else {
-            Err(other)
-        };
+        // A runner asks again after this answer: its earlier request may still be ending.
+        return Err(Fail::Status(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this step's files are being received already",
+        ));
+    };
+    if let Some(stored) = repo::find(&app.store, &access, run_id, step_index).await? {
+        if tokio::fs::try_exists(path(&app, stored.id)).await? {
+            drain(body).await;
+            // Sent again after an answer that was lost.
+            return if stored.sha256 == claimed.sha256 {
+                Ok(())
+            } else {
+                Err(Fail::Status(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "this step's files are stored already, and these differ",
+                ))
+            };
+        }
+        // A row without its file, as after a disk restored without it: take the bytes again.
+        repo::delete(&app.store, &Access::system(), stored.id).await?;
     }
-    let Some(_room) = reserve(&app, len).await? else {
+    if !room(&app, run.project_id, len).await? {
         drain(body).await;
         return Err(Fail::Status(
             StatusCode::INSUFFICIENT_STORAGE,
-            "no room on the server for more kept files",
+            "no room for more kept files of this project on the server",
         ));
-    };
+    }
 
     tokio::fs::DirBuilder::new()
         .recursive(true)
@@ -231,23 +314,39 @@ pub async fn upload(
         })?;
 
     let size = i64::try_from(len)?;
-    let id = repo::insert(
-        &app.store,
-        &access,
-        run_id,
-        step_index,
-        &claimed.sha256,
-        size,
-        now(),
-    )
+    // A task of its own, so that it ends also when this request is dropped, by a time limit or
+    // a lost connection: a row is not left without its file.
+    audit::spawn(async move {
+        let _slot = slot;
+        let id = repo::insert(
+            &app.store,
+            &access,
+            runner.id,
+            (run_id, step_index),
+            &claimed.sha256,
+            size,
+            now(),
+        )
+        .await?
+        .ok_or(Fail::Status(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this step is not running any more, or its files are stored already",
+        ))?;
+        // The row first: a file under a row's name is then never without its row.
+        if let Err(error) = tokio::fs::rename(&temp.0, path(&app, id)).await {
+            repo::delete(&app.store, &Access::system(), id).await?;
+            return Err(error.into());
+        }
+        // Stored whatever becomes of this: the next upload of the project tries again.
+        if let Err(error) = evict(&app, (run.project_id, &run.name), id, &pinned()).await {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "cannot remove a project's old files"
+            );
+        }
+        Ok(())
+    })
     .await?
-    .ok_or(other)?;
-    // The row first: a file under a row's name is then never without its row.
-    if let Err(error) = tokio::fs::rename(&temp.0, path(&app, id)).await {
-        repo::delete(&app.store, &Access::system(), id).await?;
-        return Err(error.into());
-    }
-    Ok(())
 }
 
 /// Writes the body to `to`, and refuses it unless it is `len` bytes with this digest.
@@ -443,7 +542,7 @@ async fn sweep(app: &App) -> anyhow::Result<()> {
 pub fn start(app: App) {
     tokio::spawn(async move {
         loop {
-            if let Err(error) = expire(&app, &HashSet::new()).await {
+            if let Err(error) = expire(&app, &pinned()).await {
                 tracing::error!(error = format!("{error:#}"), "artifact retention failed");
             }
             tokio::time::sleep(Duration::from_secs(3600)).await;

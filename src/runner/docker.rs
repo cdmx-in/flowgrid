@@ -670,11 +670,30 @@ impl Executor {
             bail!(Gone);
         }
         self.pull(clone::IMAGE).await?;
-        // A container of our own, which only reads: no network, and no environment of the
-        // run's. A cache can be mounted over one of its programs by a symlink in the
-        // workspace; all that gets the build is to choose what is kept, which it does anyway.
-        let mounts = std::iter::once((kept.volume.to_owned(), WORKSPACE.to_owned()))
-            .chain(kept.caches.iter().cloned())
+        let result = tokio::select! {
+            result = self.pack_and_send(server, scope, &kept, log) => result.map(|()| false),
+            () = cancelled(cancel) => Ok(true),
+            () = tokio::time::sleep(keep::TRANSFER) => Err(anyhow::anyhow!(
+                "not done after {} seconds",
+                keep::TRANSFER.as_secs()
+            )),
+        };
+        self.remove_container(&kept.name).await;
+        result
+    }
+
+    /// A container of our own to read what a step left: no network, no capabilities, no
+    /// environment of the run's, and everything it mounts read-only. The mounts are volumes and
+    /// where each goes.
+    async fn reader(
+        &self,
+        scope: &Scope,
+        name: &str,
+        command: Vec<String>,
+        mounts: Vec<(String, String)>,
+    ) -> anyhow::Result<()> {
+        let mounts = mounts
+            .into_iter()
             .map(|(source, target)| Mount {
                 typ: Some(MountType::VOLUME),
                 source: Some(source),
@@ -683,7 +702,7 @@ impl Executor {
                 ..Default::default()
             })
             .collect();
-        let mut command = keep::command(ARTIFACT_ENTRIES, kept.max, kept.paths).into_iter();
+        let mut command = command.into_iter();
         let body = ContainerCreateBody {
             image: Some(clone::IMAGE.to_owned()),
             entrypoint: Some(command.by_ref().take(1).collect()),
@@ -710,28 +729,71 @@ impl Executor {
             }),
             ..Default::default()
         };
-        let options = CreateContainerOptionsBuilder::new()
-            .name(&kept.name)
-            .build();
+        let options = CreateContainerOptionsBuilder::new().name(name).build();
         self.docker.create_container(Some(options), body).await?;
-        let result = tokio::select! {
-            result = self.pack_and_send(server, &kept, log) => result.map(|()| false),
-            () = cancelled(cancel) => Ok(true),
-            () = tokio::time::sleep(keep::TRANSFER) => Err(anyhow::anyhow!(
-                "not done after {} seconds",
-                keep::TRANSFER.as_secs()
-            )),
-        };
-        self.remove_container(&kept.name).await;
-        result
+        Ok(())
+    }
+
+    /// Waits for a started container, and whether it succeeded.
+    async fn succeeded(&self, name: &str) -> anyhow::Result<bool> {
+        let exit = self
+            .docker
+            .wait_container(name, None::<WaitContainerOptions>)
+            .next()
+            .await;
+        match exit {
+            Some(Ok(done)) => Ok(done.status_code == 0),
+            Some(Err(bollard::errors::Error::DockerContainerWaitError { .. })) | None => Ok(false),
+            Some(Err(error)) => Err(error.into()),
+        }
+    }
+
+    /// The caches to mount for packing: all the step had, or none if the workspace could turn
+    /// the path of one into another directory of the packing container.
+    async fn safe_caches(
+        &self,
+        scope: &Scope,
+        kept: &Kept<'_>,
+        log: &mut Log,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let caches = outer(&kept.caches);
+        if caches.is_empty() {
+            return Ok(caches);
+        }
+        let dirs = caches.iter().filter_map(|(_, target)| {
+            let below = target.strip_prefix(WORKSPACE)?.strip_prefix('/')?;
+            Some(below.to_owned())
+        });
+        let name = format!("{}-look", kept.name);
+        let workspace = vec![(kept.volume.to_owned(), WORKSPACE.to_owned())];
+        self.reader(scope, &name, keep::plain_dirs(dirs), workspace)
+            .await?;
+        let plain = async {
+            self.docker.start_container(&name, None).await?;
+            self.succeeded(&name).await
+        }
+        .await;
+        self.remove_container(&name).await;
+        if plain? {
+            return Ok(caches);
+        }
+        log.push(
+            b"flowgrid: a cache's path is not a plain directory: files in caches are not kept\n",
+        );
+        Ok(Vec::new())
     }
 
     async fn pack_and_send(
         &self,
         server: &Server,
+        scope: &Scope,
         kept: &Kept<'_>,
         log: &mut Log,
     ) -> anyhow::Result<()> {
+        let mut mounts = vec![(kept.volume.to_owned(), WORKSPACE.to_owned())];
+        mounts.extend(self.safe_caches(scope, kept, log).await?);
+        let command = keep::command(ARTIFACT_ENTRIES, kept.max, kept.paths);
+        self.reader(scope, &kept.name, command, mounts).await?;
         // Attached before the start, so that no output is missed.
         let options = AttachContainerOptionsBuilder::new()
             .stdout(true)
@@ -751,18 +813,8 @@ impl Executor {
                 other => log.push(&other.into_bytes()),
             }
         }
-        let exit = self
-            .docker
-            .wait_container(&kept.name, None::<WaitContainerOptions>)
-            .next()
-            .await;
-        match exit {
-            Some(Ok(done)) if done.status_code == 0 => {}
-            Some(Err(bollard::errors::Error::DockerContainerWaitError { .. })) | Some(Ok(_)) => {
-                bail!("packing failed")
-            }
-            Some(Err(error)) => return Err(error.into()),
-            None => bail!("packing failed"),
+        if !self.succeeded(&kept.name).await? {
+            bail!("packing failed");
         }
         let (file, size, sha256) = sink.close().await?;
         // Nothing matched: there is no archive.
@@ -785,6 +837,20 @@ impl Executor {
             keep::Sent::Gone => bail!(Gone),
         }
     }
+}
+
+/// The caches that are not inside another: a nested one's path is read inside its parent's
+/// volume, which earlier runs wrote and which can hold a link there.
+fn outer(caches: &[(String, String)]) -> Vec<(String, String)> {
+    caches
+        .iter()
+        .filter(|(_, target)| {
+            !caches
+                .iter()
+                .any(|(_, other)| target.starts_with(&format!("{other}/")))
+        })
+        .cloned()
+        .collect()
 }
 
 /// A cache is a path the pipeline wrote, which a symlink can turn into /usr/local/bin. A step
@@ -843,7 +909,16 @@ impl std::error::Error for Gone {}
 
 #[cfg(test)]
 mod tests {
-    use super::{State, after, run_subnets, step_caches};
+    use super::{State, after, outer, run_subnets, step_caches};
+
+    #[test]
+    fn a_cache_inside_another_is_not_mounted_for_packing() {
+        let at = |path: &str| (path.to_owned(), format!("/workspace/{path}"));
+        assert_eq!(
+            outer(&[at("a/b"), at("a"), at("a-c"), at("d/e")]),
+            [at("a"), at("a-c"), at("d/e")]
+        );
+    }
 
     #[test]
     fn a_step_with_its_own_key_gets_no_cache() {

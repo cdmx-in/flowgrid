@@ -337,8 +337,9 @@ Backup is a consistent SQLite snapshot plus the directories. The key is left out
 Retention: runs older than the configured age are pruned with their logs and artifacts,
 **except** the artifacts of the last five successful deploys of each environment. One global
 setting in v0.1, per-project settings and pinned runs in v0.2. Kept files have their own age
-(`--artifact-days`, 30) and are removed by the hour. Each log line is stored with
-its timestamp from the start, so the format does not have to change later.
+(`--artifact-days`, 30) and are removed by the hour, and a project past `--artifact-project-mb`
+loses its oldest. Each log line is stored with its timestamp from the start, so the format does not
+have to change later.
 ## Log shipping
 
 An optional task inside the server sends three kinds of document to OpenSearch: step logs, audit

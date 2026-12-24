@@ -166,6 +166,9 @@ pub struct Options {
     #[arg(long, env = "FLOWGRID_ARTIFACT_MAX_MB", default_value_t = 100,
           value_parser = clap::value_parser!(u32).range(1..=4096))]
     artifact_max_mb: u32,
+    /// The most one project's kept files may take, in MiB: past it, its oldest are removed
+    #[arg(long, env = "FLOWGRID_ARTIFACT_PROJECT_MB", default_value_t = 2048)]
+    artifact_project_mb: u32,
     /// The most all kept files may take together, in MiB
     #[arg(long, env = "FLOWGRID_ARTIFACT_STORE_MB", default_value_t = 5120)]
     artifact_store_mb: u32,
@@ -981,6 +984,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         force_password_login: options.force_password_login,
         artifacts: artifacts::Store::new(
             options.artifact_max_mb,
+            options.artifact_project_mb,
             options.artifact_store_mb,
             options.artifact_days,
         ),

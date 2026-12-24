@@ -1,7 +1,7 @@
 //! The leak-matrix entries and seed rows of `db::artifacts`: in each project, an archive of the
 //! second step of the finished run that the runs area seeds (`31_001 + 10 * i`).
 
-use super::{Entry, Fixture};
+use super::{Entry, Fixture, Who};
 use crate::server::auth::Role;
 use crate::server::db::artifacts;
 
@@ -71,15 +71,41 @@ pub fn entries() -> Vec<Entry> {
             "artifacts::total",
             "one number for the server's disk limit: no row, and nothing of any one project",
         ),
+        Entry::read("artifacts::of_project", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..3 {
+                for _ in artifacts::of_project(&f.db, &a, f.pid(index)).await? {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
         // A runner that serves the project, or an admin: the first step has no archive yet.
+        // The run and the step are running, held by a runner.
         Entry::write(
             "artifacts::insert",
             Role::Admin,
             true,
             |f, a, i| async move {
-                Ok(artifacts::insert(&f.db, &a, run_of(i), 0, SHA, 1, 0)
-                    .await?
-                    .is_some())
+                let runner = if a == f.access(Who::RunnerA) {
+                    f.runner_a
+                } else {
+                    f.runner_any
+                };
+                sqlx::query("UPDATE runs SET state = 'running', runner_id = ? WHERE id = ?")
+                    .bind(runner)
+                    .bind(run_of(i))
+                    .execute(f.pool())
+                    .await?;
+                sqlx::query("UPDATE steps SET state = 'running' WHERE run_id = ?")
+                    .bind(run_of(i))
+                    .execute(f.pool())
+                    .await?;
+                Ok(
+                    artifacts::insert(&f.db, &a, runner, (run_of(i), 0), SHA, 1, 0)
+                        .await?
+                        .is_some(),
+                )
             },
         ),
         Entry::write(

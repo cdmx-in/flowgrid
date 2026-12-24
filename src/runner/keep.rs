@@ -20,7 +20,13 @@ pub const TRANSFER: Duration = Duration::from_secs(900);
 /// Fixed: a path from the pipeline is only ever one argument, and the unquoted `$pattern` with
 /// an empty `IFS` expands its wildcards and nothing else. A symbolic link is never followed:
 /// a match that is one, or is reached through one, is left out, and below a matched directory
-/// only regular files are taken, and nothing under a `.git`.
+/// only regular files are taken, and nothing under a `.git`. The list `tar` reads has one file
+/// a line, so a line break anywhere in a name fails the step, and every line starts with `./`,
+/// so none is taken for an option.
+///
+/// A file the container cannot read, such as one of mode 600 that another user wrote, is left
+/// out and named: the container has no capabilities, and is not to get the one that reads
+/// anything, which would also open any file of the host by its handle.
 const SCRIPT: &str = r#"max_files=$1 max_bytes=$2
 shift 2
 say() { printf 'flowgrid: %s\n' "$1" >&2; }
@@ -33,6 +39,7 @@ for pattern in "$@"; do
   found=
   for match in $pattern; do
     [ -e "$match" ] || [ -L "$match" ] || continue
+    case "$match" in *"$nl"*) say "a file name holds a line break"; exit 1 ;; esac
     case "/$match/" in */./*|*/../*|*/.git/*) continue ;; esac
     if [ "$(readlink -f -- "$match")" != "$root/$match" ]; then
       say "$match: a symbolic link, or reached through one: not kept"
@@ -42,20 +49,30 @@ for pattern in "$@"; do
       say "$match: a file name holds a line break"
       exit 1
     fi
-    find "./$match" -name .git -prune -o -type f -print >> "$list" || exit 1
+    find "./$match" -name .git -prune -o -type f -print >> "$list" ||
+      say "$match: part of it cannot be read: left out"
     odd=$(find "./$match" -name .git -prune -o ! -type f ! -type d -print | wc -l)
     [ "$odd" -eq 0 ] || say "$match: $odd symbolic links or special files left out"
     found=1
-    if [ "$(wc -l < "$list")" -gt "$max_files" ]; then
-      say "more than $max_files files"
-      exit 1
-    fi
   done
   [ -n "$found" ] || say "$pattern: nothing to keep"
 done
 sort -u -o "$list" "$list" || exit 1
+readable=$(mktemp) || exit 1
+while read -r file; do
+  if { true < "$file"; } 2>/dev/null; then
+    printf '%s\n' "$file"
+  else
+    say "$file: cannot be read by the packing container: left out"
+  fi
+done < "$list" > "$readable"
+list=$readable
 count=$(wc -l < "$list")
 [ "$count" -gt 0 ] || exit 0
+if [ "$count" -gt "$max_files" ]; then
+  say "more than $max_files files"
+  exit 1
+fi
 total=$(tr '\n' '\0' < "$list" | xargs -0 stat -c %s -- | awk '{ n += $1 } END { printf "%.0f", n }')
 if [ "$total" -gt "$max_bytes" ]; then
   say "the files are $total bytes, more than the $max_bytes the server takes"
@@ -65,11 +82,29 @@ say "keeping $count files, $total bytes"
 tar -czf - -T "$list""#;
 
 pub fn command(max_files: u64, max_bytes: u64, paths: &[String]) -> Vec<String> {
-    ["/bin/sh", "-c", SCRIPT, "sh"]
+    let limits = [max_files.to_string(), max_bytes.to_string()];
+    shell(SCRIPT, limits.into_iter().chain(paths.iter().cloned()))
+}
+
+/// Succeeds if each argument is a directory below the working one, reached through no link.
+///
+/// A cache's path is a name in the workspace, which a link there turns into any directory of
+/// the container that mounts the cache: `/bin`, and the packing container's own `sh` is the
+/// build's. So this looks first, in a container that mounts no cache.
+const PLAIN_DIRS: &str = r#"root=$(pwd -P)
+for dir in "$@"; do
+  [ -d "$dir" ] && [ "$(readlink -f -- "$dir")" = "$root/$dir" ] || exit 1
+done"#;
+
+pub fn plain_dirs(dirs: impl Iterator<Item = String>) -> Vec<String> {
+    shell(PLAIN_DIRS, dirs)
+}
+
+fn shell(script: &str, args: impl Iterator<Item = String>) -> Vec<String> {
+    ["/bin/sh", "-c", script, "sh"]
         .map(String::from)
         .into_iter()
-        .chain([max_files.to_string(), max_bytes.to_string()])
-        .chain(paths.iter().cloned())
+        .chain(args)
         .collect()
 }
 
@@ -190,19 +225,33 @@ pub async fn upload(
 #[cfg(test)]
 mod tests {
     use super::super::archive::{self, Limits};
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Output};
 
-    /// Runs the real script with the host's shell and tools in `dir`.
-    fn pack(dir: &Path, files: u64, bytes: u64, paths: &[&str]) -> (bool, Vec<u8>, String) {
-        let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
-        let args = super::command(files, bytes, &paths);
-        let out = Command::new(&args[0])
+    /// Runs a command of ours with the host's shell and tools in `dir`. As root, without the
+    /// right to read what a file's mode forbids, which the container does not have either.
+    fn run(dir: &Path, args: &[String]) -> Output {
+        let root = std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0);
+        let mut command = if root {
+            let mut command = Command::new("setpriv");
+            command.args(["--bounding-set=-dac_override,-dac_read_search", "--"]);
+            command.arg(&args[0]);
+            command
+        } else {
+            Command::new(&args[0])
+        };
+        command
             .args(&args[1..])
             .current_dir(dir)
             .output()
-            .expect("sh");
+            .expect("sh")
+    }
+
+    /// Runs the real packing script.
+    fn pack(dir: &Path, files: u64, bytes: u64, paths: &[&str]) -> (bool, Vec<u8>, String) {
+        let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+        let out = run(dir, &super::command(files, bytes, &paths));
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         (out.status.success(), out.stdout, said)
     }
@@ -333,6 +382,86 @@ mod tests {
         let (ok, archive, said) = pack(&dir, 100, 1000, &["dist"]);
         assert!(!ok && archive.is_empty(), "{said}");
         assert!(said.contains("line break"), "{said}");
+        remove(&dir)
+    }
+
+    #[test]
+    fn a_name_cannot_add_lines_to_the_list_or_options_to_tar() -> anyhow::Result<()> {
+        let dir = workspace("names")?;
+        // A directory whose name ends a line of the list and starts one of its own.
+        let parent = dir.join("x\n.git");
+        std::fs::create_dir_all(&parent)?;
+        std::fs::write(parent.join("config"), "x")?;
+        for path in ["*/config", "x*/*"] {
+            let (ok, archive, said) = pack(&dir, 100, 1000, &[path]);
+            assert!(!ok && archive.is_empty(), "{path}: {said}");
+            assert!(said.contains("line break"), "{said}");
+        }
+        std::fs::remove_dir_all(parent)?;
+        for name in ["-C", "--checkpoint-action=exec=touch pwned"] {
+            std::fs::write(dir.join(name), "o")?;
+        }
+        let (ok, archive, said) = pack(&dir, 100, 1000, &["-*"]);
+        assert!(ok, "{said}");
+        assert_eq!(
+            names(&archive),
+            ["--checkpoint-action=exec=touch pwned", "-C"]
+        );
+        assert!(!dir.join("pwned").exists());
+        remove(&dir)
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_left_out_and_named() -> anyhow::Result<()> {
+        let dir = workspace("modes")?;
+        let mode = |file: &str, mode| {
+            std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(mode))
+        };
+        std::fs::create_dir_all(dir.join("dist/private"))?;
+        std::fs::write(dir.join("dist/private/key"), "k")?;
+        mode("dist/app", 0)?;
+        mode("dist/private", 0)?;
+        let (ok, archive, said) = pack(&dir, 100, 1000, &["dist"]);
+        mode("dist/private", 0o700)?;
+        assert!(ok, "{said}");
+        assert_eq!(names(&archive), ["dist/sub/lib"], "{said}");
+        assert!(said.contains("./dist/app: cannot be read"), "{said}");
+        assert!(said.contains("dist: part of it cannot be read"), "{said}");
+        remove(&dir)
+    }
+
+    #[test]
+    fn long_names_are_one_file_to_the_script_and_the_check_alike() -> anyhow::Result<()> {
+        let dir = workspace("longnames")?;
+        let deep = dir.join("long").join("d".repeat(150));
+        std::fs::create_dir_all(&deep)?;
+        for i in 0..5 {
+            std::fs::write(deep.join(i.to_string()), "x")?;
+        }
+        // The same files twice over are counted once.
+        let (ok, archive, said) = pack(&dir, 5, 1000, &["long", "long"]);
+        assert!(ok, "{said}");
+        let limits = Limits {
+            bytes: 1000,
+            entries: 5,
+        };
+        assert_eq!(archive::check(&archive[..], limits)?, 5);
+        remove(&dir)
+    }
+
+    #[test]
+    fn a_cache_is_mounted_only_on_a_plain_directory() -> anyhow::Result<()> {
+        let dir = workspace("caches")?;
+        symlink("/bin", dir.join("bin"))?;
+        let plain = |dirs: &[&str]| {
+            let dirs = dirs.iter().map(|d| (*d).to_owned());
+            run(&dir, &super::plain_dirs(dirs)).status.success()
+        };
+        assert!(plain(&["dist", "dist/sub"]));
+        // A link, a way through one, a file, and nothing at all.
+        for bad in ["bin", "latest", "latest/sub", "up/ws", "a.log", "absent"] {
+            assert!(!plain(&["dist", bad]), "{bad}");
+        }
         remove(&dir)
     }
 

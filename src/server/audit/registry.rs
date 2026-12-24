@@ -903,7 +903,7 @@ pub static DEFS: &[Def] = &[
         Neutral,
         I::Scissors,
         None,
-        "{count} expired sets of kept files were removed",
+        "{count} old sets of kept files were removed",
     ),
     d(
         Event,

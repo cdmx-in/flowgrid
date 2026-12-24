@@ -557,7 +557,9 @@ a timeout or a cancel):
   download it; a maintainer may remove it.
 - Symbolic links and special files are left out, and the step's log says what was left out. A
   path that matches nothing is noted and is not a failure. Files that cannot be kept (too large,
-  too many, no room) fail the step.
+  too many, no room) fail the step. A file the runner may not read (mode 600, written by another
+  user) is left out and named in the log.
+- A cache that is inside another cache, or whose path is a link, is not looked into.
 - Steps of one run already share the checkout: `artifacts:` is for people and for other
   systems, not for passing files to the next step.
 
@@ -566,6 +568,7 @@ The server's limits:
 | Option (variable) | Default | What it sets |
 |---|---|---|
 | `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 |
+| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed |
 | `--artifact-store-mb` (`FLOWGRID_ARTIFACT_STORE_MB`) | 5120 | all stored archives together |
 | `--artifact-days` (`FLOWGRID_ARTIFACT_DAYS`) | 30 | how long one is kept. 0: until someone removes it |
 
@@ -666,7 +669,7 @@ create the first admin. Change anything with the shell or a `.env` file next to 
 | `FLOWGRID_TRUSTED_PROXY` | unset | the address or network of your reverse proxy, **as the server sees it**, comma separated. Without it every session and audit entry records the proxy's address. A proxy on the same host that reaches the published port is usually seen as the Docker bridge's gateway, not `127.0.0.1`: sign in once and use the address shown. See [Run it](#run-it) |
 | `FLOWGRID_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
 | `FLOWGRID_FORCE_PASSWORD_LOGIN` | unset | `true` offers password sign-in although an admin turned it off: [the way back in](#turning-password-sign-in-off) |
-| `FLOWGRID_ARTIFACT_MAX_MB`, `FLOWGRID_ARTIFACT_STORE_MB`, `FLOWGRID_ARTIFACT_DAYS` | `100`, `5120`, `30` | [kept files](#keeping-files) |
+| `FLOWGRID_ARTIFACT_MAX_MB`, `FLOWGRID_ARTIFACT_PROJECT_MB`, `FLOWGRID_ARTIFACT_STORE_MB`, `FLOWGRID_ARTIFACT_DAYS` | `100`, `2048`, `5120`, `30` | [kept files](#keeping-files) |
 | `FLOWGRID_IMAGE` | `flowgrid:local` | the image to run |
 
 What the file does and why:
