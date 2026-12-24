@@ -225,6 +225,9 @@ pub struct Row {
     pub cancelling: bool,
     /// The role of the access in the run's project: what the cancel button needs.
     pub role: String,
+    /// `''` for a build, else the gate the server made it for.
+    pub gate: String,
+    pub pool: String,
 }
 
 /// `prefix` is empty, or `EXPLAIN QUERY PLAN ` for the test that checks the plan.
@@ -242,7 +245,8 @@ fn page_query(
          COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                    WHERE project_id = p.id), '') AS labels, r.state, r.kind, \
          r.ref_name, r.branch, r.sha, r.author, substr(r.message, 1, 512) AS message, \
-         substr(r.error, 1, 512) AS error, r.runner_id, n.name AS runner, r.created_at, ",
+         substr(r.error, 1, 512) AS error, r.runner_id, n.name AS runner, r.created_at, \
+         r.gate, r.pool, ",
     );
     q.push("r.started_at, r.finished_at, ");
     q.push("(r.cancel_requested AND r.state = 'running') AS cancelling, ");

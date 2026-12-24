@@ -1038,7 +1038,11 @@ async fn the_role_matrix_holds_for_token_principals() -> anyhow::Result<()> {
         } else {
             "?offsets=0&signature=x"
         };
-        let uri = path.replace("{id}", "1").replace("{idx}", "1") + query;
+        let uri = path
+            .replace("{id}", "1")
+            .replace("{idx}", "1")
+            .replace("{finding}", "1")
+            + query;
         for who in &people {
             n += 1;
             let request = from(
@@ -1067,6 +1071,10 @@ async fn the_role_matrix_holds_for_token_principals() -> anyhow::Result<()> {
             };
             match refusal {
                 Some(expected) => assert_eq!(code, expected, "{gate}: {body}"),
+                // Run 1 is a build: past the gate, there is no check to run again.
+                None if path.ends_with("/rerun") => {
+                    assert_eq!(code, StatusCode::CONFLICT, "{gate}: {body}");
+                }
                 None => assert!(code.is_success(), "{gate} answered {code}: {body}"),
             }
         }

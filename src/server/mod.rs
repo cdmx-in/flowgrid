@@ -16,8 +16,12 @@ mod edge_tests;
 mod explain;
 #[cfg(test)]
 mod fake_openai;
+mod findings;
 #[cfg(test)]
 mod fixtures;
+mod gate;
+#[cfg(test)]
+mod gate_tests;
 mod github_ui;
 mod health;
 #[cfg(test)]
@@ -53,6 +57,7 @@ mod runner_api;
 mod runs_list;
 #[cfg(test)]
 mod runs_list_tests;
+mod sarif;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]
@@ -528,6 +533,31 @@ fn routes() -> Vec<Route> {
             get(api::step_log),
         ),
         p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
+        p(
+            "/api/v1/runs/{id}/rerun",
+            run(Operator),
+            post(findings::rerun),
+        ),
+        g(
+            "/api/v1/runs/{id}/findings",
+            run(Viewer),
+            get(findings::of_run),
+        ),
+        g(
+            "/api/v1/projects/{id}/findings",
+            project(Viewer),
+            get(findings::of_project),
+        ),
+        p(
+            "/api/v1/projects/{id}/findings/{finding}/exception",
+            project(Maintainer),
+            post(findings::except),
+        ),
+        p(
+            "/api/v1/projects/{id}/findings/{finding}/exception/remove",
+            project(Maintainer),
+            post(findings::unexcept),
+        ),
         g("/api/v1/runs/{id}/timing", run(Viewer), get(timing::get)),
         g("/api/v1/ai/settings", Admin, get(ai::settings)),
         p("/api/v1/ai/settings", Admin, post(ai::save)),
@@ -687,6 +717,11 @@ fn routes() -> Vec<Route> {
             "/api/v1/runner/runs/{id}/steps/{idx}/log",
             Runner,
             post(runner_api::log).layer(DefaultBodyLimit::max(crate::protocol::LOG_CHUNK)),
+        ),
+        p(
+            "/api/v1/runner/runs/{id}/steps/{idx}/report",
+            Runner,
+            post(runner_api::report).layer(DefaultBodyLimit::max(crate::protocol::REPORT_CAP)),
         ),
         p(
             "/api/v1/runner/runs/{id}/steps/{idx}",

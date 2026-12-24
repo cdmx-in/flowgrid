@@ -26,6 +26,7 @@ use std::sync::Arc;
 mod ai;
 mod audit;
 mod forge;
+mod gate;
 mod health;
 mod jenkins;
 mod notify;
@@ -322,6 +323,7 @@ async fn seed(db: Db) -> anyhow::Result<Fixture> {
     };
     audit::seed(&fixture).await?;
     forge::seed(&fixture).await?;
+    gate::seed(&fixture).await?;
     health::seed(&fixture).await?;
     jenkins::seed(&fixture).await?;
     notify::seed(&fixture).await?;
@@ -420,6 +422,7 @@ pub fn entries() -> Vec<Entry> {
     all.extend(ai::entries());
     all.extend(audit::entries());
     all.extend(forge::entries());
+    all.extend(gate::entries());
     all.extend(health::entries());
     all.extend(jenkins::entries());
     all.extend(notify::entries());

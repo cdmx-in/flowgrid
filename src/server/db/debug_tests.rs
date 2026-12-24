@@ -109,6 +109,7 @@ fn a_generated_model_prints_none_of_its_secret_columns() {
         registration_tokens::Model {
             token_hash: "hash-of-a-token".into(),
             restricted: false,
+            pool: "build".into(),
             expires_at: 9,
         }
     );

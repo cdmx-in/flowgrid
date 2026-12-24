@@ -49,7 +49,7 @@ async fn the_admin_only_functions_refuse_everyone_else() -> anyhow::Result<()> {
         let refused = [
             runners::list(db, &a).await.is_err(),
             runners::project_links(db, &a).await.is_err(),
-            runners::create_registration_token(db, &a, "h", 0, 10, false)
+            runners::create_registration_token(db, &a, "h", 0, 10, false, "build")
                 .await
                 .is_err(),
             runners::set_paused(db, &a, f.runner_any, true)

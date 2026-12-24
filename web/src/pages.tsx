@@ -3,13 +3,14 @@ import { api, type Bitbucket, type Github, type Me, type Project } from "./api";
 import { Logo, Pill, Scene } from "./art";
 import { ConfirmDialog } from "./dialog";
 import { useRemember } from "./entities";
-import { Section } from "./entity-ui";
+import { Chip, Section } from "./entity-ui";
 import { Icon } from "./icons";
 import { ProjectNotifications } from "./notify";
 import { nextOf, signInFailure, type Button } from "./sso";
 import { SignInButtons } from "./sso-parts";
 import { ProjectHeader } from "./activity";
 import { ProjectPipeline } from "./pipeline-ui";
+import { SecurityTab } from "./security";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
 import { EMAIL_MAX, emailProblem } from "./userlogic";
 
@@ -87,6 +88,7 @@ export function ProjectPage({ id }: { id: string }) {
   const [tab] = useQueryState("tab");
   useRemember("project", id, p?.name);
   if (!p) return <Loading error={error} status={status} />;
+  const secured = tab === "security" && !!p.forge;
   const runs = (
     <Section icon="rocket" tone="accent" title="Runs">
       {p.runs.length === 0 ? (
@@ -97,7 +99,7 @@ export function ProjectPage({ id }: { id: string }) {
             <li key={r.id} style={nth(i)}>
               <Link to={`/runs/${r.id}`} className="row">
                 <strong>Run {r.number}</strong>
-                <span className="sub">{r.message || r.trigger}<span className="muted">{r.message && ` · ${r.trigger}`}</span></span>
+                <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || r.trigger}<span className="muted">{r.message && ` · ${r.trigger}`}</span></span>
                 <Pill state={r.state} />
               </Link>
             </li>
@@ -108,7 +110,7 @@ export function ProjectPage({ id }: { id: string }) {
   );
   return (
     <>
-      <ProjectHeader p={p} at={tab === "pipeline" ? "pipeline" : "runs"} actions={<>
+      <ProjectHeader p={p} at={tab === "pipeline" ? "pipeline" : secured ? "security" : "runs"} actions={<>
         {!p.github && p.role !== "viewer" && (
           <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () =>
             go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
@@ -135,8 +137,8 @@ export function ProjectPage({ id }: { id: string }) {
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
       {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
       {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
-      {tab === "pipeline" ? <ProjectPipeline p={p} /> : runs}
-      {tab !== "pipeline" && (p.role === "admin" || p.role === "maintainer") && <ProjectNotifications id={id} admin={p.role === "admin"} />}
+      {tab === "pipeline" ? <ProjectPipeline p={p} /> : secured ? <SecurityTab p={p} /> : runs}
+      {tab !== "pipeline" && !secured && (p.role === "admin" || p.role === "maintainer") && <ProjectNotifications id={id} admin={p.role === "admin"} />}
     </>
   );
 }

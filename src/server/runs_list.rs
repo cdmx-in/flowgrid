@@ -173,6 +173,8 @@ pub struct Item {
     cancelling: bool,
     /// What this caller may do now, by the same rule as the cancel route.
     can_cancel: bool,
+    /// `''` for a build, `security` for the server's own check.
+    gate: String,
 }
 
 #[derive(Serialize)]
@@ -245,7 +247,7 @@ pub async fn list(
 
     // A reason per project and labels, not per run: at most one question for each of the
     // (at most 50) rows of this page, and none for a run that is not queued.
-    let mut reasons: HashMap<(i64, String), String> = HashMap::new();
+    let mut reasons: HashMap<(i64, String, String), String> = HashMap::new();
     let mut items = Vec::with_capacity(rows.len());
     for r in rows {
         let queued = r.state == "queued";
@@ -254,9 +256,9 @@ pub async fn list(
         } else if !r.error.is_empty() {
             Some(first_line(&r.error, ERROR_CHARS))
         } else {
-            let key = (r.project_id, r.labels.clone());
+            let key = (r.project_id, r.pool.clone(), r.labels.clone());
             if !reasons.contains_key(&key) {
-                let why = queue::waiting_reason(&app, r.project_id, &r.labels).await?;
+                let why = queue::waiting_reason(&app, r.project_id, &r.pool, &r.labels).await?;
                 reasons.insert(key.clone(), why);
             }
             reasons.get(&key).cloned()
@@ -293,6 +295,7 @@ pub async fn list(
             started_at: r.started_at,
             finished_at: r.finished_at,
             cancelling: r.cancelling,
+            gate: r.gate,
         });
     }
     Ok(Json(Page {

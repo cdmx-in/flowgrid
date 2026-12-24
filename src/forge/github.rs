@@ -313,21 +313,25 @@ impl Client {
         answers::repos(&body).map_err(|e| other(anyhow::anyhow!(e)))
     }
 
-    /// What the repository with this ID is called now. Names can be given up and claimed by
-    /// someone else, the ID cannot. `token` must be limited to `id`.
-    pub async fn name_of(&self, id: i64, token: &str) -> Result<String, Error> {
+    /// What the repository with this ID is now. `token` must be limited to `id`.
+    pub async fn repository(&self, id: i64, token: &str) -> Result<answers::Repo, Error> {
         let url = format!("{}/installation/repositories?per_page=100", self.http.api);
         let page = self.page(&url, &format!("{url}#{id}"), token).await?;
         answers::repos(&page.body)
             .map_err(|e| other(anyhow::anyhow!(e)))?
             .into_iter()
             .find(|r| r.id == id)
-            .map(|r| r.full_name)
             .ok_or_else(|| {
                 other(anyhow::anyhow!(
                     "the app cannot see this repository any more"
                 ))
             })
+    }
+
+    /// What the repository with this ID is called now. Names can be given up and claimed by
+    /// someone else, the ID cannot. `token` must be limited to `id`.
+    pub async fn name_of(&self, id: i64, token: &str) -> Result<String, Error> {
+        Ok(self.repository(id, token).await?.full_name)
     }
 
     /// A new installation token, limited to what is asked for.

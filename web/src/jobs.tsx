@@ -173,6 +173,7 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
         <span className="sr">Commit: </span>
         <span className="jb-trigger" title={t.title}><Glyph d={ICONS[t.icon]} /><span className="wrap">{t.text}</span></span>
         {job.sha && <code className="jb-sha" title={job.sha}>{shortSha(job.sha)}</code>}
+        {job.gate && <span className="tag">Security check</span>}
         {job.message && <span className="jb-msg" title={job.message}>{job.message}</span>}
         {job.author && <span className="jb-author">{job.author}</span>}
       </div>

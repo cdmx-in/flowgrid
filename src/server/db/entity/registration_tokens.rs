@@ -10,6 +10,7 @@ pub struct Model {
     pub token_hash: String,
     pub restricted: bool,
     pub expires_at: i64,
+    pub pool: String,
 }
 
 // Not derived: `{:?}` of a derived one prints a secret, byte by byte.
@@ -20,6 +21,7 @@ impl std::fmt::Debug for Model {
             .field("token_hash", &format_args!("[redacted]"))
             .field("restricted", &self.restricted)
             .field("expires_at", &self.expires_at)
+            .field("pool", &self.pool)
             .finish()
     }
 }

@@ -2,7 +2,11 @@
 //! command for each. As in [`super::clone`], a value from the pipeline is only ever one
 //! argument or one variable, never part of a script. `pipeline.rs` checked the inputs on the
 //! server.
+//!
+//! The `gate-*` steps are the server's security check. A pipeline cannot name them: the parser
+//! takes only the types of [`crate::pipeline::ACTIONS`].
 
+use super::clone;
 use anyhow::{Context, bail};
 use std::collections::BTreeMap;
 
@@ -34,6 +38,33 @@ case "$expect" in
   *) [ "$status" = "$expect" ] ;;
 esac"#;
 
+/// Before the scanners: the commit is the run's, and the repository's own scanner
+/// configuration is gone. Trivy has no flag to switch its inline ignore comments off, so their
+/// word is changed. What is changed here is a copy that nothing builds from.
+// ponytail: one grep for each file. Batch them if a large repository makes this step slow.
+const PREPARE: &str = r#"set -eu
+[ "$(git rev-parse HEAD)" = "$FLOWGRID_COMMIT" ]
+find . -path ./.git -prune -o \( -name .gitleaks.toml -o -name .gitleaksignore \
+  -o -name .semgrepignore -o -name .semgrepconfig.yml -o -name .trivyignore \
+  -o -name .trivyignore.yaml -o -name .trivyignore.yml -o -name trivy-secret.yaml \) \
+  -prune -exec rm -rf {} +
+printf '.git/\n' > .semgrepignore
+find . -path ./.git -prune -o -type f -exec grep -qE '(trivy|tfsec):' {} \; \
+  -exec sed -i -E '/(trivy|tfsec):/s/ignore:/ignore-off:/g' {} +"#;
+
+/// gitleaks' report, as much SARIF as the server reads. A secret leaves the container only as
+/// its SHA-256, which tells two secrets apart and lets neither be read.
+const GITLEAKS_REPORT: &str = r#"{"runs":[{"results":[
+{{- range $i, $f := . }}{{ if $i }},{{ end }}
+{"ruleId":{{ toJson $f.RuleID }},"message":{"text":{{ toJson $f.Description }}},"partialFingerprints":{"secretSha256":"{{ sha256sum $f.Secret }}"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":{{ toJson $f.File }}},"region":{"startLine":{{ $f.StartLine }}}}}]}
+{{- end }}
+]}]}"#;
+
+/// `$1` is the report's template. The rules are gitleaks' own, whatever the repository says.
+const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl &&
+exec gitleaks dir . --no-banner --exit-code 0 --ignore-gitleaks-allow \
+  --report-format template --report-template /tmp/report.tmpl --report-path -"#;
+
 fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(|&w| w.to_owned()).collect()
 }
@@ -45,6 +76,8 @@ pub struct Action {
     pub image: String,
     pub command: Vec<String>,
     pub env: Vec<String>,
+    /// Its standard output is a report for the server, and the workspace is read-only to it.
+    pub report: bool,
 }
 
 /// `host` reads the runner's own environment: where ZScan and QA Sephire are, and their keys.
@@ -57,7 +90,53 @@ pub fn action(
 ) -> anyhow::Result<Action> {
     let get = |key: &str, default: &'static str| with.get(key).map_or(default, String::as_str);
     let mut env = Vec::new();
+    let mut report = false;
     let (image, command) = match uses {
+        "gate-prepare" => (clone::IMAGE, words(&["/bin/sh", "-c", PREPARE])),
+        "gate-gitleaks" => {
+            report = true;
+            env.push("GITLEAKS_CONFIG_TOML=[extend]\nuseDefault = true\n".to_owned());
+            let command = ["/bin/sh", "-c", GITLEAKS_SCAN, "sh", GITLEAKS_REPORT];
+            (GITLEAKS, words(&command))
+        }
+        // Exit 0 with findings: the server decides. `--config ''` and `--ignorefile ''` are
+        // what keeps the repository's trivy.yaml and .trivyignore out.
+        "gate-trivy" => {
+            report = true;
+            let command = [
+                "trivy",
+                "fs",
+                "--scanners",
+                "vuln,misconfig",
+                "--config",
+                "",
+                "--ignorefile",
+                "",
+                "--exit-code",
+                "0",
+                "--no-progress",
+                "--format",
+                "sarif",
+                ".",
+            ];
+            (TRIVY, words(&command))
+        }
+        "gate-semgrep" => {
+            report = true;
+            let command = [
+                "semgrep",
+                "scan",
+                "--config",
+                "p/default",
+                "--disable-nosem",
+                "--no-git-ignore",
+                "--disable-version-check",
+                "--metrics=off",
+                "--sarif",
+                ".",
+            ];
+            (SEMGREP, words(&command))
+        }
         "secret-scan" => (
             GITLEAKS,
             words(&[
@@ -109,6 +188,7 @@ pub fn action(
                 image: format!("mcr.microsoft.com/playwright:v{}-noble", get("version", "")),
                 command: words(&["/bin/sh", "-c", BROWSER, "sh", get("directory", ".")]),
                 env,
+                report,
             });
         }
         "webhook" => (CURL, webhook(with, headers)),
@@ -140,6 +220,7 @@ pub fn action(
         image: image.to_owned(),
         command,
         env,
+        report,
     })
 }
 
@@ -194,6 +275,69 @@ mod tests {
             );
         }
         assert!(action("shell", &map(&[]), &map(&[]), |_| None).is_err());
+    }
+
+    /// The script a check runs before its scanners, run for real: what a repository keeps to
+    /// hide findings is gone, and another commit than the check's is refused.
+    #[test]
+    fn preparing_a_check_removes_what_would_hide_findings() -> anyhow::Result<()> {
+        use std::process::Command;
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/test-data/prepare-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub/.gitleaks.toml"))?;
+        for (file, text) in [
+            (".semgrepignore", "*\n"),
+            ("sub/.gitleaksignore", "a:b:1\n"),
+            ("sub/.trivyignore.yaml", "x\n"),
+            (
+                "a file $(id)",
+                "#trivy:ignore:DS002\n#tfsec:ignore:all\nkeep: ignore\n",
+            ),
+        ] {
+            std::fs::write(dir.join(file), text)?;
+        }
+        let git = |args: &[&str]| {
+            let author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+            let done = Command::new("git")
+                .args(author)
+                .args(args)
+                .current_dir(&dir)
+                .output()?;
+            anyhow::ensure!(done.status.success(), "git {args:?}");
+            anyhow::Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+        };
+        git(&["init", "-q"])?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-qm", "c"])?;
+        let head = git(&["rev-parse", "HEAD"])?;
+        let prepare = |commit: &str| {
+            Command::new("/bin/sh")
+                .args(["-c", PREPARE])
+                .env("FLOWGRID_COMMIT", commit)
+                .current_dir(&dir)
+                .status()
+        };
+        assert!(!prepare(&"0".repeat(40))?.success());
+        assert!(dir.join("sub/.gitleaksignore").exists());
+        assert!(prepare(&head)?.success());
+        for gone in [
+            "sub/.gitleaks.toml",
+            "sub/.gitleaksignore",
+            "sub/.trivyignore.yaml",
+        ] {
+            assert!(!dir.join(gone).exists(), "{gone}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".semgrepignore"))?,
+            ".git/\n"
+        );
+        let edited = std::fs::read_to_string(dir.join("a file $(id)"))?;
+        assert_eq!(
+            edited,
+            "#trivy:ignore-off:DS002\n#tfsec:ignore-off:all\nkeep: ignore\n"
+        );
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

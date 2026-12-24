@@ -199,6 +199,23 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             Need::Run(Viewer),
         ),
         ("POST", "/api/v1/runs/{id}/cancel", Need::Run(Operator)),
+        ("POST", "/api/v1/runs/{id}/rerun", Need::Run(Operator)),
+        ("GET", "/api/v1/runs/{id}/findings", Need::Run(Viewer)),
+        (
+            "GET",
+            "/api/v1/projects/{id}/findings",
+            Need::Project(Viewer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/findings/{finding}/exception",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/findings/{finding}/exception/remove",
+            Need::Project(Maintainer),
+        ),
         ("GET", "/api/v1/runs/{id}/timing", Need::Run(Viewer)),
         ("GET", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/settings", Admin),
@@ -257,6 +274,11 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/runner/claim", Runner),
         ("POST", "/api/v1/runner/heartbeat", Runner),
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/log", Runner),
+        (
+            "POST",
+            "/api/v1/runner/runs/{id}/steps/{idx}/report",
+            Runner,
+        ),
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", Runner),
         ("POST", "/api/v1/runner/runs/{id}/finish", Runner),
     ];
@@ -299,6 +321,15 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("fgr_test")).await?;
+    // A finding for the exception routes to find.
+    sqlx::query(
+        "INSERT INTO findings (id, project_id, fingerprint, tool, rule_name, severity, path, title,
+                               first_seen_at, last_seen_at)
+         VALUES (1, 1, ?, 'semgrep', 'rule', 'high', 'a.py', 'title', 1, 1)",
+    )
+    .bind("f".repeat(64))
+    .execute(&app.db)
+    .await?;
 
     for &(method, path, need) in expected {
         if need == Public {
@@ -308,6 +339,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             .replace("{id}", "1")
             .replace("{idx}", "1")
             .replace("{event}", "1")
+            .replace("{finding}", "1")
             + "?offset=0&signature=x&offsets=0&code=x&state=x";
         let request = |cookie: &str, bearer: &str| {
             Request::builder()
@@ -580,7 +612,7 @@ async fn a_dedicated_runner_takes_only_its_projects() -> anyhow::Result<()> {
         .await?;
     assert!(queue::claim(&app, 1).await?.is_none());
     assert_eq!(
-        queue::waiting_reason(&app, 1, "").await?,
+        queue::waiting_reason(&app, 1, "build", "").await?,
         "no runner serves this project"
     );
     let (_, admin) = user(&app, "admin", true).await?;

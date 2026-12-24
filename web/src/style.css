@@ -1262,3 +1262,9 @@ a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focu
   background: linear-gradient(90deg, transparent, var(--warn), transparent); animation: sweep 2.6s ease-in-out infinite alternate;
 }
 @keyframes sweep { from { transform: translateX(-30%); opacity: 0.4; } to { transform: translateX(170%); opacity: 1; } }
+
+/* A security finding: its title over its rule, and what has been done about it. */
+.finding { display: grid; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
+.finding code { color: var(--muted); }
+.dt td .chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; min-width: 0; }
+.finding-excepted { overflow-wrap: anywhere; color: var(--muted); }

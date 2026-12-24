@@ -97,7 +97,7 @@ pub async fn enqueue(c: &impl Conn, access: &Access, run_id: i64, state: &str) -
         let previous = Sql::new(
             "SELECT p.state FROM runs r JOIN runs p
                ON p.project_id = r.project_id AND p.kind = r.kind AND p.ref_name = r.ref_name
-                  AND p.id < r.id
+                  AND p.gate = r.gate AND p.id < r.id
                   AND p.state IN ('success', 'failure', 'timed_out', 'lost')
              WHERE r.id = ",
         )
@@ -111,7 +111,7 @@ pub async fn enqueue(c: &impl Conn, access: &Access, run_id: i64, state: &str) -
         let later = Sql::new(
             "SELECT n.id FROM runs r JOIN runs n
                ON n.project_id = r.project_id AND n.kind = r.kind AND n.ref_name = r.ref_name
-                  AND n.id > r.id AND n.state = 'success'
+                  AND n.gate = r.gate AND n.id > r.id AND n.state = 'success'
              WHERE r.id = ",
         )
         .bind(run_id)

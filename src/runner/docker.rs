@@ -1,9 +1,12 @@
 //! The container executor: a network and a workspace volume per run, a container per step.
 
 use super::{Refused, RunOptions, Server, clone, native};
-use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
+use crate::protocol::{
+    Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, REPORT_CAP, ReportReply, State, StepReport,
+};
 use anyhow::{Context, bail};
 use bollard::Docker;
+use bollard::container::LogOutput;
 use bollard::models::{
     ContainerCreateBody, HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
     NetworkCreateRequest, VolumeCreateRequest,
@@ -47,6 +50,8 @@ struct Log {
     path: String,
     bytes: Vec<u8>,
     sent: usize,
+    /// For a step whose standard output is a report: that output, kept apart from the log.
+    report: Option<Vec<u8>>,
 }
 
 impl Log {
@@ -107,6 +112,8 @@ struct Container {
     /// Cache volumes and where they go.
     caches: Vec<(String, String)>,
     timeout: Duration,
+    /// Its standard output is a report: kept apart from the log, and the workspace read-only.
+    report: bool,
 }
 
 /// What a step's end does to the run: `Some` ends it here. A failure that the run goes on
@@ -311,6 +318,7 @@ impl Executor {
                 .map(|(i, (name, _))| (name.clone(), format!("/cache/{i}")))
                 .collect(),
             timeout: self.step_timeout,
+            report: false,
         })];
         for step in &job.steps {
             let mut env: Vec<String> = [
@@ -339,6 +347,7 @@ impl Executor {
                     image: step.image.clone(),
                     command,
                     env: Vec::new(),
+                    report: false,
                 })
             } else {
                 native::action(&step.uses, &step.with, &step.headers, |name| {
@@ -357,6 +366,7 @@ impl Executor {
                     timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
                         self.step_timeout.min(Duration::from_secs(s))
                     }),
+                    report: built.report,
                 }
             }));
             on_failures.push(step.on_failure.clone());
@@ -378,16 +388,18 @@ impl Executor {
                 path: format!("{path}/log"),
                 bytes: Vec::new(),
                 sent: 0,
+                report: None,
             };
             let step_name = format!("{}-{idx}", scope.name);
             let result = match container {
                 Ok(container) => {
+                    log.report = container.report.then(Vec::new);
                     self.step(server, &step_name, &scope, container, &mut log, cancel)
                         .await
                 }
                 Err(error) => Err(error),
             };
-            let (state, exit_code) = match &result {
+            let (mut state, exit_code) = match &result {
                 Err(error) if error.downcast_ref::<Gone>().is_some() => return Err(Gone.into()),
                 Ok(done) => *done,
                 Err(error) => {
@@ -396,6 +408,14 @@ impl Executor {
                     (State::Failure, None)
                 }
             };
+            // A scanner that ran to its end has a report, and the step is not done until the
+            // server has taken it.
+            if let (State::Success, Some(found)) = (state, log.report.take())
+                && let Err(why) = send_report(server, &format!("{path}/report"), found).await?
+            {
+                log.push(format!("flowgrid: {why}\n").as_bytes());
+                state = State::Failure;
+            }
             // The whole log arrives before the step is reported done.
             while !log.flush(server).await.map_err(|_| Gone)? {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -493,10 +513,12 @@ impl Executor {
             () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
         }
         let mut command = container.command.into_iter();
+        let read_only = container.report;
         let mounts = std::iter::once((scope.name.clone(), WORKSPACE.to_owned()))
             .chain(container.caches)
             .map(|(source, target)| Mount {
                 typ: Some(MountType::VOLUME),
+                read_only: Some(read_only && target == WORKSPACE),
                 source: Some(source),
                 target: Some(target),
                 ..Default::default()
@@ -525,7 +547,11 @@ impl Executor {
                 log_config: Some(HostConfigLogConfig {
                     typ: Some("json-file".to_owned()),
                     config: Some(HashMap::from([
-                        ("max-size".to_owned(), "16m".to_owned()),
+                        // A report is read as it is written: rotation must not overtake it.
+                        (
+                            "max-size".to_owned(),
+                            if container.report { "64m" } else { "16m" }.to_owned(),
+                        ),
                         ("max-file".to_owned(), "2".to_owned()),
                     ])),
                 }),
@@ -551,7 +577,7 @@ impl Executor {
             let reason = tokio::select! {
                 chunk = output.next() => match chunk {
                     Some(chunk) => {
-                        log.push(&chunk?.into_bytes());
+                        route(chunk?, log);
                         continue;
                     }
                     None => break,
@@ -590,6 +616,44 @@ impl Executor {
             None => State::Failure,
         };
         Ok((state, exit_code))
+    }
+}
+
+/// Where a container's output goes. A report step's standard output is its report, at most one
+/// byte more than a report may have, so that too much is seen. All else is the log.
+fn route(chunk: LogOutput, log: &mut Log) {
+    match (chunk, &mut log.report) {
+        (LogOutput::StdOut { message }, Some(report)) => {
+            let room = (REPORT_CAP + 1).saturating_sub(report.len());
+            report.extend_from_slice(&message[..message.len().min(room)]);
+        }
+        (chunk, _) => log.push(&chunk.into_bytes()),
+    }
+}
+
+/// Gives the server a scanner's report. `Ok(Err(why))`: it is not one the server takes.
+async fn send_report(
+    server: &Server,
+    path: &str,
+    report: Vec<u8>,
+) -> anyhow::Result<Result<(), String>> {
+    if report.len() > REPORT_CAP {
+        return Ok(Err(format!(
+            "the report is over {} MiB",
+            REPORT_CAP / (1024 * 1024)
+        )));
+    }
+    loop {
+        let request = server.post(path).body(report.clone());
+        if let Some(response) = server.send(request).await.map_err(|_| Gone)?
+            && let Ok(reply) = response.json::<ReportReply>().await
+        {
+            return Ok(match reply.refused.as_str() {
+                "" => Ok(()),
+                why => Err(format!("the server refused the report: {why}")),
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
@@ -650,6 +714,52 @@ impl std::error::Error for Gone {}
 #[cfg(test)]
 mod tests {
     use super::{State, after, run_subnets, step_caches};
+
+    #[tokio::test]
+    async fn a_report_is_the_standard_output_alone_and_is_sent_to_the_server() {
+        use super::{Log, REPORT_CAP, Server, route, send_report};
+        use bollard::container::LogOutput;
+
+        let mut log = Log {
+            path: String::new(),
+            bytes: Vec::new(),
+            sent: 0,
+            report: Some(Vec::new()),
+        };
+        let out = |message: &'static str| LogOutput::StdOut {
+            message: message.into(),
+        };
+        route(out("{\"runs\""), &mut log);
+        let message = "scanning".into();
+        route(LogOutput::StdErr { message }, &mut log);
+        route(out(":[]}"), &mut log);
+        assert_eq!(log.report.as_deref(), Some(&br#"{"runs":[]}"#[..]));
+        assert_eq!(log.bytes, b"scanning");
+        let message = vec![b'x'; REPORT_CAP + 10].into();
+        route(LogOutput::StdOut { message }, &mut log);
+        let kept = log.report.take().unwrap();
+        assert_eq!(kept.len(), REPORT_CAP + 1, "enough to see it is too much");
+
+        let app = axum::Router::new().route(
+            "/api/v1/runner/r",
+            axum::routing::post(|body: String| async move {
+                let refused = if body == "{}" { "" } else { "not a report" };
+                axum::Json(serde_json::json!({ "refused": refused }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = Server {
+            client: reqwest::Client::new(),
+            base: format!("http://{}", listener.local_addr().unwrap()),
+            credential: "c".to_owned(),
+        };
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let send = |report: &[u8]| send_report(&server, "r", report.to_vec());
+        assert_eq!(send(b"{}").await.unwrap(), Ok(()));
+        let why = send(b"[]").await.unwrap().unwrap_err();
+        assert!(why.contains("not a report"), "{why}");
+        assert!(send(&kept).await.unwrap().unwrap_err().contains("MiB"));
+    }
 
     #[test]
     fn a_step_with_its_own_key_gets_no_cache() {

@@ -1030,3 +1030,33 @@ the endpoint the admin chose and whoever runs it.
 The per-project AI switch is about the AI assistant only. It does not limit what an API token may
 read, over MCP or the REST API: to keep a project from an agent, give it a token with a project
 list that leaves it out.
+
+## 16. The security check
+
+A run the server makes by itself for every new commit of a project that an admin has switched it
+on for. It is made before `.flowgrid.yml` is read and from a fixed list of steps, so the file's
+contents, errors or absence change nothing in it. It posts its own commit status,
+`flowgrid/security`. **A status only stops a merge if the forge requires it**: add the branch rule.
+
+The verdict is the server's. It is a pass only with a report from all three scanners (gitleaks,
+Trivy, Semgrep) and no new finding that blocks: any leaked secret, or a high or critical finding,
+without an unexpired exception. "New" is compared with the newest judged check of the default
+branch.
+
+| Threat | Control | Verified by |
+|---|---|---|
+| A pipeline file skips the check or ignores its failure | The steps are the server's; the run is queued before the file is read | `nothing_in_the_repository_turns_the_check_off_or_green` |
+| A file in the repository hides a finding | The prepare step removes `.gitleaks.toml`, `.gitleaksignore`, `.semgrepignore`, `.semgrepconfig.yml`, the `.trivyignore` files and `trivy-secret.yaml`, and breaks `trivy:ignore` and `tfsec:ignore` comments; gitleaks runs with `--ignore-gitleaks-allow`, Semgrep with `--disable-nosem`. Scanners see the workspace read-only | `preparing_a_check_removes_what_would_hide_findings`; the three pinned images on a repository that tries each of these |
+| A scanner crashes, is killed or sends nothing | The run fails: a success without every report is not a pass | `nothing_in_the_repository_turns_the_check_off_or_green` |
+| A hostile report (from a container that has just read the repository) | Taken only from the runner that holds the run, only for a scanner step, once. 16 MiB, 10,000 distinct findings, 50,000 results, fields cut to length, one pass. Anything else is refused and the check does not pass | `a_report_is_taken_only_from_a_scanning_step_and_within_bounds` and the tests in `sarif.rs` |
+| A found secret ends up in the database | gitleaks reports a secret only as its SHA-256. The server keeps a keyed hash to tell findings apart, never a line of source. Titles go through the same redaction as the AI assistant's | `preparing_a_check_removes_what_would_hide_findings` and the `sarif.rs` tests; a run of the real scanners on a planted token |
+| A repository's code runs where the check runs | Security runs go to runners of the `security` pool only, which an admin chooses at registration. The check builds nothing. **Register a machine for this pool that is not your build runner** | `pools_do_not_share_runs_and_a_fork_gets_nothing` |
+| A finding is waved through | An exception needs the maintainer role, a signed-in session (no API token, no MCP), a reason and an end date of at most a year, and is in the audit log. It changes no run that has ended | `only_what_is_new_blocks_and_a_maintainers_exception_lets_it_through`, the role matrix |
+
+**What it does not do.** Pull requests from forks get no run and no status. Submodules and Git LFS
+files are not fetched, so not scanned. Semgrep skips files over 1 MB by default. A scanner finds
+what its rules know: green means "nothing new that these three recognised", not "safe". The
+scanners need the network (Trivy's database and Semgrep's rules are fetched during the run); gitleaks
+needs none. Until the first check of the default branch has ended, everything found on another
+branch counts as new. Turning the check on scans the default branch at the next poll; other
+branches and open pull requests only at their next push.

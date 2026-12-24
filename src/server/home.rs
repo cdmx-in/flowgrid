@@ -166,17 +166,18 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
                 protocol: r.protocol,
                 last_seen: r.last_seen,
                 serves: !r.restricted || dedicated.contains(&(r.id, project)),
+                pool: r.pool.clone(),
             });
             waiters.insert(project, list.collect());
         }
     }
     let cutoff = time - app.lease_secs.cast_signed();
-    let why = |project: i64, labels: &str, error: &str| {
+    let why = |project: i64, pool: &str, labels: &str, error: &str| {
         if !error.is_empty() {
             return error.to_owned();
         }
         let list = waiters.get(&project).map_or(&[][..], Vec::as_slice);
-        queue::why_waiting(list, labels, cutoff)
+        queue::why_waiting(list, pool, labels, cutoff)
     };
 
     // How many there are, as the lists above are capped.
@@ -193,7 +194,7 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
             number: r.number,
             state: "queued".into(),
             at: r.created_at,
-            reason: why(r.project_id, &r.labels, &r.error),
+            reason: why(r.project_id, &r.pool, &r.labels, &r.error),
         })
         .collect();
     attention.extend(failed.into_iter().map(|r| Attention {
@@ -212,7 +213,7 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
         .into_iter()
         .map(|r| Active {
             reason: if r.state == "queued" {
-                why(r.project_id, &r.labels, &r.error)
+                why(r.project_id, &r.pool, &r.labels, &r.error)
             } else {
                 String::new()
             },

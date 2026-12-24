@@ -187,6 +187,9 @@ CREATE TABLE projects (
   source_kind TEXT NOT NULL DEFAULT 'url' CHECK (source_kind IN ('url', 'github', 'bitbucket')),
   -- Whether the AI assistant may be asked about this project's runs. An admin can switch it off.
   ai_allowed INTEGER NOT NULL DEFAULT 1 CHECK (ai_allowed IN (0, 1)),
+  -- Whether the server makes a security run for every new commit (a forge project only). Only an
+  -- admin changes it.
+  security_gate INTEGER NOT NULL DEFAULT 0 CHECK (security_gate IN (0, 1)),
   UNIQUE (id, source_kind)
 ) STRICT;
 
@@ -335,7 +338,9 @@ CREATE TABLE runners (
   revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
   -- 1: takes the runs of the projects in `runner_projects` only, and none if there are none.
   restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1)),
-  last_seen_at INTEGER NOT NULL DEFAULT 0       -- its last call. 0: never
+  last_seen_at INTEGER NOT NULL DEFAULT 0,      -- its last call. 0: never
+  -- It takes the runs of its own pool only. An admin chose it with the registration token.
+  pool TEXT NOT NULL DEFAULT 'build' CHECK (pool IN ('build', 'security', 'qa', 'uat', 'fix', 'deploy'))
 ) STRICT;
 
 -- What a runner offers. A run goes to a runner that has every label of its project.
@@ -359,7 +364,8 @@ CREATE INDEX runner_projects_project_id ON runner_projects (project_id);
 CREATE TABLE registration_tokens (
   token_hash TEXT PRIMARY KEY NOT NULL,
   restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1)),
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  pool TEXT NOT NULL DEFAULT 'build' CHECK (pool IN ('build', 'security', 'qa', 'uat', 'fix', 'deploy'))
 ) STRICT;
 
 -- ================================================================================================
@@ -395,7 +401,16 @@ CREATE TABLE runs (
   started_at INTEGER,                           -- a runner took it (NULL again if it was given back)
   finished_at INTEGER,                          -- it ended. NULL while it is not over
   -- Why it was still queued, as last seen (every 10 seconds) or as it was given back. '': never seen waiting.
-  waited TEXT NOT NULL DEFAULT ''
+  waited TEXT NOT NULL DEFAULT '',
+  -- A check the server itself runs on a commit. '': an ordinary build of the project's pipeline.
+  gate TEXT NOT NULL DEFAULT '' CHECK (gate IN ('', 'security', 'health', 'qa', 'uat', 'fix')),
+  -- Only a runner of this pool may take it.
+  pool TEXT NOT NULL DEFAULT 'build' CHECK (pool IN ('build', 'security', 'qa', 'uat', 'fix', 'deploy')),
+  -- A gate run: when every report had arrived and the server gave its verdict. NULL: no verdict.
+  judged_at INTEGER,
+  -- A gate run: when its commit was first seen at the head of the default branch. NULL: not seen
+  -- there. The newest judged one is what "new" is measured against.
+  on_default_at INTEGER
 ) STRICT;
 CREATE INDEX runs_state ON runs (state);
 -- The runs of a project in the order they were made (by id): the pages of a project's runs.
@@ -412,8 +427,13 @@ CREATE INDEX runs_project_created ON runs (project_id, created_at);
 CREATE INDEX runs_project_state ON runs (project_id, state);
 -- The health page's counts by hour, from the index alone.
 CREATE INDEX runs_finished ON runs (finished_at, state);
--- One run per change. For a pull request the name is its number.
-CREATE UNIQUE INDEX runs_once ON runs (project_id, kind, ref_name, sha) WHERE kind != 'manual';
+-- One build per change. For a pull request the name is its number.
+CREATE UNIQUE INDEX runs_once ON runs (project_id, kind, ref_name, sha)
+  WHERE kind != 'manual' AND gate = '';
+-- One check per commit, whichever branch or pull request showed it first: the status a forge
+-- shows is the commit's. A run made again by hand ('manual') is allowed.
+CREATE UNIQUE INDEX runs_gate_once ON runs (project_id, sha, gate) WHERE kind != 'manual' AND gate != '';
+CREATE INDEX runs_on_default ON runs (project_id, on_default_at) WHERE on_default_at IS NOT NULL;
 
 -- The steps of a run. Step 0 is the checkout.
 -- ON DELETE CASCADE: a pure child.
@@ -427,8 +447,45 @@ CREATE TABLE steps (
   -- By the server's clock, when the runner said the step began and ended. NULL: not measured.
   started_at INTEGER,
   finished_at INTEGER,
+  reported_at INTEGER,                          -- a scanner's report was accepted. NULL: none
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
+
+-- What the security check found: one row for each distinct finding of a project, told apart by
+-- `fingerprint`, a keyed hash of tool, rule, path and the line's text (for a secret: of a hash of
+-- the secret). No source text and no secret is kept. An exception is a person's, with a reason
+-- and an end.
+-- ON DELETE CASCADE: a pure child (a project with runs cannot be deleted anyway).
+CREATE TABLE findings (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64),
+  tool TEXT NOT NULL CHECK (tool IN ('gitleaks', 'trivy', 'semgrep')),
+  rule_name TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK (severity IN ('critical', 'high', 'medium', 'low')),
+  path TEXT NOT NULL,
+  title TEXT NOT NULL,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  -- SET NULL: who made an exception may be gone; the audit log keeps the name.
+  excepted_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+  excepted_reason TEXT NOT NULL DEFAULT '',
+  excepted_until_at INTEGER,                    -- NULL: no exception
+  UNIQUE (project_id, fingerprint)
+) STRICT;
+CREATE INDEX findings_excepted_by_user_id ON findings (excepted_by_user_id);
+
+-- Which findings a run saw, how often, and whether that is new against the default branch.
+-- ON DELETE CASCADE from both: a pure join.
+CREATE TABLE run_findings (
+  run_id INTEGER NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+  finding_id INTEGER NOT NULL REFERENCES findings (id) ON DELETE CASCADE,
+  line INTEGER NOT NULL CHECK (line >= 0),      -- of the first place. 0: none
+  occurrences INTEGER NOT NULL CHECK (occurrences >= 1),
+  is_new INTEGER NOT NULL CHECK (is_new IN (0, 1)),
+  PRIMARY KEY (run_id, finding_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX run_findings_finding_id ON run_findings (finding_id);
 
 -- What happened to a run (created, started, ended) is not kept here: it is in `events` (section 10)
 -- as `run.created`, `run.started`, `run.succeeded` ..., and the log shipper reads it from there.

@@ -24,6 +24,8 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `member.removed` | users | warning | user_off | Priya removed raj from api-server |
 | `project.created` | projects | success | folder_plus | Priya created the project api-server |
 | `project.updated` | projects | info | settings | Priya changed the name and runner labels of api-server |
+| `finding.excepted` | projects | warning | ban | Priya made an exception for a security finding of api-server |
+| `finding.exception_removed` | projects | info | settings | Priya removed a security exception of api-server |
 | `project.pipeline_changed` | projects | info | file_code | Priya changed the pipeline of api-server |
 | `project.github_connected` | projects | success | github | Priya connected the repository api-server |
 | `run.triggered` | runs | info | play | Priya started run #42 of api-server |

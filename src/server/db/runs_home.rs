@@ -49,7 +49,8 @@ pub async fn cards(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Car
     .bind(user)
     .text(
         " LEFT JOIN runs lr ON lr.id = (SELECT id FROM runs WHERE project_id = p.id \
-                                        AND state != 'skipped' ORDER BY id DESC LIMIT 1) \
+                                        AND gate = '' AND state != 'skipped' \
+                                        ORDER BY id DESC LIMIT 1) \
          WHERE 1 = 1",
     )
     .within(access, "p.id")
@@ -78,8 +79,8 @@ pub async fn marks(c: &impl Conn, access: &Access, limit: i64, strip: i64) -> Re
         .text(
             ") SELECT r.project_id AS project_id, r.id AS id, r.number AS number, r.state AS state, \
                       r.created_at AS created_at \
-             FROM shown s JOIN runs r ON r.project_id = s.id \
-               AND r.id >= COALESCE((SELECT id FROM runs WHERE project_id = s.id \
+             FROM shown s JOIN runs r ON r.project_id = s.id AND r.gate = '' \
+               AND r.id >= COALESCE((SELECT id FROM runs WHERE project_id = s.id AND gate = '' \
                                      ORDER BY id DESC LIMIT 1 OFFSET ",
         )
         .bind(strip - 1)
@@ -108,7 +109,7 @@ pub async fn failed(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Fa
                 COALESCE(r.finished_at, r.created_at) AS at, COUNT(*) OVER () AS total \
          FROM projects p \
            JOIN runs r ON r.id = (SELECT id FROM runs WHERE project_id = p.id \
-                                  AND state != 'skipped' ORDER BY id DESC LIMIT 1) \
+                                  AND gate = '' AND state != 'skipped' ORDER BY id DESC LIMIT 1) \
          WHERE r.state IN ('failure', 'timed_out', 'lost')",
     )
     .within(access, "p.id")
@@ -125,6 +126,7 @@ pub struct Active {
     pub project_id: i64,
     pub name: String,
     pub labels: String,
+    pub pool: String,
     pub state: String,
     pub created_at: i64,
     pub started_at: Option<i64>,
@@ -139,7 +141,7 @@ pub async fn active(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Ac
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels, \
                 r.state AS state, r.created_at AS created_at, r.started_at AS started_at, \
-                r.error AS error, COUNT(*) OVER () AS total \
+                r.error AS error, r.pool AS pool, COUNT(*) OVER () AS total \
          FROM runs r JOIN projects p ON p.id = r.project_id \
          WHERE r.state IN ('queued', 'running')",
     )
@@ -157,6 +159,7 @@ pub struct Stuck {
     pub project_id: i64,
     pub name: String,
     pub labels: String,
+    pub pool: String,
     pub created_at: i64,
     pub error: String,
     pub total: i64,
@@ -168,7 +171,8 @@ pub async fn stuck(c: &impl Conn, access: &Access, before: i64, limit: i64) -> R
         "SELECT r.id AS id, r.number AS number, r.project_id AS project_id, p.name AS name, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels, \
-                r.created_at AS created_at, r.error AS error, COUNT(*) OVER () AS total \
+                r.created_at AS created_at, r.error AS error, r.pool AS pool, \
+                COUNT(*) OVER () AS total \
          FROM runs r JOIN projects p ON p.id = r.project_id \
          WHERE r.state = 'queued' AND r.created_at <= ",
     )
@@ -188,6 +192,7 @@ pub struct Fleet {
     pub last_seen: i64,
     pub restricted: bool,
     pub labels: String,
+    pub pool: String,
 }
 
 /// The runners that are not revoked, once: what a run waits for is read from this, for every
@@ -195,6 +200,7 @@ pub struct Fleet {
 pub async fn fleet(c: &impl Conn) -> Result<Vec<Fleet>> {
     Sql::new(
         "SELECT id, paused, protocol_version AS protocol, last_seen_at AS last_seen, restricted, \
+                pool, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM runner_labels \
                           WHERE runner_id = runners.id), '') AS labels \
          FROM runners WHERE revoked = 0",
@@ -246,7 +252,7 @@ pub async fn counts(c: &impl Conn, access: &Access, since: i64, until: i64) -> R
         .bind(since)
         .text(" AND r.created_at <= ")
         .bind(until)
-        .text(" AND r.state != 'skipped'")
+        .text(" AND r.gate = '' AND r.state != 'skipped'")
         .one(c)
         .await?;
     // An aggregate without GROUP BY always has a row.
@@ -285,7 +291,7 @@ pub async fn middle_durations(
             .text(" AND r.created_at <= ")
             .bind(until)
             .text(
-                " AND r.state IN ('success', 'failure', 'timed_out') \
+                " AND r.gate = '' AND r.state IN ('success', 'failure', 'timed_out') \
                    AND r.started_at IS NOT NULL AND r.finished_at IS NOT NULL \
                    ORDER BY r.id DESC LIMIT ",
             )

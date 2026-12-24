@@ -74,7 +74,7 @@ An MCP client other than the inspector. No security audit of these parts.
 | Single sign-on | OpenID Connect login with presets for Google and AuthBridge, per-provider domain list, create users and link by email (both off by default), RP-initiated logout, a name and picture from the provider, a `why` word on the sign-in page for a refusal. **Tried only against a fake provider.** See below |
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
-| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
+| Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run (a security check can be run again). Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
 | Step timing | Each step's start and end by the server's clock, queue wait and why a run waited, each step's share, median and p90 of the last 20 successful runs of the same trigger, "slower than usual", first run on a runner, pipeline changed. On the run page and `GET /api/v1/runs/{id}/timing`. No model involved. See [AI features](#ai-features-what-was-verified) |
 | AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. **Tried only against fake model servers, never a real model** |
 | MCP server | `POST /mcp` with an API token: list projects and runs, get a run, its timing, a step's log, and with write scope start and cancel. Revision 2026-07-28 and the `initialize` handshake of older ones |
@@ -768,6 +768,35 @@ the repository (it is a map of what was wrong).
 | Not covered | Anything against real GitHub, Bitbucket, an identity provider, mail, Chat, a sandbox runtime or systemd; the WhatsApp channel and the GitHub hand-off page were added during the audit and read only briefly |
 
 A clean scan is not a proof of security: see [SECURITY.md](../SECURITY.md) for what has not been checked.
+
+## The security check: what was verified
+
+Slice 1a of the autopilot design: the server's own run on each new commit, its findings, exceptions,
+and the `flowgrid/security` status. [SECURITY.md section 16](SECURITY.md#16-the-security-check) says
+what it does and does not do.
+
+**Upgrade order: the server first, then the runners.** The runner protocol version is unchanged, so
+existing build runners keep working. A runner for security checks must be this version or newer (an
+older one does not know the steps, and the check fails). Then: register a runner with a token of the
+*Security checks* pool, switch the check on per project, and make `flowgrid/security` a required
+status on the forge.
+
+**The database** is the init migration edited in place. Columns and tables are only added, each new
+column nullable or with a default, and no rows are seeded. One thing is not a plain addition: the
+index `runs_once` now has `WHERE ... AND gate = ''`, so it has to be dropped and made again, or the
+check's run is refused as a duplicate of the build.
+
+| Check | Result |
+|---|---|
+| A repository with a `.semgrepignore` of `*`, gitleaks and Trivy ignore files and comments, `nosemgrep`, a comment asking for a false alarm; the three pinned images with the runner's commands | Each tool still reports. The reports, taken by the server: 37 findings, 15 blocking, the planted token not in the database |
+| A repository with nothing to find | All three write a valid empty report |
+| Deleted or `ignore`-everything pipeline file, a scanner with no report, new against known, an exception, pools, a fork, a report from the wrong step or too large | Pass, in `server/gate_tests.rs`, against the fake GitHub API with scripted runner calls |
+| The upgrade of a database made from the previous migration, with a row in every table | No row lost, no schema difference, foreign keys clean, the server opens it and is ready. On a made-up database, not a copy of real data |
+
+**Not verified:** the check on a real runner from claim to verdict (its pieces are tested apart: the
+images and commands by hand, the hand-over of a report in `runner/docker.rs` without Docker, the
+server with scripted calls); real GitHub or Bitbucket; a large repository's time and report size; a
+runner behind a proxy fetching Trivy's database.
 
 ## Review fixes
 

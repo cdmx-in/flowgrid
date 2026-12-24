@@ -125,6 +125,7 @@ const F_SETTINGS: &[Field] = &[
     f("repo_url", "Repository", V::Text),
     f("labels", "Runner labels", V::List),
     f("ai_allowed", "AI assistant allowed", V::Bool),
+    f("security_gate", "Security check", V::Bool),
 ];
 const F_PIPELINE: &[Field] = &[
     f("pipeline", "Pipeline", V::Diff),
@@ -136,7 +137,7 @@ const F_SCOPE: &[Field] = &[
 ];
 const F_PAUSED: &[Field] = &[f("paused", "Paused", V::Bool)];
 const F_REVOKED: &[Field] = &[f("revoked", "Revoked", V::Bool)];
-const F_TOKEN: &[Field] = &[f("scope", "Scope", V::Text)];
+const F_TOKEN: &[Field] = &[f("scope", "Scope", V::Text), f("pool", "Pool", V::Text)];
 const F_SIGNIN: &[Field] = &[f("local_signin", "Password sign-in", V::Bool)];
 const F_RETENTION: &[Field] = &[
     f("event_retention_days", "Event retention (days)", V::Number),
@@ -369,6 +370,26 @@ pub static DEFS: &[Def] = &[
     )
     .fields(F_SETTINGS)
     .needs_changes(),
+    d(
+        Audit,
+        "finding.excepted",
+        "Made a security exception",
+        Projects,
+        Warning,
+        I::Ban,
+        Some(T::Project),
+        "{actor} made an exception for a security finding of {target}",
+    ),
+    d(
+        Audit,
+        "finding.exception_removed",
+        "Removed a security exception",
+        Projects,
+        Info,
+        I::Settings,
+        Some(T::Project),
+        "{actor} removed a security exception of {target}",
+    ),
     d(
         Audit,
         "project.pipeline_changed",

@@ -18,7 +18,7 @@ fn lease_end(app: &App) -> i64 {
 }
 
 /// A run to be made. `kind` is `manual`, `branch`, `tag` or `pr`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NewRun {
     pub project_id: i64,
     pub kind: &'static str,
@@ -29,6 +29,10 @@ pub struct NewRun {
     pub sha: String,
     pub author: String,
     pub message: String,
+    /// `''` for a build, else the gate (`gate::SECURITY`).
+    pub gate: &'static str,
+    /// For a gate: the commit is at the head of the default branch, since then.
+    pub on_default_at: Option<i64>,
 }
 
 pub enum Plan {
@@ -100,6 +104,8 @@ async fn insert_as(
         message: &run.message,
         now: time,
         finished,
+        gate: run.gate,
+        on_default_at: run.on_default_at,
     };
     let Some(id) = runs::create(tx, access, &new, &steps).await? else {
         return Ok(None);
@@ -174,6 +180,65 @@ pub async fn create_as(
         made(app, run);
     }
     Ok(made_run.map(|run| (run.id, sha256)))
+}
+
+/// What happened to a request to run a check again.
+pub enum Again {
+    Made {
+        id: i64,
+    },
+    /// No such check, or the access may not start one.
+    Missing,
+    /// It has not ended yet.
+    Unfinished,
+    Full,
+}
+
+/// A second run of a check, for a commit whose first one broke (a scanner or a download
+/// failed) or that has an exception now. The new run's verdict is the commit's status.
+pub async fn again(
+    app: &App,
+    access: &Access,
+    run_id: i64,
+    actor: &Actor,
+) -> anyhow::Result<Again> {
+    let tx = app.store.begin().await?;
+    let Some(first) = db::gate::again(&tx, access, run_id).await? else {
+        return Ok(Again::Missing);
+    };
+    if matches!(first.state.as_str(), "queued" | "running") {
+        return Ok(Again::Unfinished);
+    }
+    if full(&tx).await? {
+        return Ok(Again::Full);
+    }
+    let run = NewRun {
+        project_id: first.project_id,
+        // Not tied to the change that made the first: one check per commit does not apply.
+        kind: "manual",
+        ref_name: first.ref_name,
+        branch: first.branch,
+        sha: first.sha,
+        author: first.author,
+        message: first.message,
+        gate: super::gate::SECURITY,
+        on_default_at: first.on_default_at,
+    };
+    let plan = Plan::Run(super::gate::pipeline());
+    // The route asked for an operator; the run is made with that access.
+    let Some(made_run) = insert_as(&tx, access, &run, &plan).await? else {
+        return Ok(Again::Missing);
+    };
+    if let Some(facts) = names::run_facts(&tx, access, made_run.id).await? {
+        let entry = Entry::new("run.triggered", actor.clone())
+            .target(Subject::run(made_run.id, facts.number))
+            .project(facts.project_id, &facts.project_name)
+            .note("the security check, again");
+        audit::change(&tx, entry).await?;
+    }
+    tx.commit().await?;
+    made(app, made_run);
+    Ok(Again::Made { id: made_run.id })
 }
 
 fn has_all(have: &str, want: &str) -> bool {
@@ -323,7 +388,9 @@ async fn end_as(
 }
 
 pub async fn finish(app: &App, run_id: i64, state: State, error: &str) -> anyhow::Result<()> {
-    end(app, run_id, state.as_str(), error).await?;
+    // A check is not its runner's to pass.
+    let (state, error) = super::gate::verdict(app, run_id, state, error).await?;
+    end(app, run_id, state.as_str(), &error).await?;
     Ok(())
 }
 
@@ -371,9 +438,16 @@ pub async fn expire(app: &App) -> anyhow::Result<()> {
 
 pub use super::db::runs::Waiter;
 
-/// Why a run with these labels has not started, from the runners as they are. A runner counts
-/// as online while a lease it renewed would still be valid, so `cutoff` is now minus a lease.
-pub fn why_waiting(runners: &[Waiter], labels: &str, cutoff: i64) -> String {
+/// Why a run of this pool, with these labels, has not started, from the runners as they are. A
+/// runner counts as online while a lease it renewed would still be valid, so `cutoff` is now
+/// minus a lease.
+pub fn why_waiting(runners: &[Waiter], pool: &str, labels: &str, cutoff: i64) -> String {
+    let runners: Vec<_> = runners.iter().filter(|r| r.pool == pool).collect();
+    // The labels say what a build needs: a gate has its pool instead.
+    let (runner, labels) = match pool {
+        "build" => ("runner".to_owned(), labels),
+        pool => (format!("{pool} runner"), ""),
+    };
     let serving: Vec<_> = runners.iter().filter(|r| r.serves).collect();
     let online: Vec<_> = serving
         .iter()
@@ -386,17 +460,17 @@ pub fn why_waiting(runners: &[Waiter], labels: &str, cutoff: i64) -> String {
         .filter(|r| has_all(&r.labels, labels))
         .collect();
     if runners.is_empty() {
-        "no runner is registered".into()
+        format!("no {runner} is registered")
     } else if serving.is_empty() {
-        "no runner serves this project".into()
+        format!("no {runner} serves this project")
     } else if online.is_empty() {
-        "no runner is online".into()
+        format!("no {runner} is online")
     } else if matching.is_empty() {
-        format!("no online runner has every label: {labels}")
+        format!("no online {runner} has every label: {labels}")
     } else if matching.iter().all(|r| r.paused) {
-        "every matching runner is paused".into()
+        format!("every matching {runner} is paused")
     } else {
-        "every matching runner is busy".into()
+        format!("every matching {runner} is busy")
     }
 }
 
@@ -408,9 +482,9 @@ pub async fn note_waiting(app: &App) -> anyhow::Result<()> {
     let system = Access::system();
     let mut reasons = std::collections::HashMap::new();
     for run in runs::queued_before(&app.store, &system, now() - WAITED_SECS).await? {
-        let key = (run.project_id, run.labels);
+        let key = (run.project_id, run.pool, run.labels);
         if !reasons.contains_key(&key) {
-            let why = waiting_reason(app, key.0, &key.1).await?;
+            let why = waiting_reason(app, key.0, &key.1, &key.2).await?;
             reasons.insert(key.clone(), why);
         }
         runs::set_waited(&app.store, &system, run.id, &reasons[&key]).await?;
@@ -420,10 +494,15 @@ pub async fn note_waiting(app: &App) -> anyhow::Result<()> {
 
 /// Why a queued run has not started, for the run page. Asked for a run the caller has been
 /// shown, so as the system.
-pub async fn waiting_reason(app: &App, project_id: i64, labels: &str) -> anyhow::Result<String> {
+pub async fn waiting_reason(
+    app: &App,
+    project_id: i64,
+    pool: &str,
+    labels: &str,
+) -> anyhow::Result<String> {
     let cutoff = now() - app.lease_secs.cast_signed();
     let runners = runs::waiters(&app.store, &Access::system(), project_id).await?;
-    Ok(why_waiting(&runners, labels, cutoff))
+    Ok(why_waiting(&runners, pool, labels, cutoff))
 }
 
 #[cfg(test)]
@@ -455,6 +534,7 @@ mod tests {
 
     fn waiter(labels: &str) -> Waiter {
         Waiter {
+            pool: "build".into(),
             labels: labels.into(),
             paused: false,
             protocol: i64::from(crate::protocol::VERSION),
@@ -466,7 +546,7 @@ mod tests {
     #[test]
     fn a_waiting_run_is_told_what_it_waits_for() {
         let cutoff = 50;
-        let why = |runners: &[Waiter], labels| why_waiting(runners, labels, cutoff);
+        let why = |runners: &[Waiter], labels| why_waiting(runners, "build", labels, cutoff);
         assert_eq!(why(&[], "a"), "no runner is registered");
         let others = Waiter {
             serves: false,

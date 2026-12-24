@@ -579,7 +579,7 @@ async fn a_run_that_waits_says_why() -> anyhow::Result<()> {
     assert_eq!(reasons(&home), ["no runner is registered"]);
     // The same words the run page uses.
     assert_eq!(
-        queue::waiting_reason(&app, 2, "").await?,
+        queue::waiting_reason(&app, 2, "build", "").await?,
         "no runner is registered"
     );
     runner_seen(

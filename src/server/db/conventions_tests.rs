@@ -33,6 +33,10 @@ const SYSTEM_ACCESS: &[(&str, &str)] = &[
         "the queue's own upkeep (lease expiry and renewal) runs with no request, and a run's end, a give-back and a run made by the poller or a test are on the queue's behalf after the route or the runner's lease said who may",
     ),
     (
+        "src/server/gate.rs",
+        "the server's own verdict on a security run, when its runner says it ended: it is judged as the server, whoever reported it",
+    ),
+    (
         "src/server/health.rs",
         "the health page is one cached answer for every admin, and the readiness probe has no caller: whole-server counts, no request's own view",
     ),

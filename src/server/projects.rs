@@ -140,6 +140,7 @@ pub struct Settings {
     repo_url: Option<String>,
     labels: Option<String>,
     ai_allowed: Option<bool>,
+    security_gate: Option<bool>,
 }
 
 pub async fn settings(
@@ -189,6 +190,17 @@ pub async fn settings(
         Some(old.ai_allowed),
         Some(form.ai_allowed.unwrap_or(old.ai_allowed)),
     );
+    changes.bool(
+        "security_gate",
+        Some(old.security_gate),
+        Some(form.security_gate.unwrap_or(old.security_gate)),
+    );
+    if form.security_gate == Some(true) && !old.forge {
+        return Err(Fail::Status(
+            StatusCode::CONFLICT,
+            "the security check needs a project connected to GitHub or Bitbucket",
+        ));
+    }
     // The change first, and its entry only if it was made: the repository asks again, now, and
     // answers `false` for a caller who may not by then.
     if !db::projects::update(
@@ -205,6 +217,13 @@ pub async fn settings(
     }
     if let Some(allowed) = form.ai_allowed
         && !db::ai::set_project_allowed(&tx, &access, id, allowed).await?
+    {
+        return Err(super::auth::refused());
+    }
+    // Only a change writes: switching off what a URL project never had is nothing.
+    if let Some(on) = form.security_gate
+        && on != old.security_gate
+        && !db::gate::set_enabled(&tx, &access, id, on).await?
     {
         return Err(super::auth::refused());
     }

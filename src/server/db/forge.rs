@@ -26,6 +26,8 @@ pub struct Followed {
     pub last_delivery_at: i64,
     /// The Bitbucket workspace, once one is connected.
     pub workspace: Option<String>,
+    /// Whether every new commit gets a security run.
+    pub security_gate: bool,
 }
 
 /// Every project that follows a forge, or just `only`, that the access sees. By id.
@@ -34,7 +36,7 @@ pub async fn followed(c: &impl Conn, access: &Access, only: Option<i64>) -> Resu
         "SELECT p.id, COALESCE(g.full_name, b.full_name, '') AS full_name,
                 p.source_kind AS forge, g.github_installation_id AS installation,
                 g.github_repo_id, b.bitbucket_repo_uuid AS bitbucket_uuid,
-                pp.baselined AS baselined,
+                pp.baselined AS baselined, p.security_gate AS security_gate,
                 COALESCE(h.forge_hook_id, '') AS forge_hook_id,
                 COALESCE(h.last_delivery_at, 0) AS last_delivery_at,
                 (SELECT slug FROM bitbucket_workspace) AS workspace
@@ -460,12 +462,15 @@ pub struct StatusDue {
     pub github_repo_id: Option<i64>,
     pub bitbucket_uuid: Option<String>,
     pub workspace: Option<String>,
+    /// `''` for a build, else the gate, which names the status. `error` is what a gate says.
+    pub gate: String,
+    pub error: String,
 }
 
 /// The runs of the projects the access sees whose status differs from what was sent, by run.
 pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDue>> {
     Sql::new(
-        "SELECT r.id AS run, r.state, r.number, r.kind, r.sha,
+        "SELECT r.id AS run, r.state, r.number, r.kind, r.sha, r.gate, r.error,
                 p.id AS project, COALESCE(g.full_name, b.full_name, '') AS full_name,
                 p.source_kind AS forge, g.github_installation_id AS installation, g.github_repo_id,
                 b.bitbucket_repo_uuid AS bitbucket_uuid,

@@ -537,7 +537,7 @@ async fn get_run(app: &App, reader: &Access, id: i64) -> Result<Value, Fail> {
         .map(|s| json!({ "step": s.idx, "name": s.name, "state": s.state, "exit_code": s.exit_code }))
         .collect();
     let waiting = if run.state == "queued" {
-        Some(queue::waiting_reason(app, run.project_id, &run.labels).await?)
+        Some(queue::waiting_reason(app, run.project_id, &run.pool, &run.labels).await?)
     } else {
         None
     };

@@ -19,6 +19,7 @@ pub mod audit;
 pub mod bitbucket;
 mod entity;
 pub mod forge;
+pub mod gate;
 pub mod github;
 pub mod health;
 pub mod jenkins;
