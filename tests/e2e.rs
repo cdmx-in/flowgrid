@@ -1636,6 +1636,14 @@ async fn grant_login(h: &Harness, registry: &Registry, project: i64) -> anyhow::
     Ok(())
 }
 
+/// A login goes only to a runner limited to named projects. The first runner to register is 1.
+async fn limit_runner(h: &Harness, projects: &[i64]) -> anyhow::Result<()> {
+    let scope = json!({"restricted": true, "projects": projects});
+    let (status, answer) = h.post("/api/v1/runners/1/projects", &scope).await?;
+    ensure!(status == StatusCode::NO_CONTENT, "limit: {status} {answer}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_private_image_runs_and_its_login_is_in_no_step() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
@@ -1645,6 +1653,7 @@ async fn a_private_image_runs_and_its_login_is_in_no_step() -> anyhow::Result<()
     let (project, id) = image_project(&h, "allowed", &tagged, script).await?;
     grant_login(&h, &registry, id).await?;
     h.register("r", &[]).await?;
+    limit_runner(&h, &[id]).await?;
     // Without --allow-local-images: the image is pulled, with the login.
     let runner = h.start_runner_with("r", &[])?;
     for _ in 0..2 {
@@ -1661,7 +1670,9 @@ async fn a_private_image_runs_and_its_login_is_in_no_step() -> anyhow::Result<()
     ensure!(!h.server.output().contains(REGISTRY_PASSWORD));
 
     // The same image by digest, which the host now has.
+    let first = id;
     let (project, id) = image_project(&h, "pinned", &pinned, "cat /private.txt").await?;
+    limit_runner(&h, &[first, id]).await?;
     let grants = h.json("/api/v1/registries").await?;
     let grants_of = format!("/api/v1/registries/{}/grants", grants[0]["id"]);
     let (status, answer) = h
@@ -1677,35 +1688,55 @@ async fn a_private_image_runs_and_its_login_is_in_no_step() -> anyhow::Result<()
     Ok(())
 }
 
+/// Nothing walls off the projects of one runner from what its daemon holds. So a runner of every
+/// project is sent no login, whatever is granted, and pulls nothing private.
 #[tokio::test]
-async fn another_project_cannot_run_a_cached_private_image_by_digest() -> anyhow::Result<()> {
+async fn an_open_runner_never_holds_a_private_image() -> anyhow::Result<()> {
     let mut h = Harness::start().await?;
     let (registry, pinned) = Registry::start(&mut h).await?;
-    let (allowed, id) = image_project(&h, "allowed", &pinned, "cat /private.txt").await?;
+    let (project, id) = image_project(&h, "granted", &pinned, "cat /private.txt").await?;
     grant_login(&h, &registry, id).await?;
-    let (other, _) = image_project(&h, "other", &pinned, "cat /private.txt").await?;
     h.register("r", &[]).await?;
     let _runner = h.start_runner_with("r", &[])?;
 
-    let run = h.run(&allowed).await?;
-    h.wait_state(&run, "success", 180).await?;
-    // The image is on the host now, and a plain pull by digest would hand it over.
-    docker(&["image", "inspect", &pinned])?;
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "failure", 180).await?;
+    let log = logs(&page);
+    ensure!(!log.contains(PRIVATE_TEXT), "{page}");
+    ensure!(
+        log.contains("or this runner serves every project"),
+        "{page}"
+    );
+    ensure!(
+        docker(&["image", "inspect", &pinned]).is_err(),
+        "the private image is on the host"
+    );
+    Ok(())
+}
 
-    let refused = async || -> anyhow::Result<()> {
-        let run = h.run(&other).await?;
-        let page = h.wait_state(&run, "failure", 180).await?;
-        let log = logs(&page);
-        ensure!(!log.contains(PRIVATE_TEXT), "{page}");
-        ensure!(log.contains("no registry login of this project"), "{page}");
-        Ok(())
-    };
-    refused().await?;
-    // Also when the name it was pulled by is gone and only another one holds the image.
-    let alias = format!("flowgrid-e2e-alias-{}:1", h.port);
-    docker(&["tag", &pinned, &alias])?;
-    docker(&["rmi", &pinned])?;
-    let result = refused().await;
-    docker(&["rmi", &alias])?;
-    result
+/// A public image that is also kept in a private repository is still everyone's by its public
+/// name: a pull is by name, and nothing is refused for what an image holds.
+#[tokio::test]
+async fn a_public_image_copied_to_a_private_repository_still_runs_for_others() -> anyhow::Result<()>
+{
+    let mut h = Harness::start().await?;
+    let (registry, _) = Registry::start(&mut h).await?;
+    let copy = format!("{}/acme/copy:1", registry.host);
+    docker(&["tag", ALPINE, &copy])?;
+    h.images.push(copy.clone());
+    docker(&["--config", &registry.config, "push", "-q", &copy])?;
+    docker(&["rmi", &copy])?;
+    let (private, id) = image_project(&h, "copy", &copy, "echo the-copy-ran").await?;
+    grant_login(&h, &registry, id).await?;
+    let (public, other) = image_project(&h, "public", ALPINE, "echo the-public-one-ran").await?;
+    h.register("r", &[]).await?;
+    limit_runner(&h, &[id, other]).await?;
+    let _runner = h.start_runner_with("r", &[])?;
+
+    for (project, said) in [(private, "the-copy-ran"), (public, "the-public-one-ran")] {
+        let run = h.run(&project).await?;
+        let page = h.wait_state(&run, "success", 180).await?;
+        ensure!(logs(&page).contains(said), "{page}");
+    }
+    Ok(())
 }

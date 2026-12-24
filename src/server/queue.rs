@@ -247,7 +247,14 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     };
     let mut limited = false;
     let mut taken = step_secrets::Taken::new();
-    let logins = registries::held(app, &access, &asking).await?;
+    // What a login pulls stays on the runner's daemon, where any project the runner serves can
+    // run it, by a registry of its own if need be. So only a runner limited to named projects is
+    // given one. Fork runs, once built, must never go to such a runner.
+    let logins = if run.restricted {
+        registries::held(app, &access, &asking).await?
+    } else {
+        Vec::new()
+    };
     let mut steps = Vec::with_capacity(pipeline.steps.len());
     for s in pipeline.steps {
         let resolved = step_secrets::resolve(app, &access, &asking, &s.secrets, &mut taken).await?;

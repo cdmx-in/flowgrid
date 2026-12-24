@@ -239,7 +239,9 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
         let logins = registries::held(app, access, &asking).await?;
         for step in &pipeline.steps {
             let resolved = resolve(app, access, &asking, &step.secrets, &mut taken).await?;
+            // As the claim: a step it refused was sent no login.
             if step.uses.is_empty()
+                && resolved.refused.is_empty()
                 && let Ok(Some((_, login))) = registries::signed(app, &logins, &step.image)
             {
                 values.push(login.password);

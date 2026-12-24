@@ -135,7 +135,7 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics).
 - **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal
   cancels them.
-- **Upgrade the server first, then every runner.** The runner protocol is now version 4 and must
+- **Upgrade the server first, then every runner.** The runner protocol is now version 5 and must
   match exactly: an outdated runner is refused and given no work until it is upgraded.
 
 Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin flowgrid` runs the
@@ -755,14 +755,22 @@ the repositories it may pull (`acme/app`, `acme/*`). The pipeline file does not 
 whose `image:` the grant covers is pulled with the login. A project's maintainers see what it
 may pull on its Secrets tab.
 
+**A login is sent only to a runner limited to named projects** (*Admin > Runners*, the runner's
+Projects). A runner of every project is sent none, so a private image fails there.
+
+- Give such a runner a container daemon of its own, which no runner serving other projects
+  uses. **Every project on it may run every image it has pulled**, also one that another
+  project's login fetched.
+- Before you widen it, or add a project to it, remove the images already pulled from its host.
+
 - **Docker Hub:** a personal access token with *Repository Read-only* permission, or an
   organization access token.
 - **ghcr.io:** a *classic* personal access token with `read:packages`. GitHub Packages takes no
   fine-grained token, and a GitHub App or Actions token is refused here.
 - Make a user that may only read what CI needs: a personal token reads all that its owner can.
 - A project has one login for each registry. Forks and runs not yet reviewed get none.
-- The runner keeps a pulled image. How other projects are kept from it, and where that stops,
-  is in [SECURITY.md](SECURITY.md#private-images-on-a-runner).
+- What a pull does and does not keep apart is in
+  [SECURITY.md](SECURITY.md#private-images-on-a-runner).
 - Pushing images is **not built**.
 
 ## What it will not be

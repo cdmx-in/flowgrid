@@ -288,7 +288,8 @@ Audited as `secret.created`, `secret.replaced` and `secret.deleted`.
 ## Registry logins
 
 Admins, with a session, **not a token**; the last route is for the project's maintainers too. A
-password goes in and no route returns it. What each login is for:
+password goes in and no route returns it. A login is sent only to a runner limited to named
+projects. What each login is for:
 [GETTING_STARTED.md](GETTING_STARTED.md#private-images).
 
 | Route | Does |

@@ -23,7 +23,6 @@ use futures_util::{StreamExt, TryStreamExt};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -34,9 +33,6 @@ const RUNNER_LABEL: &str = "flowgrid.runner";
 const RUN_LABEL: &str = "flowgrid.run";
 /// Caches outlive runs, so they do not carry [`RUNNER_LABEL`].
 const CACHE_LABEL: &str = "flowgrid.cache";
-/// How long a registry's answer that anyone may have a digest is good for.
-const PUBLIC_FOR: Duration = Duration::from_secs(6 * 60 * 60);
-
 pub struct Executor {
     docker: Docker,
     /// Value of the label that marks what this runner created, and may remove.
@@ -44,9 +40,6 @@ pub struct Executor {
     stop_grace: i32,
     step_timeout: Duration,
     allow_local_images: bool,
-    /// Podman asks the registry on every pull, and cannot be asked about an image on its own.
-    podman: bool,
-    public: Public,
     /// `None` is the daemon's default.
     runtime: Option<String>,
     /// The /28s a run's network may use. Empty: the daemon picks.
@@ -135,34 +128,6 @@ struct Scope {
     labels: HashMap<String, String>,
 }
 
-/// The digest references that a registry has answered for without a login, and when. Asking
-/// counts as a pull with Docker Hub, so it is not asked again for a while. Only what anyone may
-/// have is kept: a login is asked about every time.
-#[derive(Default)]
-struct Public(Mutex<HashMap<String, Instant>>);
-
-impl Public {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn holds(&self, reference: &str) -> bool {
-        self.lock()
-            .get(reference)
-            .is_some_and(|at| at.elapsed() < PUBLIC_FOR)
-    }
-
-    fn add(&self, reference: &str) {
-        let mut held = self.lock();
-        // ponytail: emptied when full, and filled again by asking. A real LRU if a runner ever
-        // sees this many digests in six hours.
-        if held.len() >= 1000 {
-            held.clear();
-        }
-        held.insert(reference.to_owned(), Instant::now());
-    }
-}
-
 /// What a failed pull with no login says beside the runtime's own words, when those are a
 /// registry's refusal.
 fn unsigned_hint(error: &str) -> &'static str {
@@ -175,7 +140,8 @@ fn unsigned_hint(error: &str) -> &'static str {
         "may require",
     ];
     if refusals.iter().any(|words| error.contains(words)) {
-        " (no registry login of this project covers this image: an administrator grants one)"
+        " (no registry login of this project covers this image, or this runner serves every \
+         project and is sent none: an administrator grants one, or limits the runner)"
     } else {
         ""
     }
@@ -225,15 +191,9 @@ impl Executor {
         // by the data directory as well.
         let dir = std::fs::canonicalize(&options.data_dir)?;
         let suffix = short_hash(dir.as_os_str().as_encoded_bytes());
-        let version = docker.version().await?;
-        let podman = version
-            .components
-            .is_some_and(|all| all.iter().any(|c| c.name == "Podman Engine"));
         keep::remove_stale(&dir);
         Ok(Self {
             docker,
-            podman,
-            public: Public::default(),
             owner: format!("{runner_id}-{suffix}"),
             stop_grace: i32::try_from(options.stop_grace).unwrap_or(i32::MAX),
             step_timeout: Duration::from_secs(options.step_timeout),
@@ -613,17 +573,12 @@ impl Executor {
         bail!("cannot create the run's network: every subnet of FLOWGRID_RUN_SUBNETS is in use")
     }
 
-    /// A step's image must be pullable by this run, with its login or none, so that a pipeline
-    /// cannot run whatever happens to be on the host, such as a private image pulled for another
-    /// project. Only our pinned clone image, or `--allow-local-images`, uses a local copy unasked.
+    /// A step's image is pulled before the step, with the run's login or none. The pull is no
+    /// wall between the projects of one runner: what its daemon holds, a project it serves can
+    /// run, by digest or through a registry of its own that names the same content. So a login
+    /// goes only to a runner limited to named projects. Our pinned clone image, and with
+    /// `--allow-local-images` any image, is used from the daemon where it is there.
     async fn pull(&self, image: &str, login: Option<&Login>) -> anyhow::Result<()> {
-        if self.allow_local_images && login.is_some() {
-            tracing::warn!(
-                image,
-                "this runner has a registry login and --allow-local-images: any project can run \
-                 the images it pulls"
-            );
-        }
         if (self.allow_local_images || image == clone::IMAGE)
             && self
                 .docker
@@ -656,18 +611,17 @@ impl Executor {
             };
             anyhow::Error::new(error).context(format!("cannot pull {image}{hint}"))
         };
-        // Docker's own image store answers a pull by digest with the copy the host has, and asks
-        // no registry whether this login, or none, may have it. So the registry is asked first,
-        // whether or not the image looks to be here: it can be, under another name.
-        let by_digest = reference.contains('@') && !self.podman;
-        if by_digest && !(login.is_none() && self.public.holds(&reference)) {
-            self.docker
-                .inspect_registry_image(&reference, credentials.clone())
-                .await
-                .map_err(refused)?;
-            if login.is_none() {
-                self.public.add(&reference);
-            }
+        // Docker signs a mirror's requests with the same login as Docker Hub's.
+        if login.is_some_and(|login| login.registry == "docker.io")
+            && let Ok(info) = self.docker.info().await
+            && info
+                .registry_config
+                .and_then(|config| config.mirrors)
+                .is_some_and(|mirrors| !mirrors.is_empty())
+        {
+            tracing::warn!(
+                "this runner's daemon has a registry mirror, which is sent the Docker Hub login"
+            );
         }
         let options = CreateImageOptionsBuilder::new()
             .from_image(&reference)
@@ -1147,8 +1101,6 @@ mod tests {
                 memory: 0,
                 nano_cpus: 0,
                 data_dir: std::path::PathBuf::new(),
-                podman: false,
-                public: Default::default(),
             };
             // Never asked anything: there is no log to send.
             let server = Server {
@@ -1269,8 +1221,6 @@ mod tests {
             memory: 0,
             nano_cpus: 0,
             data_dir: std::path::PathBuf::new(),
-            podman: false,
-            public: Default::default(),
         };
         let server = Server {
             client: super::super::client(&addresses[1], None)?,
@@ -1328,19 +1278,6 @@ mod tests {
             outer(&[at("a/b"), at("a"), at("a-c"), at("d/e")]),
             [at("a"), at("a-c"), at("d/e")]
         );
-    }
-
-    #[test]
-    fn only_what_anyone_may_have_is_remembered_and_not_for_ever() {
-        let public = super::Public::default();
-        assert!(!public.holds("a@sha256:1"));
-        public.add("a@sha256:1");
-        assert!(public.holds("a@sha256:1"));
-        assert!(!public.holds("b@sha256:1"));
-        for i in 0..1000 {
-            public.add(&format!("x{i}"));
-        }
-        assert!(public.lock().len() <= 1000);
     }
 
     #[test]

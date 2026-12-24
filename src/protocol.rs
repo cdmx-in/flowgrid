@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 /// Bump on any incompatible change. Upgrade the server first: it speaks only this version, so an
 /// older runner is refused (426) until it is upgraded. 4: a step's secrets, which a runner of 3
-/// would have left out and printed unmasked, its `artifacts:` and its registry login.
-pub const VERSION: u32 = 4;
+/// would have left out and printed unmasked, and its `artifacts:`. 5: a step's registry login,
+/// which a runner of 4 would pull with and not mask.
+pub const VERSION: u32 = 5;
 pub const VERSION_HEADER: &str = "flowgrid-protocol";
 
 /// What a runner can do that an older one of the same protocol version cannot, as words

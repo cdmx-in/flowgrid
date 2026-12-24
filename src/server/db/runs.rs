@@ -191,6 +191,8 @@ pub struct Claimable {
     pub github_repo_id: Option<i64>,
     pub bitbucket_repo: Option<String>,
     pub workspace: Option<String>,
+    /// Whether the runner that asks is limited to named projects.
+    pub restricted: bool,
 }
 
 /// The oldest queued run this runner may take, if any: one whose project lets the runner in
@@ -211,7 +213,12 @@ pub async fn next_claimable(
                 g.github_installation_id AS github_installation, \
                 g.github_repo_id AS github_repo_id, \
                 b.bitbucket_repo_uuid AS bitbucket_repo, \
-                (SELECT slug FROM bitbucket_workspace) AS workspace \
+                (SELECT slug FROM bitbucket_workspace) AS workspace, \
+                (SELECT restricted FROM runners WHERE id = ",
+    )
+    .bind(runner_id)
+    .text(
+        ") AS restricted \
          FROM runs r \
          JOIN projects p ON p.id = r.project_id \
          LEFT JOIN project_github_sources g ON g.project_id = p.id \

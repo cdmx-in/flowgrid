@@ -62,7 +62,7 @@ systemd service. The server hands out the binary itself, as packages and an inst
 | Selection | A run names labels. The server offers it only to runners that have every label **and** are assigned to that project |
 | Capacity | Runs at once. Fixed at one for the shell executor |
 | Lifecycle | Pause (no new work), revoke (credential dead), drain on service stop |
-| Versions | The runner sends its protocol version. The server accepts only its own (now 4). Upgrade the server first, then every runner |
+| Versions | The runner sends its protocol version. The server accepts only its own (now 5). Upgrade the server first, then every runner |
 ## Who calls the server
 
 Three kinds of caller reach `/api/v1`, and one gate decides each request (`auth::authorize`, from

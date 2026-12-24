@@ -24,6 +24,7 @@ struct World {
     app: App,
     dir: PathBuf,
     admin: String,
+    runner: i64,
 }
 
 impl Drop for World {
@@ -32,14 +33,22 @@ impl Drop for World {
     }
 }
 
-/// An admin, project 1 (by URL) whose steps run these images, project 2 (of GitHub) and a runner.
+/// An admin, project 1 (by URL) whose steps run these images, project 2 (of GitHub) and a runner
+/// limited to the two, as only such a runner is sent a login.
 async fn world(images: &[&str]) -> anyhow::Result<World> {
     let (app, dir) = test_app().await?;
     let (_, admin) = user(&app, "admin", true).await?;
     fixtures::project(&app.db, "url", "https://example.com/r", "", &steps(images)).await?;
     fixtures::github_project(&app.db, "o/r", 7, 8).await?;
-    fixtures::runner(&app.db, "r", "", 20, &auth::hash_token(RUNNER)).await?;
-    Ok(World { app, dir, admin })
+    let runner = fixtures::runner(&app.db, "r", "", 20, &auth::hash_token(RUNNER)).await?;
+    let w = World {
+        app,
+        dir,
+        admin,
+        runner,
+    };
+    w.scope(true, &[1, 2]).await?;
+    Ok(w)
 }
 
 fn steps(images: &[&str]) -> String {
@@ -67,6 +76,15 @@ impl World {
         let (status, body) = send(&self.app, page(uri, &self.admin)?).await?;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
         Ok(body)
+    }
+
+    /// Which projects the runner serves, as an admin sets it.
+    async fn scope(&self, restricted: bool, projects: &[i64]) -> anyhow::Result<()> {
+        let uri = format!("/api/v1/runners/{}/projects", self.runner);
+        let body = json!({"restricted": restricted, "projects": projects});
+        let (status, answer) = self.post(&uri, body).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+        Ok(())
     }
 
     async fn add(&self, registry: &str, username: &str, password: &str) -> anyhow::Result<i64> {
@@ -400,4 +418,73 @@ fn walk(dir: &std::path::Path) -> anyhow::Result<Vec<PathBuf>> {
         }
     }
     Ok(found)
+}
+
+#[tokio::test]
+async fn a_login_goes_only_to_a_runner_limited_to_projects() -> anyhow::Result<()> {
+    let w = world(&["ghcr.io/acme/app:1"]).await?;
+    w.login("ghcr.io", "acme/*").await?;
+    // A runner of every project pulls without one: the step is not refused, and no password goes.
+    w.scope(false, &[]).await?;
+    let job = w.claim().await?;
+    assert_eq!(signed(&job), [("ghcr.io/acme/app:1", "")]);
+    assert_eq!(job.steps[0].refused, "");
+    w.scope(true, &[1]).await?;
+    assert_eq!(signed(&w.claim().await?)[0].1, "ghcr.io");
+    Ok(())
+}
+
+#[tokio::test]
+async fn widening_a_runner_stops_its_logins() -> anyhow::Result<()> {
+    let w = world(&["ghcr.io/acme/app"]).await?;
+    w.login("ghcr.io", "*").await?;
+    assert_eq!(signed(&w.claim().await?)[0].1, "ghcr.io");
+    // Queued while the runner was limited: what counts is the runner that takes it, and when.
+    queue::create(&w.app, 1).await?;
+    w.scope(false, &[]).await?;
+    let job = queue::claim(&w.app, w.runner).await?.expect("a run").job;
+    assert_eq!(signed(&job), [("ghcr.io/acme/app", "")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_public_image_still_runs_on_an_open_runner_under_a_wide_grant() -> anyhow::Result<()> {
+    let w = world(&["alpine"]).await?;
+    w.login("docker.io", "*").await?;
+    w.scope(false, &[]).await?;
+    let job = w.claim().await?;
+    // As written, not rewritten for a login it does not get.
+    assert_eq!(signed(&job), [("alpine", "")]);
+    assert_eq!(job.steps[0].refused, "");
+    Ok(())
+}
+
+/// What the server masks is what the run was given, or a pipeline could test its guesses at a
+/// password by printing them: also when the masker is made again after a restart.
+#[tokio::test]
+async fn a_refused_step_s_login_is_neither_sent_nor_masked() -> anyhow::Result<()> {
+    let w = world(&["alpine"]).await?;
+    w.login("ghcr.io", "*").await?;
+    let text = "steps: [{name: s0, image: 'ghcr.io/acme/app', run: a, secrets: [NOT_SET]}]";
+    let pipeline = crate::pipeline::parse(text.as_bytes(), 3600)
+        .map_err(|e| anyhow::anyhow!("line {}: {}", e.line, e.message))?;
+    let run = NewRun {
+        project_id: 1,
+        kind: "manual",
+        ..NewRun::default()
+    };
+    let tx = w.app.store.begin().await?;
+    queue::insert(&tx, &run, &Plan::Run(pipeline)).await?;
+    tx.commit().await?;
+    let job = queue::claim(&w.app, w.runner).await?.expect("a run").job;
+    assert_ne!(job.steps[0].refused, "");
+    assert!(job.steps[0].login.is_none());
+    w.app.maskers.forget(job.run_id);
+    let uri = format!("runs/{}/steps/1/log?offset=0", job.run_id);
+    let (status, answer) = w.runner(&uri, format!("{PASSWORD}\n")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let uri = format!("/api/v1/runs/{}/steps/1/log", job.run_id);
+    let log = w.get(&uri).await?;
+    assert!(log.contains(PASSWORD), "{log}");
+    Ok(())
 }

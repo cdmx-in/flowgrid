@@ -293,8 +293,23 @@ test("GrantsDialog: who may pull what, and who can then read it", () => {
   const login = { id: 1, registry: "docker.io", username: "acme-bot", updated_at: 1, updated_by: "", grants: [{ project_id: 2, project: "api", pull: "acme/*" }] };
   const html = draw(h(GrantsDialog, { login, projects: [{ id: 2, name: "api" }], onClose() {}, onChanged: async () => {} }));
   assert.match(html, /Anyone who can push to a granted project/);
+  assert.match(html, /Projects that share a runner can run each other&#x27;s private images\./);
   assert.match(html, /<code class="wrap">acme\/\*<\/code>/);
   assert.match(html, /aria-label="Revoke from api"/);
   // Nothing is chosen for them.
   assert.match(html, /Choose a project/);
+});
+
+test("ScopeDialog: says who shares what, and a limited runner that would serve more is warned about", () => {
+  const { ScopeDialog, widens } = components;
+  const runner = { id: 1, name: "build-01", restricted: true, projects: [2] };
+  const html = draw(h(ScopeDialog, { runner, projects: [{ id: 2, name: "api" }], onClose() {}, onSaved: async () => {} }));
+  assert.match(html, /Projects that share a runner can run each other&#x27;s private images\./);
+  assert.doesNotMatch(html, /Images already pulled/);
+  // Widened, or given a project it did not have. Not: the same, fewer, or an open runner being limited.
+  assert.ok(widens(runner, false, [2]));
+  assert.ok(widens(runner, true, [2, 3]));
+  assert.ok(!widens(runner, true, [2]));
+  assert.ok(!widens(runner, true, []));
+  assert.ok(!widens({ restricted: false, projects: [] }, true, [2]));
 });

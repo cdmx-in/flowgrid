@@ -11,6 +11,8 @@ import { Alert, Loading, Title, useAction, useData } from "./ui";
 
 export const registryName = (host: string) => (host === "docker.io" ? "Docker Hub" : host === "ghcr.io" ? "GitHub (ghcr.io)" : host);
 const SHARED = "Anyone who can push to a granted project's repository can read the images it may pull.";
+/** What a grant does not fence off: a login reaches only a limited runner, and everyone on that runner sees what it pulled. */
+const ON_A_RUNNER = "A login is sent only to a runner that is limited to named projects. Projects that share a runner can run each other's private images.";
 
 const KINDS = [
   { value: "docker.io", label: "Docker Hub" },
@@ -97,6 +99,7 @@ export function GrantsDialog({ login, projects, onClose, onChanged }: {
       </>}>
       <div className="stack">
         <p className="muted">{SHARED}</p>
+        <p className="muted">{ON_A_RUNNER}</p>
         {login?.grants.length ? (
           <ul className="rows">
             {login.grants.map((g) => (
@@ -121,7 +124,7 @@ export function GrantsDialog({ login, projects, onClose, onChanged }: {
         }}>
           <label>Project
             <Select block placeholder="Choose a project" value={project} options={projects.map((p) => ({ value: String(p.id), label: p.name }))}
-              onChange={(id) => { setProject(id); setPull(granted(id)?.pull ?? pull); action.reset(); }} />
+              onChange={(id) => { setProject(id); setPull(granted(id)?.pull ?? ""); action.reset(); }} />
           </label>
           <label>May pull
             <input value={pull} maxLength={255} placeholder="acme/*" autoComplete="off" spellCheck={false} autoCapitalize="off"
@@ -167,7 +170,8 @@ export function Registries() {
       <Title aside={<button type="button" className="primary" onClick={add}>New login</button>}>Registries</Title>
       <p className="muted lead">
         Logins to Docker Hub, GitHub and other container registries, so that a build step can run a private image.
-        A project pulls with a login only once you grant it here. The token signs the pull and is never in a step's container.
+        A project pulls with a login only once you grant it here, and only on a runner that is limited to named projects.
+        The token signs the pull and is never in a step's container.
       </p>
       <Alert>{error}</Alert>
       <DataTable tableKey="registry-logins" rows={data} rowId={(l) => String(l.id)} rowLabel={(l) => `${registryName(l.registry)} as ${l.username}`}
@@ -218,7 +222,7 @@ export function ProjectRegistries({ id }: { id: string }) {
               </li>
             ))}
           </ul>
-          <p className="muted">Anyone who can push to this repository can read these images.</p>
+          <p className="muted">Anyone who can push to this repository can read these images. They are pulled only on a runner limited to named projects.</p>
         </>
       )}
     </Section>
