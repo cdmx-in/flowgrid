@@ -761,7 +761,12 @@ Projects). A runner of every project is sent none, so a private image fails ther
 - Give such a runner a container daemon of its own, which no runner serving other projects
   uses. **Every project on it may run every image it has pulled**, also one that another
   project's login fetched.
-- Before you widen it, or add a project to it, remove the images already pulled from its host.
+- To widen it, or add a project to it: pause the runner, let its runs finish (a run it has
+  taken keeps its login for its later steps), remove the pulled images from its host, then widen
+  it and resume it.
+- If a runner of every project can take the same runs, they fail whenever it gets one first.
+  Give the project a runner label that only the limited runner has (`--labels` when that runner
+  registers).
 
 - **Docker Hub:** a personal access token with *Repository Read-only* permission, or an
   organization access token.

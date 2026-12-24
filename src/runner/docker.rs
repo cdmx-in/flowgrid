@@ -620,7 +620,7 @@ impl Executor {
                 .is_some_and(|mirrors| !mirrors.is_empty())
         {
             tracing::warn!(
-                "this runner's daemon has a registry mirror, which is sent the Docker Hub login"
+                "this runner's daemon has a registry mirror, which with the classic image store is sent the Docker Hub login"
             );
         }
         let options = CreateImageOptionsBuilder::new()

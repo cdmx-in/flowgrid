@@ -258,11 +258,15 @@ No check of an image can say whose it is, so Flowgrid makes none. Instead:
 - On any runner, an image already on its daemon, whoever put it there, can be run by a project
   the runner serves.
 - Widening a limited runner, or adding a project to it, hands the new projects what its daemon
-  holds. Remove those images first.
+  holds, and a run it has already taken keeps its login for its later steps. So, in this order:
+  pause the runner, let its runs finish, remove the pulled images from its host, widen it, resume
+  it.
+- A private image fails whenever a runner of every project takes the run first. Give the project
+  a runner label that only the limited runner has.
 - `--allow-local-images` uses what is on the daemon without a pull, so by a bare name too.
-- Docker signs a configured registry mirror's requests with the same login as Docker Hub's: **a
-  mirror is sent the Docker Hub login.** The runner warns in its log when its daemon has a
-  mirror and a job brings one.
+- With Docker's classic image store, a configured registry mirror is signed in to with the same
+  login as Docker Hub: **the mirror is sent the Docker Hub login.** The runner warns in its log
+  when its daemon has a mirror and a job brings one.
 
 ### Building images in a step
 

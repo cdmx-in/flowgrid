@@ -249,12 +249,14 @@ pub async fn next_claimable(
 }
 
 /// Gives the queued run to the runner, if it still can have it: one statement, so that pause,
-/// revoke, cancel, capacity and another runner's claim cannot race with it. Starts the run in the
-/// same statement.
+/// revoke, cancel, capacity, a change of the runner's scope and another runner's claim cannot race
+/// with it. `restricted` is as the claim read it, as what it sends depends on it. Starts the run in
+/// the same statement.
 pub async fn take(
     c: &impl Conn,
     access: &Access,
     runner_id: i64,
+    restricted: bool,
     run_id: i64,
     lease_until: i64,
     now: i64,
@@ -277,8 +279,10 @@ pub async fn take(
                 < (SELECT capacity FROM runners WHERE id = ",
         )
         .bind(runner_id)
+        .text(" AND paused = 0 AND revoked = 0 AND restricted = ")
+        .bind(restricted)
         .text(
-            " AND paused = 0 AND revoked = 0) \
+            ") \
               AND ((SELECT restricted FROM runners WHERE id = ",
         )
         .bind(runner_id)
@@ -390,11 +394,16 @@ pub struct Built {
     pub kind: String,
     pub ref_name: String,
     pub fork: bool,
+    /// Whether its runner is limited to named projects.
+    pub restricted: bool,
 }
 
 pub async fn built(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Built>> {
     Sql::new(
-        "SELECT project_id, job, kind, ref_name, fork FROM runs WHERE state = 'running' AND id = ",
+        "SELECT project_id, job, kind, ref_name, fork, \
+                COALESCE((SELECT restricted FROM runners WHERE id = runs.runner_id), 0) \
+                    AS restricted \
+         FROM runs WHERE state = 'running' AND id = ",
     )
     .bind(run_id)
     .within(access, "project_id")

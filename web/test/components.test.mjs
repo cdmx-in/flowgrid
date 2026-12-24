@@ -305,7 +305,7 @@ test("ScopeDialog: says who shares what, and a limited runner that would serve m
   const runner = { id: 1, name: "build-01", restricted: true, projects: [2] };
   const html = draw(h(ScopeDialog, { runner, projects: [{ id: 2, name: "api" }], onClose() {}, onSaved: async () => {} }));
   assert.match(html, /Projects that share a runner can run each other&#x27;s private images\./);
-  assert.doesNotMatch(html, /Images already pulled/);
+  assert.doesNotMatch(html, /remove the pulled images/);
   // Widened, or given a project it did not have. Not: the same, fewer, or an open runner being limited.
   assert.ok(widens(runner, false, [2]));
   assert.ok(widens(runner, true, [2, 3]));

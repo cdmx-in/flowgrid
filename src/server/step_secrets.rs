@@ -236,7 +236,14 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
         // ponytail: a secret deleted since then refuses its step here, so the step's others are
         // no longer hidden by the server. The runner still hides them.
         let mut taken = Taken::new();
-        let logins = registries::held(app, access, &asking).await?;
+        // ponytail: the runner as it is now. One widened while it held the run is not masked for
+        // the login here after a restart (the runner still masks it). Store it on the run if the
+        // server's mask must not depend on the widening order.
+        let logins = if run.restricted {
+            registries::held(app, access, &asking).await?
+        } else {
+            Vec::new()
+        };
         for step in &pipeline.steps {
             let resolved = resolve(app, access, &asking, &step.secrets, &mut taken).await?;
             // As the claim: a step it refused was sent no login.

@@ -504,7 +504,8 @@ pub fn entries() -> Vec<Entry> {
         ),
         Entry::write("runs::take", Role::Admin, true, |f, a, index| async move {
             let runner = runner_of(&f, &a);
-            Ok(runs::take(&f.db, &a, runner, run_of(index), 100, 10).await?)
+            let limited = runner == f.runner_a;
+            Ok(runs::take(&f.db, &a, runner, limited, run_of(index), 100, 10).await?)
         }),
         Entry::write(
             "runs::give_back",

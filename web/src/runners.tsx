@@ -66,7 +66,7 @@ export function ScopeDialog({ runner, projects, onClose, onSaved }: { runner: Ru
             <label key={p.id} className="check"><input type="checkbox" checked={picked.includes(p.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((x) => x !== p.id))} />{p.name}</label>
           ))}
         </fieldset>
-        {runner && widens(runner, restricted, picked) && <p className="notice" role="status">Images already pulled stay on its host. Remove them first.</p>}
+        {runner && widens(runner, restricted, picked) && <p className="notice" role="status">Before you save: pause the runner, let its runs finish, then remove the pulled images from its host.</p>}
       </div>
     </Dialog>
   );

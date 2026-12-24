@@ -287,10 +287,20 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             login,
         });
     }
-    // One statement, so that pause, revoke, cancel and capacity cannot race with the claim. The
-    // start is written by the same statement that takes the run.
+    // One statement, so that pause, revoke, cancel, capacity and a change of the runner's scope
+    // cannot race with the claim. The start is written by the same statement that takes the run.
     let lease = lease_end(app);
-    if !runs::take(&app.store, &access, runner_id, run.id, lease, time).await? {
+    if !runs::take(
+        &app.store,
+        &access,
+        runner_id,
+        run.restricted,
+        run.id,
+        lease,
+        time,
+    )
+    .await?
+    {
         return Ok(None);
     }
     let mut env = vec![("FLOWGRID_RUN_NUMBER", run.number.to_string())];

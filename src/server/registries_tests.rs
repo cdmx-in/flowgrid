@@ -2,12 +2,12 @@
 //! given one, and where a password is not to be found.
 
 use super::access_tests::user;
-use super::db::Access;
+use super::db::{Access, runs};
 use super::queue::{self, NewRun, Plan};
 use super::registries::held;
 use super::step_secrets::For;
 use super::tests::{captured_logs, form, page, test_app};
-use super::{App, auth, fixtures, router};
+use super::{App, auth, fixtures, now, router};
 use crate::protocol::{Job, VERSION};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -131,6 +131,19 @@ impl World {
     }
 
     /// Queues a run of project 1 and takes it as the runner does.
+    /// Whether the server, its masker made again as after a restart, hides the password in what
+    /// the job's first step prints.
+    async fn hides_after_restart(&self, run_id: i64) -> anyhow::Result<bool> {
+        self.app.maskers.forget(run_id);
+        let uri = format!("runs/{run_id}/steps/1/log?offset=0");
+        let (status, answer) = self.runner(&uri, format!("{PASSWORD}\n")).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let log = self
+            .get(&format!("/api/v1/runs/{run_id}/steps/1/log"))
+            .await?;
+        Ok(!log.contains(PASSWORD))
+    }
+
     async fn claim(&self) -> anyhow::Result<Job> {
         queue::create(&self.app, 1).await?;
         let (status, body) = self.runner("claim", Body::empty()).await?;
@@ -429,8 +442,11 @@ async fn a_login_goes_only_to_a_runner_limited_to_projects() -> anyhow::Result<(
     let job = w.claim().await?;
     assert_eq!(signed(&job), [("ghcr.io/acme/app:1", "")]);
     assert_eq!(job.steps[0].refused, "");
+    assert!(!w.hides_after_restart(job.run_id).await?);
     w.scope(true, &[1]).await?;
-    assert_eq!(signed(&w.claim().await?)[0].1, "ghcr.io");
+    let job = w.claim().await?;
+    assert_eq!(signed(&job)[0].1, "ghcr.io");
+    assert!(w.hides_after_restart(job.run_id).await?);
     Ok(())
 }
 
@@ -444,6 +460,36 @@ async fn widening_a_runner_stops_its_logins() -> anyhow::Result<()> {
     w.scope(false, &[]).await?;
     let job = queue::claim(&w.app, w.runner).await?.expect("a run").job;
     assert_eq!(signed(&job), [("ghcr.io/acme/app", "")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_runner_widened_while_it_claims_takes_nothing() -> anyhow::Result<()> {
+    let w = world(&["alpine"]).await?;
+    queue::create(&w.app, 1).await?;
+    let access = Access::runner(w.runner);
+    // What a claim reads first: its logins are chosen by it.
+    let run = runs::next_claimable(&w.app.store, &access, w.runner, now())
+        .await?
+        .expect("a run");
+    assert!(run.restricted);
+    w.scope(false, &[]).await?;
+    let take = async |restricted| {
+        let (lease, time) = (now() + 60, now());
+        runs::take(
+            &w.app.store,
+            &access,
+            w.runner,
+            restricted,
+            run.id,
+            lease,
+            time,
+        )
+        .await
+    };
+    assert!(!take(true).await?);
+    // The next claim reads the runner anew.
+    assert!(take(false).await?);
     Ok(())
 }
 
@@ -479,12 +525,6 @@ async fn a_refused_step_s_login_is_neither_sent_nor_masked() -> anyhow::Result<(
     let job = queue::claim(&w.app, w.runner).await?.expect("a run").job;
     assert_ne!(job.steps[0].refused, "");
     assert!(job.steps[0].login.is_none());
-    w.app.maskers.forget(job.run_id);
-    let uri = format!("runs/{}/steps/1/log?offset=0", job.run_id);
-    let (status, answer) = w.runner(&uri, format!("{PASSWORD}\n")).await?;
-    assert_eq!(status, StatusCode::OK, "{answer}");
-    let uri = format!("/api/v1/runs/{}/steps/1/log", job.run_id);
-    let log = w.get(&uri).await?;
-    assert!(log.contains(PASSWORD), "{log}");
+    assert!(!w.hides_after_restart(job.run_id).await?);
     Ok(())
 }
