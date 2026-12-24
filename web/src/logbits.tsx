@@ -78,13 +78,17 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
   const a = row.actor;
   const label = actorLabel(a, me);
-  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : "";
+  // That a token did it, not the person at a keyboard, is never folded away: the compact table hides the rest.
+  const token = a.via === "api_token";
+  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", token ? "" : via].filter(Boolean).join(" · ");
   return (
     <span className="al-who">
       <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
       <span className="al-who-text">
         <span className="wrap al-who-name">{label}</span>
         {detail && <span className="muted al-who-sub">{detail}</span>}
+        {token && <span className="muted al-who-token">{via}</span>}
       </span>
     </span>
   );
