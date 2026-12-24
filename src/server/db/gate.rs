@@ -658,10 +658,11 @@ pub struct Candidate {
 }
 
 /// The findings of a check that have no opinion that still stands, new and worst first. Not the
-/// leaked secrets, and not what has an exception. An opinion formed on another branch does not
-/// stand for the default branch: that branch's own files are read. And once the default branch
-/// has seen a finding, only its checks ask about it: another branch's files are its author's to
-/// write, and must not decide what is shown there.
+/// leaked secrets, not a file Semgrep did not read (`flowgrid.not-scanned`, the runner's: there
+/// is no line to ask about), and not what has an exception. An opinion formed on another branch
+/// does not stand for the default branch: that branch's own files are read. And once the default
+/// branch has seen a finding, only its checks ask about it: another branch's files are its
+/// author's to write, and must not decide what is shown there.
 pub async fn to_triage(
     c: &impl Conn,
     access: &Access,
@@ -678,7 +679,8 @@ pub async fn to_triage(
          FROM run_findings rf \
            JOIN findings f ON f.id = rf.finding_id \
            JOIN runs r ON r.id = rf.run_id \
-         WHERE f.tool != 'gitleaks' AND COALESCE(f.excepted_until_at, 0) <= ",
+         WHERE f.tool != 'gitleaks' AND f.rule_name != 'flowgrid.not-scanned' \
+           AND COALESCE(f.excepted_until_at, 0) <= ",
     )
     .bind(now)
     .text(" AND (f.ai_at IS NULL OR f.ai_at <= ")

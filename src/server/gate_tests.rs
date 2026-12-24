@@ -566,9 +566,13 @@ async fn the_model_is_asked_only_where_it_may_be_and_not_twice() -> anyhow::Resu
     let model = assistant(&w).await?;
     edit(&w.fake, |d| {
         d.sources.insert("app.py".into(), format!("{QUERY}\n"));
+        d.sources.insert("big.js".into(), format!("{QUERY}\n"));
     });
     says(&model, "real", QUERY);
-    let one = with(clean(), 2, flagged(&[("app.py", 1)]));
+    // A file the scanner did not read is a finding the model is not asked about.
+    let mut report: Value = serde_json::from_str(&flagged(&[("app.py", 1), ("big.js", 0)]))?;
+    report["runs"][0]["results"][1]["ruleId"] = json!("flowgrid.not-scanned");
+    let one = with(clean(), 2, report.to_string());
     sqlx::query("UPDATE projects SET ai_allowed = 0")
         .execute(&w.app.db)
         .await?;

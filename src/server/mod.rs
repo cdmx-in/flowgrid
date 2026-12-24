@@ -57,7 +57,7 @@ mod runner_api;
 mod runs_list;
 #[cfg(test)]
 mod runs_list_tests;
-mod sarif;
+pub(crate) mod sarif;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

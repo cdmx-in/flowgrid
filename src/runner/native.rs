@@ -92,8 +92,10 @@ const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl && printf %s "$
 exec gitleaks dir . --config /tmp/rules.toml --no-banner --exit-code 0 --ignore-gitleaks-allow \
   --report-format template --report-template /tmp/report.tmpl --report-path -"#;
 
-/// Semgrep, and then what it did not read is put in its report, as the server counts it: of a
-/// file left out for its size the report says nothing. Without limits a large bundle takes more
+/// Semgrep, and then what it did not read is put in its report: of a file left out for its size
+/// the report says nothing. Each such file is counted, and is a finding of its own, so that
+/// padding a file past the limit does not hide what is in it: a new one blocks until a
+/// maintainer excepts it. Without limits a large bundle takes more
 /// memory than a step has, and its commit can never pass: Semgrep's own size limit, a time for
 /// each rule on a file (said in the report when it is met), and one worker: it would start one
 /// for each of the host's cores, and two on large bundles come close to a step's memory. `-I`: the current directory is the repository's, and no module of its
@@ -111,13 +113,20 @@ grep -qE 'RPC response indicated an error|incorrect kind of RPC response' /tmp/s
 [ "$code" = 0 ] || { tail -n 40 /tmp/said >&2; exit "$code"; }
 exec python3 -I -c 'import json, sys
 report = json.load(open("/tmp/report.sarif"))
-said = report["runs"][0]["invocations"][0]["toolExecutionNotifications"]
-for skipped in json.load(open("/tmp/report.json"))["paths"]["skipped"]:
-    if skipped["reason"] == "exceeded_size_limit":
-        path = " ".join(skipped["path"].splitlines())
-        print("flowgrid: over 1 MB, not read by Semgrep:", path, file=sys.stderr)
-        # The words the server takes for a file that was not scanned.
-        said.append({"message": {"text": f"Skipped when running the size limit on {path}:"}})
+run = report["runs"][0]
+said = run["invocations"][0]["toolExecutionNotifications"]
+skipped = json.load(open("/tmp/report.json"))["paths"]["skipped"]
+big = [s["path"] for s in skipped if s["reason"] == "exceeded_size_limit"]
+if big:
+    text = {"text": "Over 1 MB, so Semgrep did not read this file"}
+    run["tool"]["driver"].setdefault("rules", []).append({"id": "flowgrid.not-scanned", "fullDescription": text})
+for path in big:
+    line = " ".join(path.splitlines())
+    print("flowgrid: over 1 MB, not read by Semgrep:", line, file=sys.stderr)
+    # The words the server takes for a file that was not scanned.
+    said.append({"message": {"text": f"Skipped when running the size limit on {line}:"}})
+    place = {"physicalLocation": {"artifactLocation": {"uri": path}}}
+    run["results"].append({"ruleId": "flowgrid.not-scanned", "level": "error", "message": text, "locations": [place]})
 json.dump(report, sys.stdout)'"#;
 
 /// Trivy's misconfigurations, as much SARIF as the server reads. Its own SARIF gives the server
@@ -418,6 +427,39 @@ mod tests {
         std::fs::remove_dir_all(dir)?;
         let report = String::from_utf8(done.stdout)?;
         Ok(done.status.success().then_some(report))
+    }
+
+    /// A file Semgrep left out for its size reaches the server as a finding that blocks when it
+    /// is new, one for each path, and is counted as not scanned.
+    #[test]
+    fn a_file_too_large_to_scan_is_a_finding() -> anyhow::Result<()> {
+        let skipped = json!([
+            {"path": "web/big.js", "reason": "exceeded_size_limit"},
+            {"path": "a b.py", "reason": "exceeded_size_limit"},
+            {"path": "c.js", "reason": "semgrepignore_patterns_match"},
+        ]);
+        let report = semgrep_step("", skipped)?.context("the step failed")?;
+        let tag = |data: &[u8]| String::from_utf8_lossy(data).into_owned();
+        let (found, unscanned) = crate::server::sarif::parse("semgrep", report.as_bytes(), tag)
+            .map_err(anyhow::Error::msg)?;
+        assert_eq!(unscanned, 2);
+        let found: Vec<_> = found
+            .iter()
+            .map(|f| {
+                (
+                    f.rule.as_str(),
+                    f.severity,
+                    f.path.as_str(),
+                    f.title.as_str(),
+                )
+            })
+            .collect();
+        let finding = |path| {
+            let title = "Over 1 MB, so Semgrep did not read this file";
+            ("flowgrid.not-scanned", "high", path, title)
+        };
+        assert_eq!(found, [finding("web/big.js"), finding("a b.py")]);
+        Ok(())
     }
 
     #[test]
