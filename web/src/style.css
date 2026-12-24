@@ -1266,9 +1266,9 @@ a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focu
 /* A security finding: its title over its rule, and what has been done about it. */
 .finding { display: grid; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
 .finding code { color: var(--muted); }
-/* Where it is: in the table's own column, and under the title at the widths where that column is dropped. */
+/* Where it is: in the table's own column, and under the title when the table dropped that column. */
 .finding .finding-at { display: none; color: var(--ink); }
-@media (min-width: 45.01rem) and (max-width: 58rem) { .dt td .finding .finding-at { display: block; } }
+@media (min-width: 45.01rem) { .dt-wrap[data-drop~="2"] .finding .finding-at { display: block; } }
 /* On a card the finding is the heading, as a person is. */
 @media (max-width: 45rem) {
   .dt td:has(.finding)::before { display: none; }
@@ -1279,7 +1279,7 @@ a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focu
 .finding-where { display: inline-block; min-width: 18ch; overflow-wrap: anywhere; }
 .dt td .finding-chips .ent-chip { white-space: nowrap; }
 /* The note of an exception sits under its chips, small: who, until when and the start of why; all of it on hover. */
-.dt td .finding-excepted { flex-basis: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; font-size: 0.8rem; color: var(--muted); }
+.dt td .finding-excepted { flex-basis: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; font-size: var(--text-sm); color: var(--muted); }
 /* In the table, the finding keeps room for itself, and a long reason does not widen its column. */
 @media (min-width: 45.01rem) { .finding { min-width: 24ch; } .dt td .finding-excepted { min-width: 16ch; max-width: 26ch; } }
 .finding-excepted { overflow-wrap: anywhere; color: var(--muted); }
