@@ -45,10 +45,13 @@ esac"#;
 /// - The checkout followed the repository's `.gitattributes`, which can rewrite files (as UTF-16,
 ///   say) into something no scanner reads. `.git/info/attributes` outranks them, and every file is
 ///   checked out again.
-/// - Scanner settings, and the module manifest Trivy takes for what `terraform init` wrote, are
-///   renamed, not removed: whatever else they hold is scanned. A directory of such a name sets
-///   nothing, and what is in it is code.
+/// - Where a scanner has a flag that keeps it from reading a file of the repository, the flag is
+///   what does it (see `GITLEAKS_SCAN`, `SEMGREP_SCAN` and `trivy`). Two have none: the
+///   `.gitleaksignore` at the root, and the module manifest Trivy takes for what `terraform init`
+///   wrote. They are renamed, whatever they are, not removed: what they hold is scanned. A name
+///   that cannot be made fails the step.
 /// - Trivy has no flag to switch its inline ignore comments off, so their word is changed.
+/// At a new image of a scanner, check again what it reads from the repository.
 // ponytail: one grep for each file. Batch them if a large repository makes this step slow.
 const PREPARE: &str = r#"set -eu
 [ -d .git ]
@@ -58,19 +61,12 @@ echo '* -text !eol !ident !filter !working-tree-encoding' > .git/info/attributes
 find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 rm -f .git/index
 git reset -q --hard "$FLOWGRID_COMMIT"
-find . -path ./.git -prune -o ! -type d \( -name .gitleaks.toml -o -name .gitleaksignore \
-  -o -name .semgrepignore -o -name .semgrepconfig.yml -o -name .trivyignore \
-  -o -name .trivyignore.yaml -o -name .trivyignore.yml -o -name trivy-secret.yaml \
-  -o -name modules.json \) -exec sh -c 'for f do
-    name=${f##*/}
-    # gitleaks itself passes over any path that has "gitleaks.toml" in it.
-    case $name in .gitleaks.toml) name=.gitleaks_toml ;; esac
-    to=${f%/*}/flowgrid-kept-$name
+find . -depth ! -path ./.git ! -path './.git/*' \( -path ./.gitleaksignore -o -name modules.json \) \
+  -exec sh -ec 'for f do
+    to=${f%/*}/flowgrid-kept-${f##*/}
     while [ -e "$to" ] || [ -L "$to" ]; do to=$to-; done
     mv -- "$f" "$to"
   done' sh {} +
-[ ! -d .semgrepignore ] || mv -- .semgrepignore flowgrid-kept-.semgrepignore
-printf '.git/\n' > .semgrepignore
 find . -path ./.git -prune -o -type f -exec grep -qE '(trivy|tfsec):' {} \; \
   -exec sed -i -E -e :a -e 's/((trivy|tfsec):[^[:space:]]*)ignore:/\1ignore-off:/' -e ta {} +"#;
 
@@ -100,11 +96,16 @@ exec gitleaks dir . --config /tmp/rules.toml --no-banner --exit-code 0 --ignore-
 /// each rule on a file (said in the report when it is met), and one worker: it would start one
 /// for each of the host's cores, and two on large bundles come close to a step's memory. `-I`: the current directory is the repository's, and no module of its
 /// own is loaded from it.
+///
+/// No `.semgrepignore` of the repository is read, and none of Semgrep's own list of paths to
+/// leave out (tests, `node_modules`): only `.git`. Semgrep ends with 0 when a part of it could
+/// not run, and then it has not read the files: that fails the step.
 const SEMGREP_SCAN: &str = r#"semgrep scan --config p/default --disable-nosem --no-git-ignore \
-  --disable-version-check --metrics=off --max-target-bytes=1000000 --timeout=30 --jobs=1 \
+  --x-ignore-semgrepignore-files --exclude=.git --disable-version-check --metrics=off --max-target-bytes=1000000 --timeout=30 --jobs=1 \
   --verbose --sarif-output=/tmp/report.sarif --json-output=/tmp/report.json . >/dev/null 2>/tmp/said
 code=$?
 sed -n '/Scan Summary/,$p' /tmp/said >&2
+grep -qE 'RPC response indicated an error|incorrect kind of RPC response' /tmp/said && code=2
 [ "$code" = 0 ] || { tail -n 40 /tmp/said >&2; exit "$code"; }
 exec python3 -I -c 'import json, sys
 report = json.load(open("/tmp/report.sarif"))
@@ -326,6 +327,8 @@ fn webhook(with: &BTreeMap<String, String>, headers: &BTreeMap<String, String>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
@@ -355,6 +358,9 @@ mod tests {
         // is not loaded by the script that says so.
         let code = built("gate-semgrep")?.command.join(" ");
         for part in [
+            // No file of the repository says what is left out.
+            "--x-ignore-semgrepignore-files",
+            "--exclude=.git",
             "--max-target-bytes=1000000",
             "--timeout=30",
             "--jobs=1",
@@ -383,6 +389,43 @@ mod tests {
         Ok(())
     }
 
+    /// [`SEMGREP_SCAN`] run for real but for Semgrep itself, which says `said`, ends with 0 and
+    /// reports no finding, and `skipped` as what it left out. Its report, where the step passes.
+    fn semgrep_step(said: &str, skipped: Value) -> anyhow::Result<Option<String>> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "target/test-data/semgrep-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let empty = json!({"runs": [{"tool": {"driver": {"rules": []}}, "results": [],
+            "invocations": [{"toolExecutionNotifications": []}]}]});
+        std::fs::write(dir.join("report.sarif"), empty.to_string())?;
+        let skipped = json!({"paths": {"skipped": skipped}});
+        std::fs::write(dir.join("report.json"), skipped.to_string())?;
+        let script = SEMGREP_SCAN.replace("/tmp/", &format!("{}/", dir.display()));
+        let done = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("semgrep() {{ echo \"$SAID\" >&2; }}\n{script}"),
+            ])
+            .env("SAID", said)
+            .current_dir(&dir)
+            .output()?;
+        std::fs::remove_dir_all(dir)?;
+        let report = String::from_utf8(done.stdout)?;
+        Ok(done.status.success().then_some(report))
+    }
+
+    #[test]
+    fn semgrep_that_could_not_run_fails_the_step() -> anyhow::Result<()> {
+        let said = "[ERROR]: RPC response indicated an error: Failed to list the files";
+        assert_eq!(semgrep_step(said, json!([]))?, None);
+        assert!(semgrep_step("Scan Summary", json!([]))?.is_some());
+        Ok(())
+    }
+
     /// The script a check runs before its scanners, run for real: what a repository keeps to
     /// hide findings does nothing, everything else it committed is there to be scanned, and
     /// another commit than the check's is refused.
@@ -402,12 +445,7 @@ mod tests {
                         # trivy:exp:2099-01-01:ignore:DS001\n\
                         x = { ignore: true } // trivy:ignore:DS005\nkeep: ignore\n";
         let kept = [
-            ("sub/.gitleaks.toml", "sub/flowgrid-kept-.gitleaks_toml"),
-            ("sub/.gitleaksignore", "sub/flowgrid-kept-.gitleaksignore-"),
-            (
-                "sub/.trivyignore.yaml",
-                "sub/flowgrid-kept-.trivyignore.yaml",
-            ),
+            (".gitleaksignore", "flowgrid-kept-.gitleaksignore-"),
             (
                 ".terraform/modules/modules.json",
                 ".terraform/modules/flowgrid-kept-modules.json",
@@ -416,14 +454,17 @@ mod tests {
         for (file, _) in kept {
             write(file, file)?;
         }
-        write(".semgrepignore", "*\n")?;
         // The name the rename would take first: it must not be written over.
         write(
-            "sub/flowgrid-kept-.gitleaksignore",
+            "flowgrid-kept-.gitleaksignore",
             "a file of the repository\n",
         )?;
-        // A directory of such a name sets nothing, and what is in it is code.
-        write("lib/.semgrepignore/handler.js", "code\n")?;
+        // A directory of such a name is renamed too, and what is in it is code that stays.
+        write("lib/modules.json/handler.js", "code\n")?;
+        // The scanners are told not to read these: they stay as committed. A symlink by a name
+        // the script once moved a directory to must take nothing into `.git`.
+        write(".semgrepignore/handler.js", "code\n")?;
+        std::os::unix::fs::symlink(".git", dir.join("flowgrid-kept-.semgrepignore"))?;
         write("a file $(id)", comments)?;
         let git = |args: &[&str]| {
             let author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
@@ -457,18 +498,29 @@ mod tests {
                 .status()
         };
         assert!(!prepare(&"0".repeat(40))?.success());
-        assert!(dir.join("sub/.gitleaksignore").exists());
+        assert!(dir.join(".gitleaksignore").exists());
         assert!(prepare(&head)?.success());
         for (from, to) in kept {
             assert!(!dir.join(from).exists(), "{from}");
             assert_eq!(read(to)?, from, "{to}");
         }
         assert_eq!(
-            read("sub/flowgrid-kept-.gitleaksignore")?,
+            read("flowgrid-kept-.gitleaksignore")?,
             "a file of the repository\n"
         );
-        assert_eq!(read("lib/.semgrepignore/handler.js")?, "code\n");
-        assert_eq!(read(".semgrepignore")?, ".git/\n");
+        assert_eq!(read("lib/flowgrid-kept-modules.json/handler.js")?, "code\n");
+        assert_eq!(read(".semgrepignore/handler.js")?, "code\n");
+        // A name that cannot be made: the step fails, and no scanner runs.
+        let mut taken = "flowgrid-kept-.gitleaksignore".to_owned();
+        while taken.len() <= 255 {
+            write(&taken, "")?;
+            taken.push('-');
+        }
+        git(&["add", "-A", "-f"])?;
+        write(".gitleaksignore", "a.py:github-pat:1\n")?;
+        git(&["add", "-f", ".gitleaksignore"])?;
+        git(&["commit", "-qm", "taken"])?;
+        assert!(!prepare(&git(&["rev-parse", "HEAD"])?)?.success());
         assert_eq!(
             read("a file $(id)")?,
             "#trivy:ignore-off:DS002\n#tfsec:ignore-off:all\n\
