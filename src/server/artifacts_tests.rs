@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::Duration;
 use tower::ServiceExt;
 
 const PIPELINE: &str = "steps:
@@ -197,6 +198,32 @@ async fn a_step_s_archive_is_stored_downloaded_and_removed() -> anyhow::Result<(
         1
     );
     std::fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+/// A runner is known before its bytes are read: its upload has the longer deadline, and needs
+/// no place among the bodies of strangers.
+#[tokio::test]
+async fn a_slow_upload_by_a_runner_is_not_cut_off() -> anyhow::Result<()> {
+    let mut s = setup().await?;
+    let app = std::sync::Arc::get_mut(&mut s.app).expect("only the test holds it");
+    app.limits.body = Duration::from_millis(100);
+    let every = u32::try_from(app.limits.arriving.available_permits())?;
+    let _taken = app.limits.arriving.clone().try_acquire_many_owned(every)?;
+    let data = packed("dist/app", b"built")?;
+    let (first, rest) = data.split_at(8);
+    let chunks = [first.to_vec(), rest.to_vec()];
+    let slow = futures_util::stream::unfold(chunks.into_iter(), |mut chunks| async move {
+        let chunk = chunks.next()?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Some((Ok::<_, std::io::Error>(chunk), chunks))
+    });
+    let path = format!("runs/1/steps/1/artifact?sha256={}", sha(&data));
+    let body = Body::from_stream(slow);
+    let (status, answer) = s
+        .call(&s.runner, "artifacts", &path, body, Some(data.len()))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     Ok(())
 }
 

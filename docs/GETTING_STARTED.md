@@ -77,9 +77,10 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   is the proxy to the login limit and the audit log, and 50 failed logins from anyone lock
   everyone out for ten minutes. The proxy must add the client's address to the header
   (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
-- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, takes 30 s at most
-  for the head and for the body of a request, and keeps 256 live log streams at most. None of
-  these is a flag.
+- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, or when 256 are
+  waiting for a body from a caller it does not know yet. It takes 30 s at most for the head and
+  for the body of a request (10 minutes for a runner's upload of files), and keeps 256 live log
+  streams at most. None of these is a flag.
 - To run steps under a sandbox runtime, register it with the container daemon and start the
   runner with `--runtime runsc` (or `FLOWGRID_RUNTIME`).
   - **gVisor** must be registered with its host networking: `sudo runsc install -- --network=host`,

@@ -87,6 +87,7 @@ use anyhow::Context;
 use auth::{Need, Role};
 use axum::Json;
 use axum::Router;
+use axum::body::HttpBody as _;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -855,16 +856,27 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
             }
             return next.run(request).instrument(span).await;
         };
-        if !safe {
-            // The body arrives at the client's pace. All of it, on every route, has a deadline,
-            // a longer one for a runner's upload of files.
+        // The body arrives at the client's pace, whatever the method. All of it, on every
+        // route, has a deadline, a longer one for a runner's upload of files.
+        if !request.body().is_end_stream() {
             let upload = path.starts_with("/api/v1/runner/runs/") && path.ends_with("/artifact");
             let within = if upload {
                 app.limits.upload
             } else {
                 app.limits.body
             };
-            request = request.map(|body| edge::bounded(body, within));
+            // The runner API knows its caller before it reads a byte. Every other route reads
+            // the body first (`auth::authorize`), from whoever sends it.
+            let runner = path.starts_with("/api/v1/runner/") && path != "/api/v1/runner/register";
+            let hold = if runner || probe {
+                None
+            } else {
+                match app.limits.arriving.clone().try_acquire_owned() {
+                    Ok(hold) => Some(hold),
+                    Err(_) => return busy(),
+                }
+            };
+            request = request.map(|body| edge::bounded(body, within, hold));
         }
         // `/mcp` takes a token and never a cookie, so there is nothing to forge: what it refuses
         // is a browser page of another origin, whatever it holds, as its protocol asks.
