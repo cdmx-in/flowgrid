@@ -1075,7 +1075,7 @@ tab, and that list is where to watch for it.
 | A lock file marks a vulnerable package `"dev": true` | Trivy runs with `--include-dev-deps`: **vulnerabilities of development dependencies count**, and can block | `the_checks_scans_are_bounded_and_fetch_little`; the pinned image with and without the flag |
 | A scanner crashes, is killed or sends nothing | The run fails: a success without every report is not a pass | `nothing_in_the_repository_turns_the_check_off_or_green` |
 | A hostile report (from a container that has just read the repository) | Taken only from the runner that holds the run, only for a scanner step, once. 16 MiB, 10,000 distinct findings, 50,000 results, fields cut to length, one pass. Anything else is refused and the check does not pass | `a_report_is_taken_only_from_a_scanning_step_and_within_bounds` and the tests in `sarif.rs` |
-| The repository makes a scanner call somewhere | Trivy runs with `--offline-scan` (a `pom.xml` names servers it would ask) and `AWS_EC2_METADATA_DISABLED=true`. **Not closed**, see below | `the_checks_scans_are_bounded_and_fetch_little`; the pinned image with and without the flag |
+| The repository makes a scanner call somewhere | gitleaks and the configuration scan run with no network (a Terraform module `source` is an address of the pusher's choosing); the dependency scan runs with `--offline-scan` (a `pom.xml` names servers it would ask), both of Trivy's with `AWS_EC2_METADATA_DISABLED=true`. See below | `the_checks_scans_are_bounded_and_fetch_little`; the pinned image with and without network and flags |
 | A found secret ends up in the database | gitleaks reports a secret only as its SHA-256. The server keeps a keyed hash to tell findings apart, never a line of source. Titles go through the same redaction as the AI assistant's | `preparing_a_check_removes_what_would_hide_findings` and the `sarif.rs` tests; a run of the real scanners on a planted token |
 | A repository's code runs where the check runs | Security runs go to runners of the `security` pool only, which an admin chooses at registration. The check builds nothing. **Register a machine for this pool that is not your build runner** | `pools_do_not_share_runs_and_a_fork_gets_nothing` |
 | A finding is waved through | An exception needs the maintainer role, a signed-in session (no API token, no MCP), a reason and an end date of at most a year, and is in the audit log. It changes no run that has ended | `only_what_is_new_blocks_and_a_maintainers_exception_lets_it_through`, the role matrix |
@@ -1103,15 +1103,15 @@ shown there (`another_branch_is_not_asked_about_what_the_default_branch_has`).
 Each question is in the audit log as `ai.judged`, with the finding, model, bytes, things hidden and
 tokens used, never the text.
 
-**The network exposure that remains.** The scanners need the network: Trivy's database and checks
-and Semgrep's rules are fetched during the run; gitleaks needs none. Trivy also fetches **every
-Terraform module `source` the repository names** (git, HTTP, a registry, object storage), and no
-flag of the pinned version turns that off. So whoever can push a branch can make the security
-runner send requests to an address of their choosing, including an internal host or a cloud
-metadata service (`AWS_EC2_METADATA_DISABLED` stops only the AWS SDK's own credential lookup), and
-a failed download's error is in the step's log. There is no egress proxy. **Put the security runner
-where it can reach nothing internal**, and block the metadata address (`169.254.169.254`) from its
-containers.
+**The network.** Trivy's vulnerability database and Semgrep's rules are fetched during the run, so
+those two steps have a network. gitleaks and Trivy's configuration scan run with **none**: Trivy
+fetches every Terraform module `source` a repository names (git, HTTP, a registry, object storage),
+which is an address of the choosing of whoever can push a branch, and no flag of the pinned version
+turns that off. The price: **a remote module is not scanned** (the step's log says which failed to
+load, and the check can still pass), and the configuration checks are the ones built into the pinned
+image, so a newer check arrives with a newer Flowgrid. There is no egress proxy. Put the security
+runner where it can reach nothing internal all the same, and block the metadata address
+(`169.254.169.254`) from its containers.
 
 **What it does not do.** Pull requests from forks get no run and no status. Submodules and Git LFS
 files are not fetched, so not scanned. gitleaks keeps its default allowlist, which **skips

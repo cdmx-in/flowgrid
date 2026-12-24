@@ -148,6 +148,13 @@ pub struct Action {
     pub report: bool,
 }
 
+/// Whether a built-in step runs with no network. Trivy fetches every Terraform module source a
+/// repository names, which is an address of the choosing of whoever pushed: the scan of the
+/// configuration has none to fetch with, and gitleaks needs none.
+pub fn offline(uses: &str) -> bool {
+    matches!(uses, "gate-gitleaks" | "gate-trivy-config")
+}
+
 /// `host` reads the runner's own environment: where ZScan and QA Sephire are, and their keys.
 /// Neither is ever in a pipeline, so a key only goes where the runner's operator said.
 pub fn action(
@@ -167,8 +174,7 @@ pub fn action(
             let command = ["/bin/sh", "-c", GITLEAKS_SCAN, "sh", GITLEAKS_REPORT];
             (GITLEAKS, words(&command))
         }
-        // Without `--offline-scan` a pom.xml names the servers Trivy asks. Terraform module
-        // sources are still fetched: see docs/SECURITY.md.
+        // Without `--offline-scan` a pom.xml names the servers Trivy asks.
         "gate-trivy" | "gate-trivy-config" => {
             report = true;
             // Or a credential lookup asks the host's metadata service.
@@ -180,8 +186,12 @@ pub fn action(
                     &["--offline-scan", "--include-dev-deps", "--format", "sarif"],
                 )
             } else {
+                // It has no network: see `offline`. The checks are the image's own.
                 let template = ["--format", "template", "--template", TRIVY_CONFIG_REPORT];
-                trivy("misconfig", &template)
+                trivy(
+                    "misconfig",
+                    &[&["--skip-check-update"][..], &template].concat(),
+                )
             };
             (TRIVY, command)
         }
@@ -352,6 +362,13 @@ mod tests {
             assert!(action.report, "{uses}");
             assert_eq!(action.command.last().map(String::as_str), Some("."));
         }
+        // What the repository names is not fetched.
+        assert!(offline("gate-gitleaks") && offline("gate-trivy-config"));
+        for uses in ["gate-prepare", "gate-trivy", "gate-semgrep", "secret-scan"] {
+            assert!(!offline(uses), "{uses}");
+        }
+        let config = built("gate-trivy-config")?.command;
+        assert!(config.iter().any(|w| w == "--skip-check-update"));
         let dependencies = built("gate-trivy")?.command;
         for flag in ["--offline-scan", "--include-dev-deps"] {
             assert!(dependencies.iter().any(|w| w == flag), "{flag}");

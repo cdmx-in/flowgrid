@@ -114,6 +114,8 @@ struct Container {
     timeout: Duration,
     /// Its standard output is a report: kept apart from the log, and the workspace read-only.
     report: bool,
+    /// It runs with no network, and not the run's.
+    offline: bool,
 }
 
 /// What a step's end does to the run: `Some` ends it here. A failure that the run goes on
@@ -319,6 +321,7 @@ impl Executor {
                 .collect(),
             timeout: self.step_timeout,
             report: false,
+            offline: false,
         })];
         for step in &job.steps {
             let mut env: Vec<String> = [
@@ -367,6 +370,7 @@ impl Executor {
                         self.step_timeout.min(Duration::from_secs(s))
                     }),
                     report: built.report,
+                    offline: native::offline(&step.uses),
                 }
             }));
             on_failures.push(step.on_failure.clone());
@@ -542,7 +546,11 @@ impl Executor {
                 runtime: self.runtime.clone(),
                 cap_drop: Some(vec!["ALL".to_owned()]),
                 security_opt: Some(vec!["no-new-privileges".to_owned()]),
-                network_mode: Some(scope.name.clone()),
+                network_mode: Some(if container.offline {
+                    "none".to_owned()
+                } else {
+                    scope.name.clone()
+                }),
                 mounts: Some(mounts),
                 memory: Some(self.memory),
                 memory_swap: Some(self.memory),
