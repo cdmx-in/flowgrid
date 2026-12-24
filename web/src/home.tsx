@@ -108,9 +108,9 @@ function Active({ data, now }: { data: HomeData; now: number }) {
                 <span className="wrap">
                   <strong><Link to={`/projects/${r.project_id}`}>{r.project}</Link></strong>{" "}
                   <Link to={`/runs/${r.run_id}`}>Run {r.number}</Link>
-                  {r.reason && <span className="muted"> · waiting: {r.reason}</span>}
+                  {r.reason && <span className="muted"> · Waiting: {r.reason}</span>}
                 </span>
-                <span className="muted urow-end">{running ? "running for " : "waiting "}<b className="tick">{formatDuration(secs)}</b></span>
+                <span className="muted urow-end">{running ? "Running for " : "Waiting "}<b className="tick">{formatDuration(secs)}</b></span>
               </li>
             );
           })}
