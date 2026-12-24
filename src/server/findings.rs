@@ -1,7 +1,7 @@
 //! What the security check found, as the pages show it; the exceptions a maintainer makes; and
 //! running a check again.
 
-use super::audit::{self, Actor, Entry, Subject};
+use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{Caller, ProjectAccess, RunAccess};
 use super::db::Access;
 use super::db::audit::names;
@@ -195,8 +195,14 @@ async fn set(
             .ok_or_else(missing)?;
         let what = format!("{} {} in {}", named.tool, named.rule, named.path);
         let entry = match &exception {
-            Some((reason, days)) => Entry::new("finding.excepted", actor)
-                .note(&format!("{what}, for {days} days: {reason}")),
+            // The reason is a change of its own: a note is cut, and a path can fill it.
+            Some((reason, days)) => {
+                let mut changes = Changes::default();
+                changes.text("reason", None, Some(reason));
+                Entry::new("finding.excepted", actor)
+                    .note(&format!("for {days} days: {what}"))
+                    .changes(changes)
+            }
             None => Entry::new("finding.exception_removed", actor).note(&what),
         };
         let entry = entry.target(Subject::project(id, &name)).project(id, &name);

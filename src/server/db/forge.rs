@@ -148,7 +148,8 @@ pub async fn disconnect(tx: &Tx, access: &Access, id: i64) -> Result<bool> {
     ] {
         Sql::new(table).bind(id).exec(tx).await?;
     }
-    Sql::new("UPDATE projects SET source_kind = 'url' WHERE id = ")
+    // The security check needs a forge: connecting again does not switch it back on by itself.
+    Sql::new("UPDATE projects SET source_kind = 'url', security_gate = 0 WHERE id = ")
         .bind(id)
         .exec(tx)
         .await?;
@@ -465,12 +466,15 @@ pub struct StatusDue {
     /// `''` for a build, else the gate, which names the status. `error` is what a gate says.
     pub gate: String,
     pub error: String,
+    /// A gate run the server gave a verdict: a failure's `error` is then its own words.
+    pub judged: bool,
 }
 
 /// The runs of the projects the access sees whose status differs from what was sent, by run.
 pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDue>> {
     Sql::new(
         "SELECT r.id AS run, r.state, r.number, r.kind, r.sha, r.gate, r.error,
+                r.judged_at IS NOT NULL AS judged,
                 p.id AS project, COALESCE(g.full_name, b.full_name, '') AS full_name,
                 p.source_kind AS forge, g.github_installation_id AS installation, g.github_repo_id,
                 b.bitbucket_repo_uuid AS bitbucket_uuid,

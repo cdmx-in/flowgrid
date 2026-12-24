@@ -131,8 +131,11 @@ function FindingList({ data, project, role, reload }: { data: Findings; project:
   const action = useAction();
   if (!data.check) return null;
   const may = role === "maintainer" || role === "admin";
+  const n = data.check.unscanned;
+  // Above an empty list too: "nothing found" is not about a file that was not read.
+  const partly = n > 0 && <p className="notice">{n === 1 ? "1 file was" : `${n} files were`} not fully scanned (a syntax error, for one), so a finding in {n === 1 ? "it" : "them"} may be missing.</p>;
   if (data.total === 0) {
-    if (data.check.judged_at) return <Empty title="Nothing found">The scanners reported no finding for this commit.</Empty>;
+    if (data.check.judged_at) return <>{partly}<Empty title="Nothing found">The scanners reported no finding for this commit.</Empty></>;
     return live(data.check.state)
       ? <Empty title="No findings yet">The scanners have not finished.</Empty>
       : <Empty title="Not checked">The check did not finish, so this is not a clean result.</Empty>;
@@ -140,6 +143,7 @@ function FindingList({ data, project, role, reload }: { data: Findings; project:
   return (
     <>
       <Alert>{action.error}</Alert>
+      {partly}
       {data.total > data.findings.length && <p className="notice">Showing {data.findings.length} of {data.total} findings: the new and the worst.</p>}
       <DataTable tableKey="findings" rows={data.findings} rowId={(f) => String(f.id)} rowLabel={(f) => `${f.rule} in ${f.path}`} columns={columnsWith((f) => setReading(f.id))}
         noun={["finding", "findings"]} csvName="flowgrid-findings"

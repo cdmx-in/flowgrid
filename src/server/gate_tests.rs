@@ -57,12 +57,13 @@ async fn send(app: &App, uri: String, body: Vec<u8>) -> anyhow::Result<(StatusCo
     Ok((status, serde_json::from_slice(&bytes).unwrap_or_default()))
 }
 
-/// What each scanner says: gitleaks, Trivy, Semgrep. `None` sends no report.
-type Reports = [Option<String>; 3];
+/// What each scanner says: gitleaks, Trivy's dependencies, Semgrep, Trivy's configuration.
+/// `None` sends no report.
+type Reports = [Option<String>; 4];
 
 fn clean() -> Reports {
     let empty = json!({"runs": [{"results": []}]}).to_string();
-    [Some(empty.clone()), Some(empty.clone()), Some(empty)]
+    [(); 4].map(|()| Some(empty.clone()))
 }
 
 /// gitleaks found the planted secret at each of `lines`. The report also quotes it where a
@@ -104,15 +105,15 @@ fn ended(c: char, state: &str, error: &str) -> Option<Ended> {
 }
 
 /// Plays the security runner for the oldest queued check, if there is one. `broken` is a step
-/// (2 to 4) that fails; the runner still says the run succeeded, as a lying one would.
+/// (2 to 5) that fails; the runner still says the run succeeded, as a lying one would.
 async fn scan(w: &World, reports: Reports, broken: Option<i64>) -> anyhow::Result<Option<Ended>> {
     let Some(claimed) = queue::claim(&w.app, w.runner).await? else {
         return Ok(None);
     };
     let run = claimed.job.run_id;
-    assert_eq!(claimed.job.steps.len(), 4, "prepare and three scanners");
+    assert_eq!(claimed.job.steps.len(), 5, "prepare and four scans");
     let base = format!("/api/v1/runner/runs/{run}");
-    for idx in 0..=4_i64 {
+    for idx in 0..=5_i64 {
         let report = usize::try_from(idx - 2).ok().and_then(|i| reports.get(i));
         if broken != Some(idx)
             && let Some(Some(report)) = report
@@ -604,6 +605,334 @@ async fn the_model_is_asked_only_where_it_may_be_and_not_twice() -> anyhow::Resu
         judged(&w, commit).await?;
     }
     assert_eq!(model.seen(), 3);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+// ---- What a review of the check found ----------------------------------------------------------
+
+async fn count(w: &World, sql: &'static str) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar(sql).fetch_one(&w.app.db).await?)
+}
+
+async fn sql(w: &World, sql: &'static str) -> anyhow::Result<()> {
+    sqlx::query(sql).execute(&w.app.db).await?;
+    Ok(())
+}
+
+async fn post(w: &World, cookie: &str, uri: &str, body: Value) -> anyhow::Result<StatusCode> {
+    let request = super::tests::form(uri, cookie, body.to_string())?;
+    let response = router(w.app.clone()).oneshot(request).await?;
+    Ok(response.status())
+}
+
+/// Runs the newest check of commit `c` again.
+async fn rerun(w: &World, cookie: &str, c: char) -> anyhow::Result<()> {
+    let run = "SELECT id FROM runs WHERE sha = ? AND gate != '' ORDER BY id DESC LIMIT 1";
+    let run: i64 = sqlx::query_scalar(run)
+        .bind(sha(c))
+        .fetch_one(&w.app.db)
+        .await?;
+    let uri = format!("/api/v1/runs/{run}/rerun");
+    assert_eq!(post(w, cookie, &uri, json!({})).await?, StatusCode::OK);
+    Ok(())
+}
+
+/// A push to `branch`, the poll that sees it, and the scan of the check it queued.
+async fn pushed(w: &World, branch: &str, c: char, found: &Reports) -> anyhow::Result<String> {
+    push(w, branch, c);
+    cycle(&w.app).await?;
+    let ended = scan(w, found.clone(), None).await?.context("no check")?;
+    assert_eq!(ended.sha, c);
+    Ok(ended.state)
+}
+
+async fn checks_of(w: &World, c: char) -> anyhow::Result<i64> {
+    let checks = "SELECT COUNT(*) FROM runs WHERE sha = ? AND gate != ''";
+    Ok(sqlx::query_scalar(checks)
+        .bind(sha(c))
+        .fetch_one(&w.app.db)
+        .await?)
+}
+
+#[tokio::test]
+async fn a_red_check_is_never_what_new_is_measured_against() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    let leak = with(clean(), 0, leaked(&[3]));
+    scan(&w, clean(), None).await?;
+    assert_eq!(pushed(&w, "main", '3', &leak).await?, "failure");
+    // The leak is still there, and still new: the red check is not where comparing starts.
+    assert_eq!(pushed(&w, "main", '4', &leak).await?, "failure");
+    rerun(&w, &cookie, '3').await?;
+    assert_eq!(scan(&w, leak, None).await?, ended('3', "failure", BLOCKED));
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exception_that_is_over_blocks_again() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    let leak = with(clean(), 0, leaked(&[3]));
+    scan(&w, clean(), None).await?;
+    assert_eq!(pushed(&w, "main", '3', &leak).await?, "failure");
+
+    let finding = count(&w, "SELECT id FROM findings").await?;
+    let except = format!("/api/v1/projects/1/findings/{finding}/exception");
+    let why = json!({"reason": "a test key of the sandbox", "days": 30});
+    let done = post(&w, &cookie, &except, why.clone()).await?;
+    assert_eq!(done, StatusCode::NO_CONTENT);
+    let kept = "SELECT COUNT(*) FROM audit_changes WHERE field = 'reason'
+                  AND after_value = 'a test key of the sandbox'";
+    assert_eq!(count(&w, kept).await?, 1);
+    rerun(&w, &cookie, '3').await?;
+    assert_eq!(
+        scan(&w, leak.clone(), None).await?,
+        ended('3', "success", "")
+    );
+    // Passed with the exception, on the default branch: the next one holds it too.
+    assert_eq!(pushed(&w, "main", '4', &leak).await?, "success");
+
+    // Over. It blocks on a branch, on the default branch, and on a commit that passed.
+    sql(&w, "UPDATE findings SET excepted_until_at = 1").await?;
+    assert_eq!(pushed(&w, "topic", '5', &leak).await?, "failure");
+    assert_eq!(pushed(&w, "main", '6', &leak).await?, "failure");
+    rerun(&w, &cookie, '4').await?;
+    assert_eq!(
+        scan(&w, leak.clone(), None).await?,
+        ended('4', "failure", BLOCKED)
+    );
+    let run = count(&w, "SELECT MAX(id) FROM runs").await?;
+    let listed = findings(&w, &cookie, run).await?;
+    assert_eq!(of(&listed, "gitleaks", "config.py")?["blocks"], true);
+
+    // Made again it holds again, and taken away it blocks again.
+    assert_eq!(
+        post(&w, &cookie, &except, why).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(pushed(&w, "main", '7', &leak).await?, "success");
+    let remove = format!("{except}/remove");
+    let done = post(&w, &cookie, &remove, json!({})).await?;
+    assert_eq!(done, StatusCode::NO_CONTENT);
+    assert_eq!(pushed(&w, "topic", '8', &leak).await?, "failure");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+/// Every verdict was given more than a day ago.
+const A_DAY_ON: &str = "UPDATE runs SET judged_at = judged_at - 86401,
+    created_at = created_at - 86401";
+
+#[tokio::test]
+async fn the_default_branchs_head_is_checked_again_when_that_is_due() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '1').await?, 1, "a recent verdict stands");
+
+    // A day on, the scanners' databases know more about the same code. None of it is new.
+    sql(&w, A_DAY_ON).await?;
+    cycle(&w.app).await?;
+    let known = with(clean(), 2, flagged(&[("app.py", 1)]));
+    assert_eq!(
+        scan(&w, known.clone(), None).await?,
+        ended('1', "success", "")
+    );
+    assert_eq!(checks_of(&w, '1').await?, 2);
+    // So a branch that has it too is not held up by it.
+    assert_eq!(pushed(&w, "topic", '3', &known).await?, "success");
+
+    // A head whose check ends with no verdict is tried three times a day, not for ever.
+    push(&w, "main", '4');
+    for _ in 0..4 {
+        cycle(&w.app).await?;
+        scan(&w, clean(), Some(4)).await?;
+    }
+    assert_eq!(checks_of(&w, '4').await?, 3);
+    sql(&w, A_DAY_ON).await?;
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '4').await?, 4);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn with_no_passed_check_of_the_default_branch_everything_is_new() -> anyhow::Result<()> {
+    let w = world().await?;
+    let leak = with(clean(), 0, leaked(&[3]));
+    // The default branch's check breaks, so there is nothing to compare with.
+    scan(&w, clean(), Some(2)).await?;
+    push(&w, "topic", '3');
+    cycle(&w.app).await?;
+    // The default branch is tried again first.
+    scan(&w, clean(), Some(2)).await?;
+    assert_eq!(scan(&w, leak, None).await?, ended('3', "failure", BLOCKED));
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn checks_that_wait_hold_back_no_build_and_end_with_the_switch() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    // As many checks as may wait, as where no security runner is registered.
+    sql(
+        &w,
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+         INSERT INTO runs (project_id, number, state, kind, sha, gate, pool, created_at)
+         SELECT 1, 1000 + i, 'queued', 'manual', 'filler', 'security', 'security', 0 FROM n",
+    )
+    .await?;
+    push(&w, "topic", '3');
+    cycle(&w.app).await?;
+    let builds = "SELECT COUNT(*) FROM runs WHERE gate = ''";
+    assert_eq!(
+        (count(&w, builds).await?, checks_of(&w, '3').await?),
+        (1, 0)
+    );
+    let said: String = sqlx::query_scalar("SELECT poll_error FROM project_polls")
+        .fetch_one(&w.app.db)
+        .await?;
+    assert!(said.contains("queue of security checks is full"), "{said}");
+
+    // With room again the check is made, and the build is not made twice.
+    sql(&w, "DELETE FROM runs WHERE sha = 'filler'").await?;
+    cycle(&w.app).await?;
+    assert_eq!(
+        (count(&w, builds).await?, checks_of(&w, '3').await?),
+        (1, 1)
+    );
+
+    // Switched off: what waits is cancelled.
+    let waiting = "SELECT COUNT(*) FROM runs WHERE state = 'queued' AND gate != ''";
+    assert!(count(&w, waiting).await? > 0);
+    let off = json!({"security_gate": false});
+    let done = post(&w, &cookie, "/api/v1/projects/1/settings", off).await?;
+    assert_eq!(
+        (done, count(&w, waiting).await?),
+        (StatusCode::NO_CONTENT, 0)
+    );
+
+    // Disconnecting switches it off too.
+    let on = json!({"security_gate": true});
+    post(&w, &cookie, "/api/v1/projects/1/settings", on).await?;
+    push(&w, "topic", '4');
+    cycle(&w.app).await?;
+    assert!(count(&w, waiting).await? > 0);
+    let done = post(&w, &cookie, "/api/v1/projects/1/disconnect", json!({})).await?;
+    assert_eq!((done, count(&w, waiting).await?), (StatusCode::OK, 0));
+    assert_eq!(count(&w, "SELECT security_gate FROM projects").await?, 0);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_servers_own_check_is_not_a_change_a_hook_missed() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    sql(
+        &w,
+        "INSERT INTO project_hooks (project_id, hook_key, hook_secret, forge_hook_id,
+                                    last_delivery_at)
+         VALUES (1, 'fghook_test', x'00', '7', unixepoch())",
+    )
+    .await?;
+    sql(&w, A_DAY_ON).await?;
+    let heard = "SELECT last_delivery_at FROM project_hooks";
+    // A poll by the timer makes the default branch's check anew.
+    if let Ok(mut clock) = w.app.clock.lock() {
+        clock.polled.values_mut().for_each(|t| *t -= 1000);
+    }
+    poll::poll_all(&w.app, Some(30)).await?;
+    assert_eq!(checks_of(&w, '1').await?, 2);
+    assert!(count(&w, heard).await? > 0, "taken for a missed delivery");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_for_security_checks_makes_a_runner_that_takes_them() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    let request = super::tests::form(
+        "/api/v1/runners/token",
+        &cookie,
+        json!({"pool": "security"}).to_string(),
+    )?;
+    let response = router(w.app.clone()).oneshot(request).await?;
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    let token: Value = serde_json::from_slice(&bytes)?;
+    let body = json!({"token": token["token"], "name": "new", "labels": [], "capacity": 1});
+    let uri = "/api/v1/runner/register".to_owned();
+    let (code, made) = send(&w.app, uri, body.to_string().into_bytes()).await?;
+    assert_eq!(code, StatusCode::OK, "{made}");
+    let id = made["id"].as_i64().context("no id")?;
+    let claimed = queue::claim(&w.app, id).await?.context("no check")?;
+    assert_eq!(claimed.job.steps.len(), 5);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_was_not_scanned_is_said_and_a_runners_words_are_not_published() -> anyhow::Result<()>
+{
+    let w = world().await?;
+    let notes = [
+        "Syntax error at line a.py:1:\n x",
+        "Timeout when running r on a.py:\n ",
+        "Timeout when running r on b.py:\n ",
+    ]
+    .map(|text| json!({"level": "warning", "message": {"text": text}}));
+    let report = json!({"runs": [{"results": [],
+        "invocations": [{"toolExecutionNotifications": notes}]}]});
+    scan(&w, with(clean(), 2, report.to_string()), None).await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    let run = count(&w, "SELECT MAX(id) FROM runs").await?;
+    let listed = findings(&w, &cookie, run).await?;
+    assert_eq!(listed["check"]["unscanned"], 2);
+
+    push(&w, "topic", '3');
+    cycle(&w.app).await?;
+    let claimed = queue::claim(&w.app, w.runner).await?.context("no check")?;
+    let uri = format!("/api/v1/runner/runs/{}/finish", claimed.job.run_id);
+    let body = json!({"state": "failure", "error": "cannot reach git.example.internal"});
+    send(&w.app, uri, body.to_string().into_bytes()).await?;
+    poll::statuses(&w.app).await?;
+    let said = w.fake.data.lock().unwrap().descriptions.clone();
+    let last = said.last().context("no status")?;
+    assert!(last.ends_with("the check did not finish"), "{last}");
+    assert!(!said.iter().any(|d| d.contains("example")), "{said:?}");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_branch_is_not_asked_about_what_the_default_branch_has() -> anyhow::Result<()> {
+    let w = world().await?;
+    let model = assistant(&w).await?;
+    edit(&w.fake, |d| {
+        d.sources.insert("app.py".into(), format!("{QUERY}\n"));
+    });
+    says(&model, "real", QUERY);
+    let one = with(clean(), 2, flagged(&[("app.py", 1)]));
+    scan(&w, one.clone(), None).await?;
+    judged(&w, '1').await?;
+    assert_eq!(model.seen(), 1);
+
+    // The opinion is old, and a branch has rewritten the file to say otherwise.
+    sql(&w, "UPDATE findings SET ai_at = 1").await?;
+    says(&model, "false_alarm", COMMENT);
+    edit(&w.fake, |d| {
+        d.sources.insert("app.py".into(), format!("{COMMENT}\n"));
+    });
+    pushed(&w, "topic", '3', &one).await?;
+    let run = judged(&w, '3').await?;
+    assert_eq!(model.seen(), 1);
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    let listed = findings(&w, &cookie, run).await?;
+    assert_eq!(of(&listed, "semgrep", "app.py")?["ai"]["verdict"], "real");
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }

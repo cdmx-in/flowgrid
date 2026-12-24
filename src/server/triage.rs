@@ -153,7 +153,10 @@ pub async fn run(app: &App, run_id: i64) -> anyhow::Result<()> {
 fn withheld(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     name.starts_with(".env")
-        || [".pem", ".key", ".pfx", ".p12", ".jks"]
+        // Terraform's variables and state, and its copies of the state.
+        || name.contains(".tfstate")
+        || [".pem", ".key", ".pfx", ".p12", ".jks", ".tfvars", ".tfvars.json", ".npmrc", ".netrc",
+            ".pypirc"]
             .iter()
             .any(|end| name.ends_with(end))
 }
@@ -466,6 +469,16 @@ mod tests {
             assert_eq!(url_path(bad), None, "{bad}");
         }
         assert!(withheld("deploy/.env.production") && withheld("tls/server.PEM"));
+        for name in [
+            "infra/prod.tfvars",
+            "a.auto.tfvars.json",
+            "terraform.tfstate.backup",
+            "web/.npmrc",
+            ".netrc",
+            ".pypirc",
+        ] {
+            assert!(withheld(name), "{name}");
+        }
         assert!(!withheld("src/env.py"));
     }
 }

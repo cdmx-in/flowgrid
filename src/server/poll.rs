@@ -326,7 +326,8 @@ impl Change {
 
     /// The security run of the change's commit, unless the commit has one already. It is made
     /// before the pipeline file is looked for, and nothing in the repository decides whether.
-    /// `on_default`: the commit is at the head of the default branch.
+    /// `on_default`: the commit is at the head of the default branch. Such a commit gets
+    /// another when that is due: what "new" is measured against must not go stale.
     async fn check(
         &mut self,
         app: &App,
@@ -335,15 +336,19 @@ impl Change {
         token: &str,
         on_default: bool,
     ) -> Result<bool, Error> {
-        if self.fork
-            || checked(app, project.id, &self.run.sha)
-                .await
-                .map_err(other)?
-        {
+        if self.fork {
+            return Ok(false);
+        }
+        let again = checked(app, project.id, &self.run.sha)
+            .await
+            .map_err(other)?;
+        if again && !(on_default && due(app, project.id, &self.run.sha).await.map_err(other)?) {
             return Ok(false);
         }
         self.describe(app, project, repo, token).await?;
         let run = queue::NewRun {
+            // A commit has one check that is not made by hand.
+            kind: if again { "manual" } else { self.run.kind },
             gate: gate::SECURITY,
             on_default_at: on_default.then(now),
             ..self.run.clone()
@@ -357,12 +362,17 @@ async fn checked(app: &App, project_id: i64, sha: &str) -> anyhow::Result<bool> 
     Ok(db::gate::checked(&app.store, &access, project_id, sha).await?)
 }
 
+async fn due(app: &App, project_id: i64, sha: &str) -> anyhow::Result<bool> {
+    let access = Access::system();
+    Ok(db::gate::due(&app.store, &access, project_id, sha, now()).await?)
+}
+
 /// `false`: the commit got one in the meantime.
 async fn queue_check(app: &App, run: &queue::NewRun) -> anyhow::Result<bool> {
     let tx = app.store.begin().await?;
     // Not recorded as seen by the caller, so it is picked up when there is room.
-    if queue::full(&tx).await? {
-        anyhow::bail!("the queue is full");
+    if queue::full(&tx, gate::SECURITY).await? {
+        anyhow::bail!("the queue of security checks is full");
     }
     let made = queue::insert(&tx, run, &queue::Plan::Run(gate::pipeline())).await?;
     tx.commit().await?;
@@ -395,7 +405,36 @@ async fn default_branch(app: &App, project: &Project, token: &str) -> Result<Str
     Ok(name)
 }
 
-/// Polls one repository. How many runs it made.
+/// The check of the default branch's head, which is queued ahead of the changes: the first one,
+/// also when the check was switched on after the last push, and another when that is due.
+/// `default` is given the branch's name as soon as it is known.
+async fn check_head(
+    app: &App,
+    access: &Access,
+    project: &Project,
+    repo: &str,
+    seen: &[Seen],
+    token: &str,
+    default: &mut String,
+) -> Result<(), Error> {
+    *default = default_branch(app, project, token).await?;
+    let head = seen
+        .iter()
+        .find(|s| s.kind == "branch" && s.name == *default);
+    let Some(head) = head else {
+        return Ok(());
+    };
+    let mut change = Change::of(app, project, repo, head, token).await?;
+    let sha = &change.run.sha;
+    db::gate::mark_default(&app.store, access, project.id, sha, now())
+        .await
+        .map_err(other)?;
+    change.check(app, project, repo, token, true).await?;
+    Ok(())
+}
+
+/// Polls one repository. How many runs it made of what changed: the default branch's check is
+/// not one, since no webhook would have announced it.
 pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::Result<usize> {
     let token = project.repo.token(app).await?;
     // GitHub by ID, every time: a freed name may belong to somebody else by now. Bitbucket is
@@ -436,20 +475,15 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         anyhow::bail!("the repository was renamed during the poll");
     }
 
-    // The default branch's head always has a check, also when the check was switched on after
-    // the last push: it is what "new" is measured against. It is queued ahead of the changes.
     let mut default = String::new();
-    let mut made = 0;
+    let mut failed = None;
     if project.security_gate {
-        default = default_branch(app, project, &token).await?;
-        let head = seen
-            .iter()
-            .find(|s| s.kind == "branch" && s.name == default);
-        if let Some(head) = head {
-            let mut change = Change::of(app, project, &name, head, &token).await?;
-            made += usize::from(change.check(app, project, &name, &token, true).await?);
-            let sha = &change.run.sha;
-            db::gate::mark_default(&app.store, access, project.id, sha, now()).await?;
+        let head = check_head(app, access, project, &name, &seen, &token, &mut default);
+        match head.await {
+            Ok(()) => {}
+            Err(error @ Error::RateLimited(_)) => return Err(error.into()),
+            // The builds go on.
+            Err(error) => failed = Some(anyhow::anyhow!("the default branch's check: {error}")),
         }
     }
 
@@ -462,11 +496,11 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         }
         db::forge::baselined(&tx, access, project.id).await?;
         tx.commit().await?;
-        return Ok(made);
+        return failed.map_or(Ok(0), Err);
     }
 
     let mut present = std::collections::HashSet::new();
-    let mut failed = None;
+    let mut made = 0;
     for item in &seen {
         let key = (item.kind.to_owned(), item.name.clone());
         present.insert(key.clone());
@@ -488,22 +522,34 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
             };
         }
         let mut change = or_next!(Change::of(app, project, &name, item, &token).await);
+        // A check that cannot be queued does not hold back the build. The change is then not
+        // recorded as seen, so the check is tried again: the build is made once all the same.
+        let mut unchecked = false;
         if project.security_gate {
             let on_default = item.kind == "branch" && item.name == default;
-            let checked = change.check(app, project, &name, &token, on_default).await;
-            made += usize::from(or_next!(checked));
+            match change.check(app, project, &name, &token, on_default).await {
+                Ok(queued) => made += usize::from(queued),
+                Err(error @ Error::RateLimited(_)) => return Err(error.into()),
+                Err(error) => {
+                    failed = Some(anyhow::anyhow!("{} {}: {error}", item.kind, item.name));
+                    unchecked = true;
+                }
+            }
         }
         let plan = or_next!(change.build(app, project, &name, &token).await);
         let tx = app.store.begin().await?;
         let mut inserted = None;
         if let Some(plan) = &plan {
             // Not recorded as seen, so it is picked up when there is room.
-            if queue::full(&tx).await? {
+            if queue::full(&tx, "build").await? {
                 anyhow::bail!("the queue is full");
             }
             inserted = queue::insert(&tx, &change.run, plan).await?;
         }
-        db::forge::remember_ref(&tx, access, project.id, item.kind, &item.name, &item.sha).await?;
+        if !unchecked {
+            db::forge::remember_ref(&tx, access, project.id, item.kind, &item.name, &item.sha)
+                .await?;
+        }
         tx.commit().await?;
         if let Some(run) = inserted {
             made += 1;
@@ -692,10 +738,11 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
                 format!("run #{}: {}", row.number, row.state),
             )
         } else {
-            let said = if row.error.is_empty() {
-                &row.state
-            } else {
-                &row.error
+            // Only the server's own words are published: a runner's error can name its hosts.
+            let said = match (row.judged, row.state.as_str()) {
+                (true, "failure") => &row.error,
+                (_, "failure") => "the check did not finish",
+                (_, state) => state,
             };
             // A forge takes 140 characters.
             let said: String = said.chars().take(120).collect();

@@ -65,7 +65,7 @@ export interface User {
 export type Gate = "" | "security";
 export interface RunRow { id: number; number: number; state: State; trigger: string; message: string; gate: Gate }
 /** One security run, as the findings are shown for it. */
-export interface Check { id: number; number: number; state: State; sha: string; error: string; judged_at: number | null; created_at: number }
+export interface Check { id: number; number: number; state: State; sha: string; error: string; judged_at: number | null; created_at: number; unscanned: number }
 export interface Finding {
   id: number; tool: "gitleaks" | "trivy" | "semgrep"; rule: string; severity: "critical" | "high" | "medium" | "low";
   path: string; line: number; title: string; count: number;

@@ -7,7 +7,7 @@ use super::api::{Id, bad};
 use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{Caller, ProjectAccess};
 use super::db::{self, Access, Tx};
-use super::{App, Fail};
+use super::{App, Fail, queue};
 use crate::checks::{self, Checked, Problem};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol;
@@ -233,6 +233,9 @@ pub async fn settings(
         .changes(changes);
     audit::change(&tx, entry).await?;
     tx.commit().await?;
+    if form.security_gate == Some(false) {
+        queue::cancel_checks(&app, id).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

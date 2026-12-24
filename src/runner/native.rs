@@ -65,6 +65,29 @@ const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl &&
 exec gitleaks dir . --no-banner --exit-code 0 --ignore-gitleaks-allow \
   --report-format template --report-template /tmp/report.tmpl --report-path -"#;
 
+/// Trivy's misconfigurations, as much SARIF as the server reads. Its own SARIF gives the server
+/// nothing to tell two hits of one rule in one file apart. The snippet here does: the resource
+/// (or, without one, what the check says) and the first line of the cause. The server keeps only
+/// its keyed hash.
+const TRIVY_CONFIG_REPORT: &str = r#"{"runs":[{"results":[
+{{- $comma := "" }}
+{{- range . }}{{ $file := .Target }}{{ range .Misconfigurations }}
+{{- $line := "" }}{{ with .CauseMetadata.Code.Lines }}{{ $line = (index . 0).Content }}{{ end }}{{ $comma }}{{ $comma = "," }}
+{"ruleId":{{ toJson .ID }},"level":{{ toJson (lower .Severity) }},"message":{"text":{{ toJson .Title }}},"locations":[{"physicalLocation":{"artifactLocation":{"uri":{{ toJson $file }}},"region":{"startLine":{{ .CauseMetadata.StartLine }},"snippet":{"text":{{ toJson (print (default .Message .CauseMetadata.Resource) "\n" $line) }}}}}}]}
+{{- end }}{{ end }}
+]}]}"#;
+
+/// One of Trivy's two scans in a check. `--config ''` and `--ignorefile ''` are what keeps the
+/// repository's trivy.yaml and .trivyignore out. Exit 0 with findings: the server decides.
+fn trivy(scanner: &str, more: &[&str]) -> Vec<String> {
+    let mut command = words(&["trivy", "fs", "--scanners", scanner]);
+    command.extend(words(&["--config", "", "--ignorefile", ""]));
+    command.extend(words(&["--exit-code", "0", "--no-progress"]));
+    command.extend(words(more));
+    command.push(".".to_owned());
+    command
+}
+
 fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(|&w| w.to_owned()).collect()
 }
@@ -99,27 +122,19 @@ pub fn action(
             let command = ["/bin/sh", "-c", GITLEAKS_SCAN, "sh", GITLEAKS_REPORT];
             (GITLEAKS, words(&command))
         }
-        // Exit 0 with findings: the server decides. `--config ''` and `--ignorefile ''` are
-        // what keeps the repository's trivy.yaml and .trivyignore out.
-        "gate-trivy" => {
+        // Without `--offline-scan` a pom.xml names the servers Trivy asks. Terraform module
+        // sources are still fetched: see docs/SECURITY.md.
+        "gate-trivy" | "gate-trivy-config" => {
             report = true;
-            let command = [
-                "trivy",
-                "fs",
-                "--scanners",
-                "vuln,misconfig",
-                "--config",
-                "",
-                "--ignorefile",
-                "",
-                "--exit-code",
-                "0",
-                "--no-progress",
-                "--format",
-                "sarif",
-                ".",
-            ];
-            (TRIVY, words(&command))
+            // Or a credential lookup asks the host's metadata service.
+            env.push("AWS_EC2_METADATA_DISABLED=true".to_owned());
+            let command = if uses == "gate-trivy" {
+                trivy("vuln", &["--offline-scan", "--format", "sarif"])
+            } else {
+                let template = ["--format", "template", "--template", TRIVY_CONFIG_REPORT];
+                trivy("misconfig", &template)
+            };
+            (TRIVY, command)
         }
         "gate-semgrep" => {
             report = true;
@@ -132,6 +147,10 @@ pub fn action(
                 "--no-git-ignore",
                 "--disable-version-check",
                 "--metrics=off",
+                // No file is left out for its size, and no rule gives up on a file: the step's
+                // own timeout ends a check that hangs, which is not a pass.
+                "--max-target-bytes=0",
+                "--timeout=0",
                 "--sarif",
                 ".",
             ];
@@ -275,6 +294,26 @@ mod tests {
             );
         }
         assert!(action("shell", &map(&[]), &map(&[]), |_| None).is_err());
+    }
+
+    /// What the flags are for: no file is skipped for its size or given up on, and Trivy asks
+    /// no server a file names, nor the host's metadata service.
+    #[test]
+    fn the_checks_scans_skip_nothing_and_fetch_little() -> anyhow::Result<()> {
+        let built = |uses: &str| action(uses, &map(&[]), &map(&[]), |_| None);
+        let code = built("gate-semgrep")?.command;
+        for flag in ["--max-target-bytes=0", "--timeout=0"] {
+            assert!(code.iter().any(|w| w == flag), "{flag}");
+        }
+        for uses in ["gate-trivy", "gate-trivy-config"] {
+            let action = built(uses)?;
+            assert_eq!(action.env, ["AWS_EC2_METADATA_DISABLED=true"], "{uses}");
+            assert!(action.report, "{uses}");
+            assert_eq!(action.command.last().map(String::as_str), Some("."));
+        }
+        let dependencies = built("gate-trivy")?.command;
+        assert!(dependencies.iter().any(|w| w == "--offline-scan"));
+        Ok(())
     }
 
     /// The script a check runs before its scanners, run for real: what a repository keeps to

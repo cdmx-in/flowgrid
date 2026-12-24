@@ -38,18 +38,77 @@ pub async fn set_enabled(
 
 // ---- The default branch ------------------------------------------------------------------------
 
-/// Whether the commit has a check already.
+/// Whether the commit has a check already. The first is never a manual one, and saying so here
+/// lets the index of `runs_gate_once` answer.
 pub async fn checked(c: &impl Conn, access: &Access, project_id: i64, sha: &str) -> Result<bool> {
-    Ok(
-        Sql::new("SELECT id FROM runs WHERE gate = 'security' AND project_id = ")
-            .bind(project_id)
-            .text(" AND sha = ")
-            .bind(sha)
-            .within(access, "project_id")
-            .scalar::<i64>(c)
-            .await?
-            .is_some(),
+    Ok(Sql::new(
+        "SELECT id FROM runs WHERE gate != '' AND kind != 'manual' AND gate = 'security' \
+             AND project_id = ",
     )
+    .bind(project_id)
+    .text(" AND sha = ")
+    .bind(sha)
+    .within(access, "project_id")
+    .scalar::<i64>(c)
+    .await?
+    .is_some())
+}
+
+/// How old a verdict of the default branch's head may be, and how many checks of it that end
+/// without one are made in that time.
+const STANDS_SECS: i64 = 86_400;
+const TRIES: i64 = 3;
+
+/// Whether a commit that has a check is due for another. Asked of the default branch's head,
+/// which is what "new" is measured against: its verdict is old (the scanners' databases move),
+/// or its newest check ended without one. Not while one waits or runs.
+pub async fn due(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    sha: &str,
+    now: i64,
+) -> Result<bool> {
+    #[derive(FromQueryResult)]
+    struct Newest {
+        state: String,
+        judged_at: Option<i64>,
+        broken: i64,
+    }
+    let newest: Option<Newest> = Sql::new(
+        "SELECT r.state AS state, r.judged_at AS judged_at, \
+                (SELECT COUNT(*) FROM runs b WHERE b.project_id = r.project_id AND b.sha = r.sha \
+                   AND b.gate = r.gate AND b.judged_at IS NULL AND b.created_at > ",
+    )
+    .bind(now - STANDS_SECS)
+    .text(") AS broken FROM runs r WHERE r.gate = 'security' AND r.project_id = ")
+    .bind(project_id)
+    .text(" AND r.sha = ")
+    .bind(sha)
+    .within(access, "r.project_id")
+    .text(" ORDER BY r.id DESC LIMIT 1")
+    .one(c)
+    .await?;
+    Ok(newest.is_some_and(|n| {
+        !matches!(n.state.as_str(), "queued" | "running")
+            && n.judged_at
+                .map_or(n.broken < TRIES, |at| at <= now - STANDS_SECS)
+    }))
+}
+
+/// The checks of a project that wait for a runner.
+pub async fn queued(c: &impl Conn, access: &Access, project_id: i64) -> Result<Vec<i64>> {
+    #[derive(FromQueryResult)]
+    struct Id {
+        id: i64,
+    }
+    let found: Vec<Id> =
+        Sql::new("SELECT id FROM runs WHERE state = 'queued' AND gate != '' AND project_id = ")
+            .bind(project_id)
+            .within(access, "project_id")
+            .all(c)
+            .await?;
+    Ok(found.into_iter().map(|r| r.id).collect())
 }
 
 /// Says that `sha` is at the head of the default branch: its checks are now the newest of that
@@ -116,22 +175,59 @@ pub async fn reporting(
     .await
 }
 
-/// Keeps one scanner's findings, `found` being `sarif::Found` as a JSON list, and marks the
-/// step as reported. In a transaction. `false`: nothing was written (not a check, or not the
-/// access's).
+/// One scanner's report as it is kept.
+#[derive(Clone, Copy, Debug)]
+pub struct Scanned<'a> {
+    pub tool: &'a str,
+    /// `sarif::Found` as a JSON list.
+    pub found: &'a str,
+    /// The files the scanner did not scan to the end.
+    pub unscanned: usize,
+}
+
+/// The newest check of the default branch that passed: of the commit `sha`, or of another.
+async fn passed(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    sha: &str,
+    same: bool,
+) -> Result<Option<i64>> {
+    Sql::new(
+        "SELECT id FROM runs WHERE gate = 'security' AND state = 'success' \
+         AND judged_at IS NOT NULL AND on_default_at IS NOT NULL AND project_id = ",
+    )
+    .bind(project_id)
+    .text(if same { " AND sha = " } else { " AND sha != " })
+    .bind(sha)
+    .within(access, "project_id")
+    .text(" ORDER BY on_default_at DESC, id DESC LIMIT 1")
+    .scalar(c)
+    .await
+}
+
+/// Keeps one scanner's findings and marks the step as reported. In a transaction. `false`:
+/// nothing was written (not a check, or not the access's).
 ///
-/// New is what the newest judged check of the default branch, of another commit, saw less
-/// often or not at all. With none to compare with, everything is new, unless this check is of
-/// the default branch itself: then it is where the comparing starts.
+/// New is what the newest passed check of the default branch, of another commit, saw less often
+/// or not at all. A red one is not compared with: what it found would pass the next time. With
+/// none to compare with, everything is new, unless this check is of the default branch itself:
+/// then it is where the comparing starts. A later check of a commit that passed there compares
+/// with that pass, and nothing is new: the code is the same. What passed only by an exception
+/// stays new for as long as that lasts and after, so that it blocks again.
 pub async fn record(
     c: &impl Conn,
     access: &Access,
     run_id: i64,
     step_index: i64,
-    tool: &str,
-    found: &str,
+    report: Scanned<'_>,
     now: i64,
 ) -> Result<bool> {
+    let Scanned {
+        tool,
+        found,
+        unscanned,
+    } = report;
     #[derive(FromQueryResult)]
     struct Run {
         project_id: i64,
@@ -147,17 +243,16 @@ pub async fn record(
     let Some(run) = q.one::<Run>(c).await? else {
         return Ok(false);
     };
-    let baseline = Sql::new(
-        "SELECT id FROM runs WHERE gate = 'security' AND judged_at IS NOT NULL \
-         AND on_default_at IS NOT NULL AND project_id = ",
-    )
-    .bind(run.project_id)
-    .text(" AND sha != ")
-    .bind(run.sha)
-    .within(access, "project_id")
-    .text(" ORDER BY on_default_at DESC, id DESC LIMIT 1")
-    .scalar::<i64>(c)
-    .await?;
+    let own = if run.on_default {
+        passed(c, access, run.project_id, &run.sha, true).await?
+    } else {
+        None
+    };
+    let same = own.is_some();
+    let baseline = match own {
+        Some(id) => Some(id),
+        None => passed(c, access, run.project_id, &run.sha, false).await?,
+    };
     Sql::new(
         "INSERT INTO findings (project_id, fingerprint, tool, rule_name, severity, path, title, \
                                first_seen_at, last_seen_at) \
@@ -191,8 +286,17 @@ pub async fn record(
         .bind(baseline)
         .text(" IS NULL THEN ")
         .bind(!run.on_default)
+        // A weighty finding that is new in a passed check had an exception. One taken away
+        // leaves its end at 0, not NULL.
         .text(
-            " ELSE j.value ->> 'count' > COALESCE((SELECT b.occurrences FROM run_findings b \
+            " WHEN f.excepted_until_at IS NOT NULL AND EXISTS (SELECT 1 FROM run_findings b \
+                     WHERE b.finding_id = f.id AND b.is_new = 1 AND b.run_id = ",
+        )
+        .bind(baseline)
+        .text(") THEN 1 WHEN ")
+        .bind(same)
+        .text(
+            " THEN 0 ELSE j.value ->> 'count' > COALESCE((SELECT b.occurrences FROM run_findings b \
                      WHERE b.finding_id = f.id AND b.run_id = ",
         )
         .bind(baseline)
@@ -209,6 +313,8 @@ pub async fn record(
         .await?;
     Sql::new("UPDATE steps SET reported_at = ")
         .bind(now)
+        .text(", unscanned = ")
+        .bind(i64::try_from(unscanned).unwrap_or(i64::MAX))
         .text(" WHERE run_id = ")
         .bind(run_id)
         .text(" AND step_index = ")
@@ -291,10 +397,13 @@ pub struct Check {
     pub error: String,
     pub judged_at: Option<i64>,
     pub created_at: i64,
+    /// How many files a scanner did not scan to the end.
+    pub unscanned: i64,
 }
 
-const CHECK: &str = "SELECT id, number, state, sha, error, judged_at, created_at \
-                     FROM runs WHERE gate = 'security'";
+const CHECK: &str = "SELECT id, number, state, sha, error, judged_at, created_at, \
+                     (SELECT COALESCE(SUM(unscanned), 0) FROM steps WHERE run_id = runs.id) \
+                     AS unscanned FROM runs WHERE gate = 'security'";
 
 /// The security run `run_id`. `None`: no such run, or it is not a check.
 pub async fn check(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Check>> {
@@ -406,8 +515,9 @@ pub async fn named(
         .await
 }
 
-/// A maintainer's exception, with its reason and its end; `None` takes it away. `false`: no
-/// such finding in the project, or the access may not.
+/// A maintainer's exception, with its reason and its end; `None` takes it away, which leaves
+/// the end at 0: there was one (see [`record`]). `false`: no such finding in the project, or
+/// the access may not.
 pub async fn except(
     c: &impl Conn,
     access: &Access,
@@ -415,7 +525,7 @@ pub async fn except(
     finding_id: i64,
     exception: Option<(&str, i64)>,
 ) -> Result<bool> {
-    let (reason, until) = exception.map_or(("", None), |(r, u)| (r, Some(u)));
+    let (reason, until) = exception.unwrap_or(("", 0));
     let user = exception.and_then(|_| access.user());
     Ok(Sql::new("UPDATE findings SET excepted_by_user_id = ")
         .bind(user)
@@ -490,7 +600,9 @@ pub struct Candidate {
 
 /// The findings of a check that have no opinion that still stands, new and worst first. Not the
 /// leaked secrets, and not what has an exception. An opinion formed on another branch does not
-/// stand for the default branch: that branch's own files are read.
+/// stand for the default branch: that branch's own files are read. And once the default branch
+/// has seen a finding, only its checks ask about it: another branch's files are its author's to
+/// write, and must not decide what is shown there.
 pub async fn to_triage(
     c: &impl Conn,
     access: &Access,
@@ -512,7 +624,12 @@ pub async fn to_triage(
     .bind(now)
     .text(" AND (f.ai_at IS NULL OR f.ai_at <= ")
     .bind(stale_before)
-    .text(" OR (f.ai_from_default = 0 AND r.on_default_at IS NOT NULL)) AND rf.run_id = ")
+    .text(
+        " OR (f.ai_from_default = 0 AND r.on_default_at IS NOT NULL)) \
+         AND (r.on_default_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM run_findings d \
+                JOIN runs dr ON dr.id = d.run_id \
+                WHERE d.finding_id = f.id AND dr.on_default_at IS NOT NULL)) AND rf.run_id = ",
+    )
     .bind(run_id)
     .within(access, "f.project_id")
     .text(
@@ -533,7 +650,7 @@ pub async fn secret_paths(c: &impl Conn, access: &Access, run_id: i64) -> Result
     }
     let found: Vec<Path> = Sql::new(
         "SELECT DISTINCT f.path AS path FROM run_findings rf JOIN findings f ON f.id = rf.finding_id \
-         WHERE (f.tool = 'gitleaks' OR instr(f.rule_name, 'secret') > 0) AND rf.run_id = ",
+         WHERE (f.tool = 'gitleaks' OR instr(lower(f.rule_name), 'secret') > 0) AND rf.run_id = ",
     )
     .bind(run_id)
     .within(access, "f.project_id")
@@ -571,7 +688,8 @@ pub struct Opinion {
     pub from_default: bool,
 }
 
-/// Keeps an opinion in place of the last one, and of what a person said to that one.
+/// Keeps an opinion in place of the last one, and of what a person said to that one. Not one
+/// formed on another branch about a finding the default branch has seen (see [`to_triage`]).
 pub async fn keep_opinion(
     c: &impl Conn,
     access: &Access,
@@ -596,7 +714,12 @@ pub async fn keep_opinion(
         .bind(opinion.from_default)
         .text(", ai_at = ")
         .bind(now)
-        .text(", ai_rating = '', ai_rated_by_user_id = NULL WHERE id = ")
+        .text(", ai_rating = '', ai_rated_by_user_id = NULL WHERE (")
+        .bind(opinion.from_default)
+        .text(
+            " OR NOT EXISTS (SELECT 1 FROM run_findings d JOIN runs dr ON dr.id = d.run_id \
+                  WHERE d.finding_id = findings.id AND dr.on_default_at IS NOT NULL)) AND id = ",
+        )
         .bind(finding_id)
         .text(" AND project_id = ")
         .bind(project_id)

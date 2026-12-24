@@ -41,6 +41,8 @@ pub struct Data {
     pub budget: Option<usize>,
     /// Commit, state and context of each status.
     pub statuses: Vec<(String, String, String)>,
+    /// The description of each status, in the same order.
+    pub descriptions: Vec<String>,
     /// Method and path of each request.
     pub requests: Vec<String>,
     /// Requests that would have counted against the rate limit: all but `304`.
@@ -251,6 +253,7 @@ async fn answer(
             let field = |name: &str| status[name].as_str().unwrap_or_default().to_owned();
             data.statuses
                 .push(((*sha).to_owned(), field("state"), field("context")));
+            data.descriptions.push(field("description"));
             data.billed += 1;
             return StatusCode::CREATED.into_response();
         }

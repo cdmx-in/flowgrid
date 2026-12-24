@@ -6,7 +6,8 @@
 
 use serde::de::{Deserializer, Error as _, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 
 /// Most distinct findings of one report. More fails the check: a cut list could hide the one
@@ -105,6 +106,22 @@ struct Run {
     tool: Tool,
     /// Required: a report without the list says nothing, not "nothing found".
     results: Capped<Entry, MAX_RESULTS>,
+    #[serde(default)]
+    invocations: Capped<Invocation, 4>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Invocation {
+    /// What went wrong while the scanner ran, such as a file it could not read through.
+    #[serde(default)]
+    tool_execution_notifications: Capped<Notification, MAX_RESULTS>,
+}
+
+#[derive(Deserialize)]
+struct Notification {
+    #[serde(default)]
+    message: Text,
 }
 
 #[derive(Deserialize, Default)]
@@ -206,8 +223,10 @@ struct Region {
 
 fn level(level: Option<&str>) -> &'static str {
     match level {
-        Some("error") => "high",
-        Some("note" | "none") => "low",
+        // Not SARIF's words: the runner's template for Trivy's misconfigurations says these.
+        Some("critical") => "critical",
+        Some("error" | "high") => "high",
+        Some("note" | "none" | "low") => "low",
         // SARIF's default is a warning.
         _ => "medium",
     }
@@ -255,51 +274,69 @@ fn package(location: &Location) -> Option<&str> {
     (!name.is_empty() && !version.is_empty() && !package.contains(' ')).then_some(package)
 }
 
-/// What a finding is, for one tool: its title and what tells it from another of the same rule
-/// in the same file.
-fn identity(
-    tool: &str,
-    entry: &Entry,
-    rule: Option<&Rule>,
-) -> Result<(String, String), &'static str> {
+/// What tells a finding from another of the same rule in the same file.
+fn mark(tool: &str, entry: &Entry) -> Result<String, &'static str> {
     let location = entry.locations.0.as_ref();
-    let short = rule.map_or("", |r| r.short_description.text.as_str());
+    let snippet = || {
+        let text = location.map_or("", |l| l.physical_location.region.snippet.text.as_str());
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
     Ok(match tool {
-        "gitleaks" => {
-            let hash = entry
-                .partial_fingerprints
-                .secret_sha256
-                .clone()
-                .ok_or("a secret without its hash")?;
-            (entry.message.text.clone(), hash)
-        }
+        "gitleaks" => entry
+            .partial_fingerprints
+            .secret_sha256
+            .clone()
+            .ok_or("a secret without its hash")?,
         "trivy" => match location.and_then(package) {
             // The version is not part of it: a partial upgrade must not read as a new finding.
-            Some(found) => (
-                format!("{found}: {short}"),
-                found.rsplit_once('@').map_or("", |(n, _)| n).to_owned(),
-            ),
-            None if !short.is_empty() => (short.to_owned(), String::new()),
-            None => (entry.message.text.clone(), String::new()),
+            Some(found) => found.rsplit_once('@').map_or("", |(n, _)| n).to_owned(),
+            // A misconfiguration: the runner's template says which one in the snippet.
+            None => snippet(),
         },
-        // The rule's own text, where the code's words are still `$NAMES`: the result's message
-        // may quote the code.
-        _ => {
-            let full = rule.map_or("", |r| r.full_description.text.as_str());
-            let text = if full.is_empty() { short } else { full };
-            let snippet = location.map_or("", |l| l.physical_location.region.snippet.text.as_str());
-            let words = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
-            (text.to_owned(), words)
-        }
+        // The line's words.
+        _ => snippet(),
     })
 }
 
-/// The findings of one tool's report. `tag` is the keyed hash that becomes the fingerprint.
+/// A finding's title, before it is cleaned: the rule's own text where it can be, since the
+/// result's message may quote the code. Borrowed, or cut: one rule can have a huge text and
+/// thousands of results.
+fn heading<'a>(tool: &str, entry: &'a Entry, rule: Option<&'a Rule>) -> Cow<'a, str> {
+    let message = entry.message.text.as_str();
+    let short = rule.map_or("", |r| r.short_description.text.as_str());
+    let or_message = if short.is_empty() { message } else { short };
+    Cow::Borrowed(match tool {
+        "gitleaks" => message,
+        "trivy" => match entry.locations.0.as_ref().and_then(package) {
+            Some(found) => return format!("{found}: {short:.TITLE_READ$}").into(),
+            None => or_message,
+        },
+        // In the rule's own text the code's words are still `$NAMES`.
+        _ => match rule.map_or("", |r| r.full_description.text.as_str()) {
+            "" => short,
+            full => full,
+        },
+    })
+}
+
+/// The file a notification is about, in Semgrep's words: `Timeout when running RULE on PATH:`
+/// or `Syntax error at line PATH:LINE:`. `None`: it is not about one file.
+fn not_read(message: &str) -> Option<&str> {
+    let line = message.lines().next()?.strip_suffix(':')?;
+    if let Some((_, running)) = line.split_once(" when running ") {
+        return running.split_once(" on ").map(|(_, path)| path);
+    }
+    let (_, place) = line.split_once(" at line ")?;
+    place.rsplit_once(':').map(|(path, _)| path)
+}
+
+/// The findings of one tool's report, and how many files the scanner says it did not scan to
+/// the end. `tag` is the keyed hash that becomes the fingerprint.
 pub fn parse(
     tool: &str,
     report: &[u8],
     tag: impl Fn(&[u8]) -> String,
-) -> Result<Vec<Found>, &'static str> {
+) -> Result<(Vec<Found>, usize), &'static str> {
     let report: Report = serde_json::from_slice(report)
         .map_err(|_| "it is not a report this server can read, or it lists too much")?;
     if report.runs.0.is_empty() {
@@ -307,7 +344,11 @@ pub fn parse(
     }
     let mut found: Vec<Found> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut unscanned: HashSet<&str> = HashSet::new();
     for run in &report.runs.0 {
+        let said = run.invocations.0.iter();
+        let said = said.flat_map(|i| &i.tool_execution_notifications.0);
+        unscanned.extend(said.filter_map(|n| not_read(&n.message.text)));
         let rules: HashMap<&str, &Rule> = run
             .tool
             .driver
@@ -320,7 +361,7 @@ pub fn parse(
             let rule = rules.get(entry.rule_id.as_str()).copied();
             let location = entry.locations.0.as_ref();
             let path = location.map_or("", |l| l.physical_location.artifact_location.uri.as_str());
-            let (text, mark) = identity(tool, entry, rule)?;
+            let mark = mark(tool, entry)?;
             let rule_name = name(&entry.rule_id, RULE_CHARS);
             if rule_name.is_empty() {
                 return Err("a result without a rule");
@@ -340,12 +381,12 @@ pub fn parse(
                 severity: severity(tool, entry, rule),
                 path: name(path, PATH_CHARS),
                 line: location.map_or(0, |l| l.physical_location.region.start_line.max(0)),
-                title: title(&text),
+                title: title(&heading(tool, entry, rule)),
                 count: 1,
             });
         }
     }
-    Ok(found)
+    Ok((found, unscanned.len()))
 }
 
 #[cfg(test)]
@@ -381,7 +422,7 @@ mod tests {
             asked,
             at("r", "a.py", 9, "run(y)")
         ]);
-        let found = parse("semgrep", &report(rules, results), tag)?;
+        let (found, _) = parse("semgrep", &report(rules, results), tag)?;
         assert_eq!(found.len(), 2);
         assert_eq!(
             (found[0].count, found[0].line, found[0].severity),
@@ -398,12 +439,12 @@ mod tests {
                 json!({"text": format!("requirements.txt: @a/b@{version}")});
             r
         };
-        let old = parse(
+        let (old, _) = parse(
             "trivy",
             &report(rules.clone(), json!([package("1.0")])),
             tag,
         )?;
-        let new = parse("trivy", &report(rules, json!([package("1.1")])), tag)?;
+        let (new, _) = parse("trivy", &report(rules, json!([package("1.1")])), tag)?;
         assert_eq!(
             (old[0].severity, old[0].title.as_str()),
             ("critical", "@a/b@1.0: bad")
@@ -416,7 +457,7 @@ mod tests {
             r["partialFingerprints"] = json!({"secretSha256": hash});
             r
         };
-        let two = parse(
+        let (two, _) = parse(
             "gitleaks",
             &report(json!([]), json!([secret("1"), secret("2")])),
             tag,
@@ -472,12 +513,46 @@ mod tests {
             -5,
             "s",
         );
-        let found = parse("semgrep", &report(rules, json!([odd])), tag)?;
+        let (found, _) = parse("semgrep", &report(rules, json!([odd])), tag)?;
         let found = &found[0];
         assert!(!found.title.contains(&token) && !found.title.contains('\u{1b}'));
         assert!(found.title.chars().count() <= TITLE_CHARS);
         assert!(found.path.chars().count() <= PATH_CHARS && !found.path.contains(['\n', '\0']));
         assert_eq!(found.line, 0);
+        Ok(())
+    }
+
+    /// What the pinned images print: Semgrep 1.190.0, not logged in, and Trivy 0.77.0 with the
+    /// runner's template.
+    #[test]
+    fn real_reports_tell_the_hits_of_a_rule_apart_and_count_what_was_not_read()
+    -> Result<(), &'static str> {
+        // Not logged in, Semgrep says "requires login" in its own fingerprints, not in the
+        // snippet: two calls on two lines are two findings.
+        let report = include_bytes!("testdata/semgrep.sarif.json");
+        let (found, unscanned) = parse("semgrep", report, tag)?;
+        assert_eq!((found.len(), unscanned), (3, 1));
+        // Two security groups and two `ADD`s: a rule's hits in one file, each its own, so that
+        // one put in place of another is new.
+        let report = include_bytes!("testdata/trivy-config.sarif.json");
+        let (found, unscanned) = parse("trivy", report, tag)?;
+        assert_eq!((found.len(), unscanned), (6, 0));
+        assert!(found.iter().all(|f| f.count == 1));
+        assert_eq!(
+            (found[2].severity, found[2].line, found[2].path.as_str()),
+            ("high", 6, "main.tf")
+        );
+        assert!(found[0].title == "ADD instead of COPY" && found[0].severity == "low");
+
+        assert_eq!(
+            not_read("Timeout when running r on a on b.py:\n "),
+            Some("a on b.py")
+        );
+        assert_eq!(
+            not_read("Syntax error at line a:b.py:12:\n x"),
+            Some("a:b.py")
+        );
+        assert_eq!(not_read("Rule parse error in rule r:\n x"), None);
         Ok(())
     }
 }

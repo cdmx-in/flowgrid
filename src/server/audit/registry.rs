@@ -161,6 +161,7 @@ const F_ASKED: &[Field] = &[
     f("redactions", "Things hidden", V::Number),
     f("model_usage", "Tokens used", V::Number),
 ];
+const F_EXCEPTED: &[Field] = &[f("reason", "Reason", V::Text)];
 const F_JUDGED: &[Field] = &[
     f("finding", "Finding", V::Text),
     f("model", "Model", V::Text),
@@ -386,7 +387,8 @@ pub static DEFS: &[Def] = &[
         I::Ban,
         Some(T::Project),
         "{actor} made an exception for a security finding of {target}",
-    ),
+    )
+    .fields(F_EXCEPTED),
     d(
         Audit,
         "finding.exception_removed",

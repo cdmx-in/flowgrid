@@ -15,10 +15,11 @@ use anyhow::Context;
 pub const SECURITY: &str = "security";
 
 /// Each scanner: the step's name, the runner's built-in step, and the tool whose report it is.
-const SCANNERS: [(&str, &str, &str); 3] = [
+const SCANNERS: [(&str, &str, &str); 4] = [
     ("secrets (gitleaks)", "gate-gitleaks", "gitleaks"),
     ("dependencies (Trivy)", "gate-trivy", "trivy"),
     ("code (Semgrep)", "gate-semgrep", "semgrep"),
+    ("configuration (Trivy)", "gate-trivy-config", "trivy"),
 ];
 
 /// The steps of a check, after the checkout. Each scanner runs even when another failed: what
@@ -81,8 +82,8 @@ pub async fn report(
     let parsed =
         tokio::task::spawn_blocking(move || sarif::parse(tool, &body, |data| held.key.tag(data)))
             .await?;
-    let found = match parsed {
-        Ok(found) => found,
+    let (found, unscanned) = match parsed {
+        Ok(parsed) => parsed,
         Err(why) => return Ok(Report::Refused(why)),
     };
     let found = serde_json::to_string(&found)?;
@@ -93,7 +94,12 @@ pub async fn report(
         Some(_) => return Ok(Report::Taken),
         None => return Ok(Report::NoSuchStep),
     }
-    if !gate::record(&tx, access, run_id, step_index, tool, &found, now()).await? {
+    let scanned = gate::Scanned {
+        tool,
+        found: &found,
+        unscanned,
+    };
+    if !gate::record(&tx, access, run_id, step_index, scanned, now()).await? {
         return Ok(Report::NoSuchStep);
     }
     tx.commit().await?;

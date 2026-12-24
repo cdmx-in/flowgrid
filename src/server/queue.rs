@@ -10,7 +10,7 @@ use super::{App, now};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol::{Job, JobStep, State};
 
-/// Most runs that may wait at once.
+/// Most runs that may wait at once, in one pool.
 const QUEUE_CAP: i64 = 1000;
 
 fn lease_end(app: &App) -> i64 {
@@ -124,8 +124,9 @@ pub fn made(app: &App, run: Made) {
     }
 }
 
-pub async fn full(tx: &Tx) -> db::Result<bool> {
-    Ok(runs::queued_total(tx).await? >= QUEUE_CAP)
+/// Whether the queue of `pool` (`build`, or a gate) is full.
+pub async fn full(tx: &Tx, pool: &str) -> db::Result<bool> {
+    Ok(runs::queued_total(tx, pool).await? >= QUEUE_CAP)
 }
 
 /// A manual run of a project added by URL, of the pipeline as it is now: the run keeps its own
@@ -151,7 +152,7 @@ pub async fn create_as(
     let Some(text) = runs::url_pipeline(&tx, access, project_id).await? else {
         return Ok(None);
     };
-    if full(&tx).await? {
+    if full(&tx, "build").await? {
         return Ok(None);
     }
     let run = NewRun {
@@ -209,7 +210,7 @@ pub async fn again(
     if matches!(first.state.as_str(), "queued" | "running") {
         return Ok(Again::Unfinished);
     }
-    if full(&tx).await? {
+    if full(&tx, super::gate::SECURITY).await? {
         return Ok(Again::Full);
     }
     let run = NewRun {
@@ -239,6 +240,15 @@ pub async fn again(
     tx.commit().await?;
     made(app, made_run);
     Ok(Again::Made { id: made_run.id })
+}
+
+/// Cancels the checks of a project that still wait: its security check was switched off, or
+/// its repository was disconnected. A running one ends by itself.
+pub async fn cancel_checks(app: &App, project_id: i64) -> anyhow::Result<()> {
+    for id in db::gate::queued(&app.store, &Access::system(), project_id).await? {
+        end(app, id, "cancelled", "the security check was switched off").await?;
+    }
+    Ok(())
 }
 
 fn has_all(have: &str, want: &str) -> bool {

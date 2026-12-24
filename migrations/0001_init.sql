@@ -434,6 +434,8 @@ CREATE UNIQUE INDEX runs_once ON runs (project_id, kind, ref_name, sha)
 -- shows is the commit's. A run made again by hand ('manual') is allowed.
 CREATE UNIQUE INDEX runs_gate_once ON runs (project_id, sha, gate) WHERE kind != 'manual' AND gate != '';
 CREATE INDEX runs_on_default ON runs (project_id, on_default_at) WHERE on_default_at IS NOT NULL;
+-- The checks of one commit, the ones made again included.
+CREATE INDEX runs_gate_sha ON runs (project_id, sha) WHERE gate != '';
 
 -- The steps of a run. Step 0 is the checkout.
 -- ON DELETE CASCADE: a pure child.
@@ -448,6 +450,7 @@ CREATE TABLE steps (
   started_at INTEGER,
   finished_at INTEGER,
   reported_at INTEGER,                          -- a scanner's report was accepted. NULL: none
+  unscanned INTEGER NOT NULL DEFAULT 0 CHECK (unscanned >= 0),   -- files it did not scan to the end
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
 
@@ -470,7 +473,7 @@ CREATE TABLE findings (
   -- SET NULL: who made an exception may be gone; the audit log keeps the name.
   excepted_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
   excepted_reason TEXT NOT NULL DEFAULT '',
-  excepted_until_at INTEGER,                    -- NULL: no exception
+  excepted_until_at INTEGER,                    -- NULL: never had one. 0: taken away
   -- What the model made of it, if it was asked. Read by the pages only: no verdict of a check
   -- looks here. The quoted line is checked and then kept as a number, not as source text.
   ai_verdict TEXT CHECK (ai_verdict IN ('real', 'false_alarm', 'unsure')),   -- NULL: not asked

@@ -109,6 +109,24 @@ pub fn entries() -> Vec<Entry> {
                 Ok(gate::mark_default(&f.db, &a, f.pid(index), &sha('e'), 200).await?)
             },
         ),
+        Entry::read("gate::due", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                if gate::due(&f.db, &a, f.pid(index), &sha('d'), 1_000_000).await? {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("gate::queued", 1, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                for _ in gate::queued(&f.db, &a, f.pid(index)).await? {
+                    seen.push(f.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
         Entry::read("gate::reporting", 1, |f, a| async move {
             let mut seen = Vec::new();
             for index in 0..=3 {
@@ -130,7 +148,12 @@ pub fn entries() -> Vec<Entry> {
                     r#"[{{"fingerprint":"{}","rule":"r","severity":"high","path":"b","line":1,"title":"t","count":1}}]"#,
                     "0".repeat(64)
                 );
-                Ok(gate::record(&f.db, &a, check_of(index), 1, "semgrep", &found, 5).await?)
+                let scanned = gate::Scanned {
+                    tool: "semgrep",
+                    found: &found,
+                    unscanned: 0,
+                };
+                Ok(gate::record(&f.db, &a, check_of(index), 1, scanned, 5).await?)
             },
         ),
         Entry::write("gate::judge", Role::Admin, true, |f, a, index| async move {
@@ -233,8 +256,10 @@ pub fn entries() -> Vec<Entry> {
             Role::Admin,
             false,
             |f, a, index| async move {
+                // Of the default branch: the finding was seen there.
                 let opinion = gate::Opinion {
                     verdict: "unsure",
+                    from_default: true,
                     ..gate::Opinion::default()
                 };
                 let finding = finding_of(index);

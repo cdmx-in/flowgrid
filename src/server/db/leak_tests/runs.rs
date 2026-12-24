@@ -465,7 +465,7 @@ pub fn entries() -> Vec<Entry> {
         ),
         Entry::open(
             "runs::queued_total",
-            "a count of the queue as a whole, which has one cap; no row of a project is shown",
+            "a count of one pool's whole queue, which has one cap; no row of a project is shown",
         ),
         Entry::open(
             "runs::waiters",

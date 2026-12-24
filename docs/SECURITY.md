@@ -1040,17 +1040,35 @@ on for. It is made before `.flowgrid.yml` is read and from a fixed list of steps
 contents, errors or absence change nothing in it. It posts its own commit status,
 `flowgrid/security`. **A status only stops a merge if the forge requires it**: add the branch rule.
 
-The verdict is the server's. It is a pass only with a report from all three scanners (gitleaks,
-Trivy, Semgrep) and no new finding that blocks: any leaked secret, or a high or critical finding,
-without an unexpired exception. "New" is compared with the newest judged check of the default
-branch.
+The verdict is the server's. It is a pass only with a report from all four scans (gitleaks, Trivy
+for dependencies, Semgrep, Trivy for configuration) and no new finding that blocks: any leaked
+secret, or a high or critical finding, without an unexpired exception.
+
+**"New"** is compared with the newest check of the default branch that **passed**. A red one is not
+compared with, or what turned it red would pass the next time. So while the default branch is red,
+every branch that has what made it red is red too, as is anything a scanner's database has learnt
+since the last pass. What passed only because of an exception stays "new": when the exception ends
+or is taken away, it blocks again, on the default branch too.
+
+The head of the default branch is checked again once its verdict is a day old, or when its check
+ended without one (three such a day at most). Where that commit had passed, **nothing found now is
+new**: the code is the same, so it is the scanners' databases that moved. A vulnerability published
+for code already on the default branch therefore turns nothing red. It is listed on the Security
+tab, and that list is where to watch for it.
 
 | Threat | Control | Verified by |
 |---|---|---|
 | A pipeline file skips the check or ignores its failure | The steps are the server's; the run is queued before the file is read | `nothing_in_the_repository_turns_the_check_off_or_green` |
+| A file is too large or too slow to be scanned | Semgrep runs with `--max-target-bytes=0` and `--timeout=0`; the step's own timeout ends a scan that hangs, which is not a pass. Files it says it could not read through (a syntax error) are **counted and shown on the check, and do not fail it** | `the_checks_scans_skip_nothing_and_fetch_little`, `what_was_not_scanned_is_said_and_a_runners_words_are_not_published` |
+| A red default branch becomes what "new" is measured against | Only a passed check is | `a_red_check_is_never_what_new_is_measured_against` |
+| An exception outlives its end date | What it let through stays new | `an_exception_that_is_over_blocks_again` |
+| One flagged instance is swapped for another in the same file | Semgrep hits are told apart by the line's words. Trivy's own report cannot tell two misconfiguration hits of a rule apart, so the runner asks for them in a template with the resource (or the check's message) and the first line | `real_reports_tell_the_hits_of_a_rule_apart_and_count_what_was_not_read`, on reports of the pinned images |
+| A runner's error text reaches the forge | A commit status carries only the server's own words | `what_was_not_scanned_is_said_and_a_runners_words_are_not_published` |
+| Checks wait for a runner that is not there | Each pool's queue has its own cap, so builds go on. Switching the check off, or disconnecting the repository, cancels what waits | `checks_that_wait_hold_back_no_build_and_end_with_the_switch` |
 | A file in the repository hides a finding | The prepare step removes `.gitleaks.toml`, `.gitleaksignore`, `.semgrepignore`, `.semgrepconfig.yml`, the `.trivyignore` files and `trivy-secret.yaml`, and breaks `trivy:ignore` and `tfsec:ignore` comments; gitleaks runs with `--ignore-gitleaks-allow`, Semgrep with `--disable-nosem`. Scanners see the workspace read-only | `preparing_a_check_removes_what_would_hide_findings`; the three pinned images on a repository that tries each of these |
 | A scanner crashes, is killed or sends nothing | The run fails: a success without every report is not a pass | `nothing_in_the_repository_turns_the_check_off_or_green` |
 | A hostile report (from a container that has just read the repository) | Taken only from the runner that holds the run, only for a scanner step, once. 16 MiB, 10,000 distinct findings, 50,000 results, fields cut to length, one pass. Anything else is refused and the check does not pass | `a_report_is_taken_only_from_a_scanning_step_and_within_bounds` and the tests in `sarif.rs` |
+| The repository makes a scanner call somewhere | Trivy runs with `--offline-scan` (a `pom.xml` names servers it would ask) and `AWS_EC2_METADATA_DISABLED=true`. **Not closed**, see below | `the_checks_scans_skip_nothing_and_fetch_little`; the pinned image with and without the flag |
 | A found secret ends up in the database | gitleaks reports a secret only as its SHA-256. The server keeps a keyed hash to tell findings apart, never a line of source. Titles go through the same redaction as the AI assistant's | `preparing_a_check_removes_what_would_hide_findings` and the `sarif.rs` tests; a run of the real scanners on a planted token |
 | A repository's code runs where the check runs | Security runs go to runners of the `security` pool only, which an admin chooses at registration. The check builds nothing. **Register a machine for this pool that is not your build runner** | `pools_do_not_share_runs_and_a_fork_gets_nothing` |
 | A finding is waved through | An exception needs the maintainer role, a signed-in session (no API token, no MCP), a reason and an end date of at most a year, and is in the audit log. It changes no run that has ended | `only_what_is_new_blocks_and_a_maintainers_exception_lets_it_through`, the role matrix |
@@ -1063,12 +1081,14 @@ and a default branch reads its own files again. **This sends source code to the 
 lines around each finding, with the rule and the scanner's title. The model has no tools. Its
 answer is shown (would a pull request be opened, and why) and a maintainer can mark it right or
 wrong. **Nothing is opened, and no answer changes a verdict**: a High finding the model calls a
-false alarm blocks exactly as before, until a maintainer makes an exception.
+false alarm blocks exactly as before, until a maintainer makes an exception. Once the default
+branch has seen a finding, only its checks ask about it, so another branch cannot rewrite what is
+shown there (`another_branch_is_not_asked_about_what_the_default_branch_has`).
 
 | Threat | Control | Verified by |
 |---|---|---|
 | A comment in the code tells the model to dismiss a finding | The verdict does not read the model's answer. What follows from an answer is a table in the code; a false alarm on High or Critical is only a proposal | `the_model_is_told_no_secret_and_its_word_changes_no_verdict` |
-| A secret goes to the provider or into the database | No question about a leaked secret. A file in which gitleaks, or a rule about secrets, found something is not sent, nor `.env*` and key files. The rest goes through the redaction of section 15, which **can miss** a secret no scanner knew. The quoted line is checked and kept as a line number | The same test, `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
+| A secret goes to the provider or into the database | No question about a leaked secret. A file in which gitleaks, or a rule about secrets, found something is not sent, nor `.env*`, key files, `.tfvars`, Terraform state, `.npmrc`, `.netrc` and `.pypirc`. The rest goes through the redaction of section 15, which **can miss** a secret no scanner knew. The quoted line is checked and kept as a line number | The same test, `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
 | A file name in a report makes the server read something else | Every byte that means something in an address is encoded; `.` and `..` are refused | `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
 | A made-up answer | A fixed form, and a quoted line that must be one of the lines sent; anything else is "unsure" | `an_answer_counts_only_in_its_form_and_with_a_line_that_was_sent` |
 | Cost | The limits above, one check at a time, the first failed call ends the round. **The hard limit is the gateway's budget on the key**: give Flowgrid a key of its own with one | `the_model_is_asked_only_where_it_may_be_and_not_twice` |
@@ -1076,10 +1096,21 @@ false alarm blocks exactly as before, until a maintainer makes an exception.
 Each question is in the audit log as `ai.judged`, with the finding, model, bytes, things hidden and
 tokens used, never the text.
 
+**The network exposure that remains.** The scanners need the network: Trivy's database and checks
+and Semgrep's rules are fetched during the run; gitleaks needs none. Trivy also fetches **every
+Terraform module `source` the repository names** (git, HTTP, a registry, object storage), and no
+flag of the pinned version turns that off. So whoever can push a branch can make the security
+runner send requests to an address of their choosing, including an internal host or a cloud
+metadata service (`AWS_EC2_METADATA_DISABLED` stops only the AWS SDK's own credential lookup), and
+a failed download's error is in the step's log. There is no egress proxy. **Put the security runner
+where it can reach nothing internal**, and block the metadata address (`169.254.169.254`) from its
+containers.
+
 **What it does not do.** Pull requests from forks get no run and no status. Submodules and Git LFS
-files are not fetched, so not scanned. Semgrep skips files over 1 MB by default. A scanner finds
-what its rules know: green means "nothing new that these three recognised", not "safe". The
-scanners need the network (Trivy's database and Semgrep's rules are fetched during the run); gitleaks
-needs none. Until the first check of the default branch has ended, everything found on another
-branch counts as new. Turning the check on scans the default branch at the next poll; other
+files are not fetched, so not scanned. gitleaks keeps its default allowlist, which **skips
+`node_modules`, lock files, images and the like**: a secret there is not found. With
+`--offline-scan`, Java dependencies whose versions come from a parent `pom.xml` that is not in the
+repository may be missed. A scanner finds what its rules know: green means "nothing new that these
+scans recognised", not "safe". Until a check of the default branch has passed, everything found on
+another branch counts as new. Turning the check on scans the default branch at the next poll; other
 branches and open pull requests only at their next push.

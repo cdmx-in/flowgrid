@@ -87,13 +87,16 @@ pub async fn url_pipeline(
     Ok(row.map(|r| r.pipeline))
 }
 
-/// How many runs wait, in all projects: the queue has one cap, and a count is not a project's
-/// data.
-pub async fn queued_total(c: &impl Conn) -> Result<i64> {
-    Ok(Sql::new("SELECT COUNT(*) FROM runs WHERE state = 'queued'")
-        .scalar(c)
-        .await?
-        .unwrap_or(0))
+/// How many runs of a pool wait, in all projects: each pool has its own cap, so that one no
+/// runner serves does not hold back the others. A count is not a project's data.
+pub async fn queued_total(c: &impl Conn, pool: &str) -> Result<i64> {
+    Ok(
+        Sql::new("SELECT COUNT(*) FROM runs WHERE state = 'queued' AND pool = ")
+            .bind(pool)
+            .scalar(c)
+            .await?
+            .unwrap_or(0),
+    )
 }
 
 /// Makes the run, numbered after the project's newest, and its steps (the names, in order, all

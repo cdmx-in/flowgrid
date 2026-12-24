@@ -823,7 +823,8 @@
                     "sha": "0123456789abcdef0123456789abcdef01234567",
                     "error": "1 new finding blocks this commit",
                     "judged_at": 1790000000,
-                    "created_at": 1789999900
+                    "created_at": 1789999900,
+                    "unscanned": 0
                   },
                   "latest": null,
                   "total": 1,
@@ -958,7 +959,8 @@
                     "sha": "0123456789abcdef0123456789abcdef01234567",
                     "error": "1 new finding blocks this commit",
                     "judged_at": 1790000000,
-                    "created_at": 1789999900
+                    "created_at": 1789999900,
+                    "unscanned": 0
                   },
                   "latest": null,
                   "total": 1,
@@ -2269,6 +2271,10 @@
           },
           "created_at": {
             "type": "integer"
+          },
+          "unscanned": {
+            "type": "integer",
+            "description": "How many files a scanner did not scan to the end"
           }
         },
         "required": [
@@ -2278,7 +2284,8 @@
           "sha",
           "error",
           "judged_at",
-          "created_at"
+          "created_at",
+          "unscanned"
         ],
         "additionalProperties": false
       },
