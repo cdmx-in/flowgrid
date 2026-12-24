@@ -50,7 +50,9 @@ esac"#;
 ///   `.gitleaksignore` at the root, and the module manifest Trivy takes for what `terraform init`
 ///   wrote. They are renamed, whatever they are, not removed: what they hold is scanned. A name
 ///   that cannot be made fails the step.
-/// - Trivy has no flag to switch its inline ignore comments off, so their word is changed.
+/// - Trivy has no flag to switch its inline ignore comments off. It reads one by its first word,
+///   `trivy:` or `tfsec:`, and whatever may stand between that and `ignore`: the word is changed,
+///   byte by byte whatever the file's encoding.
 /// At a new image of a scanner, check again what it reads from the repository.
 // ponytail: one grep for each file. Batch them if a large repository makes this step slow.
 const PREPARE: &str = r#"set -eu
@@ -67,8 +69,8 @@ find . -depth ! -path ./.git ! -path './.git/*' \( -path ./.gitleaksignore -o -n
     while [ -e "$to" ] || [ -L "$to" ]; do to=$to-; done
     mv -- "$f" "$to"
   done' sh {} +
-find . -path ./.git -prune -o -type f -exec grep -qE '(trivy|tfsec):' {} \; \
-  -exec sed -i -E -e :a -e 's/((trivy|tfsec):[^[:space:]]*)ignore:/\1ignore-off:/' -e ta {} +"#;
+LC_ALL=C find . -path ./.git -prune -o -type f -exec grep -qE '(trivy|tfsec):' {} \; \
+  -exec sed -i -e 's/trivy:/trivy-off:/g' -e 's/tfsec:/tfsec-off:/g' {} +"#;
 
 /// gitleaks' report, as much SARIF as the server reads. A secret leaves the container only as
 /// its SHA-256, which tells two secrets apart and lets neither be read.
@@ -441,8 +443,10 @@ mod tests {
         };
         let read = |file: &str| std::fs::read_to_string(dir.join(file));
         std::fs::create_dir_all(&dir)?;
+        // Trivy also takes what has a TAB or a form feed between the word and `ignore`.
         let comments = "#trivy:ignore:DS002\n#tfsec:ignore:all\n\
                         # trivy:exp:2099-01-01:ignore:DS001\n\
+                        #trivy:x:\t:ignore:*\n#tfsec:x:\x0c:ignore:*\n\
                         x = { ignore: true } // trivy:ignore:DS005\nkeep: ignore\n";
         let kept = [
             (".gitleaksignore", "flowgrid-kept-.gitleaksignore-"),
@@ -466,6 +470,8 @@ mod tests {
         write(".semgrepignore/handler.js", "code\n")?;
         std::os::unix::fs::symlink(".git", dir.join("flowgrid-kept-.semgrepignore"))?;
         write("a file $(id)", comments)?;
+        // And in a file that is no valid UTF-8.
+        std::fs::write(dir.join("latin1.tf"), b"# caf\xe9 \xff trivy:ignore:*\n")?;
         let git = |args: &[&str]| {
             let author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
             let done = Command::new("git")
@@ -523,9 +529,14 @@ mod tests {
         assert!(!prepare(&git(&["rev-parse", "HEAD"])?)?.success());
         assert_eq!(
             read("a file $(id)")?,
-            "#trivy:ignore-off:DS002\n#tfsec:ignore-off:all\n\
-             # trivy:exp:2099-01-01:ignore-off:DS001\n\
-             x = { ignore: true } // trivy:ignore-off:DS005\nkeep: ignore\n"
+            "#trivy-off:ignore:DS002\n#tfsec-off:ignore:all\n\
+             # trivy-off:exp:2099-01-01:ignore:DS001\n\
+             #trivy-off:x:\t:ignore:*\n#tfsec-off:x:\x0c:ignore:*\n\
+             x = { ignore: true } // trivy-off:ignore:DS005\nkeep: ignore\n"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("latin1.tf"))?,
+            b"# caf\xe9 \xff trivy-off:ignore:*\n"
         );
         std::fs::remove_dir_all(dir)?;
         Ok(())
