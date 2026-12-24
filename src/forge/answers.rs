@@ -22,11 +22,25 @@ pub struct Pull {
     pub author: String,
     /// The head is in another repository, or in one that no longer exists.
     pub fork: bool,
+    /// The commit of the branch it is to be merged into. Empty: the forge did not say.
+    pub base: String,
+    /// The name of that branch. Empty: the forge did not say.
+    pub into: String,
+    /// The repository's default branch, where the list says it (GitHub). Empty otherwise.
+    pub default_branch: String,
 }
 
 pub struct Commit {
     pub author: String,
     pub message: String,
+    /// The message, anywhere in it, asks for nothing to be built.
+    pub skip_ci: bool,
+}
+
+/// `[skip ci]` or `[ci skip]`, in any case.
+fn skips_ci(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("[skip ci]") || message.contains("[ci skip]")
 }
 
 pub struct App {
@@ -126,7 +140,16 @@ struct RawHead {
 
 #[derive(Deserialize)]
 struct RawBase {
-    repo: RawId,
+    repo: RawBaseRepo,
+    sha: Option<String>,
+    #[serde(rename = "ref")]
+    branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawBaseRepo {
+    id: i64,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -143,6 +166,10 @@ pub fn pulls(body: &[u8]) -> Result<Vec<Pull>, String> {
                 number: p.number,
                 sha: sha(p.head.sha)?,
                 fork: p.head.repo.is_none_or(|r| r.id != p.base.repo.id),
+                // It goes into a URL. One that is not a hash is as good as none.
+                base: p.base.sha.and_then(|s| sha(s).ok()).unwrap_or_default(),
+                into: text(&p.base.branch.unwrap_or_default(), 255),
+                default_branch: text(&p.base.repo.default_branch.unwrap_or_default(), 255),
                 branch: text(&p.head.branch, 255),
                 title: text(&p.title, 200),
                 author: text(&p.user.map(|u| u.login).unwrap_or_default(), 100),
@@ -168,6 +195,46 @@ pub fn commit(body: &[u8]) -> Result<Commit, String> {
     Ok(Commit {
         author: text(&c.author.name, 100),
         message: text(&c.message, 200),
+        skip_ci: skips_ci(&c.message),
+    })
+}
+
+/// GitHub lists at most this many files of a comparison, and does not say that it cut.
+pub const GITHUB_FILES: usize = 300;
+
+/// What one commit changed against another.
+pub struct Compared {
+    /// The head holds all of the base.
+    pub forward: bool,
+    /// Every path that changed, both names of a renamed file. `None`: the forge did not list
+    /// them all. They are only ever matched against patterns.
+    pub files: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct RawCompare {
+    status: String,
+    files: Option<Vec<RawFile>>,
+}
+
+#[derive(Deserialize)]
+struct RawFile {
+    filename: String,
+    previous_filename: Option<String>,
+}
+
+/// `GET /repos/{repo}/compare/{base}...{head}`.
+pub fn compare(body: &[u8]) -> Result<Compared, String> {
+    let c: RawCompare = json(body)?;
+    Ok(Compared {
+        forward: matches!(c.status.as_str(), "ahead" | "identical"),
+        files: c.files.filter(|f| f.len() < GITHUB_FILES).map(|files| {
+            files
+                .into_iter()
+                .flat_map(|f| [Some(f.filename), f.previous_filename])
+                .flatten()
+                .collect()
+        }),
     })
 }
 
@@ -403,6 +470,8 @@ pub mod bitbucket {
     #[derive(Deserialize)]
     struct RawDestination {
         repository: RawUuid,
+        commit: Option<RawTarget>,
+        branch: Option<RawBranch>,
     }
 
     #[derive(Deserialize)]
@@ -424,6 +493,17 @@ pub mod bitbucket {
                     .source
                     .repository
                     .is_none_or(|r| r.uuid != p.destination.repository.uuid),
+                base: p
+                    .destination
+                    .commit
+                    .and_then(|c| head(c.hash).ok())
+                    .unwrap_or_default(),
+                into: p
+                    .destination
+                    .branch
+                    .map(|b| text(&b.name, 255))
+                    .unwrap_or_default(),
+                default_branch: String::new(),
                 branch: text(&branch.name, 255),
                 title: text(&p.title, 200),
                 author: text(&p.author.map(|u| u.display_name).unwrap_or_default(), 100),
@@ -452,6 +532,17 @@ pub mod bitbucket {
     /// `GET /repositories/{workspace}/{repository}`.
     pub fn repo(body: &[u8]) -> Result<Repo, String> {
         repo_of(json(body)?).ok_or_else(|| "unexpected repository".into())
+    }
+
+    #[derive(Deserialize)]
+    struct RawMain {
+        mainbranch: Option<RawBranch>,
+    }
+
+    /// The default branch, from the same answer. Empty: there is none.
+    pub fn main_branch(body: &[u8]) -> Result<String, String> {
+        let r: RawMain = json(body)?;
+        Ok(r.mainbranch.map(|b| text(&b.name, 255)).unwrap_or_default())
     }
 
     #[derive(Deserialize)]
@@ -487,8 +578,36 @@ pub mod bitbucket {
             Commit {
                 author: text(&name, 100),
                 message: text(&c.message, 200),
+                skip_ci: skips_ci(&c.message),
             },
         ))
+    }
+
+    #[derive(Deserialize)]
+    struct RawDiff {
+        old: Option<RawPath>,
+        new: Option<RawPath>,
+    }
+
+    #[derive(Deserialize)]
+    struct RawPath {
+        path: String,
+    }
+
+    /// `GET .../diffstat/{spec}`: of each changed file its names, before and after.
+    pub fn diffstat(body: &[u8]) -> Result<Page<Vec<String>>, String> {
+        page(body, |d: RawDiff| {
+            let names: Vec<String> = [d.old, d.new]
+                .into_iter()
+                .flatten()
+                .map(|p| p.path)
+                .collect();
+            // A list with a file missing from it is not the list.
+            if names.is_empty() {
+                return Err("a changed file has no name".into());
+            }
+            Ok(Some(names))
+        })
     }
 
     #[derive(Deserialize)]
@@ -527,6 +646,52 @@ mod tests {
         assert_eq!((same.title.as_str(), same.branch.as_str()), ("a", "x$(id)"));
         assert!(pulls(pull(r#"{"id":2}"#).as_bytes()).unwrap()[0].fork);
         assert!(pulls(pull("null").as_bytes()).unwrap()[0].fork);
+    }
+
+    #[test]
+    fn skip_ci_is_read_from_the_whole_message() {
+        let github = |message: &str| {
+            let body = serde_json::json!({"message": message, "author": {"name": "a"}});
+            commit(body.to_string().as_bytes()).unwrap().skip_ci
+        };
+        for skip in ["[skip ci] x", "docs\n\nbody [CI Skip]", "x [Skip CI]"] {
+            assert!(github(skip), "{skip}");
+        }
+        for build in ["", "skip ci", "[skipci]", "[skip-ci]", "ci [skip]"] {
+            assert!(!github(build), "{build}");
+        }
+        let body = serde_json::json!({"hash": "a".repeat(40), "message": "x\n[ci skip]",
+            "author": {"raw": "A <a@b>"}});
+        let found = bitbucket::commit(body.to_string().as_bytes()).unwrap().1;
+        assert!(found.skip_ci);
+        assert_eq!(found.message, "x");
+    }
+
+    #[test]
+    fn a_list_of_changed_files_that_is_cut_is_no_list() {
+        let body = |n: usize| {
+            let files: Vec<_> = (0..n)
+                .map(|i| serde_json::json!({"filename": format!("f{i}")}))
+                .collect();
+            serde_json::json!({"status": "ahead", "files": files}).to_string()
+        };
+        let all = compare(body(299).as_bytes()).unwrap();
+        assert!(all.forward);
+        assert_eq!(all.files.unwrap().len(), 299);
+        assert!(compare(body(300).as_bytes()).unwrap().files.is_none());
+        assert!(compare(br#"{"status":"ahead"}"#).unwrap().files.is_none());
+        let renamed =
+            br#"{"status":"diverged","files":[{"filename":"b","previous_filename":"a"}]}"#;
+        let renamed = compare(renamed).unwrap();
+        assert!(!renamed.forward);
+        assert_eq!(renamed.files.unwrap(), ["b", "a"]);
+
+        let diff = br#"{"values":[{"old":{"path":"a"},"new":null},
+            {"old":{"path":"b"},"new":{"path":"c"}}]}"#;
+        let page = bitbucket::diffstat(diff).unwrap();
+        assert_eq!(page.items.concat(), ["a", "b", "c"]);
+        assert!(bitbucket::diffstat(br#"{"values":[{"old":null,"new":null}]}"#).is_err());
+        assert!(bitbucket::diffstat(br#"{"values":[{"new":{}}]}"#).is_err());
     }
 
     #[test]

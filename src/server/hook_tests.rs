@@ -3,7 +3,10 @@
 
 use super::db::Access;
 use super::fixtures;
-use super::poll_tests::{body_of, connected, cycle, edit, fake as gh, run, runs, sha};
+use super::poll_tests::{
+    CONDITIONAL, all_run, body_of, connected, cycle, docs_left_out, edit, fake as gh, left_out,
+    run, runs, sha,
+};
 use super::tests::{Logs, captured_logs, form, log_in, page, test_app, test_app_with};
 use super::*;
 use anyhow::Context;
@@ -273,6 +276,63 @@ async fn bitbucket_changes_make_runs_statuses_and_clones() -> anyhow::Result<()>
             "https://bitbucket.org/acme/moved.git".to_owned()
         )
     );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn bitbucket_names_the_newer_commit_first() -> anyhow::Result<()> {
+    let (app, dir, fake, _) = bitbucket(1).await?;
+    edit_bb(&fake, |d| {
+        for c in '1'..='9' {
+            d.files.insert(sha(c), CONDITIONAL.into());
+        }
+    });
+    cycle(&app).await?;
+    edit_bb(&fake, |d| {
+        d.branches.insert("main".into(), sha('3'));
+    });
+    cycle(&app).await?;
+    sqlx::query("UPDATE runs SET state = 'success'")
+        .execute(&app.db)
+        .await?;
+    edit_bb(&fake, |d| {
+        d.branches.insert("main".into(), sha('4'));
+        // Two trees for a push; for a pull request, what its head did since it left the base.
+        let push = format!("{}..{}?topic=false", sha('4'), sha('3'));
+        d.diffs.insert(push, vec!["src/a.rs".into()]);
+    });
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, docs_left_out());
+    edit_bb(&fake, |d| {
+        d.page_size = Some(1);
+        d.pull_base = sha('3');
+        d.pulls
+            .insert(1, (sha('5'), "topic".into(), "new".into(), false));
+        let pull = format!("{}..{}?topic=true", sha('5'), &sha('3')[..12]);
+        // Every page is read: the change that counts is on the second.
+        d.diffs
+            .insert(pull, vec!["src/a.rs".into(), "docs/a.md".into()]);
+    });
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+    // Which branch is the default one is asked of the repository. Into any other, no path
+    // filters, though the same list would leave a step out.
+    for (into, c, expected) in [
+        ("main", '6', docs_left_out()),
+        ("release-1", '7', all_run()),
+    ] {
+        edit_bb(&fake, |d| {
+            d.pull_into = into.into();
+            d.pulls
+                .insert(1, (sha(c), "topic".into(), "new".into(), false));
+            let pull = format!("{}..{}?topic=true", sha(c), &sha('3')[..12]);
+            d.diffs.insert(pull, vec!["src/a.rs".into()]);
+        });
+        cycle(&app).await?;
+        assert_eq!(left_out(&app).await?, expected, "into {into}");
+    }
+    assert_eq!(runs(&app).await?.len(), 5);
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }

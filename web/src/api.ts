@@ -78,6 +78,8 @@ export interface Step {
   stage: string; on_failure: string;
   /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
   skipped: number;
+  /** Why the step's `when` left it out of this run; "" for a step that is part of it. */
+  skip_reason: string;
 }
 /** Seconds against what is usual; `null` is "not measured". */
 export interface Spread { seconds: number | null; median: number | null; p90: number | null; samples: number; slower: boolean }

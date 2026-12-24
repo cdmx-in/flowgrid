@@ -163,6 +163,13 @@ button.pl-remove:hover:enabled { --fg: var(--bad); }
 }
 
 .pl-hint { margin: 0; font-size: var(--text-sm); }
+/* When a step runs, folded to one line for one that always does. */
+.pl-when { min-width: 0; padding-top: var(--space-2); border-top: 1px dashed var(--line); }
+.pl-when > * + * { margin-top: var(--space-3); }
+.pl-when > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--tap); font-weight: 600; }
+.pl-when > summary .ico { flex: none; width: 1rem; height: 1rem; color: var(--muted); transition: transform var(--ease); }
+.pl-when[open] > summary .ico { transform: rotate(90deg); }
+.pl-when > summary span { min-width: 0; color: var(--muted); font-size: var(--text-sm); font-weight: 400; overflow-wrap: anywhere; }
 
 /* ---- The types to add a step of */
 .pl-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }

@@ -441,7 +441,7 @@ pub async fn project(
         repo_url: p.repo_url,
         pipeline_sha256: auth::hash_token(&p.pipeline),
         check: (!p.pipeline.is_empty())
-            .then(|| crate::checks::check(&p.pipeline, app.max_step_timeout)),
+            .then(|| crate::checks::check_url(&p.pipeline, app.max_step_timeout)),
         pipeline: p.pipeline,
         labels: p.labels,
         github: !p.forge.is_empty(),
@@ -541,6 +541,8 @@ struct StepView {
     stage: String,
     /// The pipeline's `on_failure`: `""`, `continue` or `ignore`.
     on_failure: String,
+    /// Why the step's `when` left it out of this run. `""`: it is part of the run.
+    skip_reason: String,
     state: String,
     exit_code: Option<i64>,
     /// Text after the offset asked for, plain. The UI renders it as text, never as markup. At
@@ -636,6 +638,7 @@ pub async fn run(
             stage,
             on_failure,
             name: row.name,
+            skip_reason: row.skip_reason,
             state: row.state,
             exit_code: row.exit_code,
             log: piece.text,

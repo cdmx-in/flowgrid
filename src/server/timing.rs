@@ -192,6 +192,7 @@ mod tests {
             exit_code: None,
             started_at: from,
             finished_at: to,
+            skip_reason: String::new(),
         }
     }
 
@@ -210,6 +211,7 @@ mod tests {
             first_on_runner: Some(true),
         };
         let before = Baseline {
+            sha: String::new(),
             job: "a".into(),
             created_at: 0,
             started_at: Some(2),

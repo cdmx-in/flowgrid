@@ -142,6 +142,218 @@ async fn each_change_makes_one_run() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A step that always runs, and one that runs when something under `docs/` changed.
+pub(super) const CONDITIONAL: &str = "steps:\n  - name: test\n    image: alpine\n    run: 'true'\n  \
+    - name: docs\n    image: alpine\n    run: 'true'\n    when: {paths: docs/**}\n";
+
+/// Of the newest run, each step of the pipeline: its name and why it is left out.
+pub(super) async fn left_out(app: &App) -> anyhow::Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT name, skip_reason FROM steps \
+         WHERE run_id = (SELECT MAX(id) FROM runs) AND step_index > 0 ORDER BY step_index",
+    )
+    .fetch_all(&app.db)
+    .await?)
+}
+
+pub(super) fn all_run() -> Vec<(String, String)> {
+    vec![
+        ("test".into(), String::new()),
+        ("docs".into(), String::new()),
+    ]
+}
+
+pub(super) fn docs_left_out() -> Vec<(String, String)> {
+    let why = "no changed file matches docs/**";
+    vec![("test".into(), String::new()), ("docs".into(), why.into())]
+}
+
+#[tokio::test]
+async fn paths_are_compared_with_the_last_run_that_passed() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    edit(&fake, |d| {
+        for c in '1'..='9' {
+            d.files.insert(sha(c), CONDITIONAL.into());
+        }
+    });
+    cycle(&app).await?;
+    let push = |c: char| {
+        edit(&fake, |d| {
+            d.branches.insert("main".into(), sha(c));
+        });
+    };
+    let answer = |base: char, head: char, status: &str, file: &str| {
+        let body = serde_json::json!({"status": status, "files": [{"filename": file}]});
+        edit(&fake, |d| {
+            d.compares
+                .insert(format!("{}...{}", sha(base), sha(head)), body);
+        });
+    };
+    let compared = || {
+        let data = fake.data.lock().unwrap();
+        data.requests
+            .iter()
+            .filter(|r| r.contains("/compare/"))
+            .count()
+    };
+    let end = |c: char, state: &'static str| {
+        let app = app.clone();
+        async move {
+            sqlx::query("UPDATE runs SET state = ? WHERE sha = ?")
+                .bind(state)
+                .bind(sha(c))
+                .execute(&app.db)
+                .await
+        }
+    };
+
+    // Nothing has passed yet, so what changed is not known: every step runs, nothing is asked.
+    push('3');
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+    assert_eq!(compared(), 0);
+    end('3', "success").await?;
+
+    answer('3', '4', "ahead", "src/a.rs");
+    push('4');
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, docs_left_out());
+    // That one fails. The next push is compared with the last that passed, not with it.
+    end('4', "failure").await?;
+    answer('3', '5', "ahead", "docs/a.md");
+    push('5');
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+
+    // A rewritten branch: the list would miss what was undone.
+    answer('3', '6', "diverged", "src/a.rs");
+    push('6');
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+    // The forge cannot compare the two: the step runs, and the run is made all the same.
+    push('7');
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+    assert_eq!(compared(), 4);
+    assert_eq!(runs(&app).await?.len(), 5);
+
+    // A pull request is compared with the branch it is to be merged into.
+    answer('3', '8', "diverged", "src/a.rs");
+    edit(&fake, |d| {
+        d.pull_base = sha('3');
+        d.pulls
+            .insert(1, (sha('8'), "topic".into(), "new".into(), false));
+    });
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, docs_left_out());
+    // Only into the default branch. Another may hold a change of its own that has not reached
+    // it, and retargeting makes no new run.
+    let asked = compared();
+    answer('3', '9', "diverged", "src/a.rs");
+    edit(&fake, |d| {
+        d.pull_into = "release-1".into();
+        d.pulls
+            .insert(1, (sha('9'), "topic".into(), "newer".into(), false));
+    });
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+    assert_eq!(compared(), asked);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// A forge keeps one status per kind and commit, and two refs can hold one commit: a run that
+/// passed must not turn the commit green while the other has not.
+#[tokio::test]
+async fn one_ref_cannot_turn_a_commit_green_for_another() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    // Two branches, one commit: two runs.
+    let push = async |c: char| {
+        edit(&fake, |d| {
+            for name in ["main", "release-1"] {
+                d.branches.insert(name.into(), sha(c));
+            }
+        });
+        cycle(&app).await
+    };
+    let end = async |name: &str, c: char, state: &str| {
+        sqlx::query("UPDATE runs SET state = ? WHERE ref_name = ? AND sha = ?")
+            .bind(state)
+            .bind(name)
+            .bind(sha(c))
+            .execute(&app.db)
+            .await?;
+        cycle(&app).await
+    };
+    let shown = |c: char| {
+        let data = fake.data.lock().unwrap();
+        let last = data.statuses.iter().rfind(|s| s.0 == sha(c));
+        last.map(|s| s.1.clone()).unwrap_or_default()
+    };
+
+    // The other is still running, then fails.
+    push('3').await?;
+    end("release-1", '3', "success").await?;
+    assert_eq!(shown('3'), "pending");
+    end("main", '3', "failure").await?;
+    assert_eq!(shown('3'), "failure");
+
+    // It failed first.
+    push('4').await?;
+    end("main", '4', "failure").await?;
+    end("release-1", '4', "success").await?;
+    assert_eq!(shown('4'), "failure");
+    // What is recorded is the run's own status, so nothing is sent over and over.
+    let sent: String =
+        sqlx::query_scalar("SELECT status_sent FROM runs WHERE ref_name = ? AND sha = ?")
+            .bind("release-1")
+            .bind(sha('4'))
+            .fetch_one(&app.db)
+            .await?;
+    assert_eq!(sent, "success");
+    let before = fake.data.lock().unwrap().statuses.len();
+    cycle(&app).await?;
+    assert_eq!(fake.data.lock().unwrap().statuses.len(), before);
+
+    // Both pass, whichever is first: the green goes out once nothing holds it back.
+    push('5').await?;
+    end("release-1", '5', "success").await?;
+    assert_eq!(shown('5'), "pending");
+    end("main", '5', "success").await?;
+    assert_eq!(shown('5'), "success");
+    push('6').await?;
+    end("main", '6', "success").await?;
+    assert_eq!(shown('6'), "pending");
+    end("release-1", '6', "success").await?;
+    assert_eq!(shown('6'), "success");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skip_ci_builds_nothing_and_reports_nothing() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    edit(&fake, |d| {
+        d.messages
+            .insert(sha('3'), "docs: a typo\n\n[skip ci]".into());
+        d.branches.insert("main".into(), sha('3'));
+    });
+    cycle(&app).await?;
+    cycle(&app).await?;
+    assert_eq!(runs(&app).await?, [run("branch", "main", '3', "skipped")]);
+    let error: String = sqlx::query_scalar("SELECT error FROM runs")
+        .fetch_one(&app.db)
+        .await?;
+    assert_eq!(error, "[skip ci] in the commit message: nothing is built");
+    assert_eq!(left_out(&app).await?, []);
+    // No status at all: a check that is required stays unmet.
+    assert_eq!(fake.data.lock().unwrap().statuses, []);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn forks_bad_files_and_missing_files() -> anyhow::Result<()> {
     let (app, dir, fake) = connected(1).await?;

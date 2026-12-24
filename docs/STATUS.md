@@ -62,7 +62,7 @@ An MCP client other than the inspector. No security audit of these parts.
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Bitbucket Cloud | Paste an access token and a read-only clone token (both sealed; runners get only the clone token), pick repositories, polling of branches, tags and open pull requests, one run per change, build status (in progress, successful, failed), fork pull requests `skipped`, the clone token as the clone credential. Same polling code as GitHub (`server/poll.rs`), one `Repo` type in `server/repo.rs` for what differs. Polling is no faster than 700 requests an hour allow. Branches, tags and pull requests are three requests per round: the git `info/refs` design in PLAN.md is **not** built |
 | Webhooks | `POST /api/v1/hooks/<key>` for both forges: per-repository secret, signature checked in constant time before anything is parsed, 1 MiB cap, and then only an immediate fetch of that repository through the poller's code path. Registered through the forge's API when a repository is connected (and retried hourly for those without), removed by *Disconnect*. Only with an `https` `--external-url`. A repository whose hook has delivered is polled every 15 minutes (GitHub) or hour (Bitbucket) instead of every `--poll-secs`, and goes back to the fast rate when the hook is removed or misses a change |
-| Pipeline file | `.flowgrid.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `flowgrid lint`. **`when` filters are not built** |
+| Pipeline file | `.flowgrid.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `flowgrid lint`, `when` run conditions and `[skip ci]` ([what was verified](#run-conditions-what-was-verified)) |
 | Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.flowgrid.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
 | Jenkins importer | `flowgrid migrate jenkins` and Admin > Integrations > Jenkins import (`/mgmt/integrations/jenkins`, admins only): a read-only client, a safe reader of `config.xml`, a reader of declarative Jenkinsfiles that never runs Groovy, a class and coded findings per job, a draft `.flowgrid.yml` read back by the strict parser, a secret scanner, a six-step wizard that previews and then creates projects through the New project code, reports in Markdown and CSV. Eleven `jenkins_` tables, new crate `roxmltree` 0.21.2. Run once, read-only and from the command line, against a real Jenkins (225 jobs, with the first, less strict version of the rules, not repeated); the wizard never. See [MIGRATING_FROM_JENKINS.md](MIGRATING_FROM_JENKINS.md) |
 | Runner | `register` and `run`, Docker, optional `--runtime`, checkout of a commit, dependency cache volumes, built-in variables, labels, capacity, drain, cancel, cleanup, HTTP proxy, private CA |
@@ -856,7 +856,22 @@ internet traffic blocked at a firewall.
 - A commit without `.flowgrid.yml` creates no run.
 - A second direct dependency on the YAML parser (`granit-parser`, already used by
   `serde-saphyr`) refuses anchors, aliases and tags before deserialisation.
-- `when` filters, listed for v0.1 in PLAN.md section 3 but in no phase's checks, are not built.
+
+## Run conditions: what was verified
+
+`when` (`branch`, `tag`, `trigger`, `paths`) and `[skip ci]`, by the test suite, against the
+**fake** GitHub and Bitbucket: the parser and matcher, the warnings, the comparison base (the last
+passed run of the branch; the base of a pull request into the default branch), every case where the
+changed files are unknown, that a step left out is in no job, the runner's numbering of the steps
+that remain, and that a commit is not reported as passed while another run of the same kind on it
+has not passed.
+
+- **Not tried** against real GitHub or Bitbucket. The compare and diffstat routes are written from
+  their API descriptions.
+- **Not run:** a real runner executing a job with a step left out (no free Docker network). The
+  runner is unchanged: it gets a shorter list of steps.
+- The Jenkins importer does not turn a Jenkins `when` into this one.
+
 ## Known weaknesses
 
 - The AI assistant's redaction is a heuristic, and its answers can be wrong

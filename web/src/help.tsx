@@ -105,6 +105,8 @@ export function Help() {
           <li><code>image</code> needs <code>/bin/sh</code>. In real use, pin the image by digest.</li>
           <li><code>timeout</code> is optional, in <code>s</code>, <code>m</code> or <code>h</code>, and at most the server&rsquo;s limit (1 hour by default).</li>
           <li>Unknown keys, anchors, aliases, tags and files over 64 KiB are refused, with the line. <code>flowgrid lint</code> says the same before you push.</li>
+          <li><code>when</code> limits a step to branches, tags, triggers or changed paths, such as <code>when: {"{ branch: main, paths: src/** }"}</code>. All that it names must hold. A step left out says why on the run&rsquo;s page.</li>
+          <li>A commit message with <code>[skip ci]</code> or <code>[ci skip]</code> builds nothing: the run is listed as skipped, and no status is sent to GitHub or Bitbucket.</li>
           <li>Every step sees <code>CI=true</code>, <code>FLOWGRID_COMMIT</code>, <code>FLOWGRID_RUN_NUMBER</code>, <code>FLOWGRID_RUN_URL</code>, and by trigger <code>FLOWGRID_BRANCH</code> (branches and pull requests), <code>FLOWGRID_TAG</code> or <code>FLOWGRID_PR_NUMBER</code>. They are values, not text pasted into your script.</li>
         </ul>
       </Section>
