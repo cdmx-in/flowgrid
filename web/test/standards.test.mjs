@@ -76,6 +76,12 @@ test("the UI follows its own rules", () => {
         if (/^(var\(--shadow-[\w-]+\)|none)$/.test(m[1].trim())) continue;
         flag("shadow", f, at(m.index), around(m.index), `box-shadow: ${m[1].trim()}: only a token (--shadow-*) or none`);
       }
+      // Type: a size is one of the six --text-* tokens of style.css, never a length of its own.
+      for (const m of css.matchAll(/(?<![\w-])(font-size|font)\s*:\s*([^;}]+)/g)) {
+        const value = m[2].replace(/\s*!important\s*$/, "").trim();
+        if (m[1] === "font" ? value === "inherit" || /var\(--text-[\w-]+\)/.test(value) : /^(var\(--text-[\w-]+\)|inherit|0|100%)$/.test(value)) continue;
+        flag("type", f, at(m.index), around(m.index), `${m[1]}: ${value}: only the type scale (--text-*)`);
+      }
       // Space: a margin, a padding or a gap is a token, 0, auto, or a 1px. Not a length of its own.
       for (const m of css.matchAll(/(?<![\w-])(margin(?:-[a-z]+)*|padding(?:-[a-z]+)*|gap|row-gap|column-gap)\s*:\s*([^;}]+)/g)) {
         const bare = m[2].replace(/\b(?:calc|clamp|min|max)\((?:[^()]|\([^()]*\))*\)/g, (fn) => (/var\(--(space|gap|pad)/.test(fn) || /^(clamp|min|max)/.test(fn) ? "" : fn));
