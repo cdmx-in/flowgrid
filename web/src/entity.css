@@ -22,10 +22,12 @@
 .ent-tile > .avatar { width: 100%; height: 100%; border: 0; border-radius: 0; font-size: var(--text-2xl); }
 .ent-main { display: grid; gap: var(--space-2); min-width: 0; }
 .ent-titlerow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
-.ent-titlerow h1 { min-width: 0; font-size: var(--text-xl); line-height: 1.2; }
+.ent-titlerow h1 { min-width: 0; font-size: var(--text-xl); line-height: 1.2; overflow-wrap: anywhere; }
 .ent-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .ent-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: var(--text-md); line-height: 1.4; }
 .ent-meta li { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: break-word; }
+/* Labels wrap as whole chips. Only that row: elsewhere wrapping would leave the icon alone above a long value. */
+.ent-meta li:has(.tag) { flex-wrap: wrap; }
 .ent-meta .ico { width: 1rem; height: 1rem; opacity: 0.85; }
 .ent-meta time { color: var(--ink); }
 .ent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }

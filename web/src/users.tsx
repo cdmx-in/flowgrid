@@ -347,7 +347,7 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
           {user.id === me.id && <Chip tone="accent" icon="user">You</Chip>}
         </>}
         summary={<>
-          {user.name && <Meta icon="mail" title="Email">{user.email}</Meta>}
+          {user.name && <Meta icon="mail" title="Email"><span className="wrap">{user.email}</span></Meta>}
           <Meta icon="key" title="How they sign in">Signs in with {methods.join(", ")}</Meta>
           <Meta icon="clock">{user.last_login_at ? <>Last sign-in <Time at={user.last_login_at} relative /></> : "Never signed in"}</Meta>
           <Meta icon="calendar">{user.created_at ? <>Created <Time at={user.created_at} /></> : "Creation date not recorded"}</Meta>
