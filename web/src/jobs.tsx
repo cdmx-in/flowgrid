@@ -143,7 +143,7 @@ export function CancelButton({ job, done, text = "Cancel" }: { job: Pick<Job, "i
         {action.busy ? "Cancelling…" : text}
       </button>
       {action.error && <span className="jb-fail" role="alert">{action.error}</span>}
-      <ConfirmDialog open={asking} title={`Cancel ${name}?`} tone="danger" confirm="Cancel run" busy={action.busy} error={action.error}
+      <ConfirmDialog open={asking} title={`Cancel ${name}?`} tone="danger" confirm="Cancel run" keep="Keep it running" busy={action.busy} error={action.error}
         onClose={() => setAsking(false)}
         onConfirm={() => void action.run(async () => { await api(`/runs/${job.id}/cancel`, {}); await done(); }).then(() => setAsking(false))}>
         <p>A queued run is cancelled at once. A running one is stopped when its runner next hears from the server.</p>
