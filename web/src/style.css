@@ -821,15 +821,19 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 /* Header: what is going on right now. */
 .jb-summary { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; color: var(--muted); }
 .jb-summary strong { color: var(--bright); font-variant-numeric: tabular-nums; }
-.jb-live { display: inline-flex; align-items: center; gap: var(--space-2); }
+.jb-live { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+.jb-summary strong { font-size: var(--text-md); }
 .jb-dot { width: 0.6rem; height: 0.6rem; border-radius: var(--radius-pill); background: var(--tone); flex: none; }
 .jb-live.is-live .jb-dot { animation: jb-pulse 2s ease-in-out infinite; }
 
-/* Filters. */
-.jb-chips { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-2); margin-bottom: var(--space-3); }
-.jb-chip[aria-pressed="true"] { --bg: color-mix(in srgb, var(--accent) 14%, transparent); --bd: var(--accent); --bd-hover: var(--accent); }
-.jb-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.jb-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: var(--space-2); margin-bottom: var(--space-4); align-items: center; }
+/* Filters. Each state chip has the colour of its runs: a dot, the count, and the edge when it is chosen. */
+.jb-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.jb .t-all { --tone: var(--accent); }
+.jb-chip { padding-inline: var(--space-3); }
+.jb-chip[aria-pressed="true"] { --bg: color-mix(in srgb, var(--tone) 16%, transparent); --bd: var(--tone); --bd-hover: var(--tone); }
+.jb-count { color: color-mix(in srgb, var(--tone) 70%, var(--ink)); font-variant-numeric: tabular-nums; }
+.jb-count.zero { color: var(--muted); }
+.jb-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: var(--space-2); margin-bottom: var(--space-3); align-items: center; }
 /* A filter value says what it is ("All projects", "Last 24 hours") and "Name: value" does not fit a column:
    the name is for screen readers only. */
 .jb-bar .select-value { margin-left: 0; }
@@ -838,17 +842,14 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-fresh { min-height: 0; }
 .jb-new { margin: 0 0 var(--space-3); border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
 
-/* The list. */
-.jb-h { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-5) 0 var(--space-2); }
-.jb-n { color: var(--muted); border: 1px solid var(--edge); border-radius: var(--radius-sm); padding: 0 var(--space-2); font-variant-numeric: tabular-nums; }
-.jb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+/* The list: one panel for a day, a line between runs. */
+.jb-h { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0 var(--space-2); font-size: var(--text-md); }
+.jb-n { color: var(--muted); border: 1px solid var(--edge); border-radius: var(--radius-sm); padding: 0 var(--space-2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.jb-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); overflow: clip; }
 .jb-head { display: none; }
-.jb-row {
-  display: grid; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4); min-width: 0;
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1);
-  border-left: 3px solid var(--tone, var(--line));
-}
-.jb-row:hover { border-color: var(--line-strong); box-shadow: var(--shadow-2); }
+.jb-row { display: grid; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); min-width: 0; border-left: 3px solid var(--tone, var(--line)); }
+.jb-row + .jb-row { border-top: 1px solid var(--line); }
+.jb-row:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .jb-row > * { min-width: 0; }
 .jb-row[data-state="queued"] { --tone: var(--queued); }
 .jb-row[data-state="running"] { --tone: var(--warn); }
@@ -856,86 +857,96 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-row[data-state="failure"], .jb-row[data-state="timed_out"], .jb-row[data-state="lost"] { --tone: var(--bad); }
 .jb-row[data-state="cancelled"], .jb-row[data-state="skipped"] { --tone: var(--muted); }
 .jb-state { grid-area: state; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
-.jb-run { grid-area: run; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
-.jb-what { grid-area: what; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
-.jb-note { grid-area: note; margin: var(--space-0) 0 0; padding-left: var(--space-2); border-left: 3px solid var(--tone); color: var(--ink); overflow-wrap: anywhere; }
+.jb-run { grid-area: run; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+.jb-what { grid-area: what; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
+.jb-note { grid-area: note; margin: 0; padding-left: var(--space-2); border-left: 2px solid var(--tone); color: var(--ink); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .jb-note.t-bad { color: var(--bad); }
 .jb-runner { grid-area: runner; overflow-wrap: anywhere; }
 .jb-when { grid-area: when; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .jb-dur { grid-area: dur; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .jb-dur-label { color: var(--muted); }
 .jb-act { grid-area: act; display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; align-items: center; }
-.jb-act button { border-radius: var(--radius-md); }
+.jb-act:empty { display: none; }
+.jb-act button { min-height: 2rem; padding-inline: var(--space-3); }
 .jb-pill {
-  display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; font-weight: 600; font-size: var(--text-md);
+  display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; font-weight: 600; font-size: var(--text-sm); line-height: 1.6;
   color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); border-radius: var(--radius-md); padding: var(--space-0) var(--space-2) var(--space-0) var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); border-radius: var(--radius-md); padding: 0 var(--space-2);
 }
+.jb-pill .jb-ico { width: 0.875rem; height: 0.875rem; }
 .jb-pill.is-running .jb-ico { animation: jb-spin 1.8s linear infinite; }
 .jb-cancelling { color: var(--muted); font-size: var(--text-sm); }
-.jb-project { font-weight: 600; color: var(--bright); overflow-wrap: anywhere; }
-.jb-num { font-variant-numeric: tabular-nums; }
-.jb-trigger { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 600; max-width: 100%; }
+.jb-project { min-width: 0; font-weight: 600; color: var(--bright); overflow-wrap: anywhere; }
+.jb-num { flex: none; font-variant-numeric: tabular-nums; }
+.jb-trigger { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 500; min-width: 0; max-width: 100%; }
 .jb-sha { color: var(--muted); }
-.jb-msg { flex: 1 1 10rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jb-msg { min-width: 0; overflow-wrap: anywhere; }
 .jb-author { color: var(--muted); }
 .jb-runner-link { color: var(--ink); display: block; }
 .jb-runner-link span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jb-fail { color: var(--bad); }
-.jb-foot { margin: var(--space-4) 0 var(--space-2); text-align: center; }
+.jb-foot { margin: var(--space-3) 0 var(--space-2); text-align: center; font-size: var(--text-sm); }
 .jb-more { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: center; align-items: center; margin: var(--space-2) 0 var(--space-4); }
-.jb-more button { min-width: 10rem; min-height: 2.5rem; border-radius: var(--radius-md); }
+.jb-more button { min-width: 10rem; }
 .jb-error { padding: var(--space-4) var(--space-4); border: 1px solid var(--bad); border-radius: var(--radius-lg); background: var(--surface); display: grid; gap: var(--space-2); justify-items: start; }
 .jb-error p { margin: 0; color: var(--bad); overflow-wrap: anywhere; }
-.jb-error button, .jb .empty button { border-radius: var(--radius-md); min-height: 2.5rem; }
 .jb .empty { border-radius: var(--radius-lg); }
 .jb-skeleton { display: grid; gap: var(--space-2); }
 .jb-skel {
-  height: 4.4rem; border-radius: var(--radius-lg); border: 1px solid var(--line);
+  height: 2.75rem; border-radius: var(--radius-lg); border: 1px solid var(--line);
   background: linear-gradient(90deg, var(--surface), var(--raised), var(--surface)); background-size: 200% 100%;
   animation: jb-shimmer 1.4s linear infinite;
 }
 
-/* Narrow: one card per run. The widths are the page's, not the screen's: the menu may take room. */
-.jb-row { grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "state when" "run run" "what what" "note note" "runner dur" "act act"; }
-.jb-act { justify-content: stretch; }
-.jb-act button { flex: 1 1 auto; }
-.jb-msg { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; flex-basis: 100%; }
+/* Narrow: a short block for each run. The widths are the page's, not the screen's: the menu may take room. */
+.jb-row { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: var(--space-1);
+  grid-template-areas: "state when when" "run run run" "what what what" "note note note" "runner dur act"; }
 .jb-when { justify-self: end; }
 .jb-dur { justify-self: end; }
+.jb-bar input[type="search"] { grid-column: 1 / -1; }
 
-/* Middle: a line for the run and its times, a line for what it built, then the runner and the action. */
+/* Middle: the run and its times, then what it built, the runner and the action. Nothing wraps. */
 @container jb (min-width: 34rem) {
   .jb-sel { grid-column: auto; }
-  .jb-bar { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
+  .jb-bar { grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); }
+  .jb-bar input[type="search"] { grid-column: auto; }
   .jb-sel-pop { right: auto; min-width: 100%; width: max-content; max-width: min(24rem, calc(100cqw - 1rem)); }
-  .jb-row { grid-template-columns: 11rem minmax(0, 1fr) 6.5rem 6.5rem;
-    grid-template-areas: "state run when dur" "what what what what" "note note note note" "runner runner runner act"; }
-  .jb-act { justify-content: flex-end; }
-  .jb-act button { flex: 0 0 auto; }
+  .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0;
+    grid-template-areas: "state run when dur" ". what runner act" ". note note note"; }
   .jb-when, .jb-dur { justify-self: start; }
-  .jb-msg { white-space: nowrap; display: block; flex-basis: 10rem; }
+  .jb-run, .jb-what { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .jb-runner { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .jb-project { overflow: hidden; text-overflow: ellipsis; }
+  .jb-trigger { flex: none; max-width: 45%; }
+  .jb-trigger > span, .jb-msg, .jb-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jb-sha { flex: none; }
+  /* The author gives way before the message does. */
+  .jb-msg { flex: 1 1 8rem; }
+  .jb-author { min-width: 0; flex: 0 100 auto; }
+  /* A focus ring inside a cell that clips is drawn inside it. */
+  .jb-run a:focus-visible { outline-offset: -2px; }
 }
 
-/* Roomy: the runner and the action join the first line. */
-@container jb (min-width: 52rem) {
-  .jb-row { grid-template-columns: 11rem minmax(0, 1fr) 7.5rem 6.5rem 6.5rem auto;
-    grid-template-areas: "state run runner when dur act" "what what what what what what" "note note note note note note"; }
+/* Outside the query below: a container query cannot style its own container, which `.jb` is. */
+.has-act { --act: 5rem; }
+
+/* Wide: one line each, under a header of column names. Every row has the same tracks as the header, so they line up. */
+@container jb (min-width: 56rem) {
+  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 5fr) minmax(0, 6fr) minmax(0, 3fr) 6.5rem 8.5rem var(--act, 0px); column-gap: var(--space-3); }
+  /* 4px at the left: the panel's border and the row's coloured edge. */
+  .jb-head { display: grid; padding: 0 var(--space-3) var(--space-1); border-left: 4px solid transparent; border-right: 1px solid transparent; color: var(--muted); font-size: var(--text-sm); font-weight: 500; margin-top: var(--space-2); }
+  .jb-row { grid-template-areas: "state run what runner when dur act" ". note note note note note note"; }
 }
 
-/* Wide: one line each, under a header of column names. */
-@container jb (min-width: 68rem) {
-  .jb-head, .jb-row { grid-template-columns: 11rem 12rem minmax(0, 1fr) 8rem 6.5rem 9rem 5.5rem; }
-  .jb-head { display: grid; gap: 0 var(--space-3); padding: 0 var(--space-4) var(--space-1) var(--space-4); color: var(--muted); font-size: var(--text-sm); margin-top: var(--space-2); }
-  .jb-row { grid-template-areas: "state run what runner when dur act" "state run note note note note act"; }
-  .jb-msg { flex-basis: 8rem; }
+/* Too narrow for the author beside the message: the run's page names them. */
+@container jb (min-width: 56rem) and (max-width: 72rem) {
+  .jb-author { display: none; }
 }
 
 @media (max-width: 48rem), (pointer: coarse) {
   .jb button, .jb input { min-height: 2.75rem; }
   .jb-opt { min-height: 2.75rem; }
-  .jb-project, .jb-num { display: inline-flex; align-items: center; min-height: 2.75rem; }
+  .jb-project, .jb-num { display: inline-block; max-width: 100%; padding-block: var(--space-3); }
   .jb-num { min-width: 2.75rem; }
   .jb-runner-link { display: flex; align-items: center; min-height: 2.75rem; }
 }

@@ -71,6 +71,9 @@ export const CHIPS: Chip[] = [
   { key: "skipped", label: "Skipped", states: ["skipped"] },
 ];
 
+/** The colour of a chip: that of its states, and "all" for the chip of every state. */
+export const chipTone = (chip: Chip): Tone | "all" => (chip.states.length ? stateView(chip.states[0]!).tone : "all");
+
 export const chipOf = (key: string): Chip => CHIPS.find((c) => c.key === key) ?? CHIPS[0]!;
 
 /** Runs in these states, or in any when none are named, by the server's counts. */
