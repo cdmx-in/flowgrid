@@ -384,6 +384,8 @@ summary::-webkit-details-marker { display: none; }
 .explain-answer blockquote { padding-left: var(--space-3); border-left: 3px solid var(--line-strong); }
 .explain-answer blockquote code { white-space: pre-wrap; }
 .explain-answer summary { display: flex; align-items: center; min-height: var(--tap); padding: 0; }
+.explain-answer details:not([open]) summary::before { transform: rotate(-45deg); }
+.explain-answer details[open] summary::before { transform: rotate(45deg); }
 .explain-answer .code { margin: 0; padding: var(--space-3); white-space: pre-wrap; border-radius: var(--radius-lg); }
 .explain-by { font-size: 0.875rem; }
 .explain-facts { padding-left: var(--space-5); font-size: 0.875rem; color: var(--muted); }
