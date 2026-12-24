@@ -409,6 +409,8 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     {
         return Ok(None);
     }
+    // Kinds have no space in them, so no two refs make one scope.
+    let cache_scope = format!("{} {}", run.kind, run.ref_name);
     let mut env = vec![("FLOWGRID_RUN_NUMBER", run.number.to_string())];
     if let Some(url) = &app.external_url {
         env.push(("FLOWGRID_RUN_URL", format!("{url}/runs/{}", run.id)));
@@ -440,9 +442,14 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             commit: run.sha,
             depth: pipeline.depth,
             clone_token: String::new(),
-            // Any branch can write the project's cache: a poisoned one could steal a secret
-            // that only `main` is to have. Such a run gets none.
-            cache: if limited { Vec::new() } else { pipeline.cache },
+            // A run with a secret that only some refs are to have starts from nothing, whoever
+            // could write the cache.
+            cache: if limited || !run.gate.is_empty() {
+                Vec::new()
+            } else {
+                pipeline.cache
+            },
+            cache_scope,
             env: env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
             steps,
             artifact_max: app.artifacts.max,

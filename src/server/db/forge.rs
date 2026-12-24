@@ -251,6 +251,23 @@ pub async fn poll_result(
     Ok(n > 0)
 }
 
+/// What the forge calls the project's default branch, as last seen. `true`: a row was written.
+pub async fn default_branch(
+    c: &impl Conn,
+    access: &Access,
+    project: i64,
+    name: &str,
+) -> Result<bool> {
+    let n = Sql::new("UPDATE projects SET default_branch = ")
+        .bind(name)
+        .text(" WHERE id = ")
+        .bind(project)
+        .within_role(access, "id", Role::Admin)
+        .exec(c)
+        .await?;
+    Ok(n > 0)
+}
+
 /// The repository of a GitHub project was renamed: its name follows, unless somebody named the
 /// project otherwise. In a transaction.
 pub async fn github_renamed(

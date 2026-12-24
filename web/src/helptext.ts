@@ -3,7 +3,7 @@
 /** The pipeline file example of docs/GETTING_STARTED.md, word for word. */
 export const PIPELINE_EXAMPLE = `# .flowgrid.yml
 clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
-cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
+cache: [.cargo-home]       # optional. Kept for the next run of the same branch, tag or PR
 steps:                     # in order, each in its own container, stopping at the first failure
   - name: test
     image: rust:1-slim     # pin by digest in real use. Needs /bin/sh

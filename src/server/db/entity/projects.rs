@@ -12,6 +12,7 @@ pub struct Model {
     pub source_kind: String,
     pub ai_allowed: bool,
     pub security_gate: bool,
+    pub default_branch: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

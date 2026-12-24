@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::Duration;
 use tower::ServiceExt;
 
 const PIPELINE: &str = "steps:
@@ -197,6 +198,32 @@ async fn a_step_s_archive_is_stored_downloaded_and_removed() -> anyhow::Result<(
         1
     );
     std::fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+/// A runner is known before its bytes are read: its upload has the longer deadline, and needs
+/// no place among the bodies of strangers.
+#[tokio::test]
+async fn a_slow_upload_by_a_runner_is_not_cut_off() -> anyhow::Result<()> {
+    let mut s = setup().await?;
+    let app = std::sync::Arc::get_mut(&mut s.app).expect("only the test holds it");
+    app.limits.body = Duration::from_millis(100);
+    let every = u32::try_from(app.limits.arriving.available_permits())?;
+    let _taken = app.limits.arriving.clone().try_acquire_many_owned(every)?;
+    let data = packed("dist/app", b"built")?;
+    let (first, rest) = data.split_at(8);
+    let chunks = [first.to_vec(), rest.to_vec()];
+    let slow = futures_util::stream::unfold(chunks.into_iter(), |mut chunks| async move {
+        let chunk = chunks.next()?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Some((Ok::<_, std::io::Error>(chunk), chunks))
+    });
+    let path = format!("runs/1/steps/1/artifact?sha256={}", sha(&data));
+    let body = Body::from_stream(slow);
+    let (status, answer) = s
+        .call(&s.runner, "artifacts", &path, body, Some(data.len()))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
     Ok(())
 }
 
@@ -510,6 +537,65 @@ async fn a_project_over_its_limit_loses_its_oldest_archives_only() -> anyhow::Re
     s.set_limits(artifacts::Store::new(2, 0, 1, 30))?;
     artifacts::evict(&s.app, (1, "app"), 0, &HashSet::from([2])).await?;
     assert_eq!(s.files(), ["2.tar.gz"]);
+    std::fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+/// Other refs fill the project to its limit and take from each other: the newest files of the
+/// default branch, and of its newest run that passed, stay. Only the branch itself replaces them.
+#[tokio::test]
+async fn another_ref_cannot_push_out_the_default_branch_s_newest_files() -> anyhow::Result<()> {
+    let mut s = setup().await?;
+    // One MiB a project: two archives of 400 KiB fit, not three.
+    s.set_limits(artifacts::Store::new(2, 1, 1, 30))?;
+    sqlx::query("UPDATE projects SET default_branch = 'main'")
+        .execute(&s.app.db)
+        .await?;
+    let upload = async |s: &Setup, run: i64, kind: &str, name: &str| {
+        if run > 1 {
+            s.another_run().await?;
+        }
+        sqlx::query("UPDATE runs SET kind = ?, ref_name = ?, sha = id WHERE id = ?")
+            .bind(kind)
+            .bind(name)
+            .bind(run)
+            .execute(&s.app.db)
+            .await?;
+        let data = packed("a", &noise(run.cast_unsigned(), 400 * 1024))?;
+        let path = format!("runs/{run}/steps/1/artifact?sha256={}", sha(&data));
+        let length = Some(data.len());
+        let sent = s
+            .call(&s.runner, "", &path, Body::from(data), length)
+            .await?;
+        anyhow::Ok(sent.0)
+    };
+    let ended = async |s: &Setup, run: i64, state: &'static str| {
+        sqlx::query("UPDATE runs SET state = ? WHERE id = ?")
+            .bind(state)
+            .bind(run)
+            .execute(&s.app.db)
+            .await
+    };
+    assert_eq!(upload(&s, 1, "branch", "main").await?, StatusCode::OK);
+    ended(&s, 1, "success").await?;
+    assert_eq!(upload(&s, 2, "branch", "main").await?, StatusCode::OK);
+    ended(&s, 2, "failure").await?;
+    // The newest of main, and the newest that passed: no room is made of them for a branch.
+    assert_eq!(
+        upload(&s, 3, "branch", "topic").await?,
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+    assert_eq!(s.files(), ["1.tar.gz", "2.tar.gz"]);
+    // Now the newest passed: the older one can go.
+    ended(&s, 2, "success").await?;
+    assert_eq!(upload(&s, 4, "branch", "topic").await?, StatusCode::OK);
+    assert_eq!(s.files(), ["2.tar.gz", "3.tar.gz"]);
+    // A tag takes the branch's, not main's, though main's is older.
+    assert_eq!(upload(&s, 5, "tag", "v1").await?, StatusCode::OK);
+    assert_eq!(s.files(), ["2.tar.gz", "4.tar.gz"]);
+    // Main replaces its own.
+    assert_eq!(upload(&s, 6, "branch", "main").await?, StatusCode::OK);
+    assert_eq!(s.files(), ["4.tar.gz", "5.tar.gz"]);
     std::fs::remove_dir_all(s.dir)?;
     Ok(())
 }

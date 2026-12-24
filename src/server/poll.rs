@@ -501,7 +501,6 @@ async fn default_branch(app: &App, project: &Project, token: &str) -> Result<Str
 
 /// The check of the default branch's head, which is queued ahead of the changes: the first one,
 /// also when the check was switched on after the last push, and another when that is due.
-/// `default` is given the branch's name as soon as it is known.
 async fn check_head(
     app: &App,
     access: &Access,
@@ -509,12 +508,11 @@ async fn check_head(
     repo: &str,
     seen: &[Seen],
     token: &str,
-    default: &mut String,
+    default: &str,
 ) -> Result<(), Error> {
-    *default = default_branch(app, project, token).await?;
     let head = seen
         .iter()
-        .find(|s| s.kind == "branch" && s.name == *default);
+        .find(|s| s.kind == "branch" && s.name == default);
     let Some(head) = head else {
         return Ok(());
     };
@@ -568,13 +566,30 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
     {
         anyhow::bail!("the repository was renamed during the poll");
     }
-
+    // One lookup for the check and for the quota's column, which is written when something
+    // changed: runs follow changes, and their kept files follow runs.
     let mut default = String::new();
     let mut failed = None;
-    if project.security_gate {
-        let head = check_head(app, access, project, &name, &seen, &token, &mut default);
+    if differs || project.security_gate {
+        let head = async {
+            default = default_branch(app, project, &token).await?;
+            if differs {
+                db::forge::default_branch(&app.store, access, project.id, &default)
+                    .await
+                    .map_err(other)?;
+            }
+            if project.security_gate {
+                check_head(app, access, project, &name, &seen, &token, &default).await?;
+            }
+            Ok::<_, Error>(())
+        };
         match head.await {
             Ok(()) => {}
+            // Only the quota reads it here, so a forge that will not say stops no build:
+            // what is stored stays.
+            Err(error) if !project.security_gate => {
+                tracing::warn!(%error, project_id = project.id, "default branch not read");
+            }
             Err(error @ Error::RateLimited(_)) => return Err(error.into()),
             // The builds go on.
             Err(error) => failed = Some(anyhow::anyhow!("the default branch's check: {error}")),

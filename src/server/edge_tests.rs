@@ -59,6 +59,69 @@ async fn a_body_that_is_too_slow_is_let_go_on_every_kind_of_route() -> anyhow::R
 }
 
 #[tokio::test]
+async fn a_body_that_never_comes_is_let_go_whatever_the_method() -> anyhow::Result<()> {
+    let (mut app, dir) = test_app().await?;
+    only(&mut app).limits.body = Duration::from_millis(300);
+    // Nobody is signed in, and the route reads the body before it asks who calls.
+    let mut request = page("/api/v1/me", "")?;
+    *request.body_mut() = stalled();
+    let answer = within(5, async {
+        router(app.clone()).oneshot(request).await.unwrap()
+    })
+    .await;
+    assert_eq!(answer.status(), StatusCode::REQUEST_TIMEOUT);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn callers_not_yet_known_cannot_take_every_place() -> anyhow::Result<()> {
+    let (mut app, dir) = test_app().await?;
+    only(&mut app).limits.in_flight = Arc::new(Semaphore::new(3));
+    only(&mut app).limits.arriving = Arc::new(Semaphore::new(1));
+    let (_, cookie) = access_tests::user(&app, "boss", true).await?;
+    let held = tokio::spawn({
+        let app = app.clone();
+        async move {
+            let request = form("/api/v1/login", "", stalled()).unwrap();
+            router(app).oneshot(request).await
+        }
+    });
+    while app.limits.in_flight.available_permits() > 2 {
+        tokio::task::yield_now().await;
+    }
+    let ask = async |request| {
+        within(5, async {
+            router(app.clone()).oneshot(request).await.unwrap()
+        })
+        .await
+        .status()
+    };
+    // The next one is turned away at once, and takes no place.
+    for uri in ["/api/v1/login", "/api/v1/hooks/abc", "/api/v1/logout"] {
+        let code = ask(form(uri, "", stalled())?).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{uri}");
+    }
+    // A read is served, and the runner API, which refuses a stranger without waiting for it.
+    let code = ask(page("/api/v1/session", &cookie)?).await;
+    assert_eq!(code, StatusCode::OK);
+    let code = ask(form("/api/v1/runner/claim", "", stalled())?).await;
+    assert_ne!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(code.is_client_error(), "{code}");
+    // When it is done the place is free again.
+    held.abort();
+    let _ = held.await;
+    let login = r#"{"email":"a","password":"b"}"#;
+    assert_eq!(
+        ask(form("/api/v1/login", "", login)?).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(app.limits.arriving.available_permits(), 1);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_body_in_time_is_not_touched() -> anyhow::Result<()> {
     let (app, dir) = test_app().await?;
     let body = r#"{"email":"a","password":"b"}"#;

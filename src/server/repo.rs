@@ -118,7 +118,7 @@ impl Repo {
         }
     }
 
-    /// The branch the forge calls the default one. `""`: it has none yet.
+    /// The name of the default branch. Empty: it has none, or the forge did not say.
     pub async fn default_branch(&self, app: &App, token: &str) -> Result<String, Error> {
         Ok(match self {
             Repo::Github { id, .. } => app.github.repository(*id, token).await?.default_branch,

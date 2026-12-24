@@ -77,9 +77,10 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   is the proxy to the login limit and the audit log, and 50 failed logins from anyone lock
   everyone out for ten minutes. The proxy must add the client's address to the header
   (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
-- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, takes 30 s at most
-  for the head and for the body of a request, and keeps 256 live log streams at most. None of
-  these is a flag.
+- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, or when 256 are
+  waiting for a body from a caller it does not know yet. It takes 30 s at most for the head and
+  for the body of a request (10 minutes for a runner's upload of files), and keeps 256 live log
+  streams at most. None of these is a flag.
 - To run steps under a sandbox runtime, register it with the container daemon and start the
   runner with `--runtime runsc` (or `FLOWGRID_RUNTIME`).
   - **gVisor** must be registered with its host networking: `sudo runsc install -- --network=host`,
@@ -526,7 +527,7 @@ wizard has not been used against a real Jenkins.**
 ```yaml
 # .flowgrid.yml
 clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
-cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
+cache: [.cargo-home]       # optional. Kept for the next run of the same branch, tag or PR
 steps:                     # in order, each in its own container, stopping at the first failure
   - name: test
     image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
@@ -569,7 +570,7 @@ The server's limits:
 | Option (variable) | Default | What it sets |
 |---|---|---|
 | `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 and no more than `--artifact-project-mb`: the server does not start otherwise |
-| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed |
+| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed, but another branch, tag or PR never removes the default branch's newest |
 | `--artifact-store-mb` (`FLOWGRID_ARTIFACT_STORE_MB`) | 5120 | all stored archives together |
 | `--artifact-days` (`FLOWGRID_ARTIFACT_DAYS`) | 30 | how long one is kept. 0: until someone removes it |
 
@@ -739,8 +740,7 @@ Maintainers and admins manage them on the project's **Secrets** tab:
   added by URL has no branches or tags to
   list. To change the choice, type the value again. A limited secret of a project since
   disconnected from its forge cannot be replaced: delete it and add it again.
-- A run that is given a limited secret gets no build cache, in any of its steps, because any
-  branch can write the cache.
+- A run that is given a limited secret gets no build cache, in any of its steps.
 - Pull requests from forks get no secrets (they are not run at all).
 
 **Anyone who can change a pipeline that receives a secret can read it.** Printed values are

@@ -25,7 +25,7 @@ code), private source code, availability.
 | Repo writer | Push branches, change the pipeline file | Read secrets or deploy from a branch the environment does not allow |
 | Logged-in viewer or operator | Read, or trigger, within their projects | Touch other projects, read secret values, change settings, approve a deploy |
 | Code inside a container step (a dependency, an image) | Anything a container process can | Reach the runner, the container API, other jobs, the server's data |
-| Code inside a shell-executor job | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
+| Code inside a shell-executor job (**not built**) | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
 | Compromised runner | See the jobs, secrets and artifacts sent to it | See those of projects or environments it does not serve |
 | Reader of the database file or a backup | Read rows | Recover secret values or usable tokens |
 | Network attacker | Observe and replay | Steal tokens in transit, alter an artifact unnoticed |
@@ -37,7 +37,8 @@ compromised forge account that can push to a protected branch.
 
 Browser to server. Server to forge (outbound polling; the answers are untrusted input). Runner
 to server (outbound; the job payload carries secrets). Runner to step container. Container to
-host kernel. Runner to target host (shell executor: no boundary at all). Server to disk.
+host kernel. Runner to target host (deploys, **not built**: a shell executor would be no boundary at all).
+Server to disk.
 Server to a model endpoint, only if an admin switches the AI assistant on (the answers are
 untrusted input). Agent to server over MCP, with an API token (section 15).
 
@@ -64,7 +65,7 @@ Three rules follow:
 | Script injection through titles, branch names, parameters | **No string interpolation into commands, ever.** Values reach steps only as environment variables. The pipeline format has no expression language | 2 | Test with a hostile branch name and PR title |
 | Hostile pipeline file | Strict schema, unknown keys rejected, no anchors or aliases, size cap. No field exists for privileged mode, host mounts, host network or capabilities | 2 | Fuzz target, schema tests |
 | Job escapes its container | Section 4 | 1, 6 | Container inspection test, documented limits |
-| Untrusted code reaches a host through the shell executor | Section 4 | 4 | Dispatch tests on server and runner |
+| Untrusted code reaches a host through the shell executor (**not built**) | Section 4 | 4 | Dispatch tests on server and runner |
 | Secret theft | Section 5 | 3 | Tests in PLAN Phase 3 |
 | Fork PR abuse | Section 8 | 3 | Fork-flow test |
 | Unauthorised or tampered deploy | Section 12 | 4 | Tests in PLAN Phase 4 |
@@ -93,9 +94,9 @@ Three rules follow:
 | SSRF through notification URLs | Chat: only `https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…`, the host compared after parsing, no redirect followed. Mail: link-local, unspecified, multicast and the metadata host refused, plain text only to this host. WhatsApp: the host is fixed in the code (`graph.facebook.com`) and nobody types an address; the phone number ID that is part of the path is digits only, checked again when sending. Response bodies are never shown; of Meta's only `error.code` is read. [Details](#notifications) | Built, with Chat and mail | `only_a_chat_webhook_address_is_accepted`, `a_redirect_is_not_followed`, `a_channel_is_checked_when_it_is_made_and_when_it_is_changed` |
 | SSRF through notification URLs | Link-local and metadata addresses blocked by default, response bodies never shown | v0.2 | Test against 169.254.169.254 |
 | A hostile or compromised Jenkins (XXE, entity bombs, giant or deep input, hostile job names and scripts), a stolen Jenkins token, SSRF through the Jenkins address, secrets in scripts, YAML from outside | Section 14 | built (importer) | `jenkins::xml`, `client_tests`, `golden_tests`, `server::jenkins_tests`, `tests/jenkins_cli.rs`. Against a fake Jenkins, and one read-only run on a real one |
-| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits and a 30 s deadline for a body, a limit of 512 requests and 256 log streams at once, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
+| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits and a 30 s deadline for a body, a limit of 512 requests (256 of them may wait for a stranger's body) and 256 log streams at once, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
 | A viewer makes the server build a huge answer from run logs | A step's log may hold 10 MiB and a run has up to 33 steps, so the run page and the log stream cap what they read: the newest 256 KiB of a step, 2 MiB for all the steps of a response, 64 KiB per step and 256 KiB per tick for a stream, and each says how much it left out (`skipped`). The whole log of one step is a download, read 64 KiB at a time | 1 | `api::tests::a_run_page_over_huge_logs_stays_small` (33 steps of 10 MiB: 12.6 MB at most, down from 2 GiB), `the_live_stream_sends_a_log_in_pieces` |
-| A slow client holds the server | The head of a request must arrive in 30 s (`first_request_timeout`, `header_read_timeout`), all of its body in 30 s (408 for a route that reads it before it knows who calls), at most 512 requests are served at once (the next gets 503 and `Retry-After`; `/healthz` and `/readyz` are exempt), and at most 256 log streams are open | 1 | `edge_tests` |
+| A slow client holds the server | The head of a request must arrive in 30 s (`first_request_timeout`, `header_read_timeout`), all of its body in 30 s, whatever the method (408 for a route that reads it before it knows who calls; a runner's upload of files has 10 minutes), at most 512 requests are served at once (the next gets 503 and `Retry-After`; `/healthz` and `/readyz` are exempt), of which at most 256 may still be waiting for a body from anyone but a runner on its own routes, and at most 256 log streams are open. A stranger can still fill those 256, and then other writes, sign-in and webhooks get 503 while reads and runners go on: there is no count per address. A proxy that reads a body before passing it on, as nginx does, stops this | 1 | `edge_tests` |
 | Token leak | Tokens are random, stored only as hashes, scoped, expiring, and carry a recognisable prefix so secret scanners catch them | 3 | Database inspection test |
 | Build data reaching a language model, and what a model or an agent can do here | Section 15 | built (AI assistant, MCP) | `ai_tests.rs`, `mcp_tests.rs`, against a fake model server |
 | API token leaked in logs, URLs or repositories | The token is accepted only in `Authorization: Bearer`, never in a URL, body or cookie, so it is not in access logs by construction. The header is never logged, and no log line, error, audit row or response holds a secret. The format is `fgt_[0-9a-f]{12}_[0-9a-f]{64}` for secret scanners ([API.md](API.md#the-token)). A name that holds a whole token is refused | API | Tests scan the database file, every response, the audit rows and captured log output for a planted token |
@@ -177,7 +178,7 @@ them may be compromised, so both are treated as hostile.
 | A build puts its own program in the packing container (a link `c -> /bin` with `cache: [c]`) | A cache is mounted for packing only if its path is a plain directory reached through no link, which a first container, with no cache mounted, looks at; otherwise none is. A cache inside another is never mounted | `a_cache_is_mounted_only_on_a_plain_directory`, `a_cache_inside_another_is_not_mounted_for_packing`, `a_step_s_files_are_kept_and_downloaded` |
 | A hostile archive (`..`, absolute paths, links, devices, or one another `tar` reads differently) | The runner reads through what the container wrote before sending it, and the server reads through it again before storing it, because it does not trust the runner. Only plain files and directories below the archive, in every gzip member: GNU headers with a type, numbers in plain octal and no name prefix; no data for a directory or a second name of a file; nothing but zeros after the end; no pax or sparse entries; names of at most 4096 bytes and 128 deep; no path twice or below a file | `anything_that_could_leave_the_directory_is_refused`, `what_another_tar_would_read_differently_is_refused`, `a_stream_that_runs_out_of_room_is_refused`, `what_could_not_be_unpacked_is_refused`, `a_long_name_is_read_and_a_huge_one_refused`, `an_upload_that_is_not_what_it_says_leaves_nothing` |
 | Altered on the way or half sent | The runner sends the length and SHA-256; the server stores the bytes only if both match. The page shows the digest | `an_upload_that_is_not_what_it_says_leaves_nothing` |
-| Filling the disk | One step: `--artifact-max-mb` (100), both for the files and for the archive, and at most 10,000 files. One project: `--artifact-project-mb` (2048), past which its oldest archives are removed. All together: `--artifact-store-mb` (5120), counting uploads under way, one a step. An upload that would leave less than 1 GiB free is refused. Removed after `--artifact-days` (30). No room does not fail the step: the run says its files were not kept. The server does not start with a step limit above the project's | `the_size_of_one_archive_and_of_all_of_them_is_limited`, `a_project_over_its_limit_loses_its_oldest_archives_only`, `a_step_has_one_upload_under_way`, `the_counts_and_sizes_are_limits`, `a_server_with_no_room_is_told_apart_from_a_refusal`, `a_full_store_leaves_the_step_passed_and_says_so`, `a_step_may_not_keep_more_than_its_project_may`, `old_archives_go_except_those_still_needed` |
+| Filling the disk | One step: `--artifact-max-mb` (100), both for the files and for the archive, and at most 10,000 files. One project: `--artifact-project-mb` (2048), past which its oldest archives are removed; an upload of another ref never removes the default branch's newest ones (below). All together: `--artifact-store-mb` (5120), counting uploads under way, one a step. An upload that would leave less than 1 GiB free is refused. Removed after `--artifact-days` (30). No room does not fail the step: the run says its files were not kept. The server does not start with a step limit above the project's | `the_size_of_one_archive_and_of_all_of_them_is_limited`, `a_project_over_its_limit_loses_its_oldest_archives_only`, `another_ref_cannot_push_out_the_default_branch_s_newest_files`, `a_step_has_one_upload_under_way`, `the_counts_and_sizes_are_limits`, `a_server_with_no_room_is_told_apart_from_a_refusal`, `a_full_store_leaves_the_step_passed_and_says_so`, `a_step_may_not_keep_more_than_its_project_may`, `old_archives_go_except_those_still_needed` |
 | Another run, step or project is written to | Only the runner that holds the run, only for a step that is running and keeps files, once; checked again when the row is written, after the bytes have arrived. The file is named by the server's row ID; nothing from the runner or the build names a path on the server | `an_upload_that_is_not_what_it_says_leaves_nothing`, `a_step_that_ends_during_its_upload_stores_nothing` |
 | Read or removed by someone without the right | Downloading takes what reading the run takes (viewer, a session or a `read` token). Removing takes a maintainer and a session, and is in the audit log. Someone else's run answers as a missing one | `only_who_reads_the_run_downloads_and_only_a_maintainer_removes`, the role and leak matrices |
 | A download runs in the browser | Sent as `application/gzip` with `Content-Disposition: attachment`, a file name the server built, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` | `a_step_s_archive_is_stored_downloaded_and_removed` |
@@ -189,6 +190,11 @@ Not controlled:
   download them. Unpack them as an ordinary user: the permissions are as the build left them,
   setuid bits included.
 - The digest says the server holds what the runner sent. It does not say the build was honest.
+- What a push to another ref cannot push out of the project's limit is only the newest of the
+  default branch: the files of its newest run that kept any, and of its newest that passed. Its
+  older ones go like any others. If those newest leave no room, the other ref's files are not
+  kept. The default branch is the forge's, as the server last saw it when something changed; the
+  forge is asked at most once an hour. Age (`--artifact-days`) removes these files too.
 - Downloads are not written to the audit log.
 - A file that only another user may read (mode 600 and not root's) cannot be packed, since the
   packing container has no capabilities: it is left out, and the step's log names it. The
@@ -199,8 +205,9 @@ Not controlled:
 
 ## 4. Job isolation
 
-There are two executors. One isolates weakly, the other not at all. Both facts are stated here
-so nobody has to discover them.
+There is one executor, the container one, and it isolates weakly. A second, a shell executor, is
+planned for deploys, is **not built**, and would not isolate at all. Both facts are stated here so
+nobody has to discover them.
 
 ### Container executor (Docker or Podman), the default
 
@@ -233,6 +240,7 @@ What the design does:
 | **A runner sees the secrets of the jobs it runs** | A compromised runner leaks those secrets | Scope runners to projects. Never send secret-bearing jobs to a runner marked untrusted |
 | **A runner holds the registry logins of the runs it takes** | A compromised runner can pull whatever those logins can read | Only a runner limited to named projects is sent one. Give each login its own user that may only read |
 | **An image on a runner's daemon can be run by any project the runner serves**, private or not | See [Private images](#private-images-on-a-runner) | Give projects that must not share images runners with daemons of their own |
+| **A cache carries files from one run to a later one** | A push to any branch could plant files in what the default branch builds and keeps | A cache is one ref's: each branch, tag and pull request has its own, and runs started by hand share one. No run reads another's. So a new ref starts with an empty cache. A runner keeps 32 of a project's cache volumes and removes those unused the longest. CI: `a_cache_is_one_ref_s_and_a_project_keeps_only_so_many`, `each_ref_has_a_cache_of_its_own` |
 | **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither. Only `FROM scratch` and metadata-only images can be built in a step | See [below](#building-images-in-a-step) |
 | **Network egress is open by default** | A job can reach whatever the runner host can, including cloud metadata | Firewall the runner host. Require IMDSv2 with hop limit 1 on cloud VMs |
 
@@ -308,17 +316,21 @@ admin allows, on runners that never take fork pull requests, preferably together
 real loosening. `no-new-privileges`, seccomp and AppArmor stay. Until then, build such images
 on a host set aside for it.
 
-### Shell executor, opt-in
+### Shell executor: not built
 
-Steps run as ordinary processes on the runner's host. This is how a deploy reaches a target
-system, and how a build can use tools that only exist on one machine.
+**Nothing in this subsection exists.** No runner runs a step as a process on its host, and there
+is no flag, setting or assignment that turns that on. This is the design a shell executor has to
+meet before it ships. Do not rely on any of it today.
 
-**It is not a sandbox. A job on a shell runner is a shell on that host.** It can read every
-file the job user can read, reach every service the host can reach, and try to leave things
-behind. Assigning a project to a shell runner is the same decision as giving its committers an
-SSH login as the job user.
+Steps would run as ordinary processes on the runner's host: how a deploy would reach a target
+system, and how a build could use tools that only exist on one machine.
 
-Guardrails, all in v0.1:
+**It would not be a sandbox. A job on a shell runner is a shell on that host.** It could read
+every file the job user can read, reach every service the host can reach, and try to leave
+things behind. Assigning a project to a shell runner would be the same decision as giving its
+committers an SSH login as the job user.
+
+Guardrails it must ship with:
 
 | Guardrail | Detail |
 |---|---|
@@ -331,7 +343,7 @@ Guardrails, all in v0.1:
 | One job at a time | So one job cannot read another's environment, and cleanup can be thorough |
 | Clean start and finish | Minimal environment, a fresh per-job home and workspace, both deleted afterwards. Every process still owned by the job user is killed when the job ends |
 
-What the guardrails do not do: stop a job from misusing whatever the job user is allowed to do.
+What the guardrails would not do: stop a job from misusing whatever the job user is allowed to do.
 If the deploy needs root, give the job user one narrow `sudo` rule for one script that root
 owns. Do not put the job user in the `docker` group and call it unprivileged.
 
@@ -340,7 +352,7 @@ itself a privilege close to root. A runner host is a host you have handed to CI.
 nothing else to guard.
 
 Recommended production layout: server on its own host, container runners on build hosts with a
-rootless runtime, shell runners only on the targets they deploy to. Details in
+rootless runtime, and, once they exist, shell runners only on the targets they deploy to. Details in
 [ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
 
 v0.1 is **not** advertised as safe for hostile code. That claim needs microVM or gVisor
@@ -392,15 +404,15 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   or only for listed branch and tag patterns, which pull requests and runs started by hand
   never match. Changing the patterns needs the value again, so that a limited secret cannot be
   widened and printed. Anyone who can push can read an unlimited one. A name that is not set,
-  or not for this run, fails the step with the reason. Any branch can write the project's
-  cache, so a run that is given a limited secret gets none. Fork PRs get none (they are not
-  run).
+  or not for this run, fails the step with the reason. A run that is given a limited secret
+  gets no cache. Fork PRs get none (they are not run).
 - **In transit:** secrets go to the runner only when it claims the job, over TLS. A queued run
   holds the names only.
 - **On the runner host:** with the container executor, secrets become container environment
   variables: anyone with access to the runtime on that host can read them, and the runtime
-  keeps them in container metadata until the runner removes the container. With the shell
-  executor they are in the job process's environment, readable by the job user.
+  keeps them in container metadata until the runner removes the container. With the planned
+  shell executor (not built) they would be in the job process's environment, readable by the job
+  user.
 - **In memory and logs:** secrets live in a type whose debug output is `[redacted]`. A row type
   that carries a sealed secret (the GitHub App key, a hook secret, the Jenkins token, the log
   shipper's settings) has a written `Debug` that prints `[redacted]` for it, and so has each
@@ -835,7 +847,8 @@ not trusted for anything, so the logic above stays the single path. Details:
 | PR from a fork | **Only after a maintainer approves that exact commit** | **None** | Read-only | Untrusted container pool only |
 
 The table is the design. **Today:** pushes and same-repository PRs get project secrets as
-[section 5](#5-secrets) allows, a run given a limited one gets no cache, and a fork PR is
+[section 5](#5-secrets) allows, each ref has a cache of its own, a run given a limited secret
+gets none, and a fork PR is
 recorded as skipped and not run. Approval, environments and deploys are not built.
 
 - A PR run builds the PR's head commit with the pipeline file from that commit.
@@ -863,8 +876,8 @@ be edited by the pipeline:
 - Submodules are not fetched unless the project opts in on the server, because their URLs are
   attacker-controlled.
 - The checkout credential is never written to `.git/config`.
-- With the container executor the clone runs in a container. With the shell executor it runs
-  the host's `git` as the job user, with the same settings.
+- With the container executor the clone runs in a container. The planned shell executor (not
+  built) would run the host's `git` as the job user, with the same settings.
 - Deploy jobs do not clone at all. They receive the artifact.
 
 **Run conditions are not a security boundary.** `when` and `[skip ci]` are in the repository, so
@@ -973,6 +986,9 @@ for untrusted code.
 
 ## 12. Deploying to end systems
 
+**Not built.** There are no environments, no `deploy:` entries (the parser refuses the key) and
+no shell executor. This section is the design they have to meet.
+
 A deploy is the most dangerous thing Flowgrid does: it runs a script from a repository on a
 production host. The controls are few and each is server-side.
 
@@ -1002,7 +1018,7 @@ What this does not cover:
 ## 13. Known gaps accepted for v0.1
 
 - Not safe for hostile code on a shared kernel (section 4).
-- The shell executor is no isolation at all (section 4).
+- The planned shell executor (not built) would be no isolation at all (section 4).
 - Nothing walls off the projects of one runner from the images on its daemon, and the server
   cannot see which daemon a runner uses (section 4).
 - Image builds with `RUN` are not possible in a step (section 4).
@@ -1183,7 +1199,7 @@ tab, and that list is where to watch for it.
 |---|---|---|
 | A pipeline file skips the check or ignores its failure | The steps are the server's; the run is queued before the file is read | `nothing_in_the_repository_turns_the_check_off_or_green` |
 | A commit message asks out of the check | `[skip ci]` skips the build alone | `skip_ci_skips_the_build_and_not_the_check` |
-| A check reads what nobody has reviewed, and is given the project's secrets or registry logins | A gate run is given neither, by any runner, one limited to the project included. Its own job lists no secret, keeps no files and has no cache | `a_check_gets_no_secret_and_no_registry_login` |
+| A check reads what nobody has reviewed, and is given the project's secrets, registry logins or a cache of a build | A gate run is given none of them, whatever its job says, by any runner, one limited to the project included. Its own job lists no secret and keeps no files | `a_check_gets_no_secret_no_registry_login_and_no_cache` |
 | Another run of the commit decides a check's status | A check's status is that of its newest run. It holds back no passed build | `a_check_holds_back_no_status` |
 | A file is padded past what Semgrep reads | Semgrep does not read a file over 1 MB (its own limit; with none, a few large bundles took more than a step's 2 GB and their commit could never pass). **Each such file is a High finding, `flowgrid.not-scanned`**, so a new one fails the check until a maintainer excepts it; that holds for every large file, images and data included. gitleaks still searches them for secrets | `a_file_too_large_to_scan_is_a_finding`; the pinned image on a repository of large files |
 | A file is too slow or cannot be read through | Semgrep gives a rule 30 seconds for a file. Such files, and those with a syntax error, are **counted and shown on the check, named in the step's log, and do not fail it** | `the_checks_scans_are_bounded_and_fetch_little`, `what_was_not_scanned_is_said_and_a_runners_words_are_not_published` |

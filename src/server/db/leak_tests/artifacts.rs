@@ -60,6 +60,23 @@ pub fn entries() -> Vec<Entry> {
                 .map(|r| f.pid(r.id as usize - 1))
                 .collect())
         }),
+        Entry::read("artifacts::of_default_branch", 1, |_f, a| async move {
+            // A fixture of its own: the runs are made runs of the default branch.
+            let g = Fixture::new().await?;
+            sqlx::query("UPDATE runs SET kind = 'branch', ref_name = 'main', sha = id")
+                .execute(g.pool())
+                .await?;
+            sqlx::query("UPDATE projects SET default_branch = 'main'")
+                .execute(g.pool())
+                .await?;
+            let mut seen = Vec::new();
+            for index in 0..3 {
+                for _ in artifacts::of_default_branch(&g.db, &a, g.pid(index), 0).await? {
+                    seen.push(g.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
         Entry::read("artifacts::ids", 1, |f, a| async move {
             Ok(artifacts::ids(&f.db, &a)
                 .await?

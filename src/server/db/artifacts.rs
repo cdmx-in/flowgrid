@@ -74,6 +74,35 @@ pub async fn stored_before(c: &impl Conn, access: &Access, before: i64) -> Resul
         .await
 }
 
+/// What an upload by the run `uploader` may not push out of a project's limit: the archives of
+/// the newest run of its default branch that kept any, and of the newest that passed. None if
+/// `uploader` is of that branch itself, or the branch is not known.
+pub async fn of_default_branch(
+    c: &impl Conn,
+    access: &Access,
+    project_id: i64,
+    uploader: i64,
+) -> Result<Vec<i64>> {
+    Sql::new(
+        "WITH kept AS (SELECT r.id AS id, r.state AS state FROM runs r \
+             JOIN projects p ON p.id = r.project_id \
+             WHERE r.kind = 'branch' AND r.ref_name = p.default_branch \
+               AND EXISTS (SELECT 1 FROM artifacts k WHERE k.run_id = r.id) \
+               AND NOT EXISTS (SELECT 1 FROM runs u WHERE u.kind = 'branch' \
+                   AND u.ref_name = p.default_branch AND u.id = ",
+    )
+    .bind(uploader)
+    .text(") AND r.project_id = ")
+    .bind(project_id)
+    .within(access, "r.project_id")
+    .text(
+        ") SELECT id FROM artifacts WHERE run_id IN \
+             (SELECT MAX(id) FROM kept UNION SELECT MAX(id) FROM kept WHERE state = 'success')",
+    )
+    .column(c)
+    .await
+}
+
 /// The bytes all stored archives take together, for the server's limit. A number only.
 pub async fn total(c: &impl Conn) -> Result<i64> {
     let total: Option<i64> = Sql::new("SELECT COALESCE(SUM(size), 0) FROM artifacts")

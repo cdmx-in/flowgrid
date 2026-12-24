@@ -231,13 +231,14 @@ async fn an_old_runner_is_not_told_of_files_only_a_step_left_out_keeps() -> anyh
     Ok(())
 }
 
-/// Whatever the job of a check holds, it is given no secret and no registry login, by a runner
-/// limited to the project too. After a restart its log is masked of nothing it was not given,
+/// Whatever the job of a check holds, it is given no secret, no registry login and no cache, by a
+/// runner limited to the project too. After a restart its log is masked of nothing it was not given,
 /// which would tell a guess from a miss.
 #[tokio::test]
-async fn a_check_gets_no_secret_and_no_registry_login() -> anyhow::Result<()> {
+async fn a_check_gets_no_secret_no_registry_login_and_no_cache() -> anyhow::Result<()> {
     const PASSWORD: &str = "not-a-real-registry-value";
-    const STEPS: &str = "steps:
+    const STEPS: &str = "cache: [target]
+steps:
   - {name: a, image: alpine, run: a, secrets: [TOKEN]}
   - {name: b, image: ghcr.io/acme/app, run: b}";
     let w = world().await?;
@@ -287,6 +288,7 @@ async fn a_check_gets_no_secret_and_no_registry_login() -> anyhow::Result<()> {
         };
         assert_eq!(job.steps[0].refused, why);
         assert_eq!(job.steps[1].login.is_some(), given, "{of}");
+        assert_eq!(!job.cache.is_empty(), given, "{of}");
 
         w.app.maskers.forget(job.run_id);
         let masker = step_secrets::masker(&w.app, &Access::system(), job.run_id).await?;
@@ -297,7 +299,7 @@ async fn a_check_gets_no_secret_and_no_registry_login() -> anyhow::Result<()> {
             assert!(job.masked().all(str::is_empty));
         }
     }
-    // Nor does the check's own job keep files or a cache.
+    // Nor does the check's own job ask to keep files or a cache.
     let own = gate::pipeline();
     assert!(own.cache.is_empty() && own.steps.iter().all(|s| s.artifacts.is_empty()));
     Ok(())

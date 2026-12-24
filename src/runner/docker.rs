@@ -34,6 +34,9 @@ const RUNNER_LABEL: &str = "flowgrid.runner";
 const RUN_LABEL: &str = "flowgrid.run";
 /// Caches outlive runs, so they do not carry [`RUNNER_LABEL`].
 const CACHE_LABEL: &str = "flowgrid.cache";
+/// Cache volumes a runner keeps of one project: past it, those unused the longest go.
+// ponytail: a count, not bytes: a cache has no size limit.
+const MAX_CACHES: usize = 32;
 pub struct Executor {
     docker: Docker,
     /// Value of the label that marks what this runner created, and may remove.
@@ -47,8 +50,10 @@ pub struct Executor {
     subnets: Vec<String>,
     memory: i64,
     nano_cpus: i64,
-    /// Where a step's kept files wait to be uploaded.
+    /// Where a step's kept files wait to be uploaded, and when each cache was last used.
     data_dir: PathBuf,
+    /// The cache volumes that the runs under way use, by run.
+    in_use: tokio::sync::Mutex<Vec<(i64, String)>>,
 }
 
 /// A step's output on its way to the server. Kept until the server has it.
@@ -213,6 +218,7 @@ impl Executor {
             memory: i64::from(options.memory_mb) * 1024 * 1024,
             nano_cpus: i64::from(options.cpus) * 1_000_000_000,
             data_dir: dir,
+            in_use: Default::default(),
         })
     }
 
@@ -301,6 +307,7 @@ impl Executor {
         if let Err(error) = self.remove_leftovers(Some(run_id)).await {
             tracing::error!(error = format!("{error:#}"), run_id, "cleanup failed");
         }
+        self.in_use.lock().await.retain(|(run, _)| *run != run_id);
         let mut finish = match outcome {
             Ok(state) => Finish {
                 state,
@@ -328,6 +335,83 @@ impl Executor {
         }
     }
 
+    /// The volumes of the job's cache directories: one for each, of this runner, project and
+    /// ref. Then the project's volumes past [`MAX_CACHES`] are removed.
+    async fn caches<'a>(&self, job: &'a Job) -> anyhow::Result<Vec<(String, &'a String)>> {
+        let mut volumes = Vec::new();
+        if job.cache.is_empty() {
+            return Ok(volumes);
+        }
+        // Held to the end, so that no other run removes a volume while this one takes it.
+        let mut in_use = self.in_use.lock().await;
+        let used = self.data_dir.join("caches");
+        for path in &job.cache {
+            let name = cache_name(&self.owner, job.project_id, &job.cache_scope, path);
+            self.docker
+                .create_volume(VolumeCreateRequest {
+                    name: Some(name.clone()),
+                    labels: Some(HashMap::from([(
+                        CACHE_LABEL.to_owned(),
+                        self.owner.clone(),
+                    )])),
+                    ..Default::default()
+                })
+                .await
+                .context("cannot create a cache")?;
+            // The file's time says when the volume was last used.
+            if let Err(error) =
+                std::fs::create_dir_all(&used).and_then(|()| std::fs::write(used.join(&name), ""))
+            {
+                tracing::warn!(%error, %name, "cannot note that a cache was used");
+            }
+            in_use.push((job.run_id, name.clone()));
+            volumes.push((name, path));
+        }
+        if let Err(error) = self.trim_caches(job.project_id, &in_use).await {
+            tracing::warn!(error = format!("{error:#}"), "cannot remove old caches");
+        }
+        Ok(volumes)
+    }
+
+    /// Only volumes this runner made for this project, by name, and none that a run uses.
+    async fn trim_caches(&self, project: i64, in_use: &[(i64, String)]) -> anyhow::Result<()> {
+        let label = format!("{CACHE_LABEL}={}", self.owner);
+        let filters = HashMap::from([("label", vec![label])]);
+        let listed = self
+            .docker
+            .list_volumes(Some(
+                ListVolumesOptionsBuilder::new().filters(&filters).build(),
+            ))
+            .await?;
+        let prefix = format!("flowgrid-cache-{}-{project}-", self.owner);
+        let used = self.data_dir.join("caches");
+        // A volume never noted, as one of an earlier version, counts as the oldest.
+        let mut mine: Vec<_> = listed
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|volume| volume.name)
+            .filter(|name| name.starts_with(&prefix))
+            .map(|name| {
+                let at = std::fs::metadata(used.join(&name)).and_then(|m| m.modified());
+                (at.ok(), name)
+            })
+            .collect();
+        mine.sort();
+        let over = mine.len().saturating_sub(MAX_CACHES);
+        let idle = mine
+            .into_iter()
+            .filter(|(_, name)| !in_use.iter().any(|(_, held)| held == name));
+        for (_, name) in idle.take(over) {
+            let options = None::<bollard::query_parameters::RemoveVolumeOptions>;
+            match self.docker.remove_volume(&name, options).await {
+                Ok(()) => drop(std::fs::remove_file(used.join(&name))),
+                Err(error) => tracing::warn!(%error, %name, "cannot remove a cache"),
+            }
+        }
+        Ok(())
+    }
+
     async fn steps(
         &self,
         server: &Server,
@@ -353,28 +437,7 @@ impl Executor {
             .await
             .context("cannot create the run's workspace")?;
 
-        // One volume per project and directory, on this runner only.
-        let mut volumes = Vec::new();
-        for path in &job.cache {
-            let name = format!(
-                "flowgrid-cache-{}-{}-{}",
-                self.owner,
-                job.project_id,
-                short_hash(path.as_bytes())
-            );
-            self.docker
-                .create_volume(VolumeCreateRequest {
-                    name: Some(name.clone()),
-                    labels: Some(HashMap::from([(
-                        CACHE_LABEL.to_owned(),
-                        self.owner.clone(),
-                    )])),
-                    ..Default::default()
-                })
-                .await
-                .context("cannot create a cache")?;
-            volumes.push((name, path));
-        }
+        let volumes = self.caches(job).await?;
 
         let mut env = clone::env();
         env.extend(clone::credential(&job.repo_url, &job.clone_token));
@@ -1116,11 +1179,22 @@ fn run_subnets(range: &str) -> anyhow::Result<Vec<String>> {
 }
 
 fn short_hash(data: &[u8]) -> String {
+    let mut hash = hex_sha256(data);
+    hash.truncate(8);
+    hash
+}
+
+fn hex_sha256(data: &[u8]) -> String {
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
-    digest.as_ref()[..4]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A cache volume is one ref's. All of the hash: whoever pushes chooses the ref's name, and
+/// must not find one that lands on another ref's volume.
+fn cache_name(owner: &str, project: i64, scope: &str, path: &str) -> String {
+    // Neither a ref's name nor a path holds a NUL.
+    let hash = hex_sha256(format!("{scope}\0{path}").as_bytes());
+    format!("flowgrid-cache-{owner}-{project}-{hash}")
 }
 
 /// The server no longer wants this run from us.
@@ -1199,6 +1273,7 @@ mod tests {
                 memory: 0,
                 nano_cpus: 0,
                 data_dir: std::path::PathBuf::new(),
+                in_use: Default::default(),
             };
             // Never asked anything: there is no log to send.
             let server = Server {
@@ -1322,6 +1397,7 @@ mod tests {
             memory: 0,
             nano_cpus: 0,
             data_dir: std::path::PathBuf::new(),
+            in_use: Default::default(),
         };
         let server = Server {
             client: super::super::client(&addresses[1], None)?,
@@ -1340,6 +1416,7 @@ mod tests {
             depth: 1,
             clone_token: String::new(),
             cache: Vec::new(),
+            cache_scope: String::new(),
             env: Vec::new(),
             artifact_max: 1 << 20,
             steps: vec![JobStep {
@@ -1444,6 +1521,7 @@ mod tests {
             memory: 0,
             nano_cpus: 0,
             data_dir: std::path::PathBuf::new(),
+            in_use: Default::default(),
         };
         let server = Server {
             client: super::super::client(&addresses[1], None)?,
@@ -1458,6 +1536,7 @@ mod tests {
             depth: 1,
             clone_token: TOKEN.to_owned(),
             cache: Vec::new(),
+            cache_scope: String::new(),
             env: Vec::new(),
             artifact_max: 1 << 20,
             steps: vec![JobStep {
@@ -1596,6 +1675,95 @@ mod tests {
             "a step with its own env (zscan, qa-sephire) mounts none, \
              so a symlink in a cache cannot shadow a program it runs"
         );
+    }
+
+    /// A volume's name is one ref's, and of a project's volumes only so many are kept: the
+    /// least used go, never one a run holds, never another project's.
+    #[tokio::test]
+    async fn a_cache_is_one_ref_s_and_a_project_keeps_only_so_many() -> anyhow::Result<()> {
+        let name = |scope| super::cache_name("1-ab", 7, scope, "target");
+        assert_ne!(name("branch main"), name("branch evil"));
+        assert_ne!(name("branch main"), name("tag main"));
+        assert_eq!(name("branch main"), name("branch main"));
+
+        let dir = std::env::temp_dir().join(format!("flowgrid-caches-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("caches"))?;
+        // One of an earlier version, never noted, then `old-0` the longest unused. One of
+        // project 71, which is not project 7.
+        let mine = |n: &str| format!("flowgrid-cache-1-ab-7-{n}");
+        let other = "flowgrid-cache-1-ab-71-old".to_owned();
+        let mut listed = vec![other, mine("earlier"), mine("held")];
+        for i in 0..super::MAX_CACHES {
+            listed.push(mine(&format!("old-{i}")));
+        }
+        for (age, volume) in listed
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v != mine("earlier"))
+        {
+            let file = std::fs::File::create(dir.join("caches").join(volume))?;
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(age as u64))?;
+        }
+        listed.push(name("branch main"));
+        let volumes: Vec<_> = listed
+            .iter()
+            .map(|name| {
+                serde_json::json!({"Name": name, "Driver": "local", "Mountpoint": "/",
+                "Labels": {}, "Scope": "local", "Options": {}})
+            })
+            .collect();
+        let removed = Arc::new(Mutex::new(Vec::new()));
+        let seen = removed.clone();
+        let daemon = axum::Router::new().fallback(move |method: Method, uri: Uri| {
+            let (seen, volumes) = (seen.clone(), volumes.clone());
+            async move {
+                let path = uri.path();
+                if method == Method::DELETE {
+                    let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                    seen.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(name);
+                    (StatusCode::NO_CONTENT, String::new())
+                } else if path.ends_with("/create") {
+                    let made = serde_json::json!({"Name": "v", "Driver": "local",
+                        "Mountpoint": "/", "Labels": {}, "Scope": "local", "Options": {}});
+                    (StatusCode::CREATED, made.to_string())
+                } else {
+                    let list = serde_json::json!({"Volumes": volumes, "Warnings": []});
+                    (StatusCode::OK, list.to_string())
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move { axum::serve(listener, daemon).await });
+        let executor = Executor {
+            docker: Docker::connect_with_http(&address, 5, bollard::API_DEFAULT_VERSION)?,
+            owner: "1-ab".to_owned(),
+            stop_grace: 1,
+            step_timeout: Duration::from_secs(60),
+            allow_local_images: true,
+            runtime: None,
+            subnets: Vec::new(),
+            memory: 0,
+            nano_cpus: 0,
+            data_dir: dir.clone(),
+            in_use: tokio::sync::Mutex::new(vec![(2, mine("held"))]),
+        };
+        let job: Job = serde_json::from_value(serde_json::json!({
+            "run_id": 1, "project_id": 7, "repo_url": "", "commit": "", "depth": 1,
+            "clone_token": "", "cache": ["target"], "cache_scope": "branch main",
+            "env": [], "steps": [],
+        }))?;
+        let got = executor.caches(&job).await?;
+        assert_eq!(got[0].0, name("branch main"));
+        // MAX_CACHES + 3 of project 7: the run's own, `held` and the old ones.
+        assert_eq!(
+            *removed.lock().unwrap_or_else(PoisonError::into_inner),
+            [mine("earlier"), mine("old-0"), mine("old-1")]
+        );
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

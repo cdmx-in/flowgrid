@@ -190,6 +190,9 @@ CREATE TABLE projects (
   -- Whether the server makes a security run for every new commit (a forge project only). Only an
   -- admin changes it.
   security_gate INTEGER NOT NULL DEFAULT 0 CHECK (security_gate IN (0, 1)),
+  -- The forge's default branch, as the poller last saw it: its newest kept files are not pushed
+  -- out by another ref's. '': not known, or a project by URL.
+  default_branch TEXT NOT NULL DEFAULT '',
   UNIQUE (id, source_kind)
 ) STRICT;
 

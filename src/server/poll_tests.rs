@@ -78,6 +78,11 @@ async fn each_change_makes_one_run() -> anyhow::Result<()> {
     cycle(&app).await?;
     cycle(&app).await?;
     assert_eq!(runs(&app).await?, []);
+    // Whose kept files no other ref may push out.
+    let default: String = sqlx::query_scalar("SELECT default_branch FROM projects")
+        .fetch_one(&app.db)
+        .await?;
+    assert_eq!(default, "main");
 
     // Two pushes between two polls: the newest commit only.
     edit(&fake, |d| {

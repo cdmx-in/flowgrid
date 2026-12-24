@@ -53,7 +53,7 @@ pub struct App {
 pub struct Repo {
     pub id: i64,
     pub full_name: String,
-    /// Empty when the answer did not name one.
+    /// Empty: the forge did not say.
     pub default_branch: String,
 }
 
@@ -332,7 +332,6 @@ struct RawRepos {
 struct RawRepo {
     id: i64,
     full_name: String,
-    #[serde(default)]
     default_branch: Option<String>,
 }
 
@@ -358,7 +357,7 @@ pub fn repos(body: &[u8]) -> Result<Vec<Repo>, String> {
         .map(|r| Repo {
             id: r.id,
             full_name: r.full_name,
-            default_branch: r.default_branch.unwrap_or_default(),
+            default_branch: text(&r.default_branch.unwrap_or_default(), 255),
         })
         .collect())
 }
@@ -535,7 +534,7 @@ pub mod bitbucket {
         Some(Repo {
             uuid: uuid(&r.uuid)?,
             full_name: valid_full_name(&r.full_name).then_some(r.full_name)?,
-            default_branch: r.mainbranch.map(|b| b.name).unwrap_or_default(),
+            default_branch: r.mainbranch.map(|b| text(&b.name, 255)).unwrap_or_default(),
         })
     }
 

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 /// Bump on any incompatible change. Upgrade the server first: it speaks only this version, so an
 /// older runner is refused (426) until it is upgraded. 4: a step's secrets, which a runner of 3
 /// would have left out and printed unmasked, and its `artifacts:`. 5: a step's registry login,
-/// which a runner of 4 would pull with and not mask.
+/// which a runner of 4 would pull with and not mask, and the ref a cache is for.
 pub const VERSION: u32 = 5;
 pub const VERSION_HEADER: &str = "flowgrid-protocol";
 
@@ -58,6 +58,9 @@ pub struct Job {
     pub clone_token: String,
     /// Directories below the workspace kept between runs.
     pub cache: Vec<String>,
+    /// What kind of ref the run builds, and its name. Runs of different refs share no cache.
+    #[serde(default)]
+    pub cache_scope: String,
     /// Added to every step's environment.
     pub env: Vec<(String, String)>,
     /// The steps after the checkout, which is step 0.

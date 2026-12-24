@@ -441,6 +441,33 @@ async fn a_run_with_a_limited_secret_has_no_cache() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The runner keeps a cache for each of these: a branch never reads what another ref wrote.
+#[tokio::test]
+async fn each_ref_has_a_cache_of_its_own() -> anyhow::Result<()> {
+    let w = world().await?;
+    let mut scopes = vec![w.claim().await?.cache_scope];
+    for (kind, ref_name) in [
+        ("branch", "main"),
+        ("branch", "v1"),
+        ("tag", "v1"),
+        ("pr", "1"),
+    ] {
+        w.push(kind, ref_name, STEPS).await?;
+        scopes.push(
+            queue::claim(&w.app, 1)
+                .await?
+                .expect("a run")
+                .job
+                .cache_scope,
+        );
+    }
+    assert_eq!(
+        scopes,
+        ["manual ", "branch main", "branch v1", "tag v1", "pr 1"]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_missing_secret_fails_its_step_with_the_reason() -> anyhow::Result<()> {
     let w = world().await?;
