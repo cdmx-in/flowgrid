@@ -24,6 +24,7 @@ import { Health } from "./health";
 import { logRoute } from "./auditlib";
 import { Help } from "./help";
 import { Home } from "./home";
+import { AiSettings } from "./ai";
 import { JenkinsPage } from "./jenkins-page";
 import { JobsPage } from "./jobs";
 import { BitbucketPage, GithubHandoff, GithubPage, Login, ProjectPage, Setup } from "./pages";
@@ -111,6 +112,8 @@ function Page({ path, me }: { path: string; me: Me }): ReactNode {
     case "sso-edit": return <SsoProviderPage key={params.id} id={params.id!} />;
 
     case "jenkins": return <JenkinsPage me={me} />;
+
+    case "ai": return <AiSettings />;
 
     case "log-shipping": return <LogShipping me={me} />;
 

@@ -725,6 +725,7 @@ pub struct ProjectDetail {
     pub registered: bool,
     pub delivered: bool,
     pub baselined: bool,
+    pub ai_allowed: bool,
 }
 
 pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<ProjectDetail>> {
@@ -738,7 +739,7 @@ pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<P
                 COALESCE(pl.hook_error, '') AS hook_error, \
                 COALESCE(h.forge_hook_id != '', 0) AS registered, \
                 COALESCE(h.last_delivery_at > 0, 0) AS delivered, \
-                COALESCE(pl.baselined, 0) AS baselined \
+                COALESCE(pl.baselined, 0) AS baselined, p.ai_allowed AS ai_allowed \
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN project_url_sources s ON s.project_id = p.id \

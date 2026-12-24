@@ -360,6 +360,8 @@ summary::-webkit-details-marker { display: none; }
 .card summary { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; min-height: var(--tap); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); }
 .card summary strong { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .card .body { display: grid; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); justify-items: start; }
+/* The AI assistant's settings. */
+.ai-form { max-width: 40rem; }
 /* The run page's timing panel. */
 .card.timing { margin-bottom: var(--space-4); }
 .timing .body { justify-items: stretch; }

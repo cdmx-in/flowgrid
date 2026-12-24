@@ -124,6 +124,7 @@ const F_SETTINGS: &[Field] = &[
     f("name", "Name", V::Text),
     f("repo_url", "Repository", V::Text),
     f("labels", "Runner labels", V::List),
+    f("ai_allowed", "AI assistant allowed", V::Bool),
 ];
 const F_PIPELINE: &[Field] = &[
     f("pipeline", "Pipeline", V::Diff),
@@ -145,6 +146,13 @@ const F_RETENTION: &[Field] = &[
 const F_GITHUB: &[Field] = &[f("slug", "App", V::Text)];
 const F_SETUP: &[Field] = &[f("email", "Email", V::Text)];
 const F_ATTEMPTS: &[Field] = &[f("attempts", "Failed attempts in 10 minutes", V::Number)];
+const F_AI: &[Field] = &[
+    f("enabled", "Switched on", V::Bool),
+    f("base_url", "Address", V::Text),
+    f("allow_plain_http", "Plain http accepted", V::Bool),
+    f("model", "Model", V::Text),
+    f("key", "Key", V::Secret),
+];
 const F_EXPORT: &[Field] = &[f("format", "Format", V::Text)];
 const F_BROKEN: &[Field] = &[f("broken_entry", "First broken entry", V::Number)];
 const F_PRUNE: &[Field] = &[
@@ -1183,6 +1191,27 @@ pub static DEFS: &[Def] = &[
         I::Plug,
         Some(T::Project),
         "{actor} disconnected {target} from its repository",
+    ),
+    d(
+        Audit,
+        "ai.settings_changed",
+        "Changed the AI assistant",
+        Integrations,
+        Warning,
+        I::Settings,
+        Some(T::Integration),
+        "{actor} changed the AI assistant's settings",
+    )
+    .fields(F_AI),
+    d(
+        Audit,
+        "ai.tested",
+        "Tested the AI assistant",
+        Integrations,
+        Info,
+        I::Activity,
+        Some(T::Integration),
+        "{actor} tested the connection to the AI assistant",
     ),
     d(
         Audit,

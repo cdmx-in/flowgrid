@@ -4,6 +4,7 @@
 // Generated code: most of it is not used yet, and every table has its entity anyway.
 #![allow(dead_code, unused_imports)]
 
+pub mod ai_settings;
 pub mod api_settings;
 pub mod api_token_projects;
 pub mod api_tokens;
@@ -66,6 +67,7 @@ pub mod users;
 pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> {
     use super::entity_tests::describe;
     vec![
+        describe::<ai_settings::Entity>(),
         describe::<api_settings::Entity>(),
         describe::<api_token_projects::Entity>(),
         describe::<api_tokens::Entity>(),

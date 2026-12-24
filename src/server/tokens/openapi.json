@@ -264,7 +264,8 @@
                       "message": ""
                     }
                   ],
-                  "role": "operator"
+                  "role": "operator",
+                  "ai_allowed": true
                 }
               }
             }
@@ -592,7 +593,8 @@
                   ],
                   "signature": "running0.success.running",
                   "offsets": "27,0",
-                  "role": "operator"
+                  "role": "operator",
+                  "ai": false
                 }
               }
             }
@@ -1411,6 +1413,10 @@
               "admin"
             ],
             "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          },
+          "ai_allowed": {
+            "type": "boolean",
+            "description": "Whether the AI assistant may be asked about this project's runs"
           }
         },
         "required": [
@@ -1430,7 +1436,8 @@
           "poll_error",
           "paused",
           "runs",
-          "role"
+          "role",
+          "ai_allowed"
         ],
         "additionalProperties": false
       },
@@ -1573,6 +1580,10 @@
               "admin"
             ],
             "description": "What the caller may do in the project, as far as the token goes: never more than the user's role now, and never more than operator for a write token or viewer for a read token."
+          },
+          "ai": {
+            "type": "boolean",
+            "description": "Whether this caller may ask the AI assistant about the run. Never true for a token"
           }
         },
         "required": [
@@ -1591,7 +1602,8 @@
           "steps",
           "signature",
           "offsets",
-          "role"
+          "role",
+          "ai"
         ],
         "additionalProperties": false
       },

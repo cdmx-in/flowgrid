@@ -73,6 +73,12 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/ai/settings",
+        Elsewhere("ai.settings_changed"),
+    ),
+    ("POST", "/api/v1/ai/test", Elsewhere("ai.tested")),
+    (
+        "POST",
         "/api/v1/runners/token",
         Audit("runner.token_created"),
     ),

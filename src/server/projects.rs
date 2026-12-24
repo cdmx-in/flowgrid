@@ -139,6 +139,7 @@ pub struct Settings {
     name: Option<String>,
     repo_url: Option<String>,
     labels: Option<String>,
+    ai_allowed: Option<bool>,
 }
 
 pub async fn settings(
@@ -183,6 +184,11 @@ pub async fn settings(
         Some(&old.labels),
         Some(labels.as_deref().unwrap_or(&old.labels)),
     );
+    changes.bool(
+        "ai_allowed",
+        Some(old.ai_allowed),
+        Some(form.ai_allowed.unwrap_or(old.ai_allowed)),
+    );
     // The change first, and its entry only if it was made: the repository asks again, now, and
     // answers `false` for a caller who may not by then.
     if !db::projects::update(
@@ -194,6 +200,11 @@ pub async fn settings(
         labels.as_deref(),
     )
     .await?
+    {
+        return Err(super::auth::refused());
+    }
+    if let Some(allowed) = form.ai_allowed
+        && !db::ai::set_project_allowed(&tx, &access, id, allowed).await?
     {
         return Err(super::auth::refused());
     }

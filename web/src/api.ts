@@ -65,6 +65,8 @@ export interface Project {
   labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;
   baselined: boolean; poll_error: string; paused: string;
   runs: RunRow[]; role: Role;
+  /** Whether the AI assistant may be asked about this project's runs. */
+  ai_allowed: boolean;
   /** The pipeline, read and checked. Null where the project has none of its own (a forge project). */
   check?: Checked | null;
 }

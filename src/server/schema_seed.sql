@@ -112,3 +112,6 @@ INSERT INTO events (id, created_at, last_occurred_at, action, category, actor_ki
                     project_id, project_name)
   VALUES (1, 1700000000, 1700000000, 'run.created', 'runs', 'system', 'run', 1, '#1', 98, 'gone');
 INSERT INTO event_states (state_key, state_value, changed_at) VALUES ('runner:1', 'online', 1700000000);
+
+INSERT INTO ai_settings (id, enabled, base_url, model, updated_at)
+  VALUES (1, 1, 'https://llm.example.invalid/v1', 'model', 0);

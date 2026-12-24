@@ -176,22 +176,13 @@ pub struct Identity {
 }
 
 fn host_refused(url: &Url) -> bool {
-    use std::net::IpAddr;
     let Some(host) = url.host_str() else {
         return true;
     };
-    let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() else {
-        return false;
-    };
     // The cloud metadata service and its kin: never a Jenkins.
-    match ip {
-        IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast(),
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            // `::ffff:169.254.169.254` is the same address as the IPv4 one.
-            Some(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast(),
-            None => v6.is_unspecified() || (v6.segments()[0] & 0xffc0) == 0xfe80,
-        },
-    }
+    host.trim_matches(['[', ']'])
+        .parse()
+        .is_ok_and(crate::net::never_dialled)
 }
 
 /// The address of a Jenkins, checked. `https` unless the plain-http box was ticked.

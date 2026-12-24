@@ -167,6 +167,10 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/runs/{id}/events", No),
     ("POST", "/api/v1/runs/{id}/cancel", Write),
     ("GET", "/api/v1/runs/{id}/timing", Read),
+    // The AI assistant: its connection is admin work.
+    ("GET", "/api/v1/ai/settings", No),
+    ("POST", "/api/v1/ai/settings", No),
+    ("POST", "/api/v1/ai/test", No),
     // What runs and where: admin work, not offered to tokens.
     ("POST", "/api/v1/projects", No),
     ("POST", "/api/v1/projects/{id}/settings", No),
