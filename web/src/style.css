@@ -416,7 +416,8 @@ summary::-webkit-details-marker { display: none; }
   .shell { margin-left: 0; }
   /* The sidebar is a drawer, opened from the top bar. */
   .side { width: min(18rem, 86vw); z-index: 6; transform: translateX(-100%); visibility: hidden; transition: transform var(--ease), visibility var(--ease); }
-  .side[data-open] { transform: none; visibility: visible; box-shadow: var(--shadow-2); }
+  /* Seen at once when it opens, so that focus can go into it; only closing waits for the slide. */
+  .side[data-open] { transform: none; visibility: visible; transition: transform var(--ease); box-shadow: var(--shadow-2); }
   .scrim { display: block; position: fixed; inset: 0; z-index: 5; background: var(--scrim); animation: fade 0.15s ease-out; }
   .menu-btn, .menu-close { display: inline-flex; }
   .brand-mini { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--tap); color: var(--bright); text-decoration: none; font-weight: 600; }
