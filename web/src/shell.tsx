@@ -202,6 +202,11 @@ export function Shell({ me, path, portal, version, onLogout, children }: {
   const side = useRef<HTMLDivElement>(null);
   const close = (refocus: boolean) => { setOpen(false); if (refocus) menu.current?.focus(); };
   useEffect(() => setOpen(false), [path]);
+  // In a short window the sidebar scrolls: the current page's link is brought into sight. A frame later, when its group is open.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => side.current?.querySelector("nav:not(.switch) a[aria-current]")?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [path]);
   useEffect(() => {
     if (!open) return;
     side.current?.querySelector<HTMLElement>("nav a[aria-current], nav a, nav summary")?.focus();

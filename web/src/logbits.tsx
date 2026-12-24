@@ -2,6 +2,7 @@
 // sentence, who, when, and how an outcome looks.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
+import { usePlaced } from "./menu";
 import { actorLabel, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
 import { Avatar as UserAvatar } from "./shell";
@@ -153,6 +154,10 @@ function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; ro
 /** A button with a small panel under it, closed by a click outside or Escape. */
 export function Menu({ icon, label, children }: { icon: string; label: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const button = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  usePlaced(open, button, panel);
   useEffect(() => {
     const away = (e: Event) => { if (ref.current?.open && !ref.current.contains(e.target as Node)) ref.current.open = false; };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && ref.current?.open) { ref.current.open = false; ref.current.querySelector("summary")?.focus(); } };
@@ -161,9 +166,9 @@ export function Menu({ icon, label, children }: { icon: string; label: string; c
     return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", esc); };
   }, []);
   return (
-    <details className="al-menu" ref={ref}>
-      <summary><Icon name={icon} />{label}</summary>
-      <div className="al-menu-pop">{children}</div>
+    <details className="al-menu" ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary ref={button}><Icon name={icon} />{label}</summary>
+      <div ref={panel} className="al-menu-pop menu-drop">{children}</div>
     </details>
   );
 }

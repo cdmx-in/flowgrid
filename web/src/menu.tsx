@@ -1,5 +1,5 @@
 // A button that opens a menu of actions (role="menu"): arrow keys, Home, End, Esc, Tab, and a click outside, as in a desktop menu.
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 export interface MenuEntry {
   id: string;
@@ -10,11 +10,39 @@ export interface MenuEntry {
   disabled?: string | false;
 }
 
+/**
+ * Puts a panel that drops from a button (class `menu-drop`) where all of it is seen: under the button, or over it where
+ * there is more room, and never past an edge of the screen. It is `position: fixed`, so a card that clips what is in it
+ * (the table) does not cut it off. It is placed by its right edge unless that would push it off the left.
+ */
+export function usePlaced(open: boolean, anchor: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const a = anchor.current, p = panel.current;
+      if (!a || !p) return;
+      const r = a.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = innerHeight;
+      const below = vh - r.bottom - 12, above = r.top - 12;
+      const up = p.scrollHeight + 2 > below && above > below;
+      const height = Math.min(p.scrollHeight + 2, up ? above : below);
+      p.style.setProperty("--drop-left", `${Math.max(8, Math.min(r.right - p.offsetWidth, vw - p.offsetWidth - 8))}px`);
+      p.style.setProperty("--drop-top", `${up ? r.top - 4 - height : r.bottom + 4}px`);
+      p.style.setProperty("--drop-max", `${up ? above : below}px`);
+    };
+    place();
+    addEventListener("resize", place);
+    addEventListener("scroll", place, true);
+    return () => { removeEventListener("resize", place); removeEventListener("scroll", place, true); };
+  }, [open]);
+}
+
 export function MenuButton({ label, entries, className = "", children }: { label: string; entries: (MenuEntry | "divider")[]; className?: string; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  usePlaced(open, button, panel);
   const items = () => [...(wrap.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
   useEffect(() => {
     if (!open) return;
@@ -42,7 +70,7 @@ export function MenuButton({ label, entries, className = "", children }: { label
         {children ?? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6h.01M12 12h.01M12 18h.01" /></svg>}
       </button>
       {open && (
-        <div className="menu-panel small" id={id} role="menu" aria-label={label} onKeyDown={keys}>
+        <div ref={panel} className="menu-panel small menu-drop" id={id} role="menu" aria-label={label} onKeyDown={keys}>
           {entries.map((e, i) => e === "divider"
             ? <div key={i} role="separator" className="menu-sep" />
             : <button key={e.id} type="button" role="menuitem" tabIndex={-1} className={`menu-item${e.tone ? ` ${e.tone}` : ""}`} aria-disabled={e.disabled ? true : undefined} title={e.disabled || undefined}

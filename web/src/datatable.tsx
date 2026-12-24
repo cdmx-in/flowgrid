@@ -5,7 +5,7 @@
 // sortable, searchable, filter ({ type, label, options }), hideable, defaultHidden, align, priority (3 = first to go
 // on a narrower screen). Row actions are `rowActions(row)`; bulk actions are `bulkActions`.
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { MenuButton, type MenuEntry } from "./menu";
+import { MenuButton, type MenuEntry, usePlaced } from "./menu";
 import { FilterSelect, Select } from "./select";
 import {
   activeFilterCount, applyView, type Cell, type ColumnBase, chosen, countSelected, decodeView, emptyView, encodeView, highlightPlan, isSelected, joinValues,
@@ -308,21 +308,24 @@ function FilterControl<T>({ column, value, onChange }: { column: DataColumn<T>; 
 function ColumnsMenu<T>({ columns, hidden, onChange }: { columns: DataColumn<T>[]; hidden: string[]; onChange: (h: string[]) => void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  usePlaced(open, button, panel);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
     addEventListener("pointerdown", away); addEventListener("keydown", esc);
     return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", esc); };
   }, [open]);
   const choices = columns.filter((c) => c.hideable !== false);
   return (
     <div className="menu-wrap" ref={wrap}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 5v14" /></svg>Columns
       </button>
       {open && (
-        <div className="menu-panel small cols" role="group" aria-label="Columns">
+        <div ref={panel} className="menu-panel small cols menu-drop" role="group" aria-label="Columns">
           {choices.map((c) => (
             <label key={c.id} className="check">
               <input type="checkbox" checked={!hidden.includes(c.id)} onChange={(e) => onChange(e.target.checked ? hidden.filter((h) => h !== c.id) : [...hidden, c.id])} />{c.header}
