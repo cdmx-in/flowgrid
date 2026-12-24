@@ -1372,6 +1372,131 @@ mod tests {
         Ok(())
     }
 
+    /// A check's step through the whole run: its standard output goes to the server as the report,
+    /// what else it says is the step's log, masked, and it sees the workspace read-only and no
+    /// network.
+    #[tokio::test]
+    async fn a_scanner_step_sends_its_report_apart_from_its_masked_log() -> anyhow::Result<()> {
+        const TOKEN: &str = "not-a-real-clone-value";
+        let created = Arc::new(Mutex::new(Vec::new()));
+        let seen = created.clone();
+        let daemon = axum::Router::new().fallback(move |method: Method, uri: Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                let path = uri.path();
+                let frame = |stream: u8, text: &str| {
+                    let mut frame = vec![stream, 0, 0, 0];
+                    frame.extend((text.len() as u32).to_be_bytes());
+                    frame.extend(text.as_bytes());
+                    String::from_utf8(frame).unwrap_or_default()
+                };
+                let (status, answer) = if path.ends_with("/containers/create") {
+                    let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                    seen.push(serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default());
+                    (StatusCode::CREATED, r#"{"Id":"one","Warnings":[]}"#.into())
+                } else if method == Method::DELETE || path.ends_with("/start") {
+                    (StatusCode::NO_CONTENT, String::new())
+                } else if path.ends_with("/logs") {
+                    let said = format!("scanning with {TOKEN}\n");
+                    (StatusCode::OK, frame(1, "{\"runs\":[]}") + &frame(2, &said))
+                } else if path.ends_with("/networks/create") {
+                    (StatusCode::CREATED, r#"{"Id":"one","Warning":""}"#.into())
+                } else if path.ends_with("/volumes/create") {
+                    let volume = r#"{"Name":"v","Driver":"local","Mountpoint":"/","Labels":{},"Scope":"local","Options":{}}"#;
+                    (StatusCode::CREATED, volume.into())
+                } else if path.ends_with("/containers/json") || path.ends_with("/networks") {
+                    (StatusCode::OK, "[]".into())
+                } else if path.contains("/containers/") {
+                    (StatusCode::OK, r#"{"State":{"ExitCode":0}}"#.into())
+                } else {
+                    (StatusCode::OK, "{}".into())
+                };
+                (status, answer)
+            }
+        });
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let api = axum::Router::new().fallback(move |uri: Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                let path = uri.path().to_owned();
+                let next = body.len();
+                seen.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((path, body));
+                format!(r#"{{"next":{next},"refused":""}}"#)
+            }
+        });
+        let mut addresses = Vec::new();
+        for router in [daemon, api] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            addresses.push(format!("http://{}", listener.local_addr()?));
+            tokio::spawn(async move { axum::serve(listener, router).await });
+        }
+        let executor = Executor {
+            docker: Docker::connect_with_http(&addresses[0], 5, bollard::API_DEFAULT_VERSION)?,
+            owner: String::new(),
+            stop_grace: 1,
+            step_timeout: Duration::from_secs(60),
+            allow_local_images: true,
+            runtime: None,
+            subnets: Vec::new(),
+            memory: 0,
+            nano_cpus: 0,
+            data_dir: std::path::PathBuf::new(),
+        };
+        let server = Server {
+            client: super::super::client(&addresses[1], None)?,
+            base: addresses[1].clone(),
+            credential: String::new(),
+        };
+        let job = Job {
+            run_id: 1,
+            project_id: 1,
+            repo_url: "https://example.invalid/r".to_owned(),
+            commit: String::new(),
+            depth: 1,
+            clone_token: TOKEN.to_owned(),
+            cache: Vec::new(),
+            env: Vec::new(),
+            artifact_max: 1 << 20,
+            steps: vec![JobStep {
+                image: String::new(),
+                script: String::new(),
+                timeout_secs: None,
+                on_failure: String::new(),
+                uses: "gate-gitleaks".to_owned(),
+                with: Default::default(),
+                headers: Default::default(),
+                artifacts: Vec::new(),
+                secrets: Vec::new(),
+                refused: String::new(),
+                login: None,
+            }],
+        };
+        let (_sender, cancel) = tokio::sync::watch::channel(false);
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            executor.execute(&server, job, cancel),
+        )
+        .await?;
+        let sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let to = |end: &str| -> String {
+            let bodies = sent.iter().filter(|(path, _)| path.ends_with(end));
+            bodies.map(|(_, body)| body.as_str()).collect()
+        };
+        assert_eq!(to("/steps/1/report"), r#"{"runs":[]}"#);
+        assert_eq!(to("/steps/1/log"), "scanning with ***\n");
+        assert!(to("/finish").contains("success"), "{}", to("/finish"));
+        let created = created.lock().unwrap_or_else(PoisonError::into_inner);
+        let host = &created
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("no container"))?["HostConfig"];
+        assert_eq!(host["NetworkMode"], "none");
+        assert_eq!(host["Mounts"][0]["ReadOnly"], true);
+        Ok(())
+    }
+
     #[test]
     fn a_cache_inside_another_is_not_mounted_for_packing() {
         let at = |path: &str| (path.to_owned(), format!("/workspace/{path}"));
