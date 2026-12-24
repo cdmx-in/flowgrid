@@ -180,7 +180,8 @@
 .al-sentence { overflow-wrap: anywhere; }
 .al-hint { font-size: var(--text-xs); }
 .al-target { display: grid; gap: var(--space-0); }
-.al .al-ent, .al .al-ent { display: inline; padding: 0 var(--space-0); border: 0; border-bottom: 1px dotted var(--muted); border-radius: var(--radius-sm); background: none; color: var(--bright); font-weight: 600; font-size: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+/* A link inside a sentence: as tall as its text, so the underline sits under the word. */
+.al .al-ent { display: inline; min-height: 0; padding: 0 var(--space-0); border: 0; border-bottom: 1px dotted var(--muted); border-radius: 0; background: none; color: var(--bright); font-weight: 600; font-size: inherit; text-align: left; cursor: pointer; white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
 .al button.al-ent:hover:enabled { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
 a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
 .al-gone { text-decoration: line-through; text-decoration-color: var(--muted); font-weight: 500; cursor: default !important; }
@@ -323,7 +324,6 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-table .al-row td::before, .al-row td.c-target, .al-row td.c-project, .al-row td.c-from { display: none; }
   .al-row td.c-action { order: -1; flex-basis: 100%; }
   .al-table .al-row td > * { min-width: 0; max-width: 100%; }
-  .al-row .al-action-text .al-ent { white-space: normal; overflow-wrap: anywhere; text-align: left; }
   .al-row .al-when-abs, .al-row .al-who-sub { display: none; }
   .al-compact .al-row td.c-time .al-when-rel, .al-row .al-when-rel { display: inline; }
   .al-row td:has(> .muted:only-child) { display: none; }
