@@ -14,6 +14,7 @@ pub const DEFAULT_MAX_TIMEOUT: u64 = 3600;
 pub const MAX_STEPS: usize = 32;
 const MAX_CACHE: usize = 8;
 const MAX_HEADERS: usize = 16;
+const MAX_STEP_SECRETS: usize = 16;
 
 /// The step types the runner has built in (`uses:`), and the inputs each takes under `with:`.
 /// The image and the command of each are the runner's: `runner/native.rs`.
@@ -59,6 +60,10 @@ pub struct Step {
     pub with: BTreeMap<String, String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// Names of the project's secrets this step gets, each as a variable of the same name. The
+    /// values are never here: the server reads them when a runner takes the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,6 +133,8 @@ struct RawStep {
     with: Option<Spanned<BTreeMap<String, String>>>,
     #[serde(default)]
     headers: Option<Spanned<BTreeMap<String, String>>>,
+    #[serde(default)]
+    secrets: Option<Spanned<Vec<Spanned<String>>>>,
 }
 
 /// A key that is there is read as text even when nothing follows it.
@@ -423,6 +430,24 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
                 return Err(at(headers, message).of(i, "headers"));
             }
         }
+        let mut secrets: Vec<String> = Vec::new();
+        if let Some(list) = step.secrets {
+            if !matches!(uses, "" | "browser-test") {
+                let message = "secrets: only for a script step or uses: browser-test";
+                return Err(at(&list, message).of(i, "secrets"));
+            }
+            if list.value.len() > MAX_STEP_SECRETS {
+                return Err(at(&list, "secrets: at most 16 in a step").of(i, "secrets"));
+            }
+            for name in &list.value {
+                secret_name(&name.value)
+                    .map_err(|m| at(name, format!("secrets: {m}")).of(i, "secrets"))?;
+                if secrets.contains(&name.value) {
+                    return Err(at(name, "secrets: each name once").of(i, "secrets"));
+                }
+                secrets.push(name.value.clone());
+            }
+        }
         let timeout_secs = match &step.timeout {
             None => None,
             Some(t) => match seconds(&t.value) {
@@ -447,6 +472,7 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             uses: step.uses.map(|v| v.value).unwrap_or_default(),
             with,
             headers: step.headers.map(|v| v.value).unwrap_or_default(),
+            secrets,
         });
     }
     if let Some(path) = raw.cache.get(MAX_CACHE) {
@@ -617,6 +643,35 @@ mod tests {
             let error = one(bad).unwrap_err();
             assert!(error.message.contains(text), "{bad}: {error}");
         }
+    }
+
+    #[test]
+    fn a_step_lists_the_secrets_it_gets_by_name() {
+        let of = |step: &str| parse(format!("steps:\n  - name: a\n    {step}\n").as_bytes(), 1);
+        let script = "image: alpine\n    run: x\n    secrets: [NPM_TOKEN, _K2]";
+        assert_eq!(of(script).unwrap().steps[0].secrets, ["NPM_TOKEN", "_K2"]);
+        of("uses: browser-test\n    with: {version: 1.56.1}\n    secrets: [A]").unwrap();
+        let many: Vec<String> = (0..17).map(|i| format!("S{i}")).collect();
+        for (list, text) in [
+            ("[npm_token]", "A-Z 0-9 _"),
+            ("[1ABC]", "A-Z 0-9 _"),
+            ("['A B']", "A-Z 0-9 _"),
+            ("[CI]", "reserved"),
+            ("[PATH]", "reserved"),
+            ("[HOME]", "reserved"),
+            ("[FLOWGRID_RUN_URL]", "reserved"),
+            ("[FG_KEY]", "reserved"),
+            ("[GIT_DIR]", "reserved"),
+            ("[A, A]", "once"),
+            (&format!("[{}]", many.join(", ")), "at most 16"),
+            ("A", ""),
+        ] {
+            let error = of(&format!("image: alpine\n    run: x\n    secrets: {list}")).unwrap_err();
+            assert!(error.message.contains(text), "{list}: {error}");
+            assert_eq!(error.line, 5, "{list}: {error}");
+        }
+        let error = of("uses: secret-scan\n    secrets: [A]").unwrap_err();
+        assert_eq!((error.step, error.field), (Some(0), Some("secrets")));
     }
 
     #[test]

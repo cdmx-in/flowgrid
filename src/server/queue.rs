@@ -6,7 +6,7 @@ use super::db::notify;
 use super::db::runs;
 use super::db::{self, Access, Tx};
 use super::repo::Repo;
-use super::{App, now};
+use super::{App, now, step_secrets};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol::{Job, JobStep, State};
 
@@ -29,6 +29,8 @@ pub struct NewRun {
     pub sha: String,
     pub author: String,
     pub message: String,
+    /// A pull request from a fork: it is never given a secret.
+    pub fork: bool,
 }
 
 pub enum Plan {
@@ -98,6 +100,7 @@ async fn insert_as(
         sha: &run.sha,
         author: &run.author,
         message: &run.message,
+        fork: run.fork,
         now: time,
         finished,
     };
@@ -199,6 +202,33 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
         return Ok(None);
     };
     let pipeline: Pipeline = serde_json::from_str(&run.job)?;
+    // Secrets are read now, so that a queued run gets today's values, and before the run is
+    // taken, so that a failure here leaves no run stuck.
+    let asking = step_secrets::For {
+        project_id: run.project_id,
+        kind: &run.kind,
+        ref_name: &run.ref_name,
+        fork: run.fork,
+        // ponytail: no run is a gate run here yet. `runs.gate` goes in when it exists.
+        gate: "",
+    };
+    let mut limited = false;
+    let mut steps = Vec::with_capacity(pipeline.steps.len());
+    for s in pipeline.steps {
+        let resolved = step_secrets::resolve(app, &access, &asking, &s.secrets).await?;
+        limited |= resolved.limited;
+        steps.push(JobStep {
+            image: s.image,
+            script: s.run,
+            timeout_secs: s.timeout_secs,
+            on_failure: s.on_failure,
+            uses: s.uses,
+            with: s.with,
+            headers: s.headers,
+            secrets: resolved.given,
+            refused: resolved.refused,
+        });
+    }
     // One statement, so that pause, revoke, cancel and capacity cannot race with the claim. The
     // start is written by the same statement that takes the run.
     let lease = lease_end(app);
@@ -236,21 +266,11 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             commit: run.sha,
             depth: pipeline.depth,
             clone_token: String::new(),
-            cache: pipeline.cache,
+            // Any branch can write the project's cache: a poisoned one could steal a secret
+            // that only `main` is to have. Such a run gets none.
+            cache: if limited { Vec::new() } else { pipeline.cache },
             env: env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-            steps: pipeline
-                .steps
-                .into_iter()
-                .map(|s| JobStep {
-                    image: s.image,
-                    script: s.run,
-                    timeout_secs: s.timeout_secs,
-                    on_failure: s.on_failure,
-                    uses: s.uses,
-                    with: s.with,
-                    headers: s.headers,
-                })
-                .collect(),
+            steps,
         },
     }))
 }
@@ -311,6 +331,7 @@ async fn end_as(
         );
     }
     tx.commit().await?;
+    app.maskers.forget(run_id);
     app.metrics
         .run_ended(state, ended.started_at.map(|s| time - s));
     for step in &ended.steps {
@@ -375,11 +396,10 @@ pub use super::db::runs::Waiter;
 /// as online while a lease it renewed would still be valid, so `cutoff` is now minus a lease.
 pub fn why_waiting(runners: &[Waiter], labels: &str, cutoff: i64) -> String {
     let serving: Vec<_> = runners.iter().filter(|r| r.serves).collect();
+    let current = |r: &Waiter| u32::try_from(r.protocol).is_ok_and(crate::protocol::supported);
     let online: Vec<_> = serving
         .iter()
-        .filter(|r| {
-            r.last_seen >= cutoff && u32::try_from(r.protocol).is_ok_and(crate::protocol::supported)
-        })
+        .filter(|r| r.last_seen >= cutoff && current(r))
         .collect();
     let matching: Vec<_> = online
         .iter()
@@ -389,6 +409,8 @@ pub fn why_waiting(runners: &[Waiter], labels: &str, cutoff: i64) -> String {
         "no runner is registered".into()
     } else if serving.is_empty() {
         "no runner serves this project".into()
+    } else if !serving.iter().any(|r| current(r)) {
+        "every runner is outdated: upgrade it".into()
     } else if online.is_empty() {
         "no runner is online".into()
     } else if matching.is_empty() {
@@ -482,7 +504,7 @@ mod tests {
             protocol: 1,
             ..waiter("")
         };
-        assert_eq!(why(&[outdated], ""), "no runner is online");
+        assert_eq!(why(&[outdated], ""), "every runner is outdated: upgrade it");
         // Online, but without a label: the project's labels are listed as they are given.
         assert_eq!(
             why(&[waiter("linux")], "arm64,linux"),

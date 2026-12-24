@@ -241,7 +241,8 @@
                         "on_failure": "",
                         "uses": "",
                         "with": {},
-                        "headers": {}
+                        "headers": {},
+                        "secrets": []
                       }
                     ],
                     "warnings": []
@@ -1402,6 +1403,13 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "secrets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Names of the project's secrets the step is given. The values are never returned"
                     }
                   }
                 }

@@ -210,7 +210,7 @@ async fn failed_run(log: &str) -> anyhow::Result<(App, std::path::PathBuf, Strin
     ] {
         sqlx::query(sql).execute(&app.db).await?;
     }
-    logs::append(&app, 1, 2, 0, log.as_bytes()).await?;
+    logs::append(&app, 1, 2, 0, log.as_bytes(), &Default::default()).await?;
     Ok((app, dir, admin, operator))
 }
 

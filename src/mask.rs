@@ -75,7 +75,6 @@ impl Masker {
     }
 
     /// Overwrites every hit with `*` of the same length: offsets into the data still hold.
-    #[allow(dead_code)] // the server's mask, not wired yet
     pub fn cover(&self, data: &mut [u8]) {
         for (from, to) in self.hits(data) {
             data[from..to].fill(b'*');

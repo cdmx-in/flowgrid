@@ -3,9 +3,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Bump on any incompatible change. Upgrade the server first. Until the first release the
-/// server speaks only this version, afterwards this one and the previous one.
-pub const VERSION: u32 = 3;
+/// Bump on any incompatible change. Upgrade the server first: it speaks only this version, so an
+/// older runner is refused (426) until it is upgraded. 4: a step's secrets, which a runner of 3
+/// would have left out and printed unmasked.
+pub const VERSION: u32 = 4;
 pub const VERSION_HEADER: &str = "flowgrid-protocol";
 
 /// Largest log body in one request, and largest stored log of one step.
@@ -61,6 +62,20 @@ pub struct JobStep {
     pub uses: String,
     pub with: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
+    /// Variables of this step alone, and never written anywhere.
+    #[serde(default)]
+    pub secrets: Vec<Secret>,
+    /// `""`, or why the server will not let this step run: it fails with this as its reason.
+    #[serde(default)]
+    pub refused: String,
+}
+
+/// A secret a step is given. No `Debug` here, nor on [`Job`] or [`JobStep`]: a `{:?}` of one
+/// would print the value.
+#[derive(Serialize, Deserialize)]
+pub struct Secret {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Serialize, Deserialize)]

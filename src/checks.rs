@@ -32,6 +32,7 @@ pub struct Step {
     pub uses: String,
     pub with: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
+    pub secrets: Vec<String>,
     /// First and last line of the step's list item, counted from 1.
     pub line: u64,
     pub end_line: u64,
@@ -344,6 +345,7 @@ fn outline(source: &str) -> Vec<Found> {
             uses: String::new(),
             with: BTreeMap::new(),
             headers: BTreeMap::new(),
+            secrets: Vec::new(),
             line: line as u64,
             end_line: end_line as u64,
         };
@@ -393,6 +395,12 @@ fn outline(source: &str) -> Vec<Found> {
                     "headers" => {
                         step.headers = text_map(value);
                         "headers"
+                    }
+                    "secrets" => {
+                        if let Body::Seq { items, .. } = &value.body {
+                            step.secrets = items.iter().map(|n| scalar(n).to_owned()).collect();
+                        }
+                        "secrets"
                     }
                     _ => continue,
                 };
@@ -713,7 +721,11 @@ fn script_warnings(all: &mut Warnings, i: usize, f: &Found, run_line: u64) {
     }
     let mut seen = HashSet::new();
     for (name, n) in &script.reads {
-        if script.set.contains(name.as_str()) || !seen.insert(name.as_str()) {
+        // A secret the step lists is a variable it is given.
+        if script.set.contains(name.as_str())
+            || f.step.secrets.contains(name)
+            || !seen.insert(name.as_str())
+        {
             continue;
         }
         if let Some((_, mapped)) = scan::JENKINS_VARIABLES.iter().find(|(j, _)| j == name) {

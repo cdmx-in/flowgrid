@@ -1,17 +1,24 @@
-//! Secrets of a project's build steps: the routes that set them. A value is write-only: it is
-//! sealed as it arrives, and no route ever returns it.
+//! Secrets of a project's build steps: the routes that set them, and who gets which. A value is
+//! write-only: it is sealed as it arrives, no route returns it, and it is opened only for the
+//! runner that takes a run which may have it.
 
 use super::api::{bad, missing};
+use super::audit::events;
 use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::Caller;
-use super::db::secrets::{self, Listed, Only};
+use super::db::runs;
+use super::db::secrets::{self, Listed, Only, Sealed};
 use super::db::{self, Access, Tx};
 use super::{App, Fail, now};
-use crate::pipeline;
+use crate::mask::Masker;
+use crate::pipeline::{self, Pipeline};
+use crate::protocol::{Job, Secret};
 use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
 
 /// Most secrets one project holds.
 const MAX_SECRETS: usize = 100;
@@ -37,6 +44,203 @@ pub struct View {
 /// What seals the value: it opens for this project under this name, and nowhere else.
 fn purpose(project_id: i64, name: &str) -> String {
     format!("project-secret:{project_id}:{name}")
+}
+
+/// What says whether a run may have a secret.
+pub struct For<'a> {
+    pub project_id: i64,
+    /// `manual`, `branch`, `tag` or `pr`.
+    pub kind: &'a str,
+    /// The branch, the tag or the pull request's number.
+    pub ref_name: &'a str,
+    /// A pull request from a fork.
+    pub fork: bool,
+    /// `""`, or the gate this run judges: such a run builds what nobody has reviewed.
+    pub gate: &'a str,
+}
+
+/// What one step gets.
+#[derive(Default)]
+pub struct Resolved {
+    pub given: Vec<Secret>,
+    /// `""`, or why the step is not to run. It is given nothing then.
+    pub refused: String,
+    /// One of the given is limited to branches or tags.
+    pub limited: bool,
+}
+
+/// The secrets a step lists, as the run may have them now. A name that is not set, or not for
+/// this run, refuses the step: to run it without would hide the mistake.
+pub async fn resolve(
+    app: &App,
+    access: &Access,
+    run: &For<'_>,
+    names: &[String],
+) -> anyhow::Result<Resolved> {
+    let mut resolved = Resolved::default();
+    if names.is_empty() {
+        return Ok(resolved);
+    }
+    let held = secrets::sealed(&app.store, access, run.project_id).await?;
+    for name in names {
+        match one(app, run, &held, name) {
+            Ok((value, limited)) => {
+                resolved.given.push(Secret {
+                    name: name.clone(),
+                    value,
+                });
+                resolved.limited |= limited;
+            }
+            Err(why) => {
+                return Ok(Resolved {
+                    refused: why,
+                    ..Resolved::default()
+                });
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+/// The value of one, and whether it is a limited one; or why the run does not get it.
+fn one(app: &App, run: &For<'_>, held: &[Sealed], name: &str) -> Result<(String, bool), String> {
+    // Before the name is looked up: a fork learns nothing of which secrets there are.
+    if run.fork {
+        return Err(format!("secret {name}: a fork's pull request gets none"));
+    }
+    if !run.gate.is_empty() {
+        return Err(format!("secret {name}: a gate run gets none"));
+    }
+    let Some(secret) = held.iter().find(|s| s.name == name) else {
+        return Err(format!("secret {name} is not set"));
+    };
+    let allowed = secret.only.is_empty()
+        || secret
+            .only
+            .iter()
+            .any(|o| ref_matches(&o.kind, &o.pattern, run.kind, run.ref_name));
+    if !allowed {
+        let only: Vec<String> = secret
+            .only
+            .iter()
+            .map(|o| format!("{} {}", o.kind, o.pattern))
+            .collect();
+        return Err(format!("secret {name} is only for {}", only.join(", ")));
+    }
+    // Not given back to the queue: with the wrong master key it would be tried for ever.
+    app.key
+        .open(&purpose(run.project_id, name), &secret.value)
+        .ok()
+        .and_then(|plain| String::from_utf8(plain).ok())
+        .map(|value| (value, !secret.only.is_empty()))
+        .ok_or_else(|| {
+            format!("secret {name} cannot be read with this server's master key: set it again")
+        })
+}
+
+/// Whether a ref is one that the limit `(limit, pattern)` names: `limit` is `branch` or `tag`,
+/// `*` in the pattern is any text (`/` too), the rest is itself. `kind` and `ref_name` are a
+/// run's. A pull request and a run started by hand are neither, so no limit names them.
+// ponytail: the same as `pipeline::ref_matches` of the run conditions; keep the one when both are in.
+fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bool {
+    if !matches!(limit, "branch" | "tag") || limit != kind {
+        return false;
+    }
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = ref_name.strip_prefix(first) else {
+        return false;
+    };
+    let Some(last) = parts.next_back() else {
+        return rest.is_empty(); // no `*` at all
+    };
+    for part in parts {
+        let Some(found) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[found + part.len()..];
+    }
+    rest.ends_with(last)
+}
+
+/// After a claim is answered for: records which secrets went to the runner.
+pub async fn sent(app: &App, runner_id: i64, job: &Job) {
+    let mut names: Vec<&str> = job
+        .steps
+        .iter()
+        .flat_map(|step| &step.secrets)
+        .map(|secret| secret.name.as_str())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    if !names.is_empty() {
+        events::secrets_sent(app, job.run_id, runner_id, &names.join(", ")).await;
+    }
+}
+
+/// The maskers of the runs that are running, by run.
+#[derive(Default)]
+pub struct Maskers(Mutex<HashMap<i64, Arc<Masker>>>);
+
+impl Maskers {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Arc<Masker>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn keep<'a>(
+        &self,
+        run_id: i64,
+        values: impl IntoIterator<Item = &'a str>,
+    ) -> anyhow::Result<Arc<Masker>> {
+        let masker = Arc::new(Masker::new(values)?);
+        self.lock().insert(run_id, masker.clone());
+        Ok(masker)
+    }
+
+    /// The run has ended: nothing more is taken for its log.
+    pub fn forget(&self, run_id: i64) {
+        self.lock().remove(&run_id);
+    }
+}
+
+/// Keeps what the server hides in what a run's runner sends: what the run was given, and no
+/// more, or a pipeline could test its guesses at a secret by printing them.
+pub fn hide(app: &App, job: &Job) -> anyhow::Result<()> {
+    let secrets = job.steps.iter().flat_map(|step| &step.secrets);
+    let values = secrets.map(|secret| secret.value.as_str());
+    app.maskers
+        .keep(job.run_id, values.chain([job.clone_token.as_str()]))?;
+    Ok(())
+}
+
+/// The masker of a run. After a restart there is none: it is made again, by the rules of the
+/// claim, from the values of now.
+pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<Arc<Masker>> {
+    if let Some(masker) = app.maskers.lock().get(&run_id) {
+        return Ok(masker.clone());
+    }
+    let mut values = Vec::new();
+    let built = runs::built(&app.store, access, run_id).await?;
+    if let Some(run) = built.filter(|run| !run.job.is_empty()) {
+        let pipeline: Pipeline = serde_json::from_str(&run.job)?;
+        let names: BTreeSet<&String> = pipeline.steps.iter().flat_map(|s| &s.secrets).collect();
+        if !names.is_empty() {
+            let held = secrets::sealed(&app.store, access, run.project_id).await?;
+            let asking = For {
+                project_id: run.project_id,
+                kind: &run.kind,
+                ref_name: &run.ref_name,
+                fork: run.fork,
+                gate: "",
+            };
+            let given = names
+                .iter()
+                .filter_map(|name| one(app, &asking, &held, name).ok());
+            values = given.map(|(value, _)| value).collect();
+        }
+    }
+    // ponytail: the clone token of before the restart is not known here. The runner masks it.
+    app.maskers.keep(run_id, values.iter().map(String::as_str))
 }
 
 pub async fn list(

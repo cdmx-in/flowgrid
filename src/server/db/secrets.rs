@@ -24,7 +24,6 @@ pub struct Listed {
 }
 
 /// A secret as a claim reads it. No `Debug`: the value is nobody's to print.
-#[allow(dead_code)] // a claim reads it: next commit
 pub struct Sealed {
     pub name: String,
     pub value: Vec<u8>,
@@ -91,7 +90,6 @@ pub async fn list(c: &impl Conn, access: &Access, project_id: i64) -> Result<Vec
 
 /// Every secret of a project with its sealed value: for a runner that serves the project (a
 /// claim), and otherwise for a maintainer.
-#[allow(dead_code)] // a claim reads it: next commit
 pub async fn sealed(c: &impl Conn, access: &Access, project_id: i64) -> Result<Vec<Sealed>> {
     let mut q = Sql::new(
         "SELECT s.name AS name, s.value AS value, r.kind AS kind, r.pattern AS pattern

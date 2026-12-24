@@ -6,7 +6,7 @@ use super::auth::{self, Runner};
 use super::db::Access;
 use super::db::runners as fleet;
 use super::db::runs;
-use super::{App, Fail, logs, now, queue, repo};
+use super::{App, Fail, logs, now, queue, repo, step_secrets};
 use crate::protocol::{
     self, Finish, Heartbeat, HeartbeatReply, LogReply, Register, Registered, State as Run,
     StepReport,
@@ -105,7 +105,9 @@ pub async fn claim(
                     }
                 }
             }
+            step_secrets::hide(&app, &claimed.job)?;
             events::run_started(&app, run_id, runner.id).await;
+            step_secrets::sent(&app, runner.id, &claimed.job).await;
             tracing::info!(run_id, runner_id = runner.id, "run claimed");
             return Ok(Json(claimed.job).into_response());
         }
@@ -158,7 +160,8 @@ pub async fn log(
     if !runs::step_exists(&app.store, &access, run_id, step_index).await? {
         return Err(Fail::Status(StatusCode::NOT_FOUND, "no such step"));
     }
-    let next = logs::append(&app, run_id, step_index, query.offset, &body).await?;
+    let masker = step_secrets::masker(&app, &access, run_id).await?;
+    let next = logs::append(&app, run_id, step_index, query.offset, &body, &masker).await?;
     Ok(Json(LogReply { next }))
 }
 
@@ -197,7 +200,9 @@ pub async fn finish(
     if body.state == Run::Running {
         return Err(Fail::Status(StatusCode::BAD_REQUEST, "not a final state"));
     }
-    let error: String = body.error.chars().take(1000).collect();
+    let masker = step_secrets::masker(&app, &Access::runner(runner.id), run_id).await?;
+    // Before it is cut, so that no part of a value is left at the end.
+    let error: String = masker.text(&body.error).chars().take(1000).collect();
     queue::finish(&app, run_id, body.state, &error).await?;
     Ok(())
 }

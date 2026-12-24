@@ -242,7 +242,9 @@ impl Executor {
     pub async fn execute(&self, server: &Server, job: Job, mut cancel: watch::Receiver<bool>) {
         let run_id = job.run_id;
         // One for the whole run: a step may print what an earlier one saved.
-        let (masker, outcome) = match Masker::new([job.clone_token.as_str()]) {
+        let secrets = job.steps.iter().flat_map(|step| &step.secrets);
+        let values = secrets.map(|secret| secret.value.as_str());
+        let (masker, outcome) = match Masker::new(values.chain([job.clone_token.as_str()])) {
             Ok(masker) => {
                 let outcome = self.steps(server, &job, &masker, &mut cancel).await;
                 (masker, outcome)
@@ -372,14 +374,21 @@ impl Executor {
                     std::env::var(name).ok()
                 })
             };
+            // A step the server refused does not start.
+            let built = match step.refused.as_str() {
+                "" => built,
+                why => Err(anyhow::anyhow!("{why}")),
+            };
             // A step this runner cannot build fails as that step, and `on_failure` applies.
             containers.push(built.map(|built| {
                 let caches = step_caches(&built.env, &volumes);
+                let secrets = step.secrets.iter();
+                let secrets = secrets.map(|secret| format!("{}={}", secret.name, secret.value));
                 Container {
                     image: built.image,
                     command: built.command,
                     // Last, so that nothing of the run's can stand in for them.
-                    env: env.into_iter().chain(built.env).collect(),
+                    env: env.into_iter().chain(built.env).chain(secrets).collect(),
                     caches,
                     timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
                         self.step_timeout.min(Duration::from_secs(s))

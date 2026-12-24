@@ -261,6 +261,7 @@ fn canned(d: &Def) -> Facts {
         (Some("broken_entry"), _) => "17",
         (Some("through_entry"), _) => "1200",
         (_, "secret.created" | "secret.replaced" | "secret.deleted") => "NPM_TOKEN",
+        (_, "run.secrets_sent") => "NPM_TOKEN",
         (_, "run.created") => "push to branch main",
         (_, "run.skipped") => "pull request from a fork: not run",
         (_, "poll.failed") => "GitHub answered 502",
@@ -276,7 +277,7 @@ fn canned(d: &Def) -> Facts {
             "runner.registered" if d.stream == Stream::Audit => {
                 Party::new("runner", Some(2), "build-01")
             }
-            "run.started" => Party::new("runner", Some(2), "build-01"),
+            "run.started" | "run.secrets_sent" => Party::new("runner", Some(2), "build-01"),
             _ => Party::new("user", Some(1), "Priya"),
         }),
         target: d.target.map(party),

@@ -648,6 +648,16 @@ pub static DEFS: &[Def] = &[
     ),
     d(
         Event,
+        "run.secrets_sent",
+        "Secrets sent to a runner",
+        Security,
+        Info,
+        I::Key,
+        Some(T::Run),
+        "{actor} was given {value} for run {target} of {project}",
+    ),
+    d(
+        Event,
         "run.succeeded",
         "Run succeeded",
         Runs,
