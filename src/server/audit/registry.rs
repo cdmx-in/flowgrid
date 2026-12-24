@@ -153,6 +153,13 @@ const F_AI: &[Field] = &[
     f("model", "Model", V::Text),
     f("key", "Key", V::Secret),
 ];
+const F_ASKED: &[Field] = &[
+    f("about", "About", V::Text),
+    f("model", "Model", V::Text),
+    f("bytes", "Bytes sent", V::Number),
+    f("redactions", "Things hidden", V::Number),
+    f("model_usage", "Tokens used", V::Number),
+];
 const F_EXPORT: &[Field] = &[f("format", "Format", V::Text)];
 const F_BROKEN: &[Field] = &[f("broken_entry", "First broken entry", V::Number)];
 const F_PRUNE: &[Field] = &[
@@ -1213,6 +1220,17 @@ pub static DEFS: &[Def] = &[
         Some(T::Integration),
         "{actor} tested the connection to the AI assistant",
     ),
+    d(
+        Audit,
+        "ai.asked",
+        "Asked the AI assistant",
+        Integrations,
+        Info,
+        I::Activity,
+        Some(T::Run),
+        "{actor} asked the AI assistant about run {target} of {project}",
+    )
+    .fields(F_ASKED),
     d(
         Audit,
         "jenkins.connection_added",

@@ -3,6 +3,7 @@ import { api, ApiError, type Run, type State, type Step } from "./api";
 import { Pill } from "./art";
 import { failureChip } from "./catalog";
 import { Chip } from "./entity-ui";
+import { Explain } from "./explain";
 import { append, type Block } from "./log";
 import { useRemember } from "./entities";
 import { bytes } from "./format";
@@ -183,6 +184,9 @@ export function RunPage({ id }: { id: string }) {
             </li>
           ))}
         </ol>
+      )}
+      {run.ai && ["failure", "timed_out", "lost"].includes(run.state) && (
+        <Explain key={run.id} runId={run.id} about="failure" label="Why did it fail?" />
       )}
       <TimingPanel run={run} />
       {run.steps.map((s, i) => (

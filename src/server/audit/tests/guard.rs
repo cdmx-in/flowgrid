@@ -77,6 +77,7 @@ const TABLE: &[(&str, &str, Cover)] = &[
         Elsewhere("ai.settings_changed"),
     ),
     ("POST", "/api/v1/ai/test", Elsewhere("ai.tested")),
+    ("POST", "/api/v1/runs/{id}/explain", Elsewhere("ai.asked")),
     (
         "POST",
         "/api/v1/runners/token",

@@ -13,6 +13,7 @@ mod db;
 mod edge;
 #[cfg(test)]
 mod edge_tests;
+mod explain;
 #[cfg(test)]
 mod fake_openai;
 #[cfg(test)]
@@ -513,6 +514,11 @@ fn routes() -> Vec<Route> {
         g("/api/v1/ai/settings", Admin, get(ai::settings)),
         p("/api/v1/ai/settings", Admin, post(ai::save)),
         p("/api/v1/ai/test", Admin, post(ai::test)),
+        p(
+            "/api/v1/runs/{id}/explain",
+            run(Operator),
+            post(explain::explain),
+        ),
         g("/api/v1/runners", Admin, get(api::runners)),
         p(
             "/api/v1/runners/token",

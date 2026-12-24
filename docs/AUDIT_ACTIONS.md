@@ -74,6 +74,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `project.disconnected` | projects | warning | plug | Priya disconnected api-server from its repository |
 | `ai.settings_changed` | integrations | warning | settings | Priya changed the AI assistant's settings |
 | `ai.tested` | integrations | info | activity | Priya tested the connection to the AI assistant |
+| `ai.asked` | integrations | info | activity | Priya asked the AI assistant about run #42 of api-server |
 | `jenkins.connection_added` | integrations | info | plug | Priya added a Jenkins connection |
 | `jenkins.connection_changed` | integrations | info | settings | Priya changed a Jenkins connection |
 | `jenkins.connection_removed` | integrations | warning | trash | Priya removed a Jenkins connection |

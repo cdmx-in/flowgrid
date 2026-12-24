@@ -377,6 +377,15 @@ summary::-webkit-details-marker { display: none; }
 .timing-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .timing-name a { display: inline-flex; align-items: center; min-height: var(--tap); }
 .timing-notes { margin: 0; padding-left: var(--space-5); font-size: 0.875rem; }
+.explain { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); justify-items: start; margin-bottom: var(--space-4); }
+.explain > div[aria-live] { justify-self: stretch; min-width: 0; }
+.explain-answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-4); overflow-wrap: anywhere; }
+.explain-answer > * { margin: 0; }
+.explain-answer blockquote { padding-left: var(--space-3); border-left: 3px solid var(--line-strong); }
+.explain-answer blockquote code { white-space: pre-wrap; }
+.explain-answer summary { display: flex; align-items: center; min-height: var(--tap); padding: 0; }
+.explain-answer .code { margin: 0; padding: var(--space-3); white-space: pre-wrap; border-radius: var(--radius-lg); }
+.explain-by { font-size: 0.875rem; }
 .inline { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-self: stretch; }
 .inline > * { min-width: 0; }
 .inline input[type="password"] { width: auto; flex: 1 1 14rem; max-width: 22rem; }

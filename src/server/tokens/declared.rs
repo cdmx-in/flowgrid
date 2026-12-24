@@ -171,6 +171,8 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/test", No),
+    // Sends data of a run out and may cost money: not for scripts.
+    ("POST", "/api/v1/runs/{id}/explain", No),
     // What runs and where: admin work, not offered to tokens.
     ("POST", "/api/v1/projects", No),
     ("POST", "/api/v1/projects/{id}/settings", No),

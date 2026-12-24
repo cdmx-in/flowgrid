@@ -205,6 +205,15 @@ fn known_format(token: &str) -> Option<&'static str> {
             return Some("jwt");
         }
     }
+    // OpenAI and the proxies that speak like it (LiteLLM), npm, Docker Hub.
+    for (prefix, min) in [("sk-", 16), ("npm_", 36), ("dckr_pat_", 20)] {
+        if token
+            .strip_prefix(prefix)
+            .is_some_and(|r| alnum(r, min) && r.bytes().any(|b| b.is_ascii_digit()))
+        {
+            return Some("api_key");
+        }
+    }
     if token.starts_with("hooks.slack.com") {
         return Some("slack_webhook");
     }

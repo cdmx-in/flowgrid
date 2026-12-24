@@ -88,6 +88,14 @@ export interface Run {
   id: number; number: number; trigger: string; commit: string; author: string; message: string;
   project_id: number; project: string; state: State; note: string; live: boolean;
   cancelling: boolean; steps: Step[]; signature: string; offsets: string; role: Role;
+  /** The AI assistant may be asked about this run. */
+  ai: boolean;
+}
+
+/** What the assistant says about a run, or the server itself where it already knows. */
+export interface Explanation {
+  known: string | null; answer: { quote: boolean; text: string }[]; cut: boolean;
+  model: string | null; sent: string | null; redactions: number;
 }
 export interface Runner {
   id: number; name: string; labels: string; capacity: number; status: string;
