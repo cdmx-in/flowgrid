@@ -110,6 +110,12 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
 - **API tokens:** *Account > API tokens* makes a personal token for scripts and other systems:
   list projects, start and cancel a run, read its state and log, with your own permissions and
   never more. Shown once, expiring, revocable. See [API.md](API.md), and *API help* in the UI.
+- **Coding agents:** [`skills/flowgrid`](../skills/flowgrid/SKILL.md) is an agent skill that
+  teaches an agent that API: find why a run failed, start and cancel runs. Install it for Claude
+  Code with `mkdir -p ~/.claude/skills && cp -r skills/flowgrid ~/.claude/skills/` (other agents
+  have their own skills folder). Start the agent from a shell that has `FLOWGRID_URL` (such as
+  `https://flowgrid.example.com`) and `FLOWGRID_TOKEN` set, then ask, for example, "why did the
+  last run of api-server fail?". Give it a read token unless it should start or cancel runs.
 - **Audit log and Activity:** *Admin > Audit and logs > Audit log* records who changed what, with
   the before and after of each field, in a hash chain that it can check; *Activity* shows what
   happened in the system, and a project's members see their project's. See
