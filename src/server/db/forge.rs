@@ -26,6 +26,8 @@ pub struct Followed {
     pub last_delivery_at: i64,
     /// The Bitbucket workspace, once one is connected.
     pub workspace: Option<String>,
+    /// Whether every new commit gets a security run.
+    pub security_gate: bool,
 }
 
 /// Every project that follows a forge, or just `only`, that the access sees. By id.
@@ -34,7 +36,7 @@ pub async fn followed(c: &impl Conn, access: &Access, only: Option<i64>) -> Resu
         "SELECT p.id, COALESCE(g.full_name, b.full_name, '') AS full_name,
                 p.source_kind AS forge, g.github_installation_id AS installation,
                 g.github_repo_id, b.bitbucket_repo_uuid AS bitbucket_uuid,
-                pp.baselined AS baselined,
+                pp.baselined AS baselined, p.security_gate AS security_gate,
                 COALESCE(h.forge_hook_id, '') AS forge_hook_id,
                 COALESCE(h.last_delivery_at, 0) AS last_delivery_at,
                 (SELECT slug FROM bitbucket_workspace) AS workspace
@@ -146,7 +148,8 @@ pub async fn disconnect(tx: &Tx, access: &Access, id: i64) -> Result<bool> {
     ] {
         Sql::new(table).bind(id).exec(tx).await?;
     }
-    Sql::new("UPDATE projects SET source_kind = 'url' WHERE id = ")
+    // The security check needs a forge: connecting again does not switch it back on by itself.
+    Sql::new("UPDATE projects SET source_kind = 'url', security_gate = 0 WHERE id = ")
         .bind(id)
         .exec(tx)
         .await?;
@@ -477,17 +480,25 @@ pub struct StatusDue {
     pub github_repo_id: Option<i64>,
     pub bitbucket_uuid: Option<String>,
     pub workspace: Option<String>,
-    /// Set for a run that passed while another run of the same kind and commit has not: a forge
-    /// keeps one status per kind and commit, so that other run's status is the one to send.
+    /// `''` for a build, else the gate, which names the status. `error` is what a gate says.
+    pub gate: String,
+    pub error: String,
+    /// A gate run the server gave a verdict: a failure's `error` is then its own words.
+    pub judged: bool,
+    /// Set for a build that passed while another build of the same kind and commit has not: a
+    /// forge keeps one status per kind and commit, so that other run's status is the one to send.
+    /// Never for a check: the newest one's verdict is the commit's.
     pub held_by: Option<i64>,
     pub held_number: Option<i64>,
     pub held_state: Option<String>,
 }
 
 /// The runs of the projects the access sees whose status differs from what was sent, by run.
+/// A deploy says nothing about its commit, so it has none.
 pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDue>> {
     Sql::new(
-        "SELECT r.id AS run, r.state, r.number, r.kind, r.sha,
+        "SELECT r.id AS run, r.state, r.number, r.kind, r.sha, r.gate, r.error,
+                r.judged_at IS NOT NULL AS judged,
                 p.id AS project, COALESCE(g.full_name, b.full_name, '') AS full_name,
                 p.source_kind AS forge, g.github_installation_id AS installation, g.github_repo_id,
                 b.bitbucket_repo_uuid AS bitbucket_uuid,
@@ -496,16 +507,18 @@ pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDu
          FROM runs r JOIN projects p ON p.id = r.project_id
          LEFT JOIN project_github_sources g ON g.project_id = p.id
          LEFT JOIN project_bitbucket_sources b ON b.project_id = p.id
-         LEFT JOIN runs h ON h.id = CASE WHEN r.state = 'success' THEN (
+         LEFT JOIN runs h ON h.id = CASE WHEN r.state = 'success' AND r.gate = '' THEN (
              SELECT s.id FROM runs s
              WHERE s.sha = r.sha AND s.project_id = r.project_id AND s.kind = r.kind
-               AND s.state NOT IN ('success', 'skipped')
+               -- A check and a deploy of the commit have no part in a build's status.
+               AND s.pool = r.pool AND s.state NOT IN ('success', 'skipped')
              ORDER BY CASE
                WHEN s.state IN ('failure', 'timed_out') THEN 0
                WHEN s.state IN ('queued', 'running') THEN 2
                ELSE 1 END, s.id DESC
              LIMIT 1) END
          WHERE p.source_kind != 'url' AND r.sha != '' AND r.state != 'skipped'
+           AND r.pool != 'deploy'
            AND r.status_sent != CASE
              WHEN r.state IN ('queued', 'running') THEN 'pending'
              WHEN r.state = 'success' THEN 'success'

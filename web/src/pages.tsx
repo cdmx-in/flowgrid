@@ -3,13 +3,14 @@ import { api, type Bitbucket, type Github, type Me, type Project } from "./api";
 import { Logo, Pill, Scene } from "./art";
 import { ConfirmDialog } from "./dialog";
 import { useRemember } from "./entities";
-import { Section } from "./entity-ui";
+import { Chip, Section } from "./entity-ui";
 import { Icon } from "./icons";
 import { ProjectNotifications } from "./notify";
 import { nextOf, signInFailure, type Button } from "./sso";
 import { SignInButtons } from "./sso-parts";
 import { type ProjectAt, ProjectHeader } from "./activity";
 import { ProjectPipeline } from "./pipeline-ui";
+import { SecurityTab } from "./security";
 import { ProjectSecrets } from "./secrets";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
 import { EMAIL_MAX, emailProblem } from "./userlogic";
@@ -90,7 +91,7 @@ export function ProjectPage({ id }: { id: string }) {
   if (!p) return <Loading error={error} status={status} />;
   // Who may see the secrets and the notifications of the project.
   const keeps = p.role === "admin" || p.role === "maintainer";
-  const at: ProjectAt = tab === "pipeline" ? "pipeline" : tab === "secrets" && keeps ? "secrets" : "runs";
+  const at: ProjectAt = tab === "pipeline" ? "pipeline" : tab === "security" && !!p.forge ? "security" : tab === "secrets" && keeps ? "secrets" : "runs";
   const runs = (
     <Section icon="rocket" tone="accent" title="Runs">
       {p.runs.length === 0 ? (
@@ -101,7 +102,7 @@ export function ProjectPage({ id }: { id: string }) {
             <li key={r.id} style={nth(i)}>
               <Link to={`/runs/${r.id}`} className="row">
                 <strong>Run {r.number}</strong>
-                <span className="sub">{r.message || r.trigger}<span className="muted">{r.message && ` · ${r.trigger}`}</span></span>
+                <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || r.trigger}<span className="muted">{r.message && ` · ${r.trigger}`}</span></span>
                 <Pill state={r.state} />
               </Link>
             </li>
@@ -139,7 +140,7 @@ export function ProjectPage({ id }: { id: string }) {
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
       {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
       {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
-      {at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : runs}
+      {at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : at === "security" ? <SecurityTab p={p} /> : runs}
       {at === "runs" && keeps && <ProjectNotifications id={id} admin={p.role === "admin"} />}
     </>
   );

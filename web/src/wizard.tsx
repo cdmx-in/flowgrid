@@ -31,7 +31,7 @@ function AiSwitch({ id, on, setOn }: { id: number; on: boolean; setOn: (on: bool
           const next = e.target.checked;
           action.run(async () => { await api(`/projects/${id}/settings`, { ai_allowed: next }); setOn(next); });
         }} />
-        The AI assistant may be asked about this project's runs
+        The AI assistant may be asked about this project's runs, and is asked on its own about security findings
       </label>
     </section>
   );

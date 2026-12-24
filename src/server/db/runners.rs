@@ -17,6 +17,8 @@ pub struct RunnerRow {
     pub protocol: i64,
     pub last_seen: i64,
     pub restricted: bool,
+    /// Which runs it takes: `build` or `security`.
+    pub pool: String,
     /// How many runs it holds now.
     pub in_use: i64,
 }
@@ -29,7 +31,7 @@ pub async fn list(c: &impl Conn, access: &Access) -> Result<Vec<RunnerRow>> {
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM runner_labels \
                           WHERE runner_id = runners.id), '') AS labels, \
                 capacity, paused, revoked, protocol_version AS protocol, \
-                last_seen_at AS last_seen, restricted, \
+                last_seen_at AS last_seen, restricted, pool, \
                 (SELECT COUNT(*) FROM runs r \
                  WHERE r.runner_id = runners.id AND r.state = 'running') AS in_use \
          FROM runners ORDER BY id",
@@ -60,18 +62,21 @@ pub async fn create_registration_token(
     now: i64,
     expires: i64,
     restricted: bool,
+    pool: &str,
 ) -> Result<()> {
     access.require_admin()?;
     Sql::new("DELETE FROM registration_tokens WHERE expires_at < ")
         .bind(now)
         .exec(c)
         .await?;
-    Sql::new("INSERT INTO registration_tokens (token_hash, expires_at, restricted) VALUES (")
+    Sql::new("INSERT INTO registration_tokens (token_hash, expires_at, restricted, pool) VALUES (")
         .bind(hash)
         .text(", ")
         .bind(expires)
         .text(", ")
         .bind(restricted)
+        .text(", ")
+        .bind(pool)
         .text(")")
         .exec(c)
         .await?;
@@ -88,6 +93,7 @@ pub struct Registered {
 #[derive(FromQueryResult)]
 struct Restricted {
     restricted: bool,
+    pool: String,
 }
 
 #[derive(FromQueryResult)]
@@ -114,14 +120,15 @@ pub async fn register(c: &impl Conn, now: i64, r: &Registration<'_>) -> Result<O
         .bind(r.token_hash)
         .text(" AND expires_at >= ")
         .bind(now)
-        .text(" RETURNING restricted")
+        .text(" RETURNING restricted, pool")
         .one(c)
         .await?;
     let Some(used) = used else {
         return Ok(None);
     };
     let made: Option<Id> = Sql::new(
-        "INSERT INTO runners (name, capacity, credential_hash, protocol_version, restricted) VALUES (",
+        "INSERT INTO runners (name, capacity, credential_hash, protocol_version, restricted, pool) \
+         VALUES (",
     )
     .bind(r.name)
     .text(", ")
@@ -132,6 +139,8 @@ pub async fn register(c: &impl Conn, now: i64, r: &Registration<'_>) -> Result<O
     .bind(r.protocol)
     .text(", ")
     .bind(used.restricted)
+    .text(", ")
+    .bind(used.pool.as_str())
     .text(") RETURNING id")
     .one(c)
     .await?;

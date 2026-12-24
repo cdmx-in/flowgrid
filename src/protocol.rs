@@ -22,6 +22,9 @@ pub const ARTIFACT_ENTRIES: u64 = 10_000;
 /// Largest log body in one request, and largest stored log of one step.
 pub const LOG_CHUNK: usize = 256 * 1024;
 pub const LOG_CAP: u64 = 10 * 1024 * 1024;
+/// Largest report of one scanner, sent whole. Semgrep's is mostly its thousand rules, some
+/// 2 MiB before the first finding.
+pub const REPORT_CAP: usize = 16 * 1024 * 1024;
 
 pub fn supported(version: u32) -> bool {
     version == VERSION
@@ -138,6 +141,14 @@ pub struct HeartbeatReply {
 pub struct LogReply {
     /// The offset the server wants next.
     pub next: u64,
+}
+
+/// What the server says to a report. Only a runner of the security pool sends one, so it needed
+/// no version of its own.
+#[derive(Serialize, Deserialize)]
+pub struct ReportReply {
+    /// Empty: taken. Else why it cannot be, which fails the step.
+    pub refused: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

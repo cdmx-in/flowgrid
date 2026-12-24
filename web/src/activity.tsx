@@ -29,16 +29,17 @@ export function Activity({ me, id }: { me: Me; id?: number }) {
   );
 }
 
-export type ProjectAt = "runs" | "pipeline" | "secrets" | "activity";
+export type ProjectAt = "runs" | "pipeline" | "secrets" | "security" | "activity";
 
-/** Runs, Pipeline, Secrets (`secrets`: for who keeps them) and Activity, the tabs of a project. They are links, drawn like the tabs of tabs.tsx. A project's runs are the newest 50. */
-export function ProjectTabs({ id, at, runs, secrets }: { id: string; at: ProjectAt; runs?: number; secrets?: boolean }) {
+/** Runs, Pipeline, Secrets (`secrets`: for who keeps them), Security (`forge`) and Activity, the tabs of a project. They are links, drawn like the tabs of tabs.tsx. A project's runs are the newest 50. */
+export function ProjectTabs({ id, at, runs, secrets, forge }: { id: string; at: ProjectAt; runs?: number; secrets?: boolean; forge?: boolean }) {
   const current = (name: string) => (at === name ? "page" : undefined);
   return (
     <nav className="tabs" aria-label="Project">
       <Link to={`/projects/${id}`} aria-current={current("runs")}><TabLabel tab={{ label: "Runs", icon: "rocket", count: runs === undefined ? undefined : runs >= 50 ? "50+" : runs }} /></Link>
       <Link to={`/projects/${id}?tab=pipeline`} aria-current={current("pipeline")}><TabLabel tab={{ label: "Pipeline", icon: "file_code" }} /></Link>
       {secrets && <Link to={`/projects/${id}?tab=secrets`} aria-current={current("secrets")}><TabLabel tab={{ label: "Secrets", icon: "lock" }} /></Link>}
+      {forge && <Link to={`/projects/${id}?tab=security`} aria-current={current("security")}><TabLabel tab={{ label: "Security", icon: "shield_check" }} /></Link>}
       <Link to={`/projects/${id}/activity`} aria-current={current("activity")}><TabLabel tab={{ label: "Activity", icon: "history" }} /></Link>
     </nav>
   );
@@ -61,7 +62,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}
         {p.labels && <Meta icon="tag">Labels {p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</Meta>}
       </>}
-      actions={actions} tabs={<ProjectTabs id={String(p.id)} at={at} runs={p.runs.length} secrets={p.role === "admin" || p.role === "maintainer"} />} />
+      actions={actions} tabs={<ProjectTabs id={String(p.id)} at={at} runs={p.runs.length} secrets={p.role === "admin" || p.role === "maintainer"} forge={!!p.forge} />} />
   );
 }
 

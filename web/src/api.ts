@@ -61,6 +61,32 @@ export interface User {
   /** The single sign-on providers linked to the account, and how many sessions are open. */
   providers: string[]; sessions: number;
 }
+/** `""`: a build. "security": the server's own check of a commit. */
+export type Gate = "" | "security";
+export interface RunRow { id: number; number: number; state: State; trigger: string; message: string; gate: Gate }
+/** One security run, as the findings are shown for it. */
+export interface Check { id: number; number: number; state: State; sha: string; error: string; judged_at: number | null; created_at: number; unscanned: number }
+export interface Finding {
+  id: number; tool: "gitleaks" | "trivy" | "semgrep"; rule: string; severity: "critical" | "high" | "medium" | "low";
+  path: string; line: number; title: string; count: number;
+  /** New against the default branch when the check ran; whether it keeps a commit from passing, as exceptions are now. */
+  new: boolean; blocks: boolean;
+  excepted: { by: string | null; reason: string; until: number } | null;
+  ai: Advice | null;
+}
+/** What the model made of a finding and what follows from it. `verdict` null: a leaked secret, not asked. */
+export interface Advice {
+  verdict: "real" | "false_alarm" | "unsure" | null;
+  would_pr: boolean; why: string; reason: string; fix: string; line: number; model: string;
+  /** What a person said of it. */
+  right: boolean | null;
+}
+/** `check`: whose findings these are. `latest`: a newer check of the default branch that has no verdict. */
+export interface Findings {
+  check: Check | null; latest: Check | null; total: number; findings: Finding[];
+  /** Of the project's rated answers, how many were right. Not of one run. */
+  ratings: { right: number; rated: number } | null;
+}
 /** Where a project secret may be used. */
 export interface SecretRef { kind: "branch" | "tag"; pattern: string }
 /** A project secret. No route returns its value. `only: []`: every branch, tag and same-repository pull request. */
@@ -72,7 +98,6 @@ export interface RegistryLogin {
 }
 /** What a project may pull with, for its maintainers. */
 export interface ProjectRegistry { registry: string; username: string; pull: string }
-export interface RunRow { id: number; number: number; state: State; trigger: string; message: string }
 export interface Project {
   id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;
   labels: string; github: boolean; forge: "" | "github" | "bitbucket"; hook: "none" | "waiting" | "active"; hook_error: string; clone_warning: string;
@@ -80,6 +105,8 @@ export interface Project {
   runs: RunRow[]; role: Role;
   /** Whether the AI assistant may be asked about this project's runs. */
   ai_allowed: boolean;
+  /** Whether every new commit gets a security run. */
+  security_gate: boolean;
   /** The pipeline, read and checked. Null where the project has none of its own (a forge project). */
   check?: Checked | null;
 }
@@ -108,6 +135,7 @@ export interface Run {
   cancelling: boolean; steps: Step[]; signature: string; offsets: string; role: Role;
   /** The AI assistant may be asked about this run. */
   ai: boolean;
+  gate: Gate;
 }
 
 /** What the assistant says about a run, or the server itself where it already knows. */
@@ -120,6 +148,8 @@ export interface Explanation {
 export interface Runner {
   id: number; name: string; labels: string; capacity: number; status: string;
   paused: boolean; revoked: boolean; restricted: boolean; projects: number[];
+  /** Which runs it takes. An admin chose it with the registration token. */
+  pool: "build" | "security";
   /** The protocol it speaks, when the server last heard of it (Unix seconds, 0 never), and the runs it holds now. */
   protocol: number; last_seen: number; in_use: number;
 }

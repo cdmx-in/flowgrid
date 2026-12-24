@@ -2,11 +2,14 @@
 
 use anyhow::{Context, ensure};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
+use aws_lc_rs::hmac;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-pub struct Key(RandomizedNonceKey);
+/// The master key: for sealing secrets, and, derived from it, for the keyed hashes of
+/// [`Key::tag`].
+pub struct Key(RandomizedNonceKey, hmac::Key);
 
 /// 64 hexadecimal characters.
 fn decode(text: &str) -> Option<Vec<u8>> {
@@ -22,10 +25,21 @@ fn decode(text: &str) -> Option<Vec<u8>> {
 
 impl Key {
     fn new(bytes: &[u8]) -> anyhow::Result<Self> {
+        // Its own key, so that no hash says anything about what seals.
+        let master = hmac::Key::new(hmac::HMAC_SHA256, bytes);
+        let tags = hmac::sign(&master, b"flowgrid keyed hashes");
         Ok(Self(
             RandomizedNonceKey::new(&AES_256_GCM, bytes)
                 .map_err(|_| anyhow::anyhow!("unusable master key"))?,
+            hmac::Key::new(hmac::HMAC_SHA256, tags.as_ref()),
         ))
+    }
+
+    /// A keyed hash of `data`, 64 hex characters: tells equal things apart from unequal ones
+    /// in the database, and says nothing about them to whoever has no key.
+    pub fn tag(&self, data: &[u8]) -> String {
+        let tag = hmac::sign(&self.1, data);
+        tag.as_ref().iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// Stops the start of a data directory that has a database but no master key. `load` would

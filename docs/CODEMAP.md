@@ -119,6 +119,12 @@ flowgrid/
 │   │   ├── timing.rs           ✓ where a run's time went and what is usual for it, in plain code
 │   │   ├── ai.rs            ★  ✓ the AI assistant's one endpoint: settings, the address rule, the client, the limits
 │   │   ├── explain.rs       ★  ✓ "why did it fail" and "why was it slow": the one function everything sent passes through, what of an answer is shown
+│   │   ├── gate.rs          ★  ✓ the security check: its fixed steps, taking a scanner's report, the verdict
+│   │   ├── sarif.rs         ★  ✓ a scanner's report from a hostile repository: bounded, one pass, no source text kept
+│   │   ├── findings.rs      ★  ✓ the findings routes, exceptions, rating an answer, running a check again
+│   │   ├── triage.rs        ★  ✓ what a model is asked about findings, what may be sent, and what follows from its answer. Changes no verdict
+│   │   ├── gate_tests.rs       ✓ the check end to end: nothing in a repository turns it off, new against old, pools, hostile reports
+│   │   ├── testdata/           ✓ reports of the pinned scanner images, read by the tests of sarif.rs
 │   │   ├── mcp.rs           ★  ✓ `POST /mcp`: the protocol and the seven tools, with the permissions of the API token
 │   │   ├── ai_tests.rs, mcp_tests.rs, fake_openai.rs  ✓ against a fake model server: off means nothing sent, planted secrets, injection; the protocol and the tools' permissions
 │   │   ├── edge.rs          ★  ✓ the client address behind a trusted proxy (`--trusted-proxy`), the deadline of a body, the room for requests and streams
@@ -135,7 +141,7 @@ flowgrid/
 │   │   │   ├── mod.rs          ✓ `Db` (the one pooled connection, SeaORM on the sqlx pool), `Tx`, `Conn`, `Error`; opens and migrates
 │   │   │   ├── access.rs    ★  ✓ `Access` (Admin, Member, Token, Runner, System) and the visibility rule: `condition` for the query builder, `Sql::within` / `within_role` for raw statements
 │   │   │   ├── sql.rs       ★  ✓ `Sql`: fixed `&'static str` fragments and bound values, the one raw-statement type
-│   │   │   ├── entity/         ✓ 62 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
+│   │   │   ├── entity/         ✓ 64 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
 │   │   │   ├── projects.rs, forge.rs, github.rs, bitbucket.rs  ✓ projects, sources, polls, hooks, refs, members; the forge settings; the role of a caller in a project or run
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
@@ -143,6 +149,7 @@ flowgrid/
 │   │   │   ├── secrets.rs      ✓ a project's step secrets: sealed values and their branch and tag limits
 │   │   │   ├── registries.rs   ✓ registry logins and their grants
 │   │   │   ├── artifacts.rs    ✓ the archives steps kept
+│   │   │   ├── gate.rs         ✓ the security check's runs, findings, exceptions and the model's opinions
 │   │   │   ├── notify.rs, jenkins.rs, shipping.rs, health.rs  ✓ channels and the outbox, the importer, log shipping, whole-server counts
 │   │   │   ├── audit/          ✓ both logs: `write.rs`, `read.rs`, `maintain.rs`, `names.rs` (the facts an entry names)
 │   │   │   ├── entity_tests.rs ✓ the entity files and the compiled entities against the schema
@@ -187,7 +194,8 @@ flowgrid/
 │                                 logbits.tsx, entrydialog.tsx, auditselect.tsx, icons.tsx, auditlib.ts, auditTime.ts, auditlog.css (the logs)
 │                               ✓ the background: ambient.ts, ambient-toggle.tsx, ambient.css; the project pages: run.tsx, wizard.tsx,
 │                                 editor.ts, log.ts, art.tsx (own SVG), scene.ts, starter.yml, secrets.tsx (a project's Secrets tab), registries.tsx (registry logins and grants)
-│                               ✓ timing.tsx (the run page's timing), explain.tsx (asking the AI assistant), ai.tsx (its admin page)
+│                               ✓ timing.tsx (the run page's timing), explain.tsx (asking the AI assistant), ai.tsx (its admin page),
+│                                 security.tsx (the security check: a project's tab, a run's findings, exceptions)
 │                               ✓ the pipeline as steps and code: pipeline-ui.tsx, steps.ts (edits one step's lines of the file),
 │                                 code.tsx (every code block and editor), highlight.ts, pipeline.css,
 │                                 catalog.ts (the built-in step types of the add-step wizard)

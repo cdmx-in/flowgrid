@@ -27,6 +27,8 @@ pub struct Data {
     pub pulls: BTreeMap<u64, (String, String, String, bool)>,
     /// Commit to `.flowgrid.yml`.
     pub files: BTreeMap<String, String>,
+    /// Any other file, by path, at every commit.
+    pub sources: BTreeMap<String, String>,
     /// Repository ID to `owner/name`.
     pub repos: BTreeMap<i64, String>,
     /// Repository 1 takes this name as soon as its branches are listed.
@@ -39,6 +41,8 @@ pub struct Data {
     pub budget: Option<usize>,
     /// Commit, state and context of each status.
     pub statuses: Vec<(String, String, String)>,
+    /// The description of each status, in the same order.
+    pub descriptions: Vec<String>,
     /// Method and path of each request.
     pub requests: Vec<String>,
     /// Requests that would have counted against the rate limit: all but `304`.
@@ -223,6 +227,12 @@ async fn answer(
                 None => StatusCode::NOT_FOUND.into_response(),
             };
         }
+        ("GET", ["repos", _, _, "contents", path @ ..]) => {
+            return match data.sources.get(&path.join("/")) {
+                Some(file) => file.clone().into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            };
+        }
         ("GET", ["repos", _, _, "git", "commits", sha]) => {
             let usual = "a <b>commit</b>\nmore";
             let message = data.messages.get(*sha).map_or(usual, String::as_str);
@@ -260,6 +270,7 @@ async fn answer(
             let field = |name: &str| status[name].as_str().unwrap_or_default().to_owned();
             data.statuses
                 .push(((*sha).to_owned(), field("state"), field("context")));
+            data.descriptions.push(field("description"));
             data.billed += 1;
             return StatusCode::CREATED.into_response();
         }

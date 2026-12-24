@@ -6,7 +6,6 @@ use super::App;
 use super::db::bitbucket;
 use super::poll::{Seen, clone_access, jwt};
 use crate::forge::{Error, answers, other};
-use crate::pipeline;
 use anyhow::Context;
 use serde_json::json;
 use std::sync::Arc;
@@ -121,12 +120,15 @@ impl Repo {
 
     /// The name of the default branch. Empty: it has none, or the forge did not say.
     pub async fn default_branch(&self, app: &App, token: &str) -> Result<String, Error> {
-        match self {
-            Repo::Github { id, .. } => app.github.default_branch(*id, token).await,
+        Ok(match self {
+            Repo::Github { id, .. } => app.github.repository(*id, token).await?.default_branch,
             Repo::Bitbucket { workspace, uuid } => {
-                app.bitbucket.default_branch(workspace, uuid, token).await
+                app.bitbucket
+                    .repository(workspace, uuid, token)
+                    .await?
+                    .default_branch
             }
-        }
+        })
     }
 
     pub async fn list(&self, app: &App, name: &str, token: &str) -> Result<Vec<Seen>, Error> {
@@ -160,18 +162,19 @@ impl Repo {
         Ok(seen)
     }
 
+    /// A file at a commit. `path` goes into the forge's address as it is: it is ours, or encoded.
     pub async fn file(
         &self,
         app: &App,
         name: &str,
+        path: &str,
         sha: &str,
         token: &str,
     ) -> Result<Option<Arc<Vec<u8>>>, Error> {
         match self {
-            Repo::Github { .. } => app.github.file(name, pipeline::FILE, sha, token).await,
+            Repo::Github { .. } => app.github.file(name, path, sha, token).await,
             Repo::Bitbucket { workspace, uuid } => {
-                let file = pipeline::FILE;
-                app.bitbucket.file(workspace, uuid, sha, file, token).await
+                app.bitbucket.file(workspace, uuid, sha, path, token).await
             }
         }
     }
@@ -208,9 +211,7 @@ impl Repo {
         if let Some(pull) = pull {
             let default = match self {
                 Repo::Github { .. } => pull.default_branch.clone(),
-                Repo::Bitbucket { workspace, uuid } => {
-                    app.bitbucket.default_branch(workspace, uuid, token).await?
-                }
+                Repo::Bitbucket { .. } => self.default_branch(app, token).await?,
             };
             if default.is_empty() || pull.into != default {
                 return Ok(None);

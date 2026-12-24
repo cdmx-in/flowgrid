@@ -28,6 +28,11 @@ pub struct Model {
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
     pub waited: String,
+    pub gate: String,
+    pub pool: String,
+    pub judged_at: Option<i64>,
+    pub on_default_at: Option<i64>,
+    pub by_hand: bool,
     pub fork: bool,
 }
 

@@ -16,6 +16,7 @@ pub struct Model {
     pub revoked: bool,
     pub restricted: bool,
     pub last_seen_at: i64,
+    pub pool: String,
 }
 
 // Not derived: `{:?}` of a derived one prints a secret, byte by byte.
@@ -32,6 +33,7 @@ impl std::fmt::Debug for Model {
             .field("revoked", &self.revoked)
             .field("restricted", &self.restricted)
             .field("last_seen_at", &self.last_seen_at)
+            .field("pool", &self.pool)
             .finish()
     }
 }

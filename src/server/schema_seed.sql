@@ -126,3 +126,8 @@ INSERT INTO event_states (state_key, state_value, changed_at) VALUES ('runner:1'
 
 INSERT INTO ai_settings (id, enabled, base_url, model, updated_at)
   VALUES (1, 1, 'https://llm.example.invalid/v1', 'model', 0);
+INSERT INTO findings (id, project_id, fingerprint, tool, rule_name, severity, path, title,
+                      first_seen_at, last_seen_at)
+  VALUES (1, 1, 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff', 'gitleaks', 'rule', 'high', 'a.py', 'title', 1, 1);
+INSERT INTO run_findings (run_id, finding_id, line, occurrences, is_new)
+  SELECT MIN(id), 1, 1, 1, 1 FROM runs WHERE project_id = 1;

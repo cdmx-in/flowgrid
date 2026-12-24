@@ -44,7 +44,7 @@ fn hook_key(index: usize) -> String {
 }
 
 /// A GitHub project that stands for project `index` (3: for none, the id that is not there).
-async fn twin(f: &Fixture, index: usize) -> anyhow::Result<i64> {
+pub(super) async fn twin(f: &Fixture, index: usize) -> anyhow::Result<i64> {
     let Some(&of) = f.projects.get(index) else {
         return Ok(MISSING);
     };

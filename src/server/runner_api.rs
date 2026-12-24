@@ -6,10 +6,10 @@ use super::auth::{self, Runner};
 use super::db::Access;
 use super::db::runners as fleet;
 use super::db::runs;
-use super::{App, Fail, logs, now, queue, repo, step_secrets};
+use super::{App, Fail, gate, logs, now, queue, repo, step_secrets};
 use crate::protocol::{
-    self, Finish, Heartbeat, HeartbeatReply, LogReply, Register, Registered, State as Run,
-    StepReport,
+    self, Finish, Heartbeat, HeartbeatReply, LogReply, Register, Registered, ReportReply,
+    State as Run, StepReport,
 };
 use axum::Extension;
 use axum::Json;
@@ -178,6 +178,27 @@ pub async fn log(
     let masker = step_secrets::masker(&app, &access, run_id).await?;
     let next = logs::append(&app, run_id, step_index, query.offset, &body, &masker).await?;
     Ok(Json(LogReply { next }))
+}
+
+/// A scanner's report, whole. The route bounds its size.
+pub async fn report(
+    Extension(runner): Extension<Runner>,
+    State(app): State<App>,
+    Path((run_id, step_index)): Path<(i64, i64)>,
+    body: Bytes,
+) -> Result<Json<ReportReply>, Fail> {
+    holds(&app, &runner, run_id).await?;
+    let access = Access::runner(runner.id);
+    let refused = match gate::report(&app, &access, run_id, step_index, body).await? {
+        gate::Report::Taken => "",
+        gate::Report::Refused(why) => why,
+        gate::Report::NoSuchStep => {
+            return Err(Fail::Status(StatusCode::NOT_FOUND, "no such step"));
+        }
+    };
+    Ok(Json(ReportReply {
+        refused: refused.to_owned(),
+    }))
 }
 
 pub async fn step(

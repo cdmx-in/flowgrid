@@ -112,7 +112,7 @@ fn known(reason: impl Into<String>) -> Explanation {
 
 /// Which end of a text that is too long stays.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Keep {
+pub(super) enum Keep {
     Start,
     End,
 }
@@ -190,7 +190,7 @@ pub(super) fn cleaned(raw: &str) -> String {
 /// The one way out: no terminal escapes or control characters, then secrets hidden by both
 /// scanners, then no addresses of people and not the author's name, then cut to size. With how
 /// many things were hidden.
-fn prepare(raw: &str, author: &str, cap: usize, keep: Keep) -> (String, usize) {
+pub(super) fn prepare(raw: &str, author: &str, cap: usize, keep: Keep) -> (String, usize) {
     let before = marks(raw);
     let mut text = without_emails(&cleaned(raw));
     if author.chars().count() >= 3 {
@@ -643,6 +643,8 @@ async fn failure(
         before: run_id,
         kind: &run.kind,
         ref_name: &run.ref_name,
+        gate: &run.gate,
+        pool: &run.pool,
         limit: 1,
     };
     match runs::baseline(&app.store, access, like).await?.first() {

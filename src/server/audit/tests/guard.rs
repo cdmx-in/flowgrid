@@ -379,6 +379,27 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/runner/runs/{id}/steps/{idx}/report",
+        Exempt("what a scanner found in a run the runner holds; the verdict is the run's end"),
+    ),
+    ("POST", "/api/v1/runs/{id}/rerun", Audit("run.triggered")),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/exception",
+        Audit("finding.excepted"),
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/exception/remove",
+        Audit("finding.exception_removed"),
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/rating",
+        Audit("finding.rated"),
+    ),
+    (
+        "POST",
         "/api/v1/runner/runs/{id}/steps/{idx}/log",
         Exempt("log chunks: many, small, and not a change of anything but the log"),
     ),
@@ -593,6 +614,54 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         "POST /api/v1/runs/{id}/cancel",
         "run.cancel_requested",
         post("/api/v1/runs/1/cancel", &admin, &json!({}))
+    );
+    // A check that ended, and a finding of it.
+    for sql in [
+        "INSERT INTO runs (id, project_id, number, state, kind, sha, gate, pool, created_at)
+         VALUES (900, 1, 900, 'failure', 'manual', '', 'security', 'security', 0)",
+        "INSERT INTO findings (id, project_id, fingerprint, tool, rule_name, severity, path, title,
+                               first_seen_at, last_seen_at)
+         VALUES (1, 1, 'f', 'semgrep', 'rule', 'high', 'a.py', 'title', 1, 1)",
+    ] {
+        let sql = sql.replace("'f',", &format!("'{}',", "f".repeat(64)));
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&app.db)
+            .await?;
+    }
+    prove!(
+        "POST /api/v1/runs/{id}/rerun",
+        "run.triggered",
+        post("/api/v1/runs/900/rerun", &admin, &json!({}))
+    );
+    prove!(
+        "POST /api/v1/projects/{id}/findings/{finding}/exception",
+        "finding.excepted",
+        post(
+            "/api/v1/projects/1/findings/1/exception",
+            &admin,
+            &json!({"reason": "accepted until the fix is out", "days": 30})
+        )
+    );
+    prove!(
+        "POST /api/v1/projects/{id}/findings/{finding}/exception/remove",
+        "finding.exception_removed",
+        post(
+            "/api/v1/projects/1/findings/1/exception/remove",
+            &admin,
+            &json!({})
+        )
+    );
+    sqlx::query("UPDATE findings SET ai_verdict = 'real' WHERE id = 1")
+        .execute(&app.db)
+        .await?;
+    prove!(
+        "POST /api/v1/projects/{id}/findings/{finding}/rating",
+        "finding.rated",
+        post(
+            "/api/v1/projects/1/findings/1/rating",
+            &admin,
+            &json!({"right": true})
+        )
     );
     // Kept files of the run's checkout, as if a runner had left them.
     sqlx::query(

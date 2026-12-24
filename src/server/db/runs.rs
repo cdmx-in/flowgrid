@@ -44,6 +44,14 @@ pub struct NewRun<'a> {
     pub fork: bool,
     pub now: i64,
     pub finished: Option<i64>,
+    /// `''` unless the server made it as a check: then the gate.
+    pub gate: &'a str,
+    /// Only a runner of this pool may take it: `build` for a build.
+    pub pool: &'a str,
+    /// A gate run of the commit at the head of the default branch: since when.
+    pub on_default_at: Option<i64>,
+    /// A check a person asked to be run again.
+    pub by_hand: bool,
 }
 
 /// Whether the project has no repository address: `Some(true)`. `None`: no such project, or
@@ -85,17 +93,21 @@ pub async fn url_pipeline(
     Ok(row.map(|r| r.pipeline))
 }
 
-/// How many runs wait, in all projects: the queue has one cap, and a count is not a project's
-/// data.
-pub async fn queued_total(c: &impl Conn) -> Result<i64> {
-    Ok(Sql::new("SELECT COUNT(*) FROM runs WHERE state = 'queued'")
-        .scalar(c)
-        .await?
-        .unwrap_or(0))
+/// How many runs of a pool wait, in all projects: each pool has its own cap, so that one no
+/// runner serves does not hold back the others. A count is not a project's data.
+pub async fn queued_total(c: &impl Conn, pool: &str) -> Result<i64> {
+    Ok(
+        Sql::new("SELECT COUNT(*) FROM runs WHERE state = 'queued' AND pool = ")
+            .bind(pool)
+            .scalar(c)
+            .await?
+            .unwrap_or(0),
+    )
 }
 
 /// Makes the run, numbered after the project's newest, and its steps, in order: of each the name
-/// and why it is not run. A step with no such reason is `queued`, the others `skipped`. `None` if the change already has a run (the unique index says so) or the project is
+/// and why it is not run. A step with no such reason is `queued`, the others `skipped`. `None` if
+/// the change already has a run (a unique index says so) or the project is
 /// not there for this access: the number comes from the same statement, so two runs cannot
 /// share one.
 pub async fn create(
@@ -107,7 +119,7 @@ pub async fn create(
     let row: Option<Id> = Sql::new(
         "INSERT OR IGNORE INTO runs \
            (project_id, state, created_at, finished_at, error, job, kind, ref_name, branch, sha, \
-            author, message, fork, number) \
+            author, message, fork, gate, pool, on_default_at, by_hand, number) \
          SELECT ",
     )
     .bind(run.project_id)
@@ -135,6 +147,14 @@ pub async fn create(
     .bind(run.message)
     .text(", ")
     .bind(run.fork)
+    .text(", ")
+    .bind(run.gate)
+    .text(", ")
+    .bind(run.pool)
+    .text(", ")
+    .bind(run.on_default_at)
+    .text(", ")
+    .bind(run.by_hand)
     .text(", (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE project_id = ")
     .bind(run.project_id)
     .text(") FROM projects WHERE id = ")
@@ -182,6 +202,8 @@ pub struct Claimable {
     pub branch: String,
     pub sha: String,
     pub fork: bool,
+    /// `''` for a build, else the gate this run judges: it is given no secret and no login.
+    pub gate: String,
     pub number: i64,
     pub project_id: i64,
     pub repo_url: String,
@@ -195,9 +217,10 @@ pub struct Claimable {
     pub restricted: bool,
 }
 
-/// The oldest queued run this runner may take, if any: one whose project lets the runner in
-/// and has no label the runner lacks (a project without labels is open to every runner). Whole
-/// words, as the rows are. Not taken yet: see [`take`].
+/// The next queued run this runner may take, if any: one of the runner's own pool, whose
+/// project lets the runner in and has no label the runner lacks (a project without labels is
+/// open to every runner). Whole words, as the rows are. The labels say what a build needs, so
+/// they do not apply to a gate. Not taken yet: see [`take`].
 pub async fn next_claimable(
     c: &impl Conn,
     access: &Access,
@@ -206,7 +229,7 @@ pub async fn next_claimable(
 ) -> Result<Option<Claimable>> {
     Sql::new(
         "SELECT r.id AS id, r.job AS job, r.kind AS kind, r.ref_name AS ref_name, \
-                r.branch AS branch, r.sha AS sha, r.fork AS fork, r.number AS number, \
+                r.branch AS branch, r.sha AS sha, r.fork AS fork, r.gate AS gate, r.number AS number, \
                 p.id AS project_id, \
                 (SELECT repo_url FROM project_repo_urls WHERE project_id = p.id) AS repo_url, \
                 CASE p.source_kind WHEN 'url' THEN '' ELSE p.source_kind END AS forge, \
@@ -226,7 +249,9 @@ pub async fn next_claimable(
          WHERE r.state = 'queued' AND r.available_at <= ",
     )
     .bind(now)
-    .text(" AND ((SELECT restricted FROM runners WHERE id = ")
+    .text(" AND r.pool = (SELECT pool FROM runners WHERE id = ")
+    .bind(runner_id)
+    .text(") AND ((SELECT restricted FROM runners WHERE id = ")
     .bind(runner_id)
     .text(
         ") = 0 OR EXISTS (SELECT 1 FROM runner_projects rp \
@@ -235,15 +260,24 @@ pub async fn next_claimable(
     .bind(runner_id)
     .text(
         " AND rp.project_id = r.project_id)) \
-         AND NOT EXISTS (SELECT 1 FROM project_labels pl \
-                         WHERE pl.project_id = p.id \
-                           AND pl.label NOT IN \
-                             (SELECT label FROM runner_labels WHERE runner_id = ",
+         AND (r.pool != 'build' \
+              OR NOT EXISTS (SELECT 1 FROM project_labels pl \
+                             WHERE pl.project_id = p.id \
+                               AND pl.label NOT IN \
+                                 (SELECT label FROM runner_labels WHERE runner_id = ",
     )
     .bind(runner_id)
-    .text("))")
+    .text(")))")
     .within(access, "r.project_id")
-    .text(" ORDER BY r.id LIMIT 1")
+    // Builds in the order they came. Checks by project, the one that has waited longest for a
+    // runner first: one repository's many refs must not hold back every other. Among its own,
+    // the default branch's first, which more pushes would otherwise move to the back again.
+    .text(
+        " ORDER BY CASE WHEN r.gate = '' THEN 0 ELSE COALESCE(( \
+              SELECT MAX(x.started_at) FROM runs x \
+              WHERE x.project_id = r.project_id AND x.gate != ''), 0) END, \
+              r.on_default_at IS NULL, r.id LIMIT 1",
+    )
     .one(c)
     .await
 }
@@ -269,8 +303,10 @@ pub async fn take(
         .bind(now)
         .text(", finished_at = NULL WHERE id = ")
         .bind(run_id)
+        .text(" AND pool = (SELECT pool FROM runners WHERE id = ")
+        .bind(runner_id)
         .text(
-            " AND state = 'queued' \
+            ") AND state = 'queued' \
               AND (SELECT COUNT(*) FROM runs WHERE runner_id = ",
         )
         .bind(runner_id)
@@ -394,11 +430,13 @@ pub struct Built {
     pub kind: String,
     pub ref_name: String,
     pub fork: bool,
+    pub gate: String,
 }
 
 pub async fn built(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Built>> {
     Sql::new(
-        "SELECT project_id, job, kind, ref_name, fork FROM runs WHERE state = 'running' AND id = ",
+        "SELECT project_id, job, kind, ref_name, fork, gate FROM runs \
+         WHERE state = 'running' AND id = ",
     )
     .bind(run_id)
     .within(access, "project_id")
@@ -536,6 +574,8 @@ pub struct Waiter {
     pub last_seen: i64,
     /// Whether it may take runs of the project in question.
     pub serves: bool,
+    /// Which runs it takes.
+    pub pool: String,
 }
 
 /// The runners that are not revoked, as they stand towards `project_id`. Whether a restricted
@@ -544,7 +584,7 @@ pub async fn waiters(c: &impl Conn, access: &Access, project_id: i64) -> Result<
     Sql::new(
         "SELECT COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM runner_labels \
                           WHERE runner_id = runners.id), '') AS labels, \
-                paused, protocol_version AS protocol, last_seen_at AS last_seen, \
+                paused, protocol_version AS protocol, last_seen_at AS last_seen, pool, \
                 (restricted = 0 OR EXISTS (SELECT 1 FROM runner_projects rp \
                    WHERE rp.runner_id = runners.id AND rp.project_id = ",
     )
@@ -561,6 +601,7 @@ pub struct Queued {
     pub id: i64,
     pub project_id: i64,
     pub labels: String,
+    pub pool: String,
 }
 
 /// The runs that were already queued at `made_before` and have not said why themselves: one that
@@ -571,7 +612,7 @@ pub async fn queued_before(
     made_before: i64,
 ) -> Result<Vec<Queued>> {
     Sql::new(
-        "SELECT r.id AS id, r.project_id AS project_id, \
+        "SELECT r.id AS id, r.project_id AS project_id, r.pool AS pool, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = r.project_id), '') AS labels \
          FROM runs r WHERE r.state = 'queued' AND r.error = '' AND r.created_at <= ",
@@ -602,6 +643,8 @@ pub async fn set_waited(c: &impl Conn, access: &Access, run_id: i64, why: &str) 
 #[derive(Clone, Debug, FromQueryResult)]
 pub struct Timed {
     pub project_id: i64,
+    pub gate: String,
+    pub pool: String,
     pub state: String,
     pub kind: String,
     pub ref_name: String,
@@ -616,8 +659,8 @@ pub struct Timed {
 
 pub async fn timed(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Timed>> {
     Sql::new(
-        "SELECT r.project_id AS project_id, r.state AS state, r.kind AS kind, \
-                r.ref_name AS ref_name, r.job AS job, r.created_at AS created_at, \
+        "SELECT r.project_id AS project_id, r.state AS state, r.kind AS kind, r.gate AS gate, \
+                r.pool AS pool, r.ref_name AS ref_name, r.job AS job, r.created_at AS created_at, \
                 r.started_at AS started_at, r.finished_at AS finished_at, r.waited AS waited, \
                 CASE WHEN r.runner_id IS NULL THEN NULL ELSE NOT EXISTS \
                   (SELECT 1 FROM runs e WHERE e.project_id = r.project_id \
@@ -639,6 +682,10 @@ pub struct Like<'a> {
     pub before: i64,
     pub kind: &'a str,
     pub ref_name: &'a str,
+    /// `''` for a build: a check is never compared with one.
+    pub gate: &'a str,
+    /// Nor is a run of another pool: a deploy has no gate either.
+    pub pool: &'a str,
     pub limit: i64,
 }
 
@@ -649,7 +696,11 @@ fn like(mut q: Sql, access: &Access, like: Like<'_>) -> Sql {
         .text(" AND b.state = 'success' AND b.id < ")
         .bind(like.before)
         .text(" AND b.kind = ")
-        .bind(like.kind);
+        .bind(like.kind)
+        .text(" AND b.gate = ")
+        .bind(like.gate)
+        .text(" AND b.pool = ")
+        .bind(like.pool);
     if like.kind == "branch" {
         q = q.text(" AND b.ref_name = ").bind(like.ref_name);
     }
@@ -728,7 +779,8 @@ pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>>
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN project_url_sources s ON s.project_id = p.id \
-           LEFT JOIN runs lr ON lr.id = (SELECT MAX(id) FROM runs WHERE project_id = p.id) \
+           LEFT JOIN runs lr ON lr.id = (SELECT MAX(id) FROM runs \
+                                         WHERE project_id = p.id AND pool = 'build') \
            LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ",
     )
     .bind(access.user().unwrap_or(0))
@@ -755,6 +807,7 @@ pub struct ProjectDetail {
     pub delivered: bool,
     pub baselined: bool,
     pub ai_allowed: bool,
+    pub security_gate: bool,
 }
 
 pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<ProjectDetail>> {
@@ -768,7 +821,8 @@ pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<P
                 COALESCE(pl.hook_error, '') AS hook_error, \
                 COALESCE(h.forge_hook_id != '', 0) AS registered, \
                 COALESCE(h.last_delivery_at > 0, 0) AS delivered, \
-                COALESCE(pl.baselined, 0) AS baselined, p.ai_allowed AS ai_allowed \
+                COALESCE(pl.baselined, 0) AS baselined, p.ai_allowed AS ai_allowed, \
+                p.security_gate AS security_gate \
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN project_url_sources s ON s.project_id = p.id \
@@ -791,6 +845,8 @@ pub struct RunBrief {
     pub kind: String,
     pub ref_name: String,
     pub message: String,
+    /// `''` for a build, else the gate the server made it for.
+    pub gate: String,
 }
 
 /// The id of run number `number` of a project.
@@ -817,15 +873,17 @@ pub async fn project_runs(
     before: i64,
     limit: i64,
 ) -> Result<Vec<RunBrief>> {
-    Sql::new("SELECT id, number, state, kind, ref_name, message FROM runs WHERE project_id = ")
-        .bind(project_id)
-        .text(" AND id < ")
-        .bind(before)
-        .within(access, "project_id")
-        .text(" ORDER BY id DESC LIMIT ")
-        .bind(limit)
-        .all(c)
-        .await
+    Sql::new(
+        "SELECT id, number, state, kind, ref_name, message, gate FROM runs WHERE project_id = ",
+    )
+    .bind(project_id)
+    .text(" AND id < ")
+    .bind(before)
+    .within(access, "project_id")
+    .text(" ORDER BY id DESC LIMIT ")
+    .bind(limit)
+    .all(c)
+    .await
 }
 
 /// What changes when a run page needs to reload: the state of the run and of each step, and
@@ -888,13 +946,17 @@ pub struct Detail {
     pub labels: String,
     /// The pipeline the run was made with, as JSON. `""`: it never had one.
     pub job: String,
+    /// `''` for a build, else the gate the server made it for.
+    pub gate: String,
+    pub pool: String,
 }
 
 pub async fn detail(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Detail>> {
     Sql::new(
         "SELECT r.state AS state, r.error AS error, r.cancel_requested AS cancel, \
                 r.number AS number, r.kind AS kind, r.ref_name AS ref_name, r.sha AS sha, \
-                r.author AS author, r.message AS message, r.job AS job, p.id AS project_id, \
+                r.author AS author, r.message AS message, r.job AS job, r.gate AS gate, \
+                r.pool AS pool, p.id AS project_id, \
                 p.name AS name, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels \

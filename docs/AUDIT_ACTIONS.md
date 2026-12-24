@@ -24,6 +24,9 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `member.removed` | users | warning | user_off | Priya removed raj from api-server |
 | `project.created` | projects | success | folder_plus | Priya created the project api-server |
 | `project.updated` | projects | info | settings | Priya changed the name and runner labels of api-server |
+| `finding.excepted` | projects | warning | ban | Priya made an exception for a security finding of api-server |
+| `finding.exception_removed` | projects | info | settings | Priya removed a security exception of api-server |
+| `finding.rated` | projects | info | activity | Priya said whether the AI was right about a finding of api-server |
 | `project.pipeline_changed` | projects | info | file_code | Priya changed the pipeline of api-server |
 | `project.github_connected` | projects | success | github | Priya connected the repository api-server |
 | `run.triggered` | runs | info | play | Priya started run #42 of api-server |
@@ -85,6 +88,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `ai.settings_changed` | integrations | warning | settings | Priya changed the AI assistant's settings |
 | `ai.tested` | integrations | info | activity | Priya tested the connection to the AI assistant |
 | `ai.asked` | integrations | info | activity | Priya asked the AI assistant about run #42 of api-server |
+| `ai.judged` | integrations | info | activity | Priya asked the AI assistant about a finding of run #42 of api-server |
 | `jenkins.connection_added` | integrations | info | plug | Priya added a Jenkins connection |
 | `jenkins.connection_changed` | integrations | info | settings | Priya changed a Jenkins connection |
 | `jenkins.connection_removed` | integrations | warning | trash | Priya removed a Jenkins connection |

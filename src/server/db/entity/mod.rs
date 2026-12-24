@@ -16,6 +16,7 @@ pub mod bitbucket_clone_scopes;
 pub mod bitbucket_workspace;
 pub mod event_states;
 pub mod events;
+pub mod findings;
 pub mod github_app;
 pub mod jenkins_connections;
 pub mod jenkins_job_facts;
@@ -52,6 +53,7 @@ pub mod projects;
 pub mod registration_tokens;
 pub mod registry_grants;
 pub mod registry_logins;
+pub mod run_findings;
 pub mod runner_labels;
 pub mod runner_projects;
 pub mod runners;
@@ -84,6 +86,7 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<bitbucket_workspace::Entity>(),
         describe::<event_states::Entity>(),
         describe::<events::Entity>(),
+        describe::<findings::Entity>(),
         describe::<github_app::Entity>(),
         describe::<jenkins_connections::Entity>(),
         describe::<jenkins_job_facts::Entity>(),
@@ -120,6 +123,7 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<registration_tokens::Entity>(),
         describe::<registry_grants::Entity>(),
         describe::<registry_logins::Entity>(),
+        describe::<run_findings::Entity>(),
         describe::<runner_labels::Entity>(),
         describe::<runner_projects::Entity>(),
         describe::<runners::Entity>(),

@@ -108,13 +108,17 @@ token into one for everything.
 | `GET /api/v1/runs/{id}/steps/{idx}/artifact` | read | viewer |
 | `POST /api/v1/runs/{id}/cancel` | write | operator |
 | `GET /api/v1/runs/{id}/timing` | read | viewer |
+| `GET /api/v1/runs/{id}/findings` | read | viewer |
+| `GET /api/v1/projects/{id}/findings` | read | viewer |
+| `POST /api/v1/runs/{id}/rerun` (security checks only) | write | operator |
 | `POST /mcp` | read (write for the tools that start and cancel) | viewer, or operator for those |
 | `GET /api/v1/openapi.json` | none | none |
 
 Every other route is closed to tokens, and a token on one gets **403 `token_not_allowed`**
 whoever its user is: making, listing and revoking tokens, passwords, users, roles and
-memberships, settings, project secrets, runners and registration tokens, GitHub connections, the
-audit log, removing a run's kept files, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
+memberships, settings, project secrets, runners and registration tokens, exceptions to the security
+check and ratings of the AI's answers, GitHub connections, the audit log, removing a run's kept
+files, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
 That answer holds at most the newest 256 KiB of each step's log, and the steps of a run share 2 MiB
 (so a run of 33 steps gets about 62 KiB each): a step with `skipped` above 0 left that many bytes out.
 The whole log of one step, up to the 10 MiB the server keeps, is `GET /runs/{id}/steps/{idx}/log`: plain text, read in chunks by the server.

@@ -161,6 +161,8 @@ fn like(f: &Fixture, index: usize) -> runs::Like<'static> {
         before: i64::MAX,
         kind: "tag",
         ref_name: "",
+        gate: "",
+        pool: "build",
         limit: 20,
     }
 }
@@ -464,7 +466,7 @@ pub fn entries() -> Vec<Entry> {
         ),
         Entry::open(
             "runs::queued_total",
-            "a count of the queue as a whole, which has one cap; no row of a project is shown",
+            "a count of one pool's whole queue, which has one cap; no row of a project is shown",
         ),
         Entry::open(
             "runs::waiters",
@@ -490,6 +492,10 @@ pub fn entries() -> Vec<Entry> {
                     fork: false,
                     now: 5,
                     finished: None,
+                    gate: "",
+                    pool: "build",
+                    on_default_at: None,
+                    by_hand: false,
                 };
                 Ok(runs::create(&f.db, &a, &run, &[("checkout", "")])
                     .await?

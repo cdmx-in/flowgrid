@@ -193,8 +193,8 @@ Not controlled:
 - What a push to another ref cannot push out of the project's limit is only the newest of the
   default branch: the files of its newest run that kept any, and of its newest that passed. Its
   older ones go like any others. If those newest leave no room, the other ref's files are not
-  kept. The default branch is the forge's, as the server last saw it when something changed. Age
-  (`--artifact-days`) removes these files too.
+  kept. The default branch is the forge's, as the server last saw it when something changed; the
+  forge is asked at most once an hour. Age (`--artifact-days`) removes these files too.
 - Downloads are not written to the audit log.
 - A file that only another user may read (mode 600 and not root's) cannot be packed, since the
   packing container has no capabilities: it is left out, and the step's log names it. The
@@ -1113,15 +1113,17 @@ plugin.
 ## 15. The AI assistant and the MCP server
 
 Two separate things. The **AI assistant** is this server calling a model: off until an admin
-saves an endpoint, and then only when a signed-in operator presses a button. **MCP** is an agent
+saves an endpoint, and then when a signed-in operator presses a button, and after a security check
+(section 16). **MCP** is an agent
 calling this server with an API token; it needs no model here, and is there whenever the server
 is.
 
 ### What is sent to the model
 
-Nothing about a build without a press of *Why did it fail?* or *Why was it slow?*. No
-background, automatic or repeated calls. *Test* on the admin page asks for the list of models
-and, if a model is named, one fixed short question with no build data in it.
+Nothing about a build without a press of *Why did it fail?* or *Why was it slow?*. The one
+automatic call is about the findings of a security check, on projects where that check and the
+assistant are both on: section 16. *Test* on the admin page asks for the list of models and, if a
+model is named, one fixed short question with no build data in it.
 
 - *Failed*: the run's state and error, the names of the steps that passed, the failed step's
   name, image, script and exit code, the change of the pipeline's steps since the last success,
@@ -1167,3 +1169,107 @@ it.
 The per-project AI switch is about the AI assistant only. It does not limit what an API token may
 read, over MCP or the REST API: to keep a project from an agent, give it a token with a project
 list that leaves it out.
+
+## 16. The security check
+
+A run the server makes by itself for every new commit of a project that an admin has switched it
+on for. It is made before `.flowgrid.yml` is read and from a fixed list of steps, so the file's
+contents, errors or absence change nothing in it. It posts its own commit status,
+`flowgrid/security`. **A status only stops a merge if the forge requires it**: add the branch rule.
+
+The verdict is the server's. It is a pass only with a report from all four scans (gitleaks, Trivy
+for dependencies, Semgrep, Trivy for configuration) and no new finding that blocks: any leaked
+secret, or a high or critical finding, without an unexpired exception.
+
+**"New"** is compared with the newest check of the default branch that **passed**. Only a check made
+while the commit was that branch's head is one: a fast-forward to a commit that passed on a pull
+request is checked again. A red one is not
+compared with, or what turned it red would pass the next time. So while the default branch is red,
+every branch that has what made it red is red too, as is anything a scanner's database has learnt
+since the last pass. What passed only because of an exception stays "new": when the exception ends
+or is taken away, it blocks again, on the default branch too.
+
+The head of the default branch is checked again once its verdict is a day old, or when its check
+ended without one (three such a day at most). Where that commit had passed, **nothing found now is
+new**: the code is the same, so it is the scanners' databases that moved. A vulnerability published
+for code already on the default branch therefore turns nothing red. It is listed on the Security
+tab, and that list is where to watch for it.
+
+| Threat | Control | Verified by |
+|---|---|---|
+| A pipeline file skips the check or ignores its failure | The steps are the server's; the run is queued before the file is read | `nothing_in_the_repository_turns_the_check_off_or_green` |
+| A commit message asks out of the check | `[skip ci]` skips the build alone | `skip_ci_skips_the_build_and_not_the_check` |
+| A check reads what nobody has reviewed, and is given the project's secrets, registry logins or a cache of a build | A gate run is given none of them, whatever its job says, by any runner, one limited to the project included. Its own job lists no secret and keeps no files | `a_check_gets_no_secret_no_registry_login_and_no_cache` |
+| Another run of the commit decides a check's status | A check's status is that of its newest run. It holds back no passed build | `a_check_holds_back_no_status` |
+| A file is padded past what Semgrep reads | Semgrep does not read a file over 1 MB (its own limit; with none, a few large bundles took more than a step's 2 GB and their commit could never pass). **Each such file is a High finding, `flowgrid.not-scanned`**, so a new one fails the check until a maintainer excepts it; that holds for every large file, images and data included. gitleaks still searches them for secrets | `a_file_too_large_to_scan_is_a_finding`; the pinned image on a repository of large files |
+| A file is too slow or cannot be read through | Semgrep gives a rule 30 seconds for a file. Such files, and those with a syntax error, are **counted and shown on the check, named in the step's log, and do not fail it** | `the_checks_scans_are_bounded_and_fetch_little`, `what_was_not_scanned_is_said_and_a_runners_words_are_not_published` |
+| A red default branch becomes what "new" is measured against | Only a passed check is | `a_red_check_is_never_what_new_is_measured_against` |
+| An exception outlives its end date | What it let through stays new | `an_exception_that_is_over_blocks_again` |
+| One flagged instance is swapped for another in the same file | Semgrep hits are told apart by the line's words. Trivy's own report cannot tell two misconfiguration hits of a rule apart, so the runner asks for them in a template with the resource (or the check's message) and the first line | `real_reports_tell_the_hits_of_a_rule_apart_and_count_what_was_not_read`, on reports of the pinned images |
+| A runner's error text reaches the forge | A commit status carries only the server's own words | `what_was_not_scanned_is_said_and_a_runners_words_are_not_published` |
+| Checks wait for a runner that is not there | Each pool's queue has its own cap, so builds go on. Switching the check off, or disconnecting the repository, cancels what waits | `checks_that_wait_hold_back_no_build_and_end_with_the_switch` |
+| One repository's pushes fill the queue, and no other project is checked | A project has at most 50 checks waiting for its refs; the rest are queued at later polls, and the poll says so. The default branch's check is not held back. A waiting check of a ref that has moved to another commit is cancelled, and made again if the ref comes back; one a person asked to be run again stays. Runners take checks from the project that has waited longest, and of its own the default branch's first. **The cap is per project: an account with many projects can still fill the queue of 1000** | `one_repository_cannot_fill_the_queue_of_checks`, `a_waiting_check_of_a_ref_that_moved_is_dropped_until_the_ref_is_back`, `a_second_check_the_server_made_is_dropped_when_its_ref_moves_again`, `checks_are_taken_from_each_project_in_turn`, `a_projects_turn_is_from_the_check_it_had_taken_last` |
+| Another branch renames a finding of the default branch, whose title can quote the code | Once a check of the default branch has seen a finding, only such checks change its title and severity | `another_branch_does_not_rename_a_finding_of_the_default_branch` |
+| A pull request's check stands for the default branch's | It does not: a fast-forward is followed by a check of the default branch's own | `a_branchs_check_is_not_the_default_branchs_pass` |
+| `.gitattributes` turns the files into something no scanner reads (`working-tree-encoding=UTF-16LE-BOM`) | The prepare step overrides the conversion attributes in `.git/info/attributes`, which outranks the repository's, and checks every file out again | `preparing_a_check_removes_what_would_hide_findings`; the pinned images before and after |
+| A file in the repository hides a finding | A flag keeps each scanner from the repository's own settings: gitleaks takes the server's rules with `--config` (over any `.gitleaks.toml`, and over a `.gitleaks.json` or `.gitleaks.yaml` it would otherwise read beside one), Trivy runs with `--config ''` and `--ignorefile ''` (no `trivy.yaml`, no `.trivyignore`), Semgrep with `--x-ignore-semgrepignore-files` (no `.semgrepignore`, and none of its own list of paths to leave out: only `.git`); their ignore comments are off with `--ignore-gitleaks-allow` and `--disable-nosem`. What has no flag, the prepare step renames (to `flowgrid-kept-...`, so what it holds is still scanned): the `.gitleaksignore` at the root, and every `modules.json` (a committed `.terraform/modules/modules.json` sends Trivy to another module than the one that is deployed). A name it cannot make fails the step. Trivy has no switch for its ignore comments, so every `trivy:` and `tfsec:` becomes `trivy-off:` and `tfsec-off:`: it reads a comment by that first word, whatever stands between it and `ignore`. Scanners see the workspace read-only. **A new scanner image is checked for what it reads from the repository** | `preparing_a_check_removes_what_would_hide_findings`, `a_check_looks_for_secrets_everywhere_by_its_own_rules`, `the_checks_scans_are_bounded_and_fetch_little`; the pinned images on a repository that tries each of these |
+| Semgrep could not run, and ends as if all was well | Its `RPC response indicated an error` (and the like) fails the step | `semgrep_that_could_not_run_fails_the_step` |
+| A file is given a name a scanner passes over | gitleaks takes a file for an archive if `.gz`, `.zip`, `.br`, `.tar` or the like is anywhere in its name (`app.zip.env`, `db.browser.js`), and says nothing: it scans a copy in which that dot is another byte, and the report names the file as committed. Semgrep says nothing of a file or folder whose name is not UTF-8: such a name fails the check | `gitleaks_is_given_no_name_or_text_it_passes_over`, `a_name_semgrep_would_pass_over_fails_the_step`; the pinned images on 95,976 names (every extension of up to three characters) |
+| A lock file marks a vulnerable package `"dev": true` | Trivy runs with `--include-dev-deps`: **vulnerabilities of development dependencies count**, and can block | `the_checks_scans_are_bounded_and_fetch_little`; the pinned image with and without the flag |
+| A scanner crashes, is killed or sends nothing | The run fails: a success without every report is not a pass | `nothing_in_the_repository_turns_the_check_off_or_green` |
+| A hostile report (from a container that has just read the repository) | Taken only from the runner that holds the run, only for a scanner step, once. 16 MiB, 10,000 distinct findings, 50,000 results, fields cut to length, one pass. Anything else is refused and the check does not pass | `a_report_is_taken_only_from_a_scanning_step_and_within_bounds` and the tests in `sarif.rs` |
+| The repository makes a scanner call somewhere | gitleaks and the configuration scan run with no network (a Terraform module `source` is an address of the pusher's choosing); the dependency scan runs with `--offline-scan` (a `pom.xml` names servers it would ask), both of Trivy's with `AWS_EC2_METADATA_DISABLED=true`. See below | `the_checks_scans_are_bounded_and_fetch_little`; the pinned image with and without network and flags |
+| A found secret ends up in the database | gitleaks reports a secret only as its SHA-256. The server keeps a keyed hash to tell findings apart, never a line of source. Titles go through the same redaction as the AI assistant's | `preparing_a_check_removes_what_would_hide_findings` and the `sarif.rs` tests; a run of the real scanners on a planted token |
+| A repository's code runs where the check runs | Security runs go to runners of the `security` pool only, which an admin chooses at registration. The check builds nothing. **Register a machine for this pool that is not your build runner** | `pools_do_not_share_runs_and_a_fork_gets_nothing` |
+| A finding is waved through | An exception needs the maintainer role, a signed-in session (no API token, no MCP), a reason and an end date of at most a year, and is in the audit log. It changes no run that has ended | `only_what_is_new_blocks_and_a_maintainers_exception_lets_it_through`, the role matrix |
+
+### What the model is asked about findings
+
+Where the assistant is on and allowed for the project, the server asks about findings after a check
+has its verdict: at most 10 a check and 100 a day on the whole server, each one stands for 30 days,
+and a default branch reads its own files again. **This sends source code to the model**: about 60
+lines around each finding, with the rule and the scanner's title. The model has no tools. Its
+answer is shown (would a pull request be opened, and why) and a maintainer can mark it right or
+wrong. **Nothing is opened, and no answer changes a verdict**: a High finding the model calls a
+false alarm blocks exactly as before, until a maintainer makes an exception. Once the default
+branch has seen a finding, only its checks ask about it, so another branch cannot rewrite what is
+shown there (`another_branch_is_not_asked_about_what_the_default_branch_has`).
+
+| Threat | Control | Verified by |
+|---|---|---|
+| A comment in the code tells the model to dismiss a finding | The verdict does not read the model's answer. What follows from an answer is a table in the code; a false alarm on High or Critical is only a proposal | `the_model_is_told_no_secret_and_its_word_changes_no_verdict` |
+| A secret goes to the provider or into the database | No question about a leaked secret. A file in which gitleaks, or a rule about secrets, found something is not sent, nor `.env*`, key files, `.tfvars`, Terraform state, `.npmrc`, `.netrc` and `.pypirc`. The rest goes through the redaction of section 15, which **can miss** a secret no scanner knew. The quoted line is checked and kept as a line number | The same test, `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
+| A file name in a report makes the server read something else | Every byte that means something in an address is encoded; `.` and `..` are refused | `a_path_from_a_report_cannot_leave_its_place_in_the_address` |
+| A made-up answer | A fixed form, and a quoted line that must be one of the lines sent; anything else is "unsure" | `an_answer_counts_only_in_its_form_and_with_a_line_that_was_sent` |
+| Cost | The limits above, one check at a time, the first failed call ends the round. **The hard limit is the gateway's budget on the key**: give Flowgrid a key of its own with one | `the_model_is_asked_only_where_it_may_be_and_not_twice` |
+
+Each question is in the audit log as `ai.judged`, with the finding, model, bytes, things hidden and
+tokens used, never the text.
+
+**The network.** Trivy's vulnerability database and Semgrep's rules are fetched during the run, so
+those two steps have a network. gitleaks and Trivy's configuration scan run with **none**: Trivy
+fetches every Terraform module `source` a repository names (git, HTTP, a registry, object storage),
+which is an address of the choosing of whoever can push a branch, and no flag of the pinned version
+turns that off. The price: **a remote module is not scanned** (the step's log says which failed to
+load, and the check can still pass), and the configuration checks are the ones built into the pinned
+image, so a newer check arrives with a newer Flowgrid. There is no egress proxy. Put the security
+runner where it can reach nothing internal all the same, and block the metadata address
+(`169.254.169.254`) from its containers.
+
+**What it does not do.** Pull requests from forks get no run and no status. Submodules and Git LFS
+files are not fetched, so not scanned. gitleaks has its default rules without what they pass over
+by path, but **does not read a file whose first bytes say it is a program, a database, a PDF or an
+archive** (images it reads): a secret there is not found, also in a script that begins with those
+bytes. **Nothing is unpacked**: what its first bytes do not give away as compressed (LZ4, Snappy,
+Brotli, zlib) it reads as the bytes it holds. It reads UTF-16 and UTF-32 that begin with a
+byte order mark, not without one. With
+`--offline-scan`, Java dependencies whose versions come from a parent `pom.xml` that is not in the
+repository may be missed. A scanner finds what its rules know: green means "nothing new that these
+scans recognised", not "safe". Until a check of the default branch has passed, everything found on
+another branch counts as new. **Only the files of the checked commit are scanned, not its history**:
+a secret added in one commit and removed in a later one of the same push passes, and is still in the
+repository. A file committed as UTF-16 is not read by Semgrep. A file Trivy cannot parse is left
+out without a word, and so is all that is wrong in it: a key given twice, or a good document
+followed by `---` and `{{{`, is enough for a configuration file to report nothing. The count of files
+not read through is Semgrep's alone. Turning the check on scans the default branch at the next poll; other
+branches and open pull requests only at their next push.

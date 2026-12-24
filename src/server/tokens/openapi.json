@@ -263,11 +263,13 @@
                       "number": 7,
                       "state": "success",
                       "trigger": "started by hand",
-                      "message": ""
+                      "message": "",
+                      "gate": ""
                     }
                   ],
                   "role": "operator",
-                  "ai_allowed": true
+                  "ai_allowed": true,
+                  "security_gate": false
                 }
               }
             }
@@ -330,7 +332,8 @@
                     "number": 7,
                     "state": "success",
                     "trigger": "started by hand",
-                    "message": ""
+                    "message": "",
+                    "gate": ""
                   }
                 ]
               }
@@ -492,7 +495,8 @@
                       "error": "",
                       "waiting": null,
                       "cancelling": false,
-                      "can_cancel": false
+                      "can_cancel": false,
+                      "gate": ""
                     }
                   ],
                   "next": "41",
@@ -604,7 +608,8 @@
                   "signature": "running0.success.running",
                   "offsets": "27,0",
                   "role": "operator",
-                  "ai": false
+                  "ai": false,
+                  "gate": ""
                 }
               }
             }
@@ -776,6 +781,219 @@
         "responses": {
           "204": {
             "description": "Cancelled, or already over"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/findings": {
+      "get": {
+        "operationId": "getRunFindings",
+        "summary": "List what a security check found",
+        "description": "At most 2000, new ones and the worst first. A build has none: `check` is null. Exceptions are made signed in, never with a token.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Findings"
+                },
+                "example": {
+                  "check": {
+                    "id": 42,
+                    "number": 12,
+                    "state": "failure",
+                    "sha": "0123456789abcdef0123456789abcdef01234567",
+                    "error": "1 new finding blocks this commit",
+                    "judged_at": 1790000000,
+                    "created_at": 1789999900,
+                    "unscanned": 0
+                  },
+                  "latest": null,
+                  "total": 1,
+                  "findings": [
+                    {
+                      "id": 7,
+                      "tool": "gitleaks",
+                      "rule": "github-pat",
+                      "severity": "high",
+                      "path": "src/config.py",
+                      "line": 3,
+                      "title": "Uncovered a GitHub Personal Access Token",
+                      "count": 1,
+                      "new": true,
+                      "blocks": true,
+                      "excepted": null,
+                      "ai": null
+                    }
+                  ],
+                  "ratings": null
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/rerun": {
+      "post": {
+        "operationId": "rerunSecurityCheck",
+        "summary": "Run a security check again",
+        "description": "For a check that broke, or after an exception. Needs the operator role and a token of write scope. The new run's verdict is the commit's status.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A new run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStarted"
+                },
+                "example": {
+                  "id": 43
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a security run, not ended yet, or the queue is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/findings": {
+      "get": {
+        "operationId": "getProjectFindings",
+        "summary": "List the default branch's findings",
+        "description": "From the newest check of the default branch that has a verdict.",
+        "tags": [
+          "Projects"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Findings"
+                },
+                "example": {
+                  "check": {
+                    "id": 42,
+                    "number": 12,
+                    "state": "failure",
+                    "sha": "0123456789abcdef0123456789abcdef01234567",
+                    "error": "1 new finding blocks this commit",
+                    "judged_at": 1790000000,
+                    "created_at": 1789999900,
+                    "unscanned": 0
+                  },
+                  "latest": null,
+                  "total": 1,
+                  "findings": [
+                    {
+                      "id": 7,
+                      "tool": "gitleaks",
+                      "rule": "github-pat",
+                      "severity": "high",
+                      "path": "src/config.py",
+                      "line": 3,
+                      "title": "Uncovered a GitHub Personal Access Token",
+                      "count": 1,
+                      "new": true,
+                      "blocks": true,
+                      "excepted": null,
+                      "ai": null
+                    }
+                  ],
+                  "ratings": null
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1363,6 +1581,14 @@
           "message": {
             "type": "string",
             "description": "The commit message, or empty"
+          },
+          "gate": {
+            "type": "string",
+            "enum": [
+              "",
+              "security"
+            ],
+            "description": "Empty for a build; security for the server's own check"
           }
         },
         "required": [
@@ -1370,7 +1596,8 @@
           "number",
           "state",
           "trigger",
-          "message"
+          "message",
+          "gate"
         ],
         "additionalProperties": false
       },
@@ -1584,6 +1811,10 @@
           "ai_allowed": {
             "type": "boolean",
             "description": "Whether the AI assistant may be asked about this project's runs"
+          },
+          "security_gate": {
+            "type": "boolean",
+            "description": "Whether every new commit gets a security run"
           }
         },
         "required": [
@@ -1604,7 +1835,8 @@
           "paused",
           "runs",
           "role",
-          "ai_allowed"
+          "ai_allowed",
+          "security_gate"
         ],
         "additionalProperties": false
       },
@@ -1795,6 +2027,14 @@
           "ai": {
             "type": "boolean",
             "description": "Whether this caller may ask the AI assistant about the run. Never true for a token"
+          },
+          "gate": {
+            "type": "string",
+            "enum": [
+              "",
+              "security"
+            ],
+            "description": "Empty for a build; security for the server's own check"
           }
         },
         "required": [
@@ -1814,7 +2054,8 @@
           "signature",
           "offsets",
           "role",
-          "ai"
+          "ai",
+          "gate"
         ],
         "additionalProperties": false
       },
@@ -2078,6 +2319,14 @@
           "can_cancel": {
             "type": "boolean",
             "description": "Whether this token may cancel it now"
+          },
+          "gate": {
+            "type": "string",
+            "enum": [
+              "",
+              "security"
+            ],
+            "description": "Empty for a build; security for the server's own check"
           }
         },
         "required": [
@@ -2100,7 +2349,8 @@
           "error",
           "waiting",
           "cancelling",
-          "can_cancel"
+          "can_cancel",
+          "gate"
         ],
         "additionalProperties": false
       },
@@ -2140,6 +2390,267 @@
           "next",
           "counts",
           "search_capped"
+        ],
+        "additionalProperties": false
+      },
+      "SecurityCheck": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The run"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string",
+            "description": "The commit"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why it failed, or empty"
+          },
+          "judged_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "When every scanner's report was in and judged"
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "unscanned": {
+            "type": "integer",
+            "description": "How many files a scanner did not scan to the end"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state",
+          "sha",
+          "error",
+          "judged_at",
+          "created_at",
+          "unscanned"
+        ],
+        "additionalProperties": false
+      },
+      "Finding": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "tool": {
+            "type": "string",
+            "enum": [
+              "gitleaks",
+              "trivy",
+              "semgrep"
+            ]
+          },
+          "rule": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string",
+            "description": "Written by the scanner about a repository it did not trust: text, never markup"
+          },
+          "count": {
+            "type": "integer",
+            "description": "How often the check saw it"
+          },
+          "new": {
+            "type": "boolean",
+            "description": "Not on the default branch when the check ran"
+          },
+          "blocks": {
+            "type": "boolean",
+            "description": "Keeps a commit from passing, as the exceptions are now"
+          },
+          "excepted": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "until": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "by",
+              "reason",
+              "until"
+            ],
+            "additionalProperties": false
+          },
+          "ai": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "What the model made of the finding, and what follows from that by the server's rules. It decides nothing",
+            "properties": {
+              "verdict": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "real, false_alarm or unsure. null for a leaked secret, about which no model is asked"
+              },
+              "would_pr": {
+                "type": "boolean",
+                "description": "Whether a pull request would be opened. None is"
+              },
+              "why": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "description": "Written by a model: text, never markup"
+              },
+              "fix": {
+                "type": "string",
+                "description": "Written by a model: text, never markup"
+              },
+              "line": {
+                "type": "integer",
+                "description": "The line it quoted. 0: none"
+              },
+              "model": {
+                "type": "string",
+                "description": "Empty: decided without a call"
+              },
+              "right": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "What a person said of it"
+              }
+            },
+            "required": [
+              "verdict",
+              "would_pr",
+              "why",
+              "reason",
+              "fix",
+              "line",
+              "model",
+              "right"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "tool",
+          "rule",
+          "severity",
+          "path",
+          "line",
+          "title",
+          "count",
+          "new",
+          "blocks",
+          "excepted",
+          "ai"
+        ],
+        "additionalProperties": false
+      },
+      "Findings": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecurityCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The check the findings are of"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecurityCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The default branch's newest check, when it is not `check`: still to run, or broken"
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many findings the check has, listed or not"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            }
+          },
+          "ratings": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Of the project's answers from the model that a person rated, how many were right. null for one run",
+            "properties": {
+              "right": {
+                "type": "integer"
+              },
+              "rated": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "right",
+              "rated"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "check",
+          "latest",
+          "total",
+          "findings",
+          "ratings"
         ],
         "additionalProperties": false
       }

@@ -230,7 +230,7 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
             kind: &run.kind,
             ref_name: &run.ref_name,
             fork: run.fork,
-            gate: "",
+            gate: &run.gate,
         };
         // Step by step, as the claim decided it.
         // ponytail: a secret deleted since then refuses its step here, so the step's others are

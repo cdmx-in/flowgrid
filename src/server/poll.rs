@@ -6,8 +6,9 @@
 
 use super::db::runs::{self, Like};
 use super::db::{self, Access};
+use super::queue::PROJECT_CHECKS_CAP;
 use super::repo::{Repo, Status};
-use super::{App, hooks, now, queue};
+use super::{App, gate, hooks, now, queue};
 use crate::forge::{Error, answers, other};
 use crate::pipeline;
 use anyhow::Context;
@@ -53,6 +54,8 @@ pub struct Project {
     pub hooked: bool,
     /// A hook is registered, whether or not it has delivered.
     pub has_hook: bool,
+    /// Whether every new commit gets a security run.
+    pub security_gate: bool,
 }
 
 /// What the poller remembers between rounds. In memory: after a restart everything is polled
@@ -67,11 +70,19 @@ pub struct Clock {
     pub hook_polled: HashMap<i64, i64>,
     /// Project to when a hook was last registered for it, or tried.
     pub hook_tried: HashMap<i64, i64>,
+    /// Project to the default branch of its repository, and when the forge was asked.
+    pub default_branches: HashMap<i64, (String, i64)>,
+    /// Refs, at a commit, whose build is dealt with and whose check still waits for room: the
+    /// pipeline file is not fetched again at every poll, which the forge would count.
+    pub built: HashSet<(i64, &'static str, String, String)>,
     /// Correctly signed deliveries of the last hour, by signature, to drop exact replays.
     pub deliveries: HashMap<String, i64>,
     /// What Bitbucket may be asked for watching, polls by timer and polls a hook asked for.
     pub bitbucket: Bucket,
 }
+
+/// How long the name of a default branch is believed.
+const DEFAULT_BRANCH_KEEP_SECS: i64 = 3600;
 
 /// How long a delivery is remembered, and how many are.
 const DELIVERY_KEEP_SECS: i64 = 3600;
@@ -205,6 +216,7 @@ pub async fn load(app: &App, access: &Access, only: Option<i64>) -> anyhow::Resu
                 baselined: r.baselined,
                 hooked: !r.forge_hook_id.is_empty() && r.last_delivery_at > 0,
                 has_hook: !r.forge_hook_id.is_empty(),
+                security_gate: r.security_gate,
             })
         })
         .collect())
@@ -239,6 +251,8 @@ async fn changed(
                 before: i64::MAX,
                 kind: seen.kind,
                 ref_name: &seen.name,
+                gate: "",
+                pool: "build",
                 limit: 1,
             };
             let last = runs::baseline(&app.store, access, like).await;
@@ -270,85 +284,249 @@ async fn changed(
     }
 }
 
-/// What a change becomes. `None` if the commit has no pipeline file.
-async fn plan(
+/// A change as the forge lists it, made whole: the branch, and the commit in full.
+struct Change {
+    /// `run.fork`: nothing of a fork is fetched or parsed. Approval arrives with roles.
+    run: queue::NewRun,
+    /// The commit, once it has been asked for.
+    commit: Option<answers::Commit>,
+}
+
+impl Change {
+    async fn of(
+        app: &App,
+        project: &Project,
+        repo: &str,
+        seen: &Seen,
+        token: &str,
+    ) -> Result<Change, Error> {
+        let mut run = queue::NewRun {
+            project_id: project.id,
+            kind: seen.kind,
+            ref_name: seen.name.clone(),
+            sha: seen.sha.clone(),
+            branch: if seen.kind == "branch" {
+                seen.name.clone()
+            } else {
+                String::new()
+            },
+            ..queue::NewRun::default()
+        };
+        if let Some(pull) = &seen.pull {
+            run.branch.clone_from(&pull.branch);
+            run.author.clone_from(&pull.author);
+            run.message.clone_from(&pull.title);
+            run.fork = pull.fork;
+        }
+        // A head that is only the start of a hash (Bitbucket's pull requests) is made whole
+        // first.
+        let mut commit = None;
+        if !run.fork && run.sha.len() < 40 {
+            let (full, found) = project.repo.commit(app, repo, &run.sha, token).await?;
+            // What the forge says must still be the commit the list named.
+            if !full.starts_with(&run.sha) {
+                return Err(other(anyhow::anyhow!(
+                    "the forge named another commit than the head"
+                )));
+            }
+            run.sha = full;
+            commit = Some(found);
+        }
+        Ok(Change { run, commit })
+    }
+
+    /// Fills in the commit's author and message, asking once.
+    async fn describe(
+        &mut self,
+        app: &App,
+        project: &Project,
+        repo: &str,
+        token: &str,
+    ) -> Result<(), Error> {
+        if self.commit.is_none() {
+            let (_, commit) = project.repo.commit(app, repo, &self.run.sha, token).await?;
+            self.commit = Some(commit);
+        }
+        if let Some(commit) = &self.commit {
+            self.run.author.clone_from(&commit.author);
+            self.run.message.clone_from(&commit.message);
+        }
+        Ok(())
+    }
+
+    /// What the change becomes by the repository's pipeline file. `None` if the commit has
+    /// none. Which steps it leaves out is written into the run.
+    async fn build(
+        &mut self,
+        app: &App,
+        access: &Access,
+        project: &Project,
+        repo: &str,
+        seen: &Seen,
+        token: &str,
+    ) -> Result<Option<queue::Plan>, Error> {
+        if self.run.fork {
+            let why = "pull request from a fork: not run";
+            return Ok(Some(queue::Plan::Skipped(why)));
+        }
+        let file = project
+            .repo
+            .file(app, repo, pipeline::FILE, &self.run.sha, token);
+        let Some(file) = file.await? else {
+            return Ok(None);
+        };
+        self.describe(app, project, repo, token).await?;
+        // A build's alone: a commit does not ask out of its check.
+        if self.commit.as_ref().is_some_and(|c| c.skip_ci) {
+            let why = "[skip ci] in the commit message: nothing is built";
+            return Ok(Some(queue::Plan::Skipped(why)));
+        }
+        Ok(Some(match pipeline::parse(&file, app.max_step_timeout) {
+            Ok(p) => {
+                // Asked only when a step wants to know.
+                let files = if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
+                    changed(app, access, project, repo, seen, &self.run.sha, token).await?
+                } else {
+                    None
+                };
+                self.run.skips = p.skips(pipeline::Change {
+                    kind: self.run.kind,
+                    ref_name: &self.run.ref_name,
+                    files: files.as_deref(),
+                });
+                queue::Plan::Run(p)
+            }
+            Err(e) => queue::Plan::Invalid(e.to_string()),
+        }))
+    }
+
+    /// The security run of the change's commit, unless the commit has one already. It is made
+    /// before the pipeline file is looked for, and nothing in the repository decides whether.
+    /// A commit gets another when that is due, as [`db::gate::due`] says. `on_default`: the
+    /// commit is at the head of the default branch.
+    async fn check(
+        &mut self,
+        app: &App,
+        project: &Project,
+        repo: &str,
+        token: &str,
+        on_default: bool,
+    ) -> Result<bool, Error> {
+        if self.run.fork {
+            return Ok(false);
+        }
+        let again = checked(app, project.id, &self.run.sha)
+            .await
+            .map_err(other)?;
+        if again
+            && !due(app, project.id, &self.run.sha, on_default)
+                .await
+                .map_err(other)?
+        {
+            return Ok(false);
+        }
+        // The default branch's check is never held back: what "new" is measured against.
+        if !on_default && waiting(app, project.id).await.map_err(other)? >= PROJECT_CHECKS_CAP {
+            return Err(other(anyhow::anyhow!(
+                "this project has {PROJECT_CHECKS_CAP} checks waiting: the rest are queued as \
+                 those are taken"
+            )));
+        }
+        self.describe(app, project, repo, token).await?;
+        let run = queue::NewRun {
+            // A commit has one check that is not made by hand.
+            kind: if again { "manual" } else { self.run.kind },
+            gate: gate::SECURITY,
+            on_default_at: on_default.then(now),
+            ..self.run.clone()
+        };
+        queue_check(app, &run).await.map_err(other)
+    }
+}
+
+async fn checked(app: &App, project_id: i64, sha: &str) -> anyhow::Result<bool> {
+    let access = Access::system();
+    Ok(db::gate::checked(&app.store, &access, project_id, sha).await?)
+}
+
+async fn due(app: &App, project_id: i64, sha: &str, on_default: bool) -> anyhow::Result<bool> {
+    let access = Access::system();
+    Ok(db::gate::due(&app.store, &access, project_id, sha, on_default, now()).await?)
+}
+
+async fn waiting(app: &App, project_id: i64) -> anyhow::Result<usize> {
+    let access = Access::system();
+    Ok(db::gate::queued(&app.store, &access, project_id)
+        .await?
+        .len())
+}
+
+/// `false`: the commit got one in the meantime.
+async fn queue_check(app: &App, run: &queue::NewRun) -> anyhow::Result<bool> {
+    let tx = app.store.begin().await?;
+    // Not recorded as seen by the caller, so it is picked up when there is room.
+    if queue::full(&tx, gate::SECURITY).await? {
+        anyhow::bail!("the queue of security checks is full");
+    }
+    let made = queue::insert(&tx, run, &queue::Plan::Run(gate::pipeline())).await?;
+    tx.commit().await?;
+    if let Some(made) = made {
+        tracing::info!(
+            run_id = made.id,
+            project_id = run.project_id,
+            "security run created"
+        );
+        queue::made(app, made);
+    }
+    Ok(made.is_some())
+}
+
+/// The default branch of the repository, asked of the forge at most once an hour.
+async fn default_branch(app: &App, project: &Project, token: &str) -> Result<String, Error> {
+    let time = now();
+    if let Ok(clock) = app.clock.lock()
+        && let Some((name, asked)) = clock.default_branches.get(&project.id)
+        && time - asked < DEFAULT_BRANCH_KEEP_SECS
+    {
+        return Ok(name.clone());
+    }
+    let name = project.repo.default_branch(app, token).await?;
+    if let Ok(mut clock) = app.clock.lock() {
+        clock
+            .default_branches
+            .insert(project.id, (name.clone(), time));
+    }
+    Ok(name)
+}
+
+/// The check of the default branch's head, which is queued ahead of the changes: the first one,
+/// also when the check was switched on after the last push, and another when that is due.
+async fn check_head(
     app: &App,
     access: &Access,
     project: &Project,
     repo: &str,
-    seen: &Seen,
+    seen: &[Seen],
     token: &str,
-) -> Result<Option<(queue::NewRun, queue::Plan)>, Error> {
-    let mut run = queue::NewRun {
-        project_id: project.id,
-        kind: seen.kind,
-        ref_name: seen.name.clone(),
-        sha: seen.sha.clone(),
-        branch: if seen.kind == "branch" {
-            seen.name.clone()
-        } else {
-            String::new()
-        },
-        ..queue::NewRun::default()
+    default: &str,
+) -> Result<(), Error> {
+    let head = seen
+        .iter()
+        .find(|s| s.kind == "branch" && s.name == default);
+    let Some(head) = head else {
+        return Ok(());
     };
-    if let Some(pull) = &seen.pull {
-        run.branch.clone_from(&pull.branch);
-        run.author.clone_from(&pull.author);
-        run.message.clone_from(&pull.title);
-        // Nothing of a fork is fetched or parsed. Approval arrives with roles.
-        run.fork = pull.fork;
-        if pull.fork {
-            let why = "pull request from a fork: not run";
-            return Ok(Some((run, queue::Plan::Skipped(why))));
-        }
-    }
-    // A head that is only the start of a hash (Bitbucket's pull requests) is made whole first.
-    let mut commit = None;
-    if run.sha.len() < 40 {
-        let (full, found) = project.repo.commit(app, repo, &run.sha, token).await?;
-        // What the forge says must still be the commit the list named.
-        if !full.starts_with(&run.sha) {
-            return Err(other(anyhow::anyhow!(
-                "the forge named another commit than the head"
-            )));
-        }
-        run.sha = full;
-        commit = Some(found);
-    }
-    let Some(file) = project.repo.file(app, repo, &run.sha, token).await? else {
-        return Ok(None);
-    };
-    let commit = match commit {
-        Some(commit) => commit,
-        None => project.repo.commit(app, repo, &run.sha, token).await?.1,
-    };
-    run.author = commit.author;
-    run.message = commit.message;
-    if commit.skip_ci {
-        let why = "[skip ci] in the commit message: nothing is built";
-        return Ok(Some((run, queue::Plan::Skipped(why))));
-    }
-    let plan = match pipeline::parse(&file, app.max_step_timeout) {
-        Ok(p) => {
-            // Asked only when a step wants to know.
-            let files = if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
-                changed(app, access, project, repo, seen, &run.sha, token).await?
-            } else {
-                None
-            };
-            run.skips = p.skips(pipeline::Change {
-                kind: run.kind,
-                ref_name: &run.ref_name,
-                files: files.as_deref(),
-            });
-            queue::Plan::Run(p)
-        }
-        Err(e) => queue::Plan::Invalid(e.to_string()),
-    };
-    Ok(Some((run, plan)))
+    let mut change = Change::of(app, project, repo, head, token).await?;
+    let sha = &change.run.sha;
+    db::gate::mark_default(&app.store, access, project.id, sha, now())
+        .await
+        .map_err(other)?;
+    change.check(app, project, repo, token, true).await?;
+    Ok(())
 }
 
-/// Polls one repository. How many runs it made.
+/// Polls one repository. How many runs it made of what changed: the default branch's check is
+/// not one, since no webhook would have announced it.
 pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::Result<usize> {
     let token = project.repo.token(app).await?;
     // GitHub by ID, every time: a freed name may belong to somebody else by now. Bitbucket is
@@ -388,17 +566,33 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
     {
         anyhow::bail!("the repository was renamed during the poll");
     }
-    // Asked when something changed: runs follow changes, and their kept files follow runs.
-    // Only the quota reads it, so a forge that will not say stops no build: what is stored
-    // stays.
-    if differs {
-        match project.repo.default_branch(app, &token).await {
-            Ok(default) => {
-                db::forge::default_branch(&app.store, access, project.id, &default).await?;
+    // One lookup for the check and for the quota's column, which is written when something
+    // changed: runs follow changes, and their kept files follow runs.
+    let mut default = String::new();
+    let mut failed = None;
+    if differs || project.security_gate {
+        let head = async {
+            default = default_branch(app, project, &token).await?;
+            if differs {
+                db::forge::default_branch(&app.store, access, project.id, &default)
+                    .await
+                    .map_err(other)?;
             }
-            Err(error) => {
+            if project.security_gate {
+                check_head(app, access, project, &name, &seen, &token, &default).await?;
+            }
+            Ok::<_, Error>(())
+        };
+        match head.await {
+            Ok(()) => {}
+            // Only the quota reads it here, so a forge that will not say stops no build:
+            // what is stored stays.
+            Err(error) if !project.security_gate => {
                 tracing::warn!(%error, project_id = project.id, "default branch not read");
             }
+            Err(error @ Error::RateLimited(_)) => return Err(error.into()),
+            // The builds go on.
+            Err(error) => failed = Some(anyhow::anyhow!("the default branch's check: {error}")),
         }
     }
 
@@ -411,39 +605,81 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         }
         db::forge::baselined(&tx, access, project.id).await?;
         tx.commit().await?;
-        return Ok(0);
+        return failed.map_or(Ok(0), Err);
     }
 
     let mut present = std::collections::HashSet::new();
-    let mut failed = None;
     let mut made = 0;
+    let heads: Vec<&str> = seen.iter().map(|s| s.sha.as_str()).collect();
+    let heads = serde_json::to_string(&heads)?;
     for item in &seen {
         let key = (item.kind.to_owned(), item.name.clone());
         present.insert(key.clone());
         if known.get(&key) == Some(&item.sha) {
             continue;
         }
-        let planned = match plan(app, access, project, &name, item, &token).await {
-            Ok(planned) => planned,
-            Err(error @ Error::RateLimited(_)) => return Err(error.into()),
-            // One change that cannot be read must not hold back the others. It is not
-            // recorded as seen, so the next cycle tries it again.
-            Err(error) => {
-                failed = Some(anyhow::anyhow!("{} {}: {error}", item.kind, item.name));
-                continue;
+        if project.security_gate {
+            queue::supersede_checks(app, project.id, item.kind, &item.name, &heads).await?;
+        }
+        // One change that cannot be read must not hold back the others. It is not recorded as
+        // seen, so the next cycle tries it again.
+        macro_rules! or_next {
+            ($read:expr) => {
+                match $read {
+                    Ok(read) => read,
+                    Err(error @ Error::RateLimited(_)) => return Err(error.into()),
+                    Err(error) => {
+                        failed = Some(anyhow::anyhow!("{} {}: {error}", item.kind, item.name));
+                        continue;
+                    }
+                }
+            };
+        }
+        let mut change = or_next!(Change::of(app, project, &name, item, &token).await);
+        // A check that cannot be queued does not hold back the build. The change is then not
+        // recorded as seen, so the check is tried again: the build is made once all the same.
+        let mut unchecked = false;
+        if project.security_gate {
+            let on_default = item.kind == "branch" && item.name == default;
+            match change.check(app, project, &name, &token, on_default).await {
+                Ok(queued) => made += usize::from(queued),
+                Err(error @ Error::RateLimited(_)) => return Err(error.into()),
+                Err(error) => {
+                    failed = Some(anyhow::anyhow!("{} {}: {error}", item.kind, item.name));
+                    unchecked = true;
+                }
             }
-        };
+        }
+        let ref_at = (project.id, item.kind, item.name.clone(), item.sha.clone());
+        if unchecked && app.clock.lock().is_ok_and(|c| c.built.contains(&ref_at)) {
+            continue;
+        }
+        let plan = or_next!(
+            change
+                .build(app, access, project, &name, item, &token)
+                .await
+        );
         let tx = app.store.begin().await?;
         let mut inserted = None;
-        if let Some((run, plan)) = &planned {
+        if let Some(plan) = &plan {
             // Not recorded as seen, so it is picked up when there is room.
-            if queue::full(&tx).await? {
+            if queue::full(&tx, "build").await? {
                 anyhow::bail!("the queue is full");
             }
-            inserted = queue::insert(&tx, run, plan).await?;
+            inserted = queue::insert(&tx, &change.run, plan).await?;
         }
-        db::forge::remember_ref(&tx, access, project.id, item.kind, &item.name, &item.sha).await?;
+        if !unchecked {
+            db::forge::remember_ref(&tx, access, project.id, item.kind, &item.name, &item.sha)
+                .await?;
+        }
         tx.commit().await?;
+        if let Ok(mut clock) = app.clock.lock() {
+            if unchecked {
+                clock.built.insert(ref_at);
+            } else {
+                clock.built.remove(&ref_at);
+            }
+        }
         if let Some(run) = inserted {
             made += 1;
             tracing::info!(run_id = run.id, project_id = project.id, "run created");
@@ -631,10 +867,24 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
             (Some(run), Some(number), Some(state)) => (run, number, state.as_str()),
             _ => (row.run, row.number, row.state.as_str()),
         };
+        // A check has one status a commit, whatever showed the commit, and says what it found.
+        let (context, description) = if row.gate.is_empty() {
+            (row.kind.as_str(), format!("run #{number}: {state}"))
+        } else {
+            // Only the server's own words are published: a runner's error can name its hosts.
+            let said = match (row.judged, row.state.as_str()) {
+                (true, "failure") => &row.error,
+                (_, "failure") => "the check did not finish",
+                (_, state) => state,
+            };
+            // A forge takes 140 characters.
+            let said: String = said.chars().take(120).collect();
+            (row.gate.as_str(), format!("run #{}: {said}", row.number))
+        };
         let update = Status {
             state: status_of(state),
-            context: format!("flowgrid/{}", row.kind),
-            description: format!("run #{number}: {state}"),
+            context: format!("flowgrid/{context}"),
+            description,
             url: app
                 .external_url
                 .as_ref()
@@ -722,6 +972,7 @@ mod tests {
             baselined: true,
             hooked,
             has_hook: hooked,
+            security_gate: false,
         }
     }
 

@@ -465,6 +465,8 @@ async fn run_tool(app: &App, user: &Caller, name: &str, args: &Args) -> Result<V
                         "state": r.state,
                         "trigger": api::trigger(&r.kind, &r.ref_name),
                         "message": r.message,
+                        // '' for a build, else the server's check ("security").
+                        "gate": r.gate,
                     })
                 })
                 .collect();
@@ -540,7 +542,7 @@ async fn get_run(app: &App, reader: &Access, id: i64) -> Result<Value, Fail> {
         })
         .collect();
     let waiting = if run.state == "queued" {
-        Some(queue::waiting_reason(app, run.project_id, &run.labels).await?)
+        Some(queue::waiting_reason(app, run.project_id, &run.pool, &run.labels).await?)
     } else {
         None
     };
@@ -551,6 +553,7 @@ async fn get_run(app: &App, reader: &Access, id: i64) -> Result<Value, Fail> {
         "project": run.name,
         "state": run.state,
         "trigger": api::trigger(&run.kind, &run.ref_name),
+        "gate": run.gate,
         "commit": run.sha,
         "message": run.message,
         "error": run.error,

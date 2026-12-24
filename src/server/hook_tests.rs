@@ -365,6 +365,12 @@ async fn a_bitbucket_rate_limit_waits_and_loses_nothing() -> anyhow::Result<()> 
 async fn a_default_branch_that_cannot_be_read_stops_no_build() -> anyhow::Result<()> {
     let (app, dir, fake, _) = bitbucket(1).await?;
     cycle(&app).await?;
+    // The hour for which the answer is kept is over.
+    app.clock
+        .lock()
+        .map_err(|_| anyhow::anyhow!("poisoned"))?
+        .default_branches
+        .clear();
     // The repository's own record is refused; its lists and files still answer.
     edit_bb(&fake, |d| {
         d.repos.clear();

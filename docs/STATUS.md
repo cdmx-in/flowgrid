@@ -77,9 +77,9 @@ An MCP client other than the inspector. No security audit of these parts.
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
 | Kept files | `artifacts:` on a step: one `.tar.gz` a step, uploaded by the runner, downloaded from the run page and the API, removed by age. See [below](#kept-files-artifacts-what-was-verified) |
-| Not built | Fork approval, environment secrets and `rotate-key` (Phase 3). Shell executor, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
+| Not built | Fork approval, environment secrets and `rotate-key` (Phase 3). Shell executor, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run (a security check can be run again). Admin operations in the API (tokens are for the user's own work). A host CLI password reset |
 | Step timing | Each step's start and end by the server's clock, queue wait and why a run waited, each step's share, median and p90 of the last 20 successful runs of the same trigger, "slower than usual", first run on a runner, pipeline changed. On the run page and `GET /api/v1/runs/{id}/timing`. No model involved. See [AI features](#ai-features-what-was-verified) |
-| AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. **Tried only against fake model servers, never a real model** |
+| AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. Findings of the security check are asked about without a press. **Tried only against fake model servers, never a real model** |
 | MCP server | `POST /mcp` with an API token: list projects and runs, get a run, its timing, a step's log, and with write scope start and cancel. Revision 2026-07-28 and the `initialize` handshake of older ones |
 | API | Personal API tokens: list projects, read runs and logs, start and cancel runs, with the user's own permissions and never more. OpenAPI document, rate limit, one error shape, cursor pages. [API.md](API.md). Not built: admin operations, OAuth2 client credentials, a CLI, client libraries |
 | Runner install | The server serves the runner as `.deb`, `.rpm` and archive, with checksums and an install script (`/install/…`), and the Runners page prints the commands. See [Runner install: what was verified](#runner-install-what-was-verified). **Unsigned. Never run on a real systemd host. arm64 not built or run here** |
@@ -771,6 +771,52 @@ the repository (it is a map of what was wrong).
 | Not covered | Anything against real GitHub, Bitbucket, an identity provider, mail, Chat, a sandbox runtime or systemd; the WhatsApp channel and the GitHub hand-off page were added during the audit and read only briefly |
 
 A clean scan is not a proof of security: see [SECURITY.md](../SECURITY.md) for what has not been checked.
+
+## The security check: what was verified
+
+Slice 1a of the autopilot design: the server's own run on each new commit, its findings, exceptions,
+and the `flowgrid/security` status. [SECURITY.md section 16](SECURITY.md#16-the-security-check) says
+what it does and does not do.
+
+**Upgrade order: the server first, then the runners.** The runner protocol version is unchanged, so
+existing build runners keep working. A runner for security checks must be this version or newer (an
+older one does not know the steps, and the check fails). Then: register a runner with a token of the
+*Security checks* pool, switch the check on per project, and make `flowgrid/security` a required
+status on the forge.
+
+**The database** is the init migration edited in place. Columns, tables and indexes are only added,
+each new column nullable or with a default, and no rows are seeded. One thing is not a plain addition: the
+index `runs_once` now has `WHERE ... AND gate = ''`, so it has to be dropped and made again, or the
+check's run is refused as a duplicate of the build.
+
+| Check | Result |
+|---|---|
+| A repository with a `.semgrepignore` of `*`, gitleaks and Trivy ignore files and comments, `nosemgrep`, a comment asking for a false alarm; the three pinned images with the runner's commands | Each tool still reports. The reports, taken by the server: 37 findings, 15 blocking, the planted token not in the database |
+| A repository with nothing to find | All three write a valid empty report |
+| After two reviews, 2026-12-24: the pinned images run without a network on small repositories | Semgrep not logged in puts the code in the snippet ("requires login" only in its own fingerprints); with `--max-target-bytes=0` a 1.1 MB file is scanned; Trivy fetches a Terraform module source, with `--offline-scan` too, and a `pom.xml` repository without it; the configuration template gives each hit its own resource or message; gitleaks skips `node_modules`, `package-lock.json` and a `.png` |
+| A third review, 2026-12-24: each way found to hide a finding, before and after, through the clone, prepare and scan steps in the pinned images | After: a committed symlink no longer moves code into `.git`; a rename that cannot be made fails the step; a comment with a TAB or a form feed hides nothing from Trivy; a file over 1 MB is a finding; secrets in `node_modules`, images, lock files and `vendor/` are found. A directory named `.semgrepignore` did not change what Semgrep 1.190.0 read. With no config named, gitleaks 8.30.1 reads a `.gitleaks.json` holding TOML beside a `.gitleaks.toml`, and a `.gitleaks.yaml` beside a directory of that name; with the environment variable the check set until then it reads neither (`cmd/root.go`, and the pinned image both ways). `--config` closes it. gitleaks skips PDF, archive, program and database files by their first bytes |
+| A fourth review, 2026-12-24, on the pinned images | gitleaks passed over any file with an archive extension anywhere in its name: 532 of 95,976 names, the same ones the rules of its archive library (`mholt/archives` 0.1.2) give. After: none, with the paths reported as committed; real zip, tar, gzip, bzip2, xz, Zstandard, Brotli and zlib files still report nothing; UTF-16 with a byte order mark is read. Semgrep passed over every name that is not UTF-8: now the step fails. Trivy reports nothing for a configuration file it cannot parse: documented |
+| Merged with secrets, kept files, registry logins and `main`, 2026-12-24 | Unit and integration tests; each seam undone in turn fails a test (the gate not passed to the claim or to the masker, the gate ignored by the secret or the login rule, a check held back or holding a build, changed paths measured against checks). A database of `main` (5655515) and one of `feat/registries` (288c028), with a row in every table and 500 runs, upgraded with `to-schema.js`: no row or value changed, no object differing from a new database, the server starts and is ready. A check run in real containers beside the other features was **not** run: this host has no network left to give a run |
+| Deleted or `ignore`-everything pipeline file, a scanner with no report, new against known, an exception, pools, a fork, a report from the wrong step or too large | Pass, in `server/gate_tests.rs`, against the fake GitHub API with scripted runner calls |
+| The upgrade of a database made from the previous migration, with a row in every table | No row lost, no schema difference, foreign keys clean, the server opens it and is ready. On a made-up database, not a copy of real data. Run again with `steps.unscanned`, `runs.by_hand` and the indexes `runs_gate_sha` and `runs_gate_started`: no row or value lost, nothing missing against a new database (the server was not started on this one) |
+| The server binary in a headless Chromium at 1440 and 390 px, 2026-12-24, with a stand-in for GitHub and the model, and a script in the runner's place sending the three tools' reports from the first row (for the default branch, without the token and the code findings) | Check switched on, runner token for security checks made and used. The default branch passed. A branch with a planted token and a command run from the request was red with 4 new findings, the token in no question to the model and not in the database files. One answer rated, one exception made, the run started again was red with 3. The repository had no `.flowgrid.yml` |
+| The same set-up at 360, 768, 1280 and 1920 px, light and dark: the Security tab, a check's page, its three dialogs, the runner pool picker, runners and jobs, with paths, titles, rules and reasons at their longest, and the running, unfinished, nothing-found, off and load-error states | Layout faults found and fixed. One left, not of this change: at 360 px *Jobs* scrolls sideways by 23 px because of the top bar |
+| A report of 10,000 findings, the most taken (`server/gate_tests.rs`, debug build) | 0.7 s. Before the query was fixed the same test took 112 s, holding the one database connection |
+
+**Slice 1b, the model's opinion** ([SECURITY.md section 16](SECURITY.md#what-the-model-is-asked-about-findings)).
+Tested against the fake model server only: a comment telling the model to call a High finding a false
+alarm (it obeys; the check stays red and the finding still blocks), a planted secret (in no request
+and in no table), the per-project switch, a failing endpoint, one question per finding, and a
+maintainer's right or wrong. **No real model has been asked**, so nothing is known about how often its
+answers are right. Set-up: in *AI assistant*, the model `gpt-6-luna` through the gateway with a key of
+its own that has a monthly budget; the budget is the gateway's, Flowgrid caps only the number of
+questions (10 a check, 100 a day). A person is not notified of "not sure": it is shown on the page.
+The audit log's actor for a question is the server, not a kind of its own.
+
+**Not verified:** the check on a real runner from claim to verdict (its pieces are tested apart: the
+images and commands by hand, the hand-over of a report in `runner/docker.rs` without Docker, the
+server with scripted calls); real GitHub or Bitbucket; a large repository's time and report size; a
+runner behind a proxy fetching Trivy's database.
 
 ## Review fixes
 

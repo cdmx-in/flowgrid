@@ -358,6 +358,8 @@ pub struct RunRow {
     state: String,
     trigger: String,
     message: String,
+    /// `''` for a build, `security` for the server's own check.
+    gate: String,
 }
 
 /// What started a run, in words.
@@ -412,6 +414,8 @@ pub struct Project {
     role: Role,
     /// An admin's switch: whether the AI assistant may be asked about this project's runs.
     ai_allowed: bool,
+    /// An admin's switch: whether every new commit gets a security run.
+    security_gate: bool,
 }
 
 pub async fn project(
@@ -433,10 +437,12 @@ pub async fn project(
             state: r.state,
             trigger: trigger(&r.kind, &r.ref_name),
             message: r.message,
+            gate: r.gate,
         })
         .collect();
     Ok(Json(Project {
         ai_allowed: p.ai_allowed,
+        security_gate: p.security_gate,
         id,
         name: p.name,
         repo_url: p.repo_url,
@@ -497,6 +503,7 @@ pub async fn runs(
             state: r.state,
             trigger: trigger(&r.kind, &r.ref_name),
             message: r.message,
+            gate: r.gate,
         };
         (r.id, run)
     })
@@ -586,6 +593,8 @@ pub struct Run {
     role: Role,
     /// Whether this caller may ask the AI assistant about the run.
     ai: bool,
+    /// `''` for a build, `security` for the server's own check.
+    gate: String,
 }
 
 /// Changes when anything but log text changes, which tells the open page to reload.
@@ -673,7 +682,7 @@ pub async fn run(
         });
     }
     let note = if run.state == "queued" {
-        let reason = queue::waiting_reason(&app, run.project_id, &run.labels).await?;
+        let reason = queue::waiting_reason(&app, run.project_id, &run.pool, &run.labels).await?;
         if run.error.is_empty() {
             format!("Waiting: {reason}.")
         } else {
@@ -688,6 +697,7 @@ pub async fn run(
         && super::ai::offered(&app, &reader, run.project_id).await?;
     Ok(Json(Run {
         ai,
+        gate: run.gate,
         id,
         number: run.number,
         trigger: trigger(&run.kind, &run.ref_name),
@@ -874,6 +884,8 @@ pub struct RunnerView {
     paused: bool,
     revoked: bool,
     restricted: bool,
+    /// Which runs it takes: `build` or `security`.
+    pool: String,
     projects: Vec<i64>,
     /// The version of the protocol it speaks.
     protocol: i64,
@@ -912,6 +924,7 @@ pub async fn runners(
             paused: r.paused,
             revoked: r.revoked,
             restricted: r.restricted,
+            pool: r.pool,
             protocol: r.protocol,
             last_seen: r.last_seen,
             in_use: r.in_use,
@@ -936,6 +949,10 @@ pub struct NewToken {
     /// The runner registered with it serves no project until it is given some.
     #[serde(default)]
     restricted: bool,
+    /// The runs the runner will take: `build` (the default) or `security`. An admin's choice,
+    /// which the runner cannot change: a runner that runs repository code never gets a check.
+    #[serde(default)]
+    pool: Option<String>,
 }
 
 /// Shown once. Only its hash is stored.
@@ -944,15 +961,22 @@ pub async fn registration_token(
     Extension(user): Extension<Caller>,
     form: Option<Json<NewToken>>,
 ) -> Result<Json<Token>, Fail> {
-    let restricted = form.unwrap_or_default().restricted;
+    let NewToken { restricted, pool } = form.map(|f| f.0).unwrap_or_default();
+    let pool = pool.unwrap_or_else(|| "build".into());
+    if !matches!(pool.as_str(), "build" | "security") {
+        return Err(Fail::Status(
+            StatusCode::BAD_REQUEST,
+            "pool: build or security",
+        ));
+    }
     let token = auth::random_token("fgreg")?;
     let hash = auth::hash_token(&token);
     let time = now();
     let expires = time + REGISTRATION_SECS;
     let tx = app.store.begin().await?;
     auth::still_admin(&tx, &user).await?;
-    fleet::create_registration_token(&tx, &Access::of(&user), &hash, time, expires, restricted)
-        .await?;
+    let access = Access::of(&user);
+    fleet::create_registration_token(&tx, &access, &hash, time, expires, restricted, &pool).await?;
     // Who made it and for whom, never the token: only its hash is stored, and not here.
     let mut changes = Changes::default();
     changes.text(
@@ -960,6 +984,7 @@ pub async fn registration_token(
         None,
         Some(if restricted { "dedicated" } else { "shared" }),
     );
+    changes.text("pool", None, Some(&pool));
     let entry = Entry::new("runner.token_created", Actor::user(&user)).changes(changes);
     audit::change(&tx, entry).await?;
     tx.commit().await?;

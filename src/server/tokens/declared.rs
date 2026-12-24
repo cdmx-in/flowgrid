@@ -186,6 +186,26 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/runs/{id}/events", No),
     ("POST", "/api/v1/runs/{id}/cancel", Write),
     ("GET", "/api/v1/runs/{id}/timing", Read),
+    // The security check. Running one again is starting a run. Exceptions are a person's own
+    // decision, signed in: no token makes one.
+    ("GET", "/api/v1/runs/{id}/findings", Read),
+    ("POST", "/api/v1/runs/{id}/rerun", Write),
+    ("GET", "/api/v1/projects/{id}/findings", Read),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/exception",
+        No,
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/exception/remove",
+        No,
+    ),
+    (
+        "POST",
+        "/api/v1/projects/{id}/findings/{finding}/rating",
+        No,
+    ),
     // The files a step kept. Removing them stays in the UI.
     ("GET", "/api/v1/runs/{id}/steps/{idx}/artifact", Read),
     ("POST", "/api/v1/runs/{id}/steps/{idx}/artifact/delete", No),
@@ -218,6 +238,7 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/runner/heartbeat", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/log", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", No),
+    ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/report", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/artifact", No),
     ("POST", "/api/v1/runner/runs/{id}/finish", No),
 ];

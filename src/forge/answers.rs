@@ -374,6 +374,8 @@ pub mod bitbucket {
     pub struct Repo {
         pub uuid: String,
         pub full_name: String,
+        /// Empty for a repository with no branch yet.
+        pub default_branch: String,
     }
 
     #[derive(Deserialize)]
@@ -519,12 +521,20 @@ pub mod bitbucket {
     struct RawRepo {
         uuid: String,
         full_name: String,
+        #[serde(default)]
+        mainbranch: Option<RawMain>,
+    }
+
+    #[derive(Deserialize)]
+    struct RawMain {
+        name: String,
     }
 
     fn repo_of(r: RawRepo) -> Option<Repo> {
         Some(Repo {
             uuid: uuid(&r.uuid)?,
             full_name: valid_full_name(&r.full_name).then_some(r.full_name)?,
+            default_branch: r.mainbranch.map(|b| text(&b.name, 255)).unwrap_or_default(),
         })
     }
 
@@ -536,17 +546,6 @@ pub mod bitbucket {
     /// `GET /repositories/{workspace}/{repository}`.
     pub fn repo(body: &[u8]) -> Result<Repo, String> {
         repo_of(json(body)?).ok_or_else(|| "unexpected repository".into())
-    }
-
-    #[derive(Deserialize)]
-    struct RawMain {
-        mainbranch: Option<RawBranch>,
-    }
-
-    /// The default branch, from the same answer. Empty: there is none.
-    pub fn main_branch(body: &[u8]) -> Result<String, String> {
-        let r: RawMain = json(body)?;
-        Ok(r.mainbranch.map(|b| text(&b.name, 255)).unwrap_or_default())
     }
 
     #[derive(Deserialize)]

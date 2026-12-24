@@ -10,7 +10,7 @@ use super::auth::{self, Caller};
 use super::db::{self, Access};
 use super::poll::{self, Project};
 use super::repo::Repo;
-use super::{App, Fail, audit, now};
+use super::{App, Fail, audit, now, queue};
 use crate::forge::Error;
 use aws_lc_rs::hmac;
 use axum::Extension;
@@ -283,6 +283,7 @@ pub async fn disconnect(
     )
     .await?;
     tx.commit().await?;
+    queue::cancel_checks(&app, id).await?;
     if let Ok(mut clock) = app.clock.lock() {
         clock.asked.remove(&id);
     }

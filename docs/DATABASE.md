@@ -60,6 +60,9 @@ erDiagram
   projects ||--o{ registry_grants : "may pull with"
   registry_logins ||--o{ registry_grants : "granted as"
   projects ||--o{ runs : builds
+  projects ||--o{ findings : "has had"
+  runs ||--o{ run_findings : "reported"
+  findings ||--o{ run_findings : "seen in"
   projects ||--o{ runner_projects : "served by"
   projects ||--o{ api_token_projects : "limits"
   projects ||--o{ notify_subscriptions : "reports to"
@@ -154,7 +157,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 |---|---|---|
 | `github_app`, `bitbucket_workspace` | The one GitHub App and the one Bitbucket workspace, with sealed keys and tokens | |
 | `bitbucket_clone_scopes` | The scopes Bitbucket reported for the clone token, as it listed them | CASCADE |
-| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant. `default_branch` is the forge's, as the poller last saw it (`''`: not known) | RESTRICT while it has runs |
+| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant, `security_gate` (default no) for the security check. `default_branch` is the forge's, as the poller last saw it (`''`: not known) | RESTRICT while it has runs |
 | `project_labels` | The labels a runner must all have to take its runs; none means any runner | CASCADE |
 | `project_url_sources`, `project_github_sources`, `project_bitbucket_sources` | Where the code comes from, one table per kind | CASCADE |
 | `project_polls` | `baselined`, the last poll error and the last webhook error of a forge project | CASCADE |
@@ -170,18 +173,27 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 
 | Table | Purpose | Delete |
 |---|---|---|
-| `runners` | A machine that takes runs: capacity, credential hash, protocol version, `paused`, `revoked`, `restricted`, `last_seen_at`. Revoked, never deleted | |
+| `runners` | A machine that takes runs: capacity, credential hash, protocol version, `paused`, `revoked`, `restricted`, `pool` (`build` or `security`: which runs it takes), `last_seen_at`. Revoked, never deleted | |
 | `runner_labels` | What a runner offers. A run goes to a runner that has every label of its project, whole words, so `linux2` does not satisfy `linux` | CASCADE |
 | `runner_projects` | The projects a restricted runner serves | CASCADE from both |
-| `registration_tokens` | What a new runner shows to register, once; carries `restricted` over | |
+| `registration_tokens` | What a new runner shows to register, once; carries `restricted` and `pool` over | |
 | `runs` | One build: project, number, `state` (`queued`, `awaiting_approval`, `running`, `success`, `failure`, `timed_out`, `cancelled`, `lost`, `skipped`), `kind` (`manual`, `branch`, `tag`, `pr`), what it builds, the resolved `job` (a snapshot), runner, lease, `started_at` (NULL again when given back), `finished_at`, and `waited`: why it was still queued, as last seen | RESTRICT on project and runner |
-| `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured. `skip_reason`: why the step's `when` left it out of this run, empty for a step of the job; the runner counts only those | CASCADE |
+| `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured. `reported_at`: when a scanner step's report was taken, and `unscanned`: how many files that report says were not scanned to the end. `skip_reason`: why the step's `when` left it out of this run, empty for a step of the job; the runner counts only those | CASCADE |
 | `artifacts` | The archive a step kept: run, step, the step's `name`, `sha256`, `size`, `created_at`. The bytes are `artifacts/<id>.tar.gz` in the data directory, and an id is never used twice. Removed by a maintainer, by age, or when its project keeps too much, which removes the file too | CASCADE from steps |
+| `findings` | One thing a scanner has found in a project, told apart by a keyed hash (`fingerprint`): tool, rule, severity, path, title, the exception a maintainer made (`excepted_until_at`, NULL if there never was one and 0 if it was taken away; `excepted_by_user_id`, `excepted_reason`), and what a model made of it (`ai_verdict`, `ai_fixable`, `ai_reason`, `ai_fix`, `ai_line`, `ai_model`, `ai_at`, `ai_from_default`) with a maintainer's answer (`ai_rating`, `ai_rated_by_user_id`). No source text and no secret; the model's words are redacted like a question | CASCADE from project |
+| `run_findings` | That a security run saw a finding: the line, how many places, and whether it was new against the default branch when the run was judged (`is_new`) | CASCADE from both |
+
+A security run is a row of `runs` with `gate = 'security'`: `pool` says which runners may take it,
+`judged_at` when the server gave its verdict (NULL: it gave none), `on_default_at` when its commit was
+last seen as the head of the default branch, `by_hand` that a person asked for it to be run again.
 
 Indexes of `runs` worth knowing: `runs_number` is `UNIQUE (project_id, number)`, so two runs of a
 project never share a number (a database guarantee, not only a consequence of the one connection) and
 `MAX(number)` for the next run is one seek. `runs_runner_state (runner_id, state)` serves the count of
-what a runner holds, asked at every claim. `runs_project (project_id)` and `runs_runner_id (runner_id)`
+what a runner holds, asked at every claim. `runs_once` (one build per change) covers only `gate = ''`;
+`runs_gate_once (project_id, sha, gate)` allows one check of each kind per commit, and
+`runs_gate_started (project_id, started_at)` says when a project last had a check taken, which is
+whose turn it is. `runs_project (project_id)` and `runs_runner_id (runner_id)`
 stay because they give the lists of one project or runner their order by id without a sort: the unique
 and the composite indexes cannot.
 
@@ -288,7 +300,7 @@ handler / background job  ->  db::<area>::function(&Db or &Tx, &Access, ..)  -> 
   raw and ORM statements share the connection. **`Tx`** is a transaction on it (rolled back when
   dropped). A change and the audit entry that describes it are one `Tx`. Never hold either across
   slow work.
-* **Entities** (`db/entity/`, 59, one per table) are generated from the migrated schema and are
+* **Entities** (`db/entity/`, 64, one per table) are generated from the migrated schema and are
   private to `db/`: types come from the table (`INTEGER` `i64`, a `CHECK (x IN (0, 1))` flag
   `bool`, `TEXT` `String`, `BLOB` `Vec<u8>`, nullable `Option`). `entity_tests` fails when a file
   differs from what the schema generates, and when a compiled entity differs from its table (columns,

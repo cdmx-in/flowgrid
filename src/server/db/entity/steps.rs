@@ -15,6 +15,8 @@ pub struct Model {
     pub exit_code: Option<i64>,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    pub reported_at: Option<i64>,
+    pub unscanned: i64,
     pub skip_reason: String,
 }
 

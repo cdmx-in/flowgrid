@@ -11,6 +11,8 @@ export interface Job {
   message: string; author: string; runner_id: number | null; runner: string | null;
   created_at: number; started_at: number | null; finished_at: number | null;
   error: string; waiting: string | null; cancelling: boolean; can_cancel: boolean;
+  /** `""`: a build. "security": the server's own check. */
+  gate: "" | "security";
 }
 
 /** `counts` is null on every page after the first, and when the request asked for `counts=0`. */

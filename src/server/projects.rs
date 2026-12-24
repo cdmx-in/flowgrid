@@ -7,7 +7,7 @@ use super::api::{Id, bad};
 use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{Caller, ProjectAccess};
 use super::db::{self, Access, Tx};
-use super::{App, Fail};
+use super::{App, Fail, queue};
 use crate::checks::{self, Checked, Problem};
 use crate::pipeline::{self, Pipeline};
 use crate::protocol;
@@ -140,6 +140,7 @@ pub struct Settings {
     repo_url: Option<String>,
     labels: Option<String>,
     ai_allowed: Option<bool>,
+    security_gate: Option<bool>,
 }
 
 pub async fn settings(
@@ -189,6 +190,17 @@ pub async fn settings(
         Some(old.ai_allowed),
         Some(form.ai_allowed.unwrap_or(old.ai_allowed)),
     );
+    changes.bool(
+        "security_gate",
+        Some(old.security_gate),
+        Some(form.security_gate.unwrap_or(old.security_gate)),
+    );
+    if form.security_gate == Some(true) && !old.forge {
+        return Err(Fail::Status(
+            StatusCode::CONFLICT,
+            "the security check needs a project connected to GitHub or Bitbucket",
+        ));
+    }
     // The change first, and its entry only if it was made: the repository asks again, now, and
     // answers `false` for a caller who may not by then.
     if !db::projects::update(
@@ -208,12 +220,22 @@ pub async fn settings(
     {
         return Err(super::auth::refused());
     }
+    // Only a change writes: switching off what a URL project never had is nothing.
+    if let Some(on) = form.security_gate
+        && on != old.security_gate
+        && !db::gate::set_enabled(&tx, &access, id, on).await?
+    {
+        return Err(super::auth::refused());
+    }
     let entry = Entry::new("project.updated", Actor::user(&user))
         .target(Subject::project(id, &old.name))
         .project(id, &old.name)
         .changes(changes);
     audit::change(&tx, entry).await?;
     tx.commit().await?;
+    if form.security_gate == Some(false) {
+        queue::cancel_checks(&app, id).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -85,9 +85,9 @@ export function AiSettings() {
   return (
     <>
       <Title>AI assistant</Title>
-      <p className="lead">Explains why a run failed or was slow. It is off until you switch it on, and it answers only when someone asks.</p>
+      <p className="lead">Explains why a run failed or was slow, when someone asks. It also gives an opinion on security check findings, unasked. It is off until you switch it on.</p>
       <p className="notice">
-        A question sends redacted log excerpts, the step's script and pipeline changes to the endpoint you choose.
+        A question sends redacted log excerpts, the step's script and pipeline changes to the endpoint you choose. A security finding sends the code around it.
         Redaction can miss a secret, and an answer can be wrong. A project can be left out under Edit project.
       </p>
       <Form saved={data} onSaved={reload} />

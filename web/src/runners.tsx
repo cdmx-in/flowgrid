@@ -12,6 +12,7 @@ import type { MenuEntry } from "./menu";
 import { RunnerInstall } from "./runner_install";
 import { Time } from "./timeview";
 import { Alert, Empty, EntityLink, labelClass, Link, Loading, navigate, Title, useAction, useData } from "./ui";
+import { Select } from "./select";
 
 const states = (r: Runner) => runnerStates(r.status);
 const tone = (r: Runner) => (r.revoked ? "bad" : states(r).includes("online") ? "ok" : states(r).includes("outdated") ? "violet" : "muted");
@@ -20,20 +21,25 @@ const NONE: ProjectRow[] = [];
 
 function TokenDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [dedicated, setDedicated] = useState(false);
+  const [pool, setPool] = useState("build");
   const [token, setToken] = useState("");
   const action = useAction();
-  const close = () => { setToken(""); setDedicated(false); action.reset(); onClose(); };
+  const close = () => { setToken(""); setDedicated(false); setPool("build"); action.reset(); onClose(); };
   return (
     // The token is shown once: while it is on the screen, closing asks first.
     <Dialog open={open} onClose={close} title="New registration token" size={token ? "lg" : "md"} busy={action.busy} dirty={!!token} error={action.error}
       footer={token ? <button type="button" className="primary" onClick={close}>Done</button> : (
         <><button type="button" onClick={close} disabled={action.busy}>Cancel</button>
-          <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () => setToken((await api<{ token: string }>("/runners/token", { restricted: dedicated })).token))}>Create token</button></>
+          <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () => setToken((await api<{ token: string }>("/runners/token", { restricted: dedicated, pool })).token))}>Create token</button></>
       )}>
       {token ? (
         <RunnerInstall key={token} server={location.origin} token={token} dedicated={dedicated} />
       ) : (
         <div className="stack">
+          <Select label="Runs it takes" value={pool} onChange={setPool} options={[
+            { value: "build", label: "Builds", description: "The pipelines of your projects" },
+            { value: "security", label: "Security checks", description: "Scans commits, and never runs a repository's code" },
+          ]} />
           <label className="check"><input type="checkbox" checked={dedicated} onChange={(e) => setDedicated(e.target.checked)} />Dedicated: the runner takes only the projects you pick later</label>
           <p className="muted">Runners call this server; nothing connects to them.</p>
         </div>
@@ -72,6 +78,8 @@ export function ScopeDialog({ runner, projects, onClose, onSaved }: { runner: Ru
   );
 }
 
+const POOL = { build: "Builds", security: "Security checks" } as const;
+
 /** What a runner's state says, as a chip: a colour, an icon and a word. */
 const STATE: Record<string, { tone: Tone; icon: string }> = {
   online: { tone: "ok", icon: "wifi" }, offline: { tone: "muted", icon: "wifi_off" }, paused: { tone: "warn", icon: "pause" },
@@ -95,6 +103,9 @@ export function Runners() {
     { id: "status", header: "Status", card: "badge", accessor: (r) => states(r), sortBy: (r) => r.status, sortable: true,
       filter: { type: "select", label: "Status", options: ["online", "paused", "offline", "outdated", "revoked"].map((v) => ({ value: v, label: sentence(v), dot: v === "online" ? "ok" : v === "outdated" ? "violet" : v === "revoked" ? "bad" : "muted" })) },
       render: (r) => <span className={`tag ${tone(r)}`}>{sentence(r.status.replaceAll(",", ", "))}</span> },
+    { id: "pool", header: "Takes", accessor: (r) => r.pool, sortable: true,
+      filter: { type: "select", label: "Takes", options: Object.entries(POOL).map(([value, label]) => ({ value, label })) },
+      render: (r) => POOL[r.pool] },
     { id: "labels", header: "Labels", card: "line", accessor: labels, searchable: true, priority: 2, grow: true,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
       render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span> },
@@ -168,6 +179,7 @@ export function RunnerPage({ id }: { id: string }) {
         chips={<>
           <StateChips runner={runner} />
           {runner.restricted && <Chip tone="accent" icon="folder">Dedicated</Chip>}
+          {runner.pool === "security" && <Chip tone="teal" icon="shield_check">Security checks</Chip>}
         </>}
         summary={<>
           <Meta icon="clock">{runner.last_seen ? <>Last seen <Time at={runner.last_seen} relative /></> : "Never seen"}</Meta>
@@ -200,6 +212,7 @@ export function RunnerPage({ id }: { id: string }) {
         </FactCard>
         <FactCard icon="folder" tone="accent" title="Scope">
           <FactList>
+            <Fact label="Takes">{POOL[runner.pool]}</Fact>
             <Fact label="Projects" none="None: it takes no runs">{!runner.restricted ? "Every project" : runner.projects.length === 0 ? null : named.length ? <ul className="ent-list">{named.map((p) => <li key={p.id}><EntityLink type="project" id={p.id}>{p.name}</EntityLink></li>)}</ul> : `${runner.projects.length} ${runner.projects.length === 1 ? "project" : "projects"}`}</Fact>
             <Fact label="Labels" none="Takes runs with any label">{runner.labels ? labels(runner).map((l) => <Chip key={l} icon="tag" className={labelClass(l)}>{l}</Chip>) : null}</Fact>
           </FactList>

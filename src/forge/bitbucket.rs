@@ -117,8 +117,13 @@ impl Client {
         self.list(path, token, bb::repos).await
     }
 
-    /// What the repository with this UUID is called now.
-    pub async fn name_of(&self, workspace: &str, uuid: &str, token: &str) -> Result<String, Error> {
+    /// What the repository with this UUID is now.
+    pub async fn repository(
+        &self,
+        workspace: &str,
+        uuid: &str,
+        token: &str,
+    ) -> Result<bb::Repo, Error> {
         let answer = self
             .at(Method::GET, &repo_path(workspace, uuid), token, None)
             .await?;
@@ -128,20 +133,12 @@ impl Client {
                 "Bitbucket answered for another repository"
             )));
         }
-        Ok(repo.full_name)
+        Ok(repo)
     }
 
-    /// The repository's default branch. Empty: it has none.
-    pub async fn default_branch(
-        &self,
-        workspace: &str,
-        uuid: &str,
-        token: &str,
-    ) -> Result<String, Error> {
-        let answer = self
-            .at(Method::GET, &repo_path(workspace, uuid), token, None)
-            .await?;
-        bb::main_branch(&answer.body).map_err(|e| other(anyhow::anyhow!(e)))
+    /// What the repository with this UUID is called now.
+    pub async fn name_of(&self, workspace: &str, uuid: &str, token: &str) -> Result<String, Error> {
+        Ok(self.repository(workspace, uuid, token).await?.full_name)
     }
 
     pub async fn branches(

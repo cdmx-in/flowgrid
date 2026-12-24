@@ -11,6 +11,7 @@ import { useRemember } from "./entities";
 import { bytes } from "./format";
 import { Icon } from "./icons";
 import { stageHeadings } from "./steps";
+import { RunAgain, RunFindings } from "./security";
 import { TimingPanel } from "./timing";
 import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
 
@@ -215,12 +216,13 @@ export function RunPage({ id }: { id: string }) {
   const headings = stageHeadings(run.steps.map((s) => s.stage));
   return (
     <>
-      <Title aside={run.live && !run.cancelling && run.role !== "viewer" && (
+      <Title aside={run.role !== "viewer" && (run.live ? !run.cancelling && (
         <CancelButton job={{ id: Number(id), number: run.number, project: run.project }} done={refresh} text="Cancel run" />
-      )}>Run {run.number} of <EntityLink type="project" id={run.project_id}>{run.project}</EntityLink></Title>
+      ) : run.gate && <RunAgain check={run} />)}>Run {run.number} of <EntityLink type="project" id={run.project_id}>{run.project}</EntityLink></Title>
       <Alert>{error}</Alert>
       <p className="meta" aria-live="polite">
         <Pill state={run.state} />
+        {run.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>}
         {run.cancelling && <span>Cancelling…</span>}
         <span>{run.trigger}</span>
         {run.commit && <span>Commit <code title={run.commit}>{run.commit.slice(0, 10)}</code></span>}
@@ -240,7 +242,8 @@ export function RunPage({ id }: { id: string }) {
           ))}
         </ol>
       )}
-      {run.ai && ["failure", "timed_out", "lost"].includes(run.state) && (
+      {run.gate && <RunFindings key={run.id} run={run} />}
+      {run.ai && !run.gate && ["failure", "timed_out", "lost"].includes(run.state) && (
         <Explain key={run.id} runId={run.id} about="failure" label="Why did it fail?" />
       )}
       <Files run={run} done={refresh} />
