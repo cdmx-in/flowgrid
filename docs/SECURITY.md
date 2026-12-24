@@ -1182,6 +1182,9 @@ tab, and that list is where to watch for it.
 | Threat | Control | Verified by |
 |---|---|---|
 | A pipeline file skips the check or ignores its failure | The steps are the server's; the run is queued before the file is read | `nothing_in_the_repository_turns_the_check_off_or_green` |
+| A commit message asks out of the check | `[skip ci]` skips the build alone | `skip_ci_skips_the_build_and_not_the_check` |
+| A check reads what nobody has reviewed, and is given the project's secrets or registry logins | A gate run is given neither, by any runner, one limited to the project included. Its own job lists no secret, keeps no files and has no cache | `a_check_gets_no_secret_and_no_registry_login` |
+| Another run of the commit decides a check's status | A check's status is that of its newest run. It holds back no passed build | `a_check_holds_back_no_status` |
 | A file is padded past what Semgrep reads | Semgrep does not read a file over 1 MB (its own limit; with none, a few large bundles took more than a step's 2 GB and their commit could never pass). **Each such file is a High finding, `flowgrid.not-scanned`**, so a new one fails the check until a maintainer excepts it; that holds for every large file, images and data included. gitleaks still searches them for secrets | `a_file_too_large_to_scan_is_a_finding`; the pinned image on a repository of large files |
 | A file is too slow or cannot be read through | Semgrep gives a rule 30 seconds for a file. Such files, and those with a syntax error, are **counted and shown on the check, named in the step's log, and do not fail it** | `the_checks_scans_are_bounded_and_fetch_little`, `what_was_not_scanned_is_said_and_a_runners_words_are_not_published` |
 | A red default branch becomes what "new" is measured against | Only a passed check is | `a_red_check_is_never_what_new_is_measured_against` |

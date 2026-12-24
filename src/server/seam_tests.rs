@@ -1,9 +1,11 @@
-//! Where run conditions, secrets and kept files meet. A step `when` left out is not there for any
-//! of them, and the runner's step numbers are then not the run's.
+//! Where run conditions, secrets, kept files, registry logins and the security check meet. A step
+//! `when` left out is not there for any of them, and the runner's step numbers are then not the
+//! run's. A check is given nothing of the project's.
 
+use super::db::Access;
 use super::queue::{self, NewRun, Plan};
 use super::tests::{form, log_in, page, test_app};
-use super::{App, auth, fixtures, router};
+use super::{App, auth, fixtures, gate, router, step_secrets};
 use crate::pipeline::{self, Change, Pipeline};
 use crate::protocol::{Job, VERSION};
 use axum::body::Body;
@@ -226,5 +228,77 @@ async fn an_old_runner_is_not_told_of_files_only_a_step_left_out_keeps() -> anyh
     assert_eq!(w.runner(&path, "", done).await?, StatusCode::OK);
     let note = w.page_of(run).await?["note"].to_string();
     assert!(!note.contains("Upgrade the runner"), "{note}");
+    Ok(())
+}
+
+/// Whatever the job of a check holds, it is given no secret and no registry login, by a runner
+/// limited to the project too. After a restart its log is masked of nothing it was not given,
+/// which would tell a guess from a miss.
+#[tokio::test]
+async fn a_check_gets_no_secret_and_no_registry_login() -> anyhow::Result<()> {
+    const PASSWORD: &str = "not-a-real-registry-value";
+    const STEPS: &str = "steps:
+  - {name: a, image: alpine, run: a, secrets: [TOKEN]}
+  - {name: b, image: ghcr.io/acme/app, run: b}";
+    let w = world().await?;
+    let post = async |uri: &str, body: serde_json::Value| {
+        send(&w.app, form(uri, &w.admin, body.to_string())?).await
+    };
+    let login = serde_json::json!({"registry": "ghcr.io", "username": "bot", "password": PASSWORD});
+    let (_, added) = post("/api/v1/registries", login).await?;
+    let id = serde_json::from_slice::<serde_json::Value>(&added)?["id"].clone();
+    let grant = serde_json::json!({"project_id": w.project, "pull": "*"});
+    let (status, _) = post(&format!("/api/v1/registries/{id}/grants"), grant).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let checker = fixtures::runner(&w.app.db, "sec", "", 4, &auth::hash_token("fgr_sec")).await?;
+    sqlx::query("UPDATE runners SET pool = 'security' WHERE id = ?")
+        .bind(checker)
+        .execute(&w.app.db)
+        .await?;
+    for runner in [w.runner, checker] {
+        let limit = serde_json::json!({"restricted": true, "projects": [w.project]});
+        let (status, _) = post(&format!("/api/v1/runners/{runner}/projects"), limit).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    // A build of the same job first: what it is given shows that there is something to give.
+    for (of, runner) in [("", w.runner), (gate::SECURITY, checker)] {
+        let pipeline = pipeline::parse(STEPS.as_bytes(), 3600)
+            .map_err(|e| anyhow::anyhow!("line {}: {}", e.line, e.message))?;
+        let run = NewRun {
+            project_id: w.project,
+            kind: "branch",
+            ref_name: "dev".to_owned(),
+            sha: auth::random_token("sha")?,
+            gate: of,
+            ..NewRun::default()
+        };
+        let tx = w.app.store.begin().await?;
+        queue::insert(&tx, &run, &Plan::Run(pipeline)).await?;
+        tx.commit().await?;
+        let claimed = queue::claim(&w.app, runner).await?;
+        let job = claimed.ok_or_else(|| anyhow::anyhow!("no job"))?.job;
+        let given = of.is_empty();
+        assert_eq!(job.steps[0].secrets.len(), usize::from(given), "{of}");
+        let why = if given {
+            ""
+        } else {
+            "secret TOKEN: a gate run gets none"
+        };
+        assert_eq!(job.steps[0].refused, why);
+        assert_eq!(job.steps[1].login.is_some(), given, "{of}");
+
+        w.app.maskers.forget(job.run_id);
+        let masker = step_secrets::masker(&w.app, &Access::system(), job.run_id).await?;
+        let said = format!("{TOKEN} {PASSWORD}");
+        let hidden = masker.text(&said);
+        assert_eq!(hidden == said, !given, "{of}: {hidden}");
+        if !given {
+            assert!(job.masked().all(str::is_empty));
+        }
+    }
+    // Nor does the check's own job keep files or a cache.
+    let own = gate::pipeline();
+    assert!(own.cache.is_empty() && own.steps.iter().all(|s| s.artifacts.is_empty()));
     Ok(())
 }

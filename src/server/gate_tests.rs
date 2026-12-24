@@ -3,7 +3,9 @@
 //! runner does in its containers (deleting the repository's ignore files, the scanners' flags)
 //! is not covered by these tests.
 
-use super::poll_tests::{connected, cycle, edit, fake::Fake, sha};
+use super::poll_tests::{
+    CONDITIONAL, all_run, connected, cycle, docs_left_out, edit, fake::Fake, left_out, sha,
+};
 use super::triage;
 use super::*;
 use anyhow::Context;
@@ -148,12 +150,16 @@ async fn scan(w: &World, reports: Reports, broken: Option<i64>) -> anyhow::Resul
 
 /// The state of the last `flowgrid/security` status of the commit.
 async fn status(w: &World, c: char) -> anyhow::Result<Option<String>> {
+    status_of(w, c, "flowgrid/security").await
+}
+
+async fn status_of(w: &World, c: char, context: &str) -> anyhow::Result<Option<String>> {
     poll::statuses(&w.app).await?;
     let data = w.fake.data.lock().unwrap();
     Ok(data
         .statuses
         .iter()
-        .rfind(|s| s.0 == sha(c) && s.2 == "flowgrid/security")
+        .rfind(|s| s.0 == sha(c) && s.2 == context)
         .map(|s| s.1.clone()))
 }
 
@@ -1252,6 +1258,90 @@ async fn another_branch_does_not_rename_a_finding_of_the_default_branch() -> any
     pushed(&w, "topic", '5', &with(clean(), 2, titled("fourth"))).await?;
     pushed(&w, "topic", '6', &with(clean(), 2, titled("fifth"))).await?;
     assert_eq!(title().await?, "fifth");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+/// A build's status and a check's are two: a failed check holds back no passed build. And a check
+/// run again is the commit's newest word, not held back by one that failed before it.
+#[tokio::test]
+async fn a_check_holds_back_no_status() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    let leak = with(clean(), 0, leaked(&[3]));
+    scan(&w, clean(), None).await?;
+    assert_eq!(pushed(&w, "topic", '3', &leak).await?, "failure");
+    sql(&w, "UPDATE runs SET state = 'success' WHERE gate = ''").await?;
+    let build = status_of(&w, '3', "flowgrid/branch").await?;
+    assert_eq!(build.as_deref(), Some("success"));
+    assert_eq!(status(&w, '3').await?.as_deref(), Some("failure"));
+
+    // Two made again, which are of one kind: one that fails, then one that passes.
+    rerun(&w, &cookie, '3').await?;
+    assert_eq!(scan(&w, leak, None).await?, ended('3', "failure", BLOCKED));
+    rerun(&w, &cookie, '3').await?;
+    assert_eq!(scan(&w, clean(), None).await?, ended('3', "success", ""));
+    assert_eq!(status(&w, '3').await?.as_deref(), Some("success"));
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn skip_ci_skips_the_build_and_not_the_check() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    edit(&w.fake, |d| {
+        d.messages.insert(sha('3'), "wip [skip ci]".into());
+    });
+    assert_eq!(pushed(&w, "topic", '3', &clean()).await?, "success");
+    let build: String = sqlx::query_scalar("SELECT state FROM runs WHERE gate = ''")
+        .fetch_one(&w.app.db)
+        .await?;
+    assert_eq!(build, "skipped");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn changed_paths_are_compared_with_a_build_and_no_check() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    edit(&w.fake, |d| {
+        for c in ['3', '4', '5'] {
+            d.files.insert(sha(c), CONDITIONAL.into());
+        }
+        for (base, head, file) in [
+            ('3', '4', "src/a"),
+            ('3', '5', "docs/a"),
+            ('4', '5', "src/a"),
+        ] {
+            let body = json!({"status": "ahead", "files": [{"filename": file}]});
+            d.compares
+                .insert(format!("{}...{}", sha(base), sha(head)), body);
+        }
+    });
+    let passes = |c| {
+        let w = &w;
+        async move {
+            sqlx::query("UPDATE runs SET state = 'success' WHERE gate = '' AND sha = ?")
+                .bind(sha(c))
+                .execute(&w.app.db)
+                .await
+        }
+    };
+    push(&w, "main", '3');
+    cycle(&w.app).await?;
+    passes('3').await?;
+    scan(&w, clean(), None).await?;
+    push(&w, "main", '4');
+    cycle(&w.app).await?;
+    assert_eq!(left_out(&w.app).await?, docs_left_out());
+    // Commit 4's check passes and its build does not end: 5 is compared with 3.
+    assert_eq!(scan(&w, clean(), None).await?, ended('4', "success", ""));
+    push(&w, "main", '5');
+    cycle(&w.app).await?;
+    assert_eq!(left_out(&w.app).await?, all_run());
+    assert_eq!(all_run().len(), 2);
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }
