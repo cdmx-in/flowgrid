@@ -989,6 +989,16 @@ pub static DEFS: &[Def] = &[
     ),
     d(
         Audit,
+        "session.all_revoked",
+        "Signed out every session",
+        Auth,
+        Info,
+        I::LogOut,
+        Some(T::User),
+        "{actor} signed out every session of {target}",
+    ),
+    d(
+        Audit,
         "auth.sso_login",
         "Signed in with single sign-on",
         Auth,

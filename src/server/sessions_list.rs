@@ -1,10 +1,11 @@
-//! Your own sessions: where you are signed in, and ending them. The SQL on what a session
-//! records about itself is here. A session is named by its random `public_id`; the token and
-//! its hash never leave the server.
+//! Sessions: where a person is signed in, and ending it. A user does this with their own, an
+//! admin with anyone's (the route table says which). A session is named by its random
+//! `public_id`; the token and its hash never leave the server.
 
-use super::auth::{self, Caller};
+use super::audit::{self, Actor, Entry, Subject};
+use super::auth::{self, Caller, still_admin};
 use super::db::{self, Access};
-use super::{App, Fail, audit, now};
+use super::{App, Fail, now};
 use axum::Extension;
 use axum::extract::{Json, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -72,9 +73,26 @@ pub struct SessionRow {
     current: bool,
     user_agent: String,
     address: String,
+    /// The single sign-on provider it was made through. `null`: a password.
+    provider: Option<String>,
     created_at: i64,
     last_seen_at: i64,
     expires_at: i64,
+}
+
+impl From<db::sessions::Listed> for SessionRow {
+    fn from(r: db::sessions::Listed) -> Self {
+        SessionRow {
+            id: r.id,
+            current: r.current,
+            user_agent: r.user_agent,
+            address: r.address,
+            provider: r.provider,
+            created_at: r.created_at,
+            last_seen_at: r.last_seen_at,
+            expires_at: r.expires_at,
+        }
+    }
 }
 
 /// Your sessions that have not ended, this one first.
@@ -91,19 +109,29 @@ pub async fn list(
         MAX_LISTED,
     )
     .await?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| SessionRow {
-                id: r.id,
-                current: r.current,
-                user_agent: r.user_agent,
-                address: r.address,
-                created_at: r.created_at,
-                last_seen_at: r.last_seen_at,
-                expires_at: r.expires_at,
-            })
-            .collect(),
-    ))
+    Ok(Json(rows.into_iter().map(SessionRow::from).collect()))
+}
+
+/// The sessions of one user that have not ended, for an admin. Their own is marked.
+pub async fn list_of(
+    State(app): State<App>,
+    Extension(by): Extension<Caller>,
+    Path(user_id): Path<i64>,
+) -> Result<Json<Vec<SessionRow>>, Fail> {
+    let access = Access::of(&by);
+    db::users::flags(&app.store, &access, user_id)
+        .await?
+        .ok_or_else(unknown)?;
+    let rows = db::sessions::list_for_user(
+        &app.store,
+        &access,
+        user_id,
+        &by.session_hash,
+        now(),
+        MAX_LISTED,
+    )
+    .await?;
+    Ok(Json(rows.into_iter().map(SessionRow::from).collect()))
 }
 
 #[derive(Serialize)]
@@ -131,6 +159,24 @@ pub async fn sign_ins(
     ))
 }
 
+fn unknown() -> Fail {
+    Fail::Status(StatusCode::NOT_FOUND, "not found")
+}
+
+/// The public id of a path, if it has the shape of one.
+fn public_id(id: &str) -> Result<&str, Fail> {
+    let lower_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if id.len() != ID_LEN || !id.bytes().all(lower_hex) {
+        return Err(unknown());
+    }
+    Ok(id)
+}
+
+/// The answer of an ending that took the caller's own session with it: the cookie goes too.
+fn signed_out(body: impl IntoResponse) -> Response {
+    ([(header::SET_COOKIE, auth::cookie("", 0))], body).into_response()
+}
+
 /// Ends one of your sessions. An id that is not yours answers as one that does not exist.
 /// Ending this one is logging out.
 pub async fn revoke(
@@ -138,14 +184,10 @@ pub async fn revoke(
     Extension(user): Extension<Caller>,
     Path(id): Path<String>,
 ) -> Result<Response, Fail> {
-    let unknown = || Fail::Status(StatusCode::NOT_FOUND, "not found");
-    let lower_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
-    if id.len() != ID_LEN || !id.bytes().all(lower_hex) {
-        return Err(unknown());
-    }
+    let id = public_id(&id)?;
     let access = Access::of(&user);
     let tx = app.store.begin().await?;
-    let current = db::sessions::revoke_own(&tx, &access, &id, &user.session_hash)
+    let current = db::sessions::revoke_own(&tx, &access, id, &user.session_hash)
         .await?
         .ok_or_else(unknown)?;
     let detail = format!(
@@ -157,8 +199,35 @@ pub async fn revoke(
     audit::record(&tx, audit::by(&user), "session_revoked", target, &detail).await?;
     tx.commit().await?;
     if current {
-        let cookie = auth::cookie("", 0);
-        return Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response());
+        return Ok(signed_out(StatusCode::NO_CONTENT));
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// An admin ends one session of a user. The id is looked for among that user's only, so
+/// another's session cannot be ended through this address. Their own current one is logout.
+pub async fn revoke_of(
+    State(app): State<App>,
+    Extension(by): Extension<Caller>,
+    Path((user_id, id)): Path<(i64, String)>,
+) -> Result<Response, Fail> {
+    let id = public_id(&id)?;
+    let access = Access::of(&by);
+    let tx = app.store.begin().await?;
+    still_admin(&tx, &by).await?;
+    let current = db::sessions::revoke_for_user(&tx, &access, user_id, id, &by.session_hash)
+        .await?
+        .ok_or_else(unknown)?;
+    let name = db::audit::names::user_name(&tx, user_id)
+        .await?
+        .unwrap_or_default();
+    let entry = Entry::new("session.revoked", Actor::user(&by))
+        .target(Subject::user(user_id, &name))
+        .note(&format!("session {}", &id[..8]));
+    audit::change(&tx, entry).await?;
+    tx.commit().await?;
+    if current {
+        return Ok(signed_out(StatusCode::NO_CONTENT));
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -166,6 +235,37 @@ pub async fn revoke(
 #[derive(Serialize)]
 pub struct Revoked {
     revoked: u64,
+}
+
+/// An admin ends every session of a user. When that is the admin, they are signed out too.
+/// API tokens are not sessions and stay.
+pub async fn revoke_all_of(
+    State(app): State<App>,
+    Extension(by): Extension<Caller>,
+    Path(user_id): Path<i64>,
+) -> Result<Response, Fail> {
+    let access = Access::of(&by);
+    let tx = app.store.begin().await?;
+    still_admin(&tx, &by).await?;
+    db::users::flags(&tx, &access, user_id)
+        .await?
+        .ok_or_else(unknown)?;
+    let revoked = db::sessions::end_for_user(&tx, &access, user_id).await?;
+    if revoked > 0 {
+        let name = db::audit::names::user_name(&tx, user_id)
+            .await?
+            .unwrap_or_default();
+        let entry = Entry::new("session.all_revoked", Actor::user(&by))
+            .target(Subject::user(user_id, &name))
+            .note(&format!("{revoked} sessions"));
+        audit::change(&tx, entry).await?;
+    }
+    tx.commit().await?;
+    let body = Json(Revoked { revoked });
+    if user_id == by.id {
+        return Ok(signed_out(body));
+    }
+    Ok(body.into_response())
 }
 
 /// Ends every session of yours but this one.

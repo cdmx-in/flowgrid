@@ -6,7 +6,7 @@ import { sentence } from "./art";
 import { type DataColumn, DataTable } from "./datatable";
 import { ConfirmDialog, Dialog } from "./dialog";
 import { useRemember } from "./entities";
-import { BigNumber, Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, LinkCard, Meta, ROLE_ICON, ROLE_TONE, When } from "./entity-ui";
+import { Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, Meta, ROLE_ICON, ROLE_TONE, When } from "./entity-ui";
 import { Icon } from "./icons";
 import type { MenuEntry } from "./menu";
 import { asRole, summary } from "./roles";
@@ -18,6 +18,7 @@ import { panelId, type TabItem, Tabs } from "./tabs";
 import { Time } from "./timeview";
 import { Alert, Empty, EntityLink, Link, Loading, navigate, Title, useAction, useData, useLocation, useQueryState } from "./ui";
 import { displayName, fullName } from "./user";
+import { UserActivity, UserSessions } from "./usertabs";
 import { addUserWhy, generatePassword, lengthMeter, nameProblem, NAME_MAX, passwordProblem, PASSWORD_MAX, emailProblem, EMAIL_MAX, userChanges, whyNot } from "./userlogic";
 
 const ROLE_OPTIONS = [
@@ -422,28 +423,23 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
       )}
       {tabName === "sessions" && (
         <div {...panel("sessions")}>
-          <FactGrid fill>
-            <FactCard icon="monitor" tone="warn" title="Open sessions">
-              <BigNumber value={user.sessions} unit={user.sessions === 1 ? "session open now" : "sessions open now"} />
-              <p className="ent-note">Disabling the account, or resetting the password, ends them all at once.</p>
-            </FactCard>
-            <FactCard icon="key" tone="accent" title="Sign-in">
-              <FactList>
-                <Fact label="Methods">{methods.map((m) => <Chip key={m} icon={m === "Password" ? "lock" : "plug"}>{m}</Chip>)}</Fact>
-                <Fact label="Last sign-in" none="Never signed in">{user.last_login_at ? <When at={user.last_login_at} /> : null}</Fact>
-              </FactList>
-            </FactCard>
-            <SignIns user={user} sso={sso} />
-          </FactGrid>
+          <UserSessions key={user.id} user={user} me={me} onChanged={users.reload}>
+            <FactGrid fill>
+              <FactCard icon="key" tone="accent" title="Sign-in">
+                <FactList>
+                  <Fact label="Methods">{methods.map((m) => <Chip key={m} icon={m === "Password" ? "lock" : "plug"}>{m}</Chip>)}</Fact>
+                  <Fact label="Last sign-in" none="Never signed in">{user.last_login_at ? <When at={user.last_login_at} /> : null}</Fact>
+                </FactList>
+                <p className="ent-note">Disabling the account, or resetting the password, ends every session at once.</p>
+              </FactCard>
+              <SignIns user={user} sso={sso} onUnlinked={users.reload} />
+            </FactGrid>
+          </UserSessions>
         </div>
       )}
       {tabName === "activity" && (
         <div {...panel("activity")}>
-          <FactGrid fill>
-            <LinkCard to={`/mgmt/audit?target=user:${user.id}`} icon="shield_check" tone="rose" title={`What was done to ${who}`}>Sign-ins, role and access changes, password resets.</LinkCard>
-            <LinkCard to={`/mgmt/audit?actor=user:${user.id}`} icon="pencil" tone="accent" title={`What ${who} did`}>Every change they made.</LinkCard>
-            <LinkCard to={`/mgmt/activity?actor=user:${user.id}`} icon="activity" tone="teal" title="Their activity">What happened because of them: runs, runners and polling.</LinkCard>
-          </FactGrid>
+          <UserActivity key={user.id} user={user} me={me} />
         </div>
       )}
       {/* Your own name and address are also in the top bar, which reads the session: load the page again. */}

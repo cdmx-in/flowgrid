@@ -14,8 +14,9 @@ import { Badge, Menu, Pill, Sentence, When, Who, Avatar, moveTo, useNow, useSear
 import { Toolbar, actorKey, type Facets, type Features } from "./logfilters";
 import { EntryDialog, type Chain } from "./entrydialog";
 
-type Col = "time" | "actor" | "action" | "target" | "outcome" | "project" | "from";
+export type Col = "time" | "actor" | "action" | "target" | "outcome" | "project" | "from";
 const LABELS: Record<Col, string> = { time: "Time", actor: "Actor", action: "Action", target: "Target", outcome: "Outcome", project: "Project", from: "From" };
+const EMBEDDED: Record<Col, string> = { ...LABELS, time: "When", from: "IP address" };
 
 export interface LogTableProps {
   kind: "audit" | "events";
@@ -35,6 +36,9 @@ export interface LogTableProps {
   /** Changes when something outside the table wants it to read again. */
   refresh?: number;
   noun: string;
+  /** Inside another page: the filters are fixed (`preset`), nothing is written to the address (the page's
+   * own state holds the page and the open entry), only `columns` show, and a row opens a centred dialog. */
+  embed?: { preset: Partial<Filters>; columns: Col[]; empty: string };
 }
 
 const store = {
@@ -63,8 +67,12 @@ function useColumns(kind: string, features: Features) {
 }
 
 export function LogTable(props: LogTableProps) {
-  const { kind, path, base, detail, me, openId, features, chain = null, noun } = props;
-  const search = useSearch();
+  const { kind, path, base, detail, me, features, chain = null, noun, embed } = props;
+  const urlSearch = useSearch();
+  const [own, setOwn] = useState<Filters>(() => ({ ...EMPTY, ...embed?.preset }));
+  const [ownOpen, setOwnOpen] = useState<number>();
+  const search = embed ? toSearch(own) : urlSearch;
+  const openId = embed ? ownOpen : props.openId;
   const f = useMemo(() => parseFilters(search), [search]);
   const now = useNow();
   const [data, setData] = useState<Paged | null>(null);
@@ -79,7 +87,8 @@ export function LogTable(props: LogTableProps) {
   const pending = useRef<"first" | "last" | null>(null);
   const [capped, setCapped] = useState(false);
 
-  const set = useCallback((next: Filters) => moveTo(location.pathname + toSearch(next), true), []);
+  const set = useCallback((next: Filters) => (embed ? setOwn(next) : moveTo(location.pathname + toSearch(next), true)), []);
+  const show = (id: number, replace = false) => (embed ? setOwnOpen(id) : moveTo(`${base}/${id}${search}`, replace));
   const setPaged = (next: Filters) => {
     set(next);
     requestAnimationFrame(() => top.current?.scrollIntoView({ block: "start" }));
@@ -130,18 +139,19 @@ export function LogTable(props: LogTableProps) {
     if (!pending.current || !data || loading) return;
     const want = pending.current === "first" ? data.entries[0] : data.entries[data.entries.length - 1];
     pending.current = null;
-    if (want) moveTo(`${base}/${want.id}${search}`, true);
+    if (want) show(want.id, true);
   }, [data, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const open = (id: number) => moveTo(`${base}/${id}${search}`);
+  const open = (id: number) => show(id);
   const close = () => {
-    if (history.state?.al) history.back();
+    if (embed) setOwnOpen(undefined);
+    else if (history.state?.al) history.back();
     else moveTo(base + search, true);
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-row="${openId}"]`)?.focus());
   };
   const step = (by: 1 | -1) => {
     const next = rows[index + by];
-    if (next) { moveTo(`${base}/${next.id}${search}`, true); return; }
+    if (next) { show(next.id, true); return; }
     if (!data) return;
     // Past the edge of the page: the page after it, if there is one.
     if (by === 1 && data.next) { pending.current = "first"; setPaged(f.cursor || !isNumbered(data.total, data.total_capped) ? { ...f, page: 1, cursor: data.next, dir: "next" } : { ...f, page: f.page + 1 }); }
@@ -161,14 +171,16 @@ export function LogTable(props: LogTableProps) {
   }, [rows, now]);
 
   const empty = !loading && !error && rows.length === 0;
-  const filtered = anyFilter(f);
+  const filtered = !embed && anyFilter(f);
+  const columns = embed?.columns ?? cols.shown;
+  const labels = embed ? EMBEDDED : LABELS;
   const numbered = data ? isNumbered(data.total, data.total_capped) : false;
   const total = data?.total ?? null;
 
   return (
     <section className={`al al-${kind}`} aria-label={`${noun} log`}>
       <div ref={top} className="al-anchor" />
-      <Toolbar f={f} set={set} facets={facets} features={features} total={f.cursor ? null : total} capped={capped}
+      {!embed && <Toolbar f={f} set={set} facets={facets} features={features} total={f.cursor ? null : total} capped={capped}
         extra={<>
           {props.extra?.({ f, range: rangeOf(f) })}
           <Menu icon="columns" label="Columns">
@@ -187,9 +199,9 @@ export function LogTable(props: LogTableProps) {
               </label>
             ))}
           </Menu>
-        </>} />
+        </>} />}
 
-      {features.views && (f.actor || f.target) && <ViewCard f={f} set={set} rows={rows} facets={facets} total={f.cursor ? null : total} noun={noun} me={me.id} />}
+      {!embed && features.views && (f.actor || f.target) && <ViewCard f={f} set={set} rows={rows} facets={facets} total={f.cursor ? null : total} noun={noun} me={me.id} />}
 
       {fresh > 0 && f.page === 1 && !f.cursor && (
         <button type="button" className="al-new" onClick={() => setTick((t) => t + 1)}>
@@ -212,29 +224,29 @@ export function LogTable(props: LogTableProps) {
           </caption>
           <thead>
             <tr>
-              {cols.shown.map((c) => (
+              {columns.map((c) => (
                 <th key={c} scope="col" className={`c-${c}`} aria-sort={c === "time" ? (f.sort === "desc" ? "descending" : "ascending") : undefined}>
                   {c === "time" ? (
                     <button type="button" className="al-sort" onClick={() => setPaged({ ...f, sort: f.sort === "desc" ? "asc" : "desc", page: 1, cursor: "", dir: "next" })}
                       title={f.sort === "desc" ? "Newest first. Show the oldest first" : "Oldest first. Show the newest first"}>
-                      Time <Icon name={f.sort === "desc" ? "arrow_down" : "arrow_up"} />
+                      {labels.time} <Icon name={f.sort === "desc" ? "arrow_down" : "arrow_up"} />
                     </button>
-                  ) : LABELS[c]}
+                  ) : labels[c]}
                 </th>
               ))}
             </tr>
           </thead>
           {loading && rows.length === 0 && (
             <tbody className="al-skeleton" aria-hidden="true">
-              {Array.from({ length: Math.min(f.size, 8) }, (_, i) => <tr key={i}><td colSpan={cols.shown.length}><span className="al-bar" /></td></tr>)}
+              {Array.from({ length: Math.min(f.size, 8) }, (_, i) => <tr key={i}><td colSpan={columns.length}><span className="al-bar" /></td></tr>)}
             </tbody>
           )}
           {groups.map((g) => (
             <tbody key={g.key}>
-              <tr className="al-day"><th scope="rowgroup" colSpan={cols.shown.length}>{g.label}</th></tr>
+              <tr className="al-day"><th scope="rowgroup" colSpan={columns.length}>{g.label}</th></tr>
               {g.rows.map((r) => (
-                <Row key={r.id} row={r} cols={cols.shown} me={me.id} now={now} selected={r.id === openId}
-                  onOpen={() => open(r.id)} onPick={features.views ? pick : undefined} noun={noun} />
+                <Row key={r.id} row={r} cols={columns} labels={labels} me={me.id} now={now} selected={r.id === openId}
+                  onOpen={() => open(r.id)} onPick={features.views && !embed ? pick : undefined} noun={noun} />
               ))}
             </tbody>
           ))}
@@ -245,7 +257,7 @@ export function LogTable(props: LogTableProps) {
         <div className="al-state">
           <Icon name={filtered ? "search" : "history"} />
           <div>
-            <strong>{filtered ? "No entries match these filters." : `Nothing has been recorded in the ${noun.toLowerCase()} log yet.`}</strong>
+            <strong>{embed ? embed.empty : filtered ? "No entries match these filters." : `Nothing has been recorded in the ${noun.toLowerCase()} log yet.`}</strong>
             <p>{filtered ? "Widen the time range or remove a filter." : "Entries appear here as things happen."}</p>
           </div>
           {filtered && <button type="button" onClick={() => set({ ...EMPTY, size: f.size })}>Clear all filters</button>}
@@ -259,15 +271,15 @@ export function LogTable(props: LogTableProps) {
           kind={kind} id={openId} path={detail(openId)} me={me.id} chain={chain} base={base}
           row={rows[index] ?? null} canPrev={index > 0 || !!data?.prev || (numbered && f.page > 1)}
           canNext={(index >= 0 && index < rows.length - 1) || !!data?.next} link={`${location.origin}${base}/${openId}${search}`}
-          onPrev={() => step(-1)} onNext={() => step(1)} onClose={close} views={features.views}
+          onPrev={() => step(-1)} onNext={() => step(1)} onClose={close} views={features.views} modal={!!embed}
         />
       )}
     </section>
   );
 }
 
-function Row({ row, cols, me, now, selected, onOpen, onPick, noun }: {
-  row: LogRow; cols: Col[]; me: number; now: number; selected: boolean; onOpen: () => void;
+function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
+  row: LogRow; cols: Col[]; labels: Record<Col, string>; me: number; now: number; selected: boolean; onOpen: () => void;
   onPick?: (key: "actor" | "target" | "project", value: string) => void; noun: string;
 }) {
   const cell = (c: Col): ReactNode => {
@@ -315,7 +327,7 @@ function Row({ row, cols, me, now, selected, onOpen, onPick, noun }: {
         }
       }}
     >
-      {cols.map((c) => <td key={c} data-label={LABELS[c]} className={`c-${c}`}>{cell(c)}</td>)}
+      {cols.map((c) => <td key={c} data-label={labels[c]} className={`c-${c}`}>{cell(c)}</td>)}
     </tr>
   );
 }
