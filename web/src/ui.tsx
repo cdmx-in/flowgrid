@@ -210,7 +210,8 @@ export const NoAccess = () => (
 export function Loading({ error, status }: { error: string; status?: number }) {
   if (status === 403 || status === 404) return <NoAccess />;
   return error
-    ? <Empty title="Could not load this page"><span role="alert">{error}</span>. <Link to="/projects">Back to your projects</Link></Empty>
+    ? <Empty title="Could not load this page" action={<button type="button" onClick={() => location.reload()}>Try again</button>}>
+      <span role="alert">{error}</span>. <Link to="/projects">Back to your projects</Link></Empty>
     : <Spinner />;
 }
 
