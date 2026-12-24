@@ -24,6 +24,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 mod ai;
+mod artifacts;
 mod audit;
 mod forge;
 mod health;
@@ -328,6 +329,7 @@ async fn seed(db: Db) -> anyhow::Result<Fixture> {
     projects::seed(&fixture).await?;
     runners::seed(&fixture).await?;
     runs::seed(&fixture).await?;
+    artifacts::seed(&fixture).await?;
     sessions::seed(&fixture).await?;
     shipping::seed(&fixture).await?;
     sso::seed(&fixture).await?;
@@ -418,6 +420,7 @@ impl Entry {
 pub fn entries() -> Vec<Entry> {
     let mut all = Vec::new();
     all.extend(ai::entries());
+    all.extend(artifacts::entries());
     all.extend(audit::entries());
     all.extend(forge::entries());
     all.extend(health::entries());

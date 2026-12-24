@@ -14,6 +14,8 @@ pub const DEFAULT_MAX_TIMEOUT: u64 = 3600;
 pub const MAX_STEPS: usize = 32;
 const MAX_CACHE: usize = 8;
 const MAX_HEADERS: usize = 16;
+/// Paths one step may name under `artifacts:`.
+const MAX_ARTIFACTS: usize = 16;
 
 /// The step types the runner has built in (`uses:`), and the inputs each takes under `with:`.
 /// The image and the command of each are the runner's: `runner/native.rs`.
@@ -59,6 +61,9 @@ pub struct Step {
     pub with: BTreeMap<String, String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// Files and directories of the workspace to keep when the step ends, `*` and `?` allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,6 +133,8 @@ struct RawStep {
     with: Option<Spanned<BTreeMap<String, String>>>,
     #[serde(default)]
     headers: Option<Spanned<BTreeMap<String, String>>>,
+    #[serde(default)]
+    artifacts: Vec<Spanned<String>>,
 }
 
 /// A key that is there is read as text even when nothing follows it.
@@ -151,6 +158,19 @@ fn valid_cache_path(path: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         })
+}
+
+/// A path below the workspace to keep, with a trailing `/` taken off. `None`: not one. The
+/// runner looks again at what it finds there: this says nothing about links.
+fn artifact_path(path: &str) -> Option<&str> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let fine = path.len() <= 200
+        && !path.starts_with('-')
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".." | ".git"));
+    fine.then_some(path)
 }
 
 /// A file of the repository, and nothing a program could take for one of its options.
@@ -416,6 +436,18 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
                 some => some,
             },
         };
+        if let Some(path) = step.artifacts.get(MAX_ARTIFACTS) {
+            return Err(at(path, "artifacts: at most 16 paths").of(i, "artifacts"));
+        }
+        let mut artifacts = Vec::new();
+        for path in &step.artifacts {
+            let Some(clean) = artifact_path(&path.value) else {
+                let message =
+                    "artifacts: a relative path, none of its parts \".\", \"..\" or \".git\"";
+                return Err(at(path, message).of(i, "artifacts"));
+            };
+            artifacts.push(clean.to_owned());
+        }
         steps.push(Step {
             name: step.name.value,
             image: step.image.map(|v| v.value).unwrap_or_default(),
@@ -426,6 +458,7 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             uses: step.uses.map(|v| v.value).unwrap_or_default(),
             with,
             headers: step.headers.map(|v| v.value).unwrap_or_default(),
+            artifacts,
         });
     }
     if let Some(path) = raw.cache.get(MAX_CACHE) {
@@ -596,6 +629,54 @@ mod tests {
             let error = one(bad).unwrap_err();
             assert!(error.message.contains(text), "{bad}: {error}");
         }
+    }
+
+    #[test]
+    fn artifacts_stay_inside_the_workspace() {
+        let one = |list: &str| {
+            let file = format!(
+                "steps:\n  - name: a\n    image: alpine\n    run: x\n    artifacts: {list}\n"
+            );
+            parse(file.as_bytes(), 1)
+        };
+        let parsed = one("[dist/, 'target/release/app', '*.log', 'my reports', .cache]").unwrap();
+        assert_eq!(
+            parsed.steps[0].artifacts,
+            [
+                "dist",
+                "target/release/app",
+                "*.log",
+                "my reports",
+                ".cache"
+            ]
+        );
+        // A built-in step keeps files too.
+        let file = "steps: [{name: a, uses: secret-scan, artifacts: [report]}]";
+        let parsed = parse(file.as_bytes(), 1).unwrap();
+        assert_eq!(parsed.steps[0].artifacts, ["report"]);
+        for bad in [
+            "['']",
+            "[.]",
+            "[/etc/passwd]",
+            "[../x]",
+            "[a/../../x]",
+            "[a//b]",
+            "[./dist]",
+            "[.git]",
+            "[sub/.git/config]",
+            "[-rf]",
+            "[\"a\\nb\"]",
+        ] {
+            let error = one(bad).unwrap_err();
+            assert_eq!(
+                (error.line, error.step, error.field),
+                (5, Some(0), Some("artifacts")),
+                "{bad}: {error}"
+            );
+        }
+        let many = format!("[{}]", "a, ".repeat(MAX_ARTIFACTS + 1));
+        assert!(one(&many).unwrap_err().message.contains("at most 16"));
+        assert!(one("dist").is_err(), "a list, not a word");
     }
 
     #[test]

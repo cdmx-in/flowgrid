@@ -249,8 +249,10 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
                     uses: s.uses,
                     with: s.with,
                     headers: s.headers,
+                    artifacts: s.artifacts,
                 })
                 .collect(),
+            artifact_max: app.artifacts.max,
         },
     }))
 }

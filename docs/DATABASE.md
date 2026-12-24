@@ -28,7 +28,7 @@ A rule that does not fit gets its exception written here and in the test, not si
 
 | Policy | Used for |
 |---|---|
-| `CASCADE` | A pure child: it means nothing without its parent. A user's picture, members, sessions, API tokens and their project list, identities, labels, the rows of a project's source, polls, hooks and refs, steps and a step's log offsets, notification recipients, subscriptions and outbox rows, everything a Jenkins scan found, a provider's scopes and domains |
+| `CASCADE` | A pure child: it means nothing without its parent. A user's picture, members, sessions, API tokens and their project list, identities, labels, the rows of a project's source, polls, hooks and refs, steps, a step's kept files and log offsets, notification recipients, subscriptions and outbox rows, everything a Jenkins scan found, a provider's scopes and domains |
 | `SET NULL` | A user who did something: `created_by_user_id`, `started_by_user_id`, `plain_http_acknowledged_by_user_id` of a Jenkins connection, and the project a Jenkins job became. The thing outlives him; the audit log keeps who |
 | `RESTRICT` | History: a project or a runner that has runs cannot be deleted (`runs.project_id`, `runs.runner_id`), and an audit entry that has changes. Users, projects and runners are disabled, paused or revoked, never deleted by the application |
 
@@ -65,6 +65,7 @@ erDiagram
   runners ||--o{ runner_projects : serves
   runners ||--o{ runs : takes
   runs ||--o{ steps : has
+  steps ||--o| artifacts : keeps
   steps ||--o{ log_shipping_step_offsets : "shipped to"
   runs ||--o{ notify_outbox : "is reported by"
 
@@ -167,6 +168,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `registration_tokens` | What a new runner shows to register, once; carries `restricted` over | |
 | `runs` | One build: project, number, `state` (`queued`, `awaiting_approval`, `running`, `success`, `failure`, `timed_out`, `cancelled`, `lost`, `skipped`), `kind` (`manual`, `branch`, `tag`, `pr`), what it builds, the resolved `job` (a snapshot), runner, lease, `started_at` (NULL again when given back), `finished_at`, and `waited`: why it was still queued, as last seen | RESTRICT on project and runner |
 | `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured | CASCADE |
+| `artifacts` | The archive a step kept: run, step, the step's `name`, `sha256`, `size`, `created_at`. The bytes are `artifacts/<id>.tar.gz` in the data directory, and an id is never used twice. Removed by a maintainer or by age, which removes the file too | CASCADE from steps |
 
 Indexes of `runs` worth knowing: `runs_number` is `UNIQUE (project_id, number)`, so two runs of a
 project never share a number (a database guarantee, not only a consequence of the one connection) and

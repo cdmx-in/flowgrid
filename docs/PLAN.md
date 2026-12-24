@@ -240,9 +240,9 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 
 ### Phase 4: deploy to end systems (L). Completes M3.
 
-- [ ] A build step lists `artifacts:`. The artifact is downloadable afterwards and the SHA-256
+- [x] A build step lists `artifacts:`. The artifact is downloadable afterwards and the SHA-256
       shown in the UI equals `sha256sum` of the download.
-- [ ] An upload whose digest does not match, or that exceeds the size cap, is rejected.
+- [x] An upload whose digest does not match, or that exceeds the size cap, is rejected.
 - [ ] A shell runner is installed on a target host with a dedicated job user and assigned to an
       environment by an admin. It refuses to start if the job user is root.
 - [ ] Push to an allowed branch: the build runs on a container runner, then the deploy runs on

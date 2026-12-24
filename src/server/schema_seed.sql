@@ -61,6 +61,8 @@ INSERT INTO runs (id, project_id, number, state, kind, ref_name, branch, sha, cr
 INSERT INTO runs (id, project_id, number, state, created_at, available_at) VALUES (3, 1, 2, 'queued', 1700000060, 1700000070);
 INSERT INTO steps (run_id, step_index, name, state, exit_code) VALUES
   (1, 0, 'checkout', 'success', 0), (1, 1, 'build', 'running', NULL), (2, 0, 'checkout', 'success', 0);
+INSERT INTO artifacts (id, run_id, step_index, name, sha256, size, created_at) VALUES
+  (1, 1, 1, 'build', '0000000000000000000000000000000000000000000000000000000000000000', 10, 1700000100);
 
 INSERT INTO api_tokens (id, user_id, name, public_id, secret_hash, scope, all_projects, expires_at, created_at, last_used_at, last_used_address)
   VALUES (1, 2, 'ci script', 'abcdefghijkl', '0000000000000000000000000000000000000000000000000000000000000000',

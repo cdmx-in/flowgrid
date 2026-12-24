@@ -133,7 +133,7 @@ pub async fn heartbeat(
 }
 
 /// A runner may write only to a run it holds right now.
-async fn holds(app: &App, runner: &Runner, run_id: i64) -> Result<(), Fail> {
+pub(super) async fn holds(app: &App, runner: &Runner, run_id: i64) -> Result<(), Fail> {
     let state = runs::held_state(&app.store, &Access::runner(runner.id), run_id, runner.id).await?;
     match state {
         Some(state) if state == "running" => Ok(()),
@@ -187,17 +187,45 @@ pub async fn step(
     Ok(())
 }
 
+/// What the run page says of a run whose files an old runner could not keep.
+const NOT_KEPT: &str = "The files this run was to keep were not: its runner is older than the \
+                        server. Upgrade the runner.";
+
+/// Whether the run was to keep files and the runner that ran it does not know of them: it
+/// ignores what it does not know in a job, so the run can look complete.
+async fn left_behind(
+    app: &App,
+    runner: &Runner,
+    run_id: i64,
+    headers: &HeaderMap,
+) -> Result<bool, Fail> {
+    let knows = headers
+        .get(protocol::FEATURES_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|f| f.trim() == protocol::ARTIFACTS));
+    if knows {
+        return Ok(false);
+    }
+    let run = runs::detail(&app.store, &Access::runner(runner.id), run_id).await?;
+    let pipeline = run.and_then(|r| serde_json::from_str::<crate::pipeline::Pipeline>(&r.job).ok());
+    Ok(pipeline.is_some_and(|p| p.steps.iter().any(|s| !s.artifacts.is_empty())))
+}
+
 pub async fn finish(
     Extension(runner): Extension<Runner>,
     State(app): State<App>,
     Path(run_id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Finish>,
 ) -> Result<(), Fail> {
     holds(&app, &runner, run_id).await?;
     if body.state == Run::Running {
         return Err(Fail::Status(StatusCode::BAD_REQUEST, "not a final state"));
     }
-    let error: String = body.error.chars().take(1000).collect();
+    let mut error: String = body.error.chars().take(1000).collect();
+    if left_behind(&app, &runner, run_id, &headers).await? {
+        error = [NOT_KEPT, &error].join(" ").trim_end().to_owned();
+    }
     queue::finish(&app, run_id, body.state, &error).await?;
     Ok(())
 }

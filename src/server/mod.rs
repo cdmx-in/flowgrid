@@ -6,6 +6,9 @@ mod ai;
 #[cfg(test)]
 mod ai_tests;
 mod api;
+mod artifacts;
+#[cfg(test)]
+mod artifacts_tests;
 pub mod audit;
 mod auth;
 mod bitbucket_ui;
@@ -159,6 +162,17 @@ pub struct Options {
     /// sign-on does not work. Take it away again once you are in
     #[arg(long, env = "FLOWGRID_FORCE_PASSWORD_LOGIN")]
     force_password_login: bool,
+    /// The most the files of one step (`artifacts:`) may take, in MiB
+    #[arg(long, env = "FLOWGRID_ARTIFACT_MAX_MB", default_value_t = 100,
+          value_parser = clap::value_parser!(u32).range(1..=4096))]
+    artifact_max_mb: u32,
+    /// The most all kept files may take together, in MiB
+    #[arg(long, env = "FLOWGRID_ARTIFACT_STORE_MB", default_value_t = 5120)]
+    artifact_store_mb: u32,
+    /// Days kept files stay before they are removed. 0: until someone deletes them
+    #[arg(long, env = "FLOWGRID_ARTIFACT_DAYS", default_value_t = 30,
+          value_parser = clap::value_parser!(u32).range(0..=3650))]
+    artifact_days: u32,
 }
 
 pub struct Inner {
@@ -204,6 +218,8 @@ pub struct Inner {
     sso: sso::State,
     /// `--force-password-login`. See `sso::password_login`.
     force_password_login: bool,
+    /// The limits of the kept files, and the uploads in progress.
+    artifacts: artifacts::Store,
     shipping: shipper::Shipping,
     /// The questions asked of the AI assistant: how many, and how many at once.
     ai: ai::Limits,
@@ -529,6 +545,16 @@ fn routes() -> Vec<Route> {
         ),
         p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
         g("/api/v1/runs/{id}/timing", run(Viewer), get(timing::get)),
+        g(
+            "/api/v1/runs/{id}/steps/{idx}/artifact",
+            run(Viewer),
+            get(artifacts::download),
+        ),
+        p(
+            "/api/v1/runs/{id}/steps/{idx}/artifact/delete",
+            run(Maintainer),
+            post(artifacts::delete),
+        ),
         g("/api/v1/ai/settings", Admin, get(ai::settings)),
         p("/api/v1/ai/settings", Admin, post(ai::save)),
         p("/api/v1/ai/test", Admin, post(ai::test)),
@@ -694,6 +720,11 @@ fn routes() -> Vec<Route> {
             post(runner_api::step),
         ),
         p(
+            "/api/v1/runner/runs/{id}/steps/{idx}/artifact",
+            Runner,
+            post(artifacts::upload),
+        ),
+        p(
             "/api/v1/runner/runs/{id}/finish",
             Runner,
             post(runner_api::finish),
@@ -773,8 +804,15 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
             return next.run(request).instrument(span).await;
         };
         if !safe {
-            // The body arrives at the client's pace. All of it, on every route, has a deadline.
-            request = request.map(|body| edge::bounded(body, app.limits.body));
+            // The body arrives at the client's pace. All of it, on every route, has a deadline,
+            // a longer one for a runner's upload of files.
+            let upload = path.starts_with("/api/v1/runner/runs/") && path.ends_with("/artifact");
+            let within = if upload {
+                app.limits.upload
+            } else {
+                app.limits.body
+            };
+            request = request.map(|body| edge::bounded(body, within));
         }
         // `/mcp` takes a token and never a cookie, so there is nothing to forge: what it refuses
         // is a browser page of another origin, whatever it holds, as its protocol asks.
@@ -941,6 +979,11 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         notify: notify::Notifier::new()?,
         sso: sso::State::new()?,
         force_password_login: options.force_password_login,
+        artifacts: artifacts::Store::new(
+            options.artifact_max_mb,
+            options.artifact_store_mb,
+            options.artifact_days,
+        ),
         jenkins_scans: Mutex::default(),
         shipping: Default::default(),
         ai: Default::default(),
@@ -973,6 +1016,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     poll::start(app.clone(), Duration::from_secs(options.poll_secs));
     notify::start(app.clone());
     shipper::start(app.clone());
+    artifacts::start(app.clone());
     audit::events::start(app.clone());
     audit::events::emit(
         &app,
@@ -1184,6 +1228,7 @@ mod tests {
             notify: notify::Notifier::new()?,
             sso: sso::State::new()?,
             force_password_login: false,
+            artifacts: Default::default(),
             jenkins_scans: Mutex::default(),
             shipping: Default::default(),
             ai: Default::default(),

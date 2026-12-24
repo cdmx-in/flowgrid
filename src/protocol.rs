@@ -8,6 +8,15 @@ use std::collections::BTreeMap;
 pub const VERSION: u32 = 3;
 pub const VERSION_HEADER: &str = "flowgrid-protocol";
 
+/// What a runner can do that an older one of the same protocol version cannot, as words
+/// separated by commas. An older runner sends none. It still takes every run, and the server
+/// says on the run what was left undone.
+pub const FEATURES_HEADER: &str = "flowgrid-features";
+/// The runner keeps and uploads the files a step names under `artifacts:`.
+pub const ARTIFACTS: &str = "artifacts";
+/// Most files and directories the archive of one step may hold.
+pub const ARTIFACT_ENTRIES: u64 = 10_000;
+
 /// Largest log body in one request, and largest stored log of one step.
 pub const LOG_CHUNK: usize = 256 * 1024;
 pub const LOG_CAP: u64 = 10 * 1024 * 1024;
@@ -48,6 +57,9 @@ pub struct Job {
     pub env: Vec<(String, String)>,
     /// The steps after the checkout, which is step 0.
     pub steps: Vec<JobStep>,
+    /// Largest archive of one step's kept files, and of the files in it, in bytes.
+    #[serde(default)]
+    pub artifact_max: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -61,6 +73,9 @@ pub struct JobStep {
     pub uses: String,
     pub with: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
+    /// Paths of the workspace to keep when the step ends.
+    #[serde(default)]
+    pub artifacts: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]

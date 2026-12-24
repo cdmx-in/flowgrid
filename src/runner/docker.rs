@@ -1,21 +1,26 @@
 //! The container executor: a network and a workspace volume per run, a container per step.
 
-use super::{Refused, RunOptions, Server, clone, native};
-use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
+use super::{Refused, RunOptions, Server, archive, clone, keep, native};
+use crate::protocol::{
+    ARTIFACT_ENTRIES, Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport,
+};
 use anyhow::{Context, bail};
 use bollard::Docker;
+use bollard::container::LogOutput;
 use bollard::models::{
     ContainerCreateBody, HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
     NetworkCreateRequest, VolumeCreateRequest,
 };
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
-    ListNetworksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+    AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
+    ListContainersOptionsBuilder, ListNetworksOptionsBuilder, ListVolumesOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+    WaitContainerOptions,
 };
 use futures_util::{StreamExt, TryStreamExt};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -40,6 +45,8 @@ pub struct Executor {
     subnets: Vec<String>,
     memory: i64,
     nano_cpus: i64,
+    /// Where a step's kept files wait to be uploaded.
+    data_dir: PathBuf,
 }
 
 /// A step's output on its way to the server. Kept until the server has it.
@@ -143,6 +150,7 @@ impl Executor {
         // by the data directory as well.
         let dir = std::fs::canonicalize(&options.data_dir)?;
         let suffix = short_hash(dir.as_os_str().as_encoded_bytes());
+        keep::remove_stale(&dir);
         Ok(Self {
             docker,
             owner: format!("{runner_id}-{suffix}"),
@@ -156,6 +164,7 @@ impl Executor {
             },
             memory: i64::from(options.memory_mb) * 1024 * 1024,
             nano_cpus: i64::from(options.cpus) * 1_000_000_000,
+            data_dir: dir,
         })
     }
 
@@ -380,14 +389,23 @@ impl Executor {
                 sent: 0,
             };
             let step_name = format!("{}-{idx}", scope.name);
+            // The checkout keeps nothing.
+            let paths = idx
+                .checked_sub(1)
+                .and_then(|i| job.steps.get(i))
+                .map_or(&[][..], |step| &step.artifacts);
+            let mut caches = Vec::new();
             let result = match container {
                 Ok(container) => {
+                    if !paths.is_empty() {
+                        caches.clone_from(&container.caches);
+                    }
                     self.step(server, &step_name, &scope, container, &mut log, cancel)
                         .await
                 }
                 Err(error) => Err(error),
             };
-            let (state, exit_code) = match &result {
+            let (mut state, mut exit_code) = match &result {
                 Err(error) if error.downcast_ref::<Gone>().is_some() => return Err(Gone.into()),
                 Ok(done) => *done,
                 Err(error) => {
@@ -396,6 +414,37 @@ impl Executor {
                     (State::Failure, None)
                 }
             };
+            // A failed step's files are kept too, such as its test report. These two states
+            // with no error mean that the step's container ran.
+            if !paths.is_empty()
+                && result.is_ok()
+                && matches!(state, State::Success | State::Failure)
+            {
+                let kept = Kept {
+                    name: format!("{step_name}-files"),
+                    step_path: &path,
+                    volume: &scope.name,
+                    caches,
+                    paths,
+                    max: job.artifact_max,
+                };
+                match self.keep(server, &scope, kept, &mut log, cancel).await {
+                    Ok(false) => {}
+                    Ok(true) => (state, exit_code) = (State::Cancelled, None),
+                    Err(error) if error.downcast_ref::<Gone>().is_some() => {
+                        return Err(Gone.into());
+                    }
+                    Err(error) => {
+                        log.push(
+                            format!("flowgrid: cannot keep the files: {error:#}\n").as_bytes(),
+                        );
+                        // What the step was to leave is part of what it was to do.
+                        if state == State::Success {
+                            (state, exit_code) = (State::Failure, None);
+                        }
+                    }
+                }
+            }
             // The whole log arrives before the step is reported done.
             while !log.flush(server).await.map_err(|_| Gone)? {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -590,6 +639,151 @@ impl Executor {
             None => State::Failure,
         };
         Ok((state, exit_code))
+    }
+}
+
+/// The files to keep of one step.
+struct Kept<'a> {
+    /// Of the container that packs them.
+    name: String,
+    step_path: &'a str,
+    /// The workspace volume.
+    volume: &'a str,
+    /// The step's cache volumes, so that a path inside one is found.
+    caches: Vec<(String, String)>,
+    paths: &'a [String],
+    max: u64,
+}
+
+impl Executor {
+    /// Packs and uploads the files a step named. `Ok(true)`: the run was cancelled meanwhile.
+    async fn keep(
+        &self,
+        server: &Server,
+        scope: &Scope,
+        kept: Kept<'_>,
+        log: &mut Log,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<bool> {
+        log.push(b"flowgrid: keeping files\n");
+        if log.flush(server).await.is_err() {
+            bail!(Gone);
+        }
+        self.pull(clone::IMAGE).await?;
+        // A container of our own, which only reads: no network, and no environment of the
+        // run's. A cache can be mounted over one of its programs by a symlink in the
+        // workspace; all that gets the build is to choose what is kept, which it does anyway.
+        let mounts = std::iter::once((kept.volume.to_owned(), WORKSPACE.to_owned()))
+            .chain(kept.caches.iter().cloned())
+            .map(|(source, target)| Mount {
+                typ: Some(MountType::VOLUME),
+                source: Some(source),
+                target: Some(target),
+                read_only: Some(true),
+                ..Default::default()
+            })
+            .collect();
+        let mut command = keep::command(ARTIFACT_ENTRIES, kept.max, kept.paths).into_iter();
+        let body = ContainerCreateBody {
+            image: Some(clone::IMAGE.to_owned()),
+            entrypoint: Some(command.by_ref().take(1).collect()),
+            cmd: Some(command.collect()),
+            working_dir: Some(WORKSPACE.to_owned()),
+            labels: Some(scope.labels.clone()),
+            host_config: Some(HostConfig {
+                privileged: Some(false),
+                runtime: self.runtime.clone(),
+                cap_drop: Some(vec!["ALL".to_owned()]),
+                security_opt: Some(vec!["no-new-privileges".to_owned()]),
+                network_mode: Some("none".to_owned()),
+                mounts: Some(mounts),
+                memory: Some(self.memory),
+                memory_swap: Some(self.memory),
+                nano_cpus: Some(self.nano_cpus),
+                pids_limit: Some(PIDS_LIMIT),
+                // The output is the archive: the daemon must not copy it to the host's disk.
+                log_config: Some(HostConfigLogConfig {
+                    typ: Some("none".to_owned()),
+                    config: None,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::new()
+            .name(&kept.name)
+            .build();
+        self.docker.create_container(Some(options), body).await?;
+        let result = tokio::select! {
+            result = self.pack_and_send(server, &kept, log) => result.map(|()| false),
+            () = cancelled(cancel) => Ok(true),
+            () = tokio::time::sleep(keep::TRANSFER) => Err(anyhow::anyhow!(
+                "not done after {} seconds",
+                keep::TRANSFER.as_secs()
+            )),
+        };
+        self.remove_container(&kept.name).await;
+        result
+    }
+
+    async fn pack_and_send(
+        &self,
+        server: &Server,
+        kept: &Kept<'_>,
+        log: &mut Log,
+    ) -> anyhow::Result<()> {
+        // Attached before the start, so that no output is missed.
+        let options = AttachContainerOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .stream(true)
+            .build();
+        let mut output = self
+            .docker
+            .attach_container(&kept.name, Some(options))
+            .await?
+            .output;
+        self.docker.start_container(&kept.name, None).await?;
+        let mut sink = keep::Sink::create(&self.data_dir, &kept.name, kept.max).await?;
+        while let Some(chunk) = output.next().await {
+            match chunk? {
+                LogOutput::StdOut { message } => sink.write(&message).await?,
+                other => log.push(&other.into_bytes()),
+            }
+        }
+        let exit = self
+            .docker
+            .wait_container(&kept.name, None::<WaitContainerOptions>)
+            .next()
+            .await;
+        match exit {
+            Some(Ok(done)) if done.status_code == 0 => {}
+            Some(Err(bollard::errors::Error::DockerContainerWaitError { .. })) | Some(Ok(_)) => {
+                bail!("packing failed")
+            }
+            Some(Err(error)) => return Err(error.into()),
+            None => bail!("packing failed"),
+        }
+        let (file, size, sha256) = sink.close().await?;
+        // Nothing matched: there is no archive.
+        if size == 0 {
+            return Ok(());
+        }
+        // Read as whatever unpacks it will read it, before anything is sent.
+        let (read, limits) = (
+            file.to_owned(),
+            archive::Limits {
+                bytes: kept.max,
+                entries: ARTIFACT_ENTRIES,
+            },
+        );
+        tokio::task::spawn_blocking(move || archive::check(std::fs::File::open(read)?, limits))
+            .await??;
+        match keep::upload(server, kept.step_path, file, size, &sha256).await? {
+            keep::Sent::Kept => Ok(()),
+            keep::Sent::Not(why) => bail!("the server did not take them: {why}"),
+            keep::Sent::Gone => bail!(Gone),
+        }
     }
 }
 

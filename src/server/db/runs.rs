@@ -12,7 +12,7 @@ use crate::server::auth::Role;
 use sea_orm::FromQueryResult;
 
 /// The rule of something a runner may do for a project it serves, and a user only with `min`.
-fn guard(q: &mut Sql, access: &Access, project: &'static str, min: Role) {
+pub(super) fn guard(q: &mut Sql, access: &Access, project: &'static str, min: Role) {
     if matches!(access, Access::Runner { .. }) {
         q.push_within(access, project);
     } else {

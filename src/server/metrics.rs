@@ -379,7 +379,7 @@ async fn size(path: PathBuf) -> u64 {
     tokio::fs::metadata(path).await.map_or(0, |m| m.len())
 }
 
-async fn disk(path: PathBuf) -> Option<Disk> {
+pub(super) async fn disk(path: PathBuf) -> Option<Disk> {
     // A call into the kernel that a stuck mount can hold up: not on the async threads.
     tokio::task::spawn_blocking(move || {
         let stat = rustix::fs::statvfs(&path).ok()?;

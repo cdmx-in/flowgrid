@@ -260,3 +260,26 @@ test("a heading where the stage changes", () => {
   assert.deepEqual(stageHeadings([undefined, undefined]), ["", ""]);
   assert.deepEqual(stageHeadings(["Notify", "Notify"]), ["Notify", ""]);
 });
+
+test("artifacts: written as a list, read back, and never dropped by a rewrite", () => {
+  const source = `steps:
+  - name: build
+    image: alpine
+    run: make
+    artifacts: [dist, "*.log"]
+`;
+  const read = [{ name: "build", image: "alpine", run: "make", timeout_secs: null, line: 2, end_line: 5, artifacts: ["dist", "*.log"] }];
+  const form = fromServer(source, read);
+  assert.deepEqual(form.blocks[0].artifacts, ["dist", "*.log"]);
+  assert.equal(form.blocks[0].locked, undefined);
+  // The box's empty lines are not paths.
+  const out = setStep(form, 0, { artifacts: ["dist", "", "my reports", ""] });
+  assert.ok(out.source.includes('    artifacts:\n      - "dist"\n      - "my reports"'), out.source);
+  assert.equal(differs(out, [{ ...read[0], artifacts: ["dist", "my reports"] }]), false);
+  assert.equal(differs(out, [{ ...read[0], artifacts: ["dist"] }]), true);
+  assert.equal(differs(out, [{ ...read[0], artifacts: undefined }]), true);
+  assert.ok(!setStep(form, 0, { artifacts: [""] }).source.includes("artifacts"));
+  // Something there that the server did not read as a list: the form leaves the step alone.
+  const word = fromServer(source.replace('[dist, "*.log"]', "dist"), [{ ...read[0], artifacts: [] }]);
+  assert.equal(word.blocks[0].locked, "artifacts");
+});

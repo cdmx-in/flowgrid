@@ -78,6 +78,9 @@ export interface Step {
   stage: string; on_failure: string;
   /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
   skipped: number;
+  /** The paths whose files the step was to keep, and the stored archive of them if there is one. */
+  artifacts: string[];
+  artifact: { size: number; sha256: string; expires_at: number | null } | null;
 }
 /** Seconds against what is usual; `null` is "not measured". */
 export interface Spread { seconds: number | null; median: number | null; p90: number | null; samples: number; slower: boolean }

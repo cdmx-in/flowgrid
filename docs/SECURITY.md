@@ -89,7 +89,7 @@ Three rules follow:
 | Client secret or token leak | The client secret is sealed under the master key with its provider bound in, never returned (the API says only whether one is set), and prints as `[redacted]`. The browser sees "Sign-in failed", a reference and at most the one-word kind of refusal; the reason is in the audit log without any token. The ID token kept for the provider's logout is sealed as well. Pointing a provider at another issuer needs the secret typed again, so that the stored one is never sent to an issuer an editor chose | SSO | `secrets_and_tokens_are_in_no_response_no_log_no_audit_row_and_not_in_the_file`, `a_stored_client_secret_does_not_follow_a_new_issuer_unless_it_is_typed_again` |
 | First-run takeover | Setup needs a one-time token printed to the server log | 1 | Test without the token |
 | SQL injection | Parameterised queries only: SQL is `&'static str` fragments with bound values (`db::Sql`), and nothing outside `src/server/db/` may name the database library | 1 | `db/conventions_tests.rs`, review rule, Semgrep |
-| Path traversal, tar-slip, links out of the workspace | The server never unpacks job output: an artifact is one opaque archive. The runner that unpacks it checks every entry. Paths are canonicalised and must stay inside their directory | 4 | Tests with `..`, absolute paths and links |
+| Path traversal, tar-slip, links out of the workspace | The server never writes job output out as files: an archive is stored as one file. Runner and server each read through it and refuse anything but plain files below it. [Details](#kept-files-artifacts) | Kept files built | `runner::archive`, `runner::keep`, `server::artifacts_tests` |
 | SSRF through notification URLs | Chat: only `https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…`, the host compared after parsing, no redirect followed. Mail: link-local, unspecified, multicast and the metadata host refused, plain text only to this host. WhatsApp: the host is fixed in the code (`graph.facebook.com`) and nobody types an address; the phone number ID that is part of the path is digits only, checked again when sending. Response bodies are never shown; of Meta's only `error.code` is read. [Details](#notifications) | Built, with Chat and mail | `only_a_chat_webhook_address_is_accepted`, `a_redirect_is_not_followed`, `a_channel_is_checked_when_it_is_made_and_when_it_is_changed` |
 | SSRF through notification URLs | Link-local and metadata addresses blocked by default, response bodies never shown | v0.2 | Test against 169.254.169.254 |
 | A hostile or compromised Jenkins (XXE, entity bombs, giant or deep input, hostile job names and scripts), a stolen Jenkins token, SSRF through the Jenkins address, secrets in scripts, YAML from outside | Section 14 | built (importer) | `jenkins::xml`, `client_tests`, `golden_tests`, `server::jenkins_tests`, `tests/jenkins_cli.rs`. Against a fake Jenkins, and one read-only run on a real one |
@@ -166,6 +166,32 @@ any notation, it is checked). Delivery is at least once: a crash after a send an
 is recorded sends that message again. A Chat webhook address is a bearer secret held by
 whoever can read a channel's row and the master key. None of this has been tried against a real
 Chat space or mail server.
+### Kept files (`artifacts:`)
+
+A step can name files to keep. The build chose their names and bytes, and the runner that sends
+them may be compromised, so both are treated as hostile.
+
+| Risk | Control | Test |
+|---|---|---|
+| A path or a link takes a file from outside the workspace | A pipeline path is relative, without `.`, `..` or `.git` parts. The runner packs in a container of its own: no network, no capabilities, the workspace and caches read-only, a fixed script that gets each path as one argument. A match that is a symbolic link, or is reached through one, is left out; below a directory only regular files are taken | `artifacts_stay_inside_the_workspace`, `a_link_is_never_followed_and_git_is_never_kept` |
+| A hostile archive (`..`, absolute paths, links, devices) | The runner reads through what the container wrote before sending it, and the server reads through it again before storing it, because it does not trust the runner. Only plain files and directories below the archive, in every gzip member; no pax or sparse entries; names of at most 4096 bytes | `anything_that_could_leave_the_directory_is_refused`, `a_long_name_is_read_and_a_huge_one_refused`, `an_upload_that_is_not_what_it_says_leaves_nothing` |
+| Altered on the way or half sent | The runner sends the length and SHA-256; the server stores the bytes only if both match. The page shows the digest | `an_upload_that_is_not_what_it_says_leaves_nothing` |
+| Filling the disk | One step: `--artifact-max-mb` (100), both for the files and for the archive, and at most 10,000 files. All together: `--artifact-store-mb` (5120), counting uploads under way. An upload that would leave less than 1 GiB free is refused. Removed after `--artifact-days` (30) | `the_size_of_one_archive_and_of_all_of_them_is_limited`, `the_counts_and_sizes_are_limits`, `old_archives_go_except_those_still_needed` |
+| Another run, step or project is written to | Only the runner that holds the run, only for a step that is running and keeps files, once. The file is named by the server's row ID; nothing from the runner or the build names a path on the server | `an_upload_that_is_not_what_it_says_leaves_nothing` |
+| Read or removed by someone without the right | Downloading takes what reading the run takes (viewer, a session or a `read` token). Removing takes a maintainer and a session, and is in the audit log. Someone else's run answers as a missing one | `only_who_reads_the_run_downloads_and_only_a_maintainer_removes`, the role and leak matrices |
+| A download runs in the browser | Sent as `application/gzip` with `Content-Disposition: attachment`, a file name the server built, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` | `a_step_s_archive_is_stored_downloaded_and_removed` |
+
+Not controlled:
+
+- **The files are whatever the build made.** Programs in them are not checked, and a build can
+  put anything into them that it could read, secrets included. Whoever reads the run can
+  download them. Unpack them as an ordinary user: the permissions are as the build left them,
+  setuid bits included.
+- The digest says the server holds what the runner sent. It does not say the build was honest.
+- Downloads are not written to the audit log.
+- A file in the workspace that only another user may read (mode 600 and not root's) cannot be
+  packed, since the packing container has no capabilities: the step fails and says so.
+
 ## 4. Job isolation
 
 There are two executors. One isolates weakly, the other not at all. Both facts are stated here
@@ -229,8 +255,8 @@ steps:
 | `debian` with `RUN apt-get install` | `CHOWN` | Fails |
 | `debian` with `RUN apt-get install` | `CHOWN`, `SETUID`, `SETGID`, `FOWNER`, `DAC_OVERRIDE` | Works |
 
-The image stays a tar file in the workspace. Pushing it needs registry credentials, so it waits
-for secrets (Phase 3), and artifacts (Phase 4) to keep the file.
+The image stays a tar file in the workspace. `artifacts:` keeps the file; pushing it needs
+registry credentials, so it waits for secrets (Phase 3).
 
 BuildKit's rootless mode is not an option here: [its documentation](https://github.com/moby/buildkit/blob/master/docs/rootless.md)
 asks for unconfined seccomp, AppArmor and system paths in Docker. It, and Buildah, rely on user

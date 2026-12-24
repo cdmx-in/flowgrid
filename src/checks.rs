@@ -32,6 +32,7 @@ pub struct Step {
     pub uses: String,
     pub with: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
+    pub artifacts: Vec<String>,
     /// First and last line of the step's list item, counted from 1.
     pub line: u64,
     pub end_line: u64,
@@ -344,6 +345,7 @@ fn outline(source: &str) -> Vec<Found> {
             uses: String::new(),
             with: BTreeMap::new(),
             headers: BTreeMap::new(),
+            artifacts: Vec::new(),
             line: line as u64,
             end_line: end_line as u64,
         };
@@ -393,6 +395,12 @@ fn outline(source: &str) -> Vec<Found> {
                     "headers" => {
                         step.headers = text_map(value);
                         "headers"
+                    }
+                    "artifacts" => {
+                        if let Body::Seq { items, .. } = &value.body {
+                            step.artifacts = items.iter().map(|i| scalar(i).to_owned()).collect();
+                        }
+                        "artifacts"
                     }
                     _ => continue,
                 };

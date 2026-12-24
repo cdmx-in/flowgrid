@@ -200,6 +200,16 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ),
         ("POST", "/api/v1/runs/{id}/cancel", Need::Run(Operator)),
         ("GET", "/api/v1/runs/{id}/timing", Need::Run(Viewer)),
+        (
+            "GET",
+            "/api/v1/runs/{id}/steps/{idx}/artifact",
+            Need::Run(Viewer),
+        ),
+        (
+            "POST",
+            "/api/v1/runs/{id}/steps/{idx}/artifact/delete",
+            Need::Run(Maintainer),
+        ),
         ("GET", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/test", Admin),
@@ -258,6 +268,11 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/runner/heartbeat", Runner),
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/log", Runner),
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", Runner),
+        (
+            "POST",
+            "/api/v1/runner/runs/{id}/steps/{idx}/artifact",
+            Runner,
+        ),
         ("POST", "/api/v1/runner/runs/{id}/finish", Runner),
     ];
     // Log shipping lists its own routes next to its tests.
@@ -299,6 +314,16 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("fgr_test")).await?;
+    // Something to download for step 1 of run 1.
+    sqlx::query(
+        "INSERT INTO artifacts (id, run_id, step_index, name, sha256, size, created_at) \
+         VALUES (1, 1, 1, 'a', ?, 1, 0)",
+    )
+    .bind("0".repeat(64))
+    .execute(&app.db)
+    .await?;
+    std::fs::create_dir_all(dir.join("artifacts"))?;
+    std::fs::write(dir.join("artifacts/1.tar.gz"), "x")?;
 
     for &(method, path, need) in expected {
         if need == Public {

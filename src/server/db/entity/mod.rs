@@ -8,6 +8,7 @@ pub mod ai_settings;
 pub mod api_settings;
 pub mod api_token_projects;
 pub mod api_tokens;
+pub mod artifacts;
 pub mod audit_chain;
 pub mod audit_changes;
 pub mod audit_entries;
@@ -71,6 +72,7 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<api_settings::Entity>(),
         describe::<api_token_projects::Entity>(),
         describe::<api_tokens::Entity>(),
+        describe::<artifacts::Entity>(),
         describe::<audit_chain::Entity>(),
         describe::<audit_changes::Entity>(),
         describe::<audit_entries::Entity>(),

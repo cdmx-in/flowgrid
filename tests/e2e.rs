@@ -1173,6 +1173,45 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_step_s_files_are_kept_and_downloaded() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let script =
+        "mkdir dist && echo built > dist/app && ln -s /etc/passwd dist/leak && ln -s /etc out";
+    let pipeline = format!(
+        "steps:\n  - {{name: build, image: {}, run: {}, artifacts: [dist, out]}}\n",
+        json!(ALPINE),
+        json!(script)
+    );
+    let form = json!({"name": "p", "repo_url": REPO, "pipeline": pipeline, "labels": ""});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let run = h.run(&format!("/api/v1/projects/{}", answer["id"])).await?;
+    let done = h.wait_state(&run, "success", 90).await?;
+
+    let response = h
+        .http
+        .get(format!("{}{run}/steps/1/artifact", h.url))
+        .header("cookie", &h.cookie)
+        .send()
+        .await?;
+    ensure!(response.status() == StatusCode::OK, "{}", response.status());
+    let bytes = response.bytes().await?;
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &bytes);
+    let digest: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    ensure!(done["steps"][1]["artifact"]["sha256"] == digest, "{done}");
+    // The file, and neither link.
+    let mut names = Vec::new();
+    for entry in tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..])).entries()? {
+        names.push(entry?.path()?.display().to_string());
+    }
+    ensure!(names == ["./dist/app"], "{names:?}");
+    ensure!(logs(&done).contains("not kept"), "{}", logs(&done));
+    Ok(())
+}
+
 #[test]
 fn lint_reports_what_a_run_would() -> anyhow::Result<()> {
     let file = std::env::temp_dir().join(format!("flowgrid-lint-{}.yml", std::process::id()));
