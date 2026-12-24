@@ -82,9 +82,16 @@ const GITLEAKS_REPORT: &str = r#"{"runs":[{"results":[
 {{- end }}
 ]}]}"#;
 
-/// `$1` is the report's template. The rules are gitleaks' own, whatever the repository says.
-const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl &&
-exec gitleaks dir . --no-banner --exit-code 0 --ignore-gitleaks-allow \
+/// gitleaks' own rules, with nothing passed over by its path: its defaults leave out
+/// `node_modules/`, `vendor/`, images, lock files and more. See the file's head.
+const GITLEAKS_RULES: &str = include_str!("gitleaks.toml");
+
+/// `$1` is the report's template, `$2` the rules. `--config` comes before anything of the
+/// repository in gitleaks' order: its `.gitleaks.toml`, whatever that is, is not read.
+// ponytail: gitleaks also leaves out a file whose first bytes say it is a program, a database, a
+// PDF or an archive (not an image), and has no switch for that.
+const GITLEAKS_SCAN: &str = r#"printf %s "$1" > /tmp/report.tmpl && printf %s "$2" > /tmp/rules.toml &&
+exec gitleaks dir . --config /tmp/rules.toml --no-banner --exit-code 0 --ignore-gitleaks-allow \
   --report-format template --report-template /tmp/report.tmpl --report-path -"#;
 
 /// Semgrep, and then what it did not read is put in its report, as the server counts it: of a
@@ -170,8 +177,8 @@ pub fn action(
         "gate-prepare" => (clone::IMAGE, words(&["/bin/sh", "-c", PREPARE])),
         "gate-gitleaks" => {
             report = true;
-            env.push("GITLEAKS_CONFIG_TOML=[extend]\nuseDefault = true\n".to_owned());
-            let command = ["/bin/sh", "-c", GITLEAKS_SCAN, "sh", GITLEAKS_REPORT];
+            let script = ["/bin/sh", "-c", GITLEAKS_SCAN, "sh"];
+            let command = [&script[..], &[GITLEAKS_REPORT, GITLEAKS_RULES]].concat();
             (GITLEAKS, words(&command))
         }
         // Without `--offline-scan` a pom.xml names the servers Trivy asks.
@@ -469,6 +476,23 @@ mod tests {
              x = { ignore: true } // trivy:ignore-off:DS005\nkeep: ignore\n"
         );
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// gitleaks takes the rules the server hands it, which no file of the repository outranks,
+    /// and they pass over no path but git's own.
+    #[test]
+    fn a_check_looks_for_secrets_everywhere_by_its_own_rules() -> anyhow::Result<()> {
+        let built = action("gate-gitleaks", &map(&[]), &map(&[]), |_| None)?;
+        assert!(built.env.is_empty());
+        assert!(built.command[2].contains("--config /tmp/rules.toml "));
+        assert!(built.command[2].contains(r#"printf %s "$2" > /tmp/rules.toml"#));
+        let rules = built.command.last().context("the rules")?;
+        let paths: Vec<_> = rules.lines().filter(|l| l.starts_with("paths")).collect();
+        assert_eq!(paths, [r"paths = ['''(?:^|/)\.git$''']"]);
+        assert!(rules.contains(r#"id = "github-pat""#));
+        // One argument of a program is at most 128 KiB.
+        assert!(rules.len() < 128 * 1024, "{}", rules.len());
         Ok(())
     }
 
