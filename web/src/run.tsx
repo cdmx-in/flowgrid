@@ -145,6 +145,7 @@ function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; bl
 const quiet = (state: State) =>
   state === "pending" ? "Waiting for earlier steps."
   : state === "running" ? "Running. No output yet."
+  : state === "queued" ? "Not started yet."
   : state === "skipped" ? "Skipped."
   : "No output.";
 

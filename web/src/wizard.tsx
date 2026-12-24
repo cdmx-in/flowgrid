@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, type Me, type Project, type Runner } from "./api";
+import { failureChip } from "./catalog";
 import { CodeEditor, selectLine } from "./code";
 import { takers } from "./editor";
 import starter from "./starter.yml?raw";
@@ -23,7 +24,7 @@ const stages = [
 function AiSwitch({ id, on, setOn }: { id: number; on: boolean; setOn: (on: boolean) => void }) {
   const action = useAction();
   return (
-    <>
+    <section className="pw-card pw-ai" aria-label="AI assistant">
       <Alert>{action.error}</Alert>
       <label className="check">
         <input type="checkbox" checked={on} disabled={action.busy} onChange={(e) => {
@@ -32,7 +33,7 @@ function AiSwitch({ id, on, setOn }: { id: number; on: boolean; setOn: (on: bool
         }} />
         The AI assistant may be asked about this project's runs
       </label>
-    </>
+    </section>
   );
 }
 
@@ -314,7 +315,7 @@ const Outline = ({ steps }: { steps: ServerStep[] }) => (
         <StepMark name={s.name} uses={s.uses ?? ""} />
         <span className="pw-what">
           <strong>{s.name || "Unnamed step"}</strong>
-          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}</span>
+          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}</span>
         </span>
       </li>
     ))}
