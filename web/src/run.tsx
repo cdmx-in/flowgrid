@@ -7,6 +7,7 @@ import { append, type Block } from "./log";
 import { useRemember } from "./entities";
 import { bytes } from "./format";
 import { stageHeadings } from "./steps";
+import { TimingPanel } from "./timing";
 import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
 
 /** The run and its logs, kept live over the event stream while the run is. */
@@ -183,6 +184,7 @@ export function RunPage({ id }: { id: string }) {
           ))}
         </ol>
       )}
+      <TimingPanel run={run} />
       {run.steps.map((s, i) => (
         <Fragment key={s.idx}>
           {headings[i] && <h2>{headings[i]}</h2>}

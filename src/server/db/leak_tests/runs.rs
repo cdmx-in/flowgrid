@@ -138,6 +138,33 @@ async fn start(f: &Fixture, index: usize, runner: i64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A copy of the fixture where each project's finished run is a successful tag build with
+/// measured steps: no other area seeds one.
+async fn measured() -> anyhow::Result<Fixture> {
+    let g = Fixture::new().await?;
+    for index in 0..3 {
+        sqlx::query("UPDATE runs SET state = 'success', kind = 'tag' WHERE id = ?")
+            .bind(run_of(index) + 1)
+            .execute(g.pool())
+            .await?;
+        sqlx::query("UPDATE steps SET started_at = 1, finished_at = 5 WHERE run_id = ?")
+            .bind(run_of(index) + 1)
+            .execute(g.pool())
+            .await?;
+    }
+    Ok(g)
+}
+
+fn like(f: &Fixture, index: usize) -> runs::Like<'static> {
+    runs::Like {
+        project_id: f.pid(index),
+        before: i64::MAX,
+        kind: "tag",
+        ref_name: "",
+        limit: 20,
+    }
+}
+
 pub fn entries() -> Vec<Entry> {
     vec![
         // ---- runs.rs: reads
@@ -285,6 +312,47 @@ pub fn entries() -> Vec<Entry> {
             }
             Ok(seen)
         }),
+        Entry::read("runs::queued_before", 1, |f, a| async move {
+            Ok(runs::queued_before(&f.db, &a, 100)
+                .await?
+                .into_iter()
+                .filter(|r| mine(r.id))
+                .map(|r| r.project_id)
+                .collect())
+        }),
+        Entry::read("runs::timed", 2, |f, a| async move {
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                for run in [run_of(index), run_of(index) + 1] {
+                    if let Some(t) = runs::timed(&f.db, &a, run).await? {
+                        seen.push(t.project_id);
+                    }
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("runs::baseline", 1, |_f, a| async move {
+            let g = measured().await?;
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                let of = like(&g, index);
+                for _ in runs::baseline(&g.db, &a, of).await? {
+                    seen.push(g.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
+        Entry::read("runs::baseline_steps", 2, |_f, a| async move {
+            let g = measured().await?;
+            let mut seen = Vec::new();
+            for index in 0..=3 {
+                let of = like(&g, index);
+                for _ in runs::baseline_steps(&g.db, &a, of).await? {
+                    seen.push(g.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
         // ---- runs_list.rs
         Entry::read("runs_list::list", 2, |f, a| async move {
             let page =
@@ -416,6 +484,12 @@ pub fn entries() -> Vec<Entry> {
                     .is_some())
             },
         ),
+        Entry::write(
+            "runs::set_waited",
+            Role::Operator,
+            false,
+            |f, a, index| async move { Ok(runs::set_waited(&f.db, &a, run_of(index), "busy").await?) },
+        ),
         Entry::write("runs::take", Role::Admin, true, |f, a, index| async move {
             let runner = runner_of(&f, &a);
             Ok(runs::take(&f.db, &a, runner, run_of(index), 100, 10).await?)
@@ -461,7 +535,7 @@ pub fn entries() -> Vec<Entry> {
             Role::Admin,
             true,
             |f, a, index| async move {
-                Ok(runs::finish_step(&f.db, &a, run_of(index), 1, "success", Some(0)).await?)
+                Ok(runs::finish_step(&f.db, &a, run_of(index), 1, "success", Some(0), 5).await?)
             },
         ),
         Entry::write(

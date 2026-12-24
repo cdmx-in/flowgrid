@@ -360,6 +360,21 @@ summary::-webkit-details-marker { display: none; }
 .card summary { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; min-height: var(--tap); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); }
 .card summary strong { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .card .body { display: grid; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); justify-items: start; }
+/* The run page's timing panel. */
+.card.timing { margin-bottom: var(--space-4); }
+.timing .body { justify-items: stretch; }
+.timing-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: var(--space-3); margin: 0; }
+.timing-facts dt { color: var(--muted); font-size: 0.875rem; }
+.timing-facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: var(--space-1) 0 0; font-size: 0.875rem; }
+.timing-facts dd strong { font-size: 1.25rem; color: var(--bright); font-variant-numeric: tabular-nums; }
+.timing-steps { list-style: none; margin: 0; padding: 0; }
+.timing-steps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-3) 0; border-top: 1px solid var(--line); font-size: 0.875rem; }
+.timing-steps li > .ent-bar, .timing-steps li > span:not(.timing-name) { grid-column: 1 / -1; }
+.timing-steps li > span:empty { display: none; }
+.timing-steps strong { font-variant-numeric: tabular-nums; }
+.timing-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.timing-name a { display: inline-flex; align-items: center; min-height: var(--tap); }
+.timing-notes { margin: 0; padding-left: var(--space-5); font-size: 0.875rem; }
 .inline { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-self: stretch; }
 .inline > * { min-width: 0; }
 .inline input[type="password"] { width: auto; flex: 1 1 14rem; max-width: 22rem; }

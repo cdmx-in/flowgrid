@@ -54,6 +54,7 @@ mod sso;
 mod sso_admin;
 #[cfg(test)]
 mod sso_tests;
+mod timing;
 mod tokens;
 #[cfg(test)]
 mod userpages_tests;
@@ -501,6 +502,7 @@ fn routes() -> Vec<Route> {
             get(api::step_log),
         ),
         p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
+        g("/api/v1/runs/{id}/timing", run(Viewer), get(timing::get)),
         g("/api/v1/runners", Admin, get(api::runners)),
         p(
             "/api/v1/runners/token",
@@ -906,10 +908,17 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     queue::renew_all(&app).await?;
     let reaper = app.clone();
     tokio::spawn(async move {
+        let mut tick = 0u64;
         loop {
+            tick += 1;
             tokio::time::sleep(Duration::from_secs(1)).await;
             if let Err(error) = queue::expire(&reaper).await {
                 tracing::error!(error = format!("{error:#}"), "lease expiry failed");
+            }
+            if tick.is_multiple_of(10)
+                && let Err(error) = queue::note_waiting(&reaper).await
+            {
+                tracing::warn!(error = format!("{error:#}"), "waiting reasons not kept");
             }
         }
     });

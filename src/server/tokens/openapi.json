@@ -661,6 +661,86 @@
         }
       }
     },
+    "/api/v1/runs/{id}/timing": {
+      "get": {
+        "operationId": "getRunTiming",
+        "summary": "Read how long a run took",
+        "description": "Seconds, measured by the server: the wait for a runner, the whole run, and each step, against the median and 90th percentile of the last 20 successful runs before it of the same project and trigger (for a push, of the same branch). `null` means not measured. `slower` is true with at least 5 samples, when the time is over 1.5 times the median and more than 30 seconds longer.",
+        "tags": [
+          "Runs"
+        ],
+        "security": [
+          {
+            "bearerToken": [
+              "read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTiming"
+                },
+                "example": {
+                  "state": "success",
+                  "queue": {
+                    "seconds": 4,
+                    "median": 3,
+                    "p90": 9,
+                    "samples": 12,
+                    "slower": false
+                  },
+                  "waited_for": "",
+                  "total": {
+                    "seconds": 30,
+                    "median": 25,
+                    "p90": 41,
+                    "samples": 12,
+                    "slower": false
+                  },
+                  "steps": [
+                    {
+                      "idx": 0,
+                      "name": "checkout",
+                      "state": "success",
+                      "share": 10,
+                      "seconds": 3,
+                      "median": 3,
+                      "p90": 4,
+                      "samples": 12,
+                      "slower": false
+                    }
+                  ],
+                  "baseline_runs": 12,
+                  "first_on_runner": false,
+                  "pipeline_changed": false
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/runs/{id}/cancel": {
       "post": {
         "operationId": "cancelRun",
@@ -1512,6 +1592,152 @@
           "signature",
           "offsets",
           "role"
+        ],
+        "additionalProperties": false
+      },
+      "Spread": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "median": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p90": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "slower": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seconds",
+          "median",
+          "p90",
+          "samples",
+          "slower"
+        ],
+        "additionalProperties": false
+      },
+      "StepTiming": {
+        "type": "object",
+        "properties": {
+          "idx": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "share": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Percent of the run's own time"
+          },
+          "seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "median": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p90": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "samples": {
+            "type": "integer"
+          },
+          "slower": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "idx",
+          "name",
+          "state",
+          "share",
+          "seconds",
+          "median",
+          "p90",
+          "samples",
+          "slower"
+        ],
+        "additionalProperties": false
+      },
+      "RunTiming": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/Spread"
+          },
+          "waited_for": {
+            "type": "string",
+            "description": "Why the run was still queued, as last seen. Empty: never seen waiting"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Spread"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepTiming"
+            }
+          },
+          "baseline_runs": {
+            "type": "integer"
+          },
+          "first_on_runner": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The runner had not run this project before"
+          },
+          "pipeline_changed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Differs from the newest run of the baseline"
+          }
+        },
+        "required": [
+          "state",
+          "queue",
+          "waited_for",
+          "total",
+          "steps",
+          "baseline_runs",
+          "first_on_runner",
+          "pipeline_changed"
         ],
         "additionalProperties": false
       },

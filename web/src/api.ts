@@ -75,6 +75,13 @@ export interface Step {
   /** Bytes of the log, from where the page asked, that `log` leaves out: it holds the newest part. */
   skipped: number;
 }
+/** Seconds against what is usual; `null` is "not measured". */
+export interface Spread { seconds: number | null; median: number | null; p90: number | null; samples: number; slower: boolean }
+export interface Timing {
+  state: State; queue: Spread; waited_for: string; total: Spread;
+  steps: (Spread & { idx: number; name: string; state: State; share: number | null })[];
+  baseline_runs: number; first_on_runner: boolean | null; pipeline_changed: boolean | null;
+}
 export interface Run {
   id: number; number: number; trigger: string; commit: string; author: string; message: string;
   project_id: number; project: string; state: State; note: string; live: boolean;

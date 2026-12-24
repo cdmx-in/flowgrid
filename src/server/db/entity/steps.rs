@@ -13,6 +13,8 @@ pub struct Model {
     pub name: String,
     pub state: String,
     pub exit_code: Option<i64>,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -391,7 +391,9 @@ CREATE TABLE runs (
   error TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   started_at INTEGER,                           -- a runner took it (NULL again if it was given back)
-  finished_at INTEGER                           -- it ended. NULL while it is not over
+  finished_at INTEGER,                          -- it ended. NULL while it is not over
+  -- Why it was still queued, as last seen (every 10 seconds) or as it was given back. '': never seen waiting.
+  waited TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX runs_state ON runs (state);
 -- The runs of a project in the order they were made (by id): the pages of a project's runs.
@@ -420,6 +422,9 @@ CREATE TABLE steps (
   state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN
     ('queued', 'running', 'success', 'failure', 'cancelled', 'timed_out', 'lost', 'skipped')),
   exit_code INTEGER,
+  -- By the server's clock, when the runner said the step began and ended. NULL: not measured.
+  started_at INTEGER,
+  finished_at INTEGER,
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
 

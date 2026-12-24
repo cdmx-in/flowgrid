@@ -28,7 +28,7 @@ pub fn bad(message: &'static str) -> Fail {
     Fail::Status(StatusCode::BAD_REQUEST, message)
 }
 
-fn missing() -> Fail {
+pub(super) fn missing() -> Fail {
     Fail::Status(StatusCode::NOT_FOUND, "not found")
 }
 

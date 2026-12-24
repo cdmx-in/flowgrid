@@ -166,6 +166,7 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     // A stream that outlives the request: it would have to ask the token again as it goes.
     ("GET", "/api/v1/runs/{id}/events", No),
     ("POST", "/api/v1/runs/{id}/cancel", Write),
+    ("GET", "/api/v1/runs/{id}/timing", Read),
     // What runs and where: admin work, not offered to tokens.
     ("POST", "/api/v1/projects", No),
     ("POST", "/api/v1/projects/{id}/settings", No),

@@ -192,6 +192,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             Need::Run(Viewer),
         ),
         ("POST", "/api/v1/runs/{id}/cancel", Need::Run(Operator)),
+        ("GET", "/api/v1/runs/{id}/timing", Need::Run(Viewer)),
         ("GET", "/api/v1/runners", Admin),
         ("POST", "/api/v1/runners/token", Admin),
         ("POST", "/api/v1/runners/{id}/pause", Admin),

@@ -400,6 +400,24 @@ pub fn why_waiting(runners: &[Waiter], labels: &str, cutoff: i64) -> String {
     }
 }
 
+/// A run queued this long has something to wait for: what it is is worth keeping.
+const WAITED_SECS: i64 = 10;
+
+/// Keeps why each waiting run waits, so that it can still be told once it has started.
+pub async fn note_waiting(app: &App) -> anyhow::Result<()> {
+    let system = Access::system();
+    let mut reasons = std::collections::HashMap::new();
+    for run in runs::queued_before(&app.store, &system, now() - WAITED_SECS).await? {
+        let key = (run.project_id, run.labels);
+        if !reasons.contains_key(&key) {
+            let why = waiting_reason(app, key.0, &key.1).await?;
+            reasons.insert(key.clone(), why);
+        }
+        runs::set_waited(&app.store, &system, run.id, &reasons[&key]).await?;
+    }
+    Ok(())
+}
+
 /// Why a queued run has not started, for the run page. Asked for a run the caller has been
 /// shown, so as the system.
 pub async fn waiting_reason(app: &App, project_id: i64, labels: &str) -> anyhow::Result<String> {
