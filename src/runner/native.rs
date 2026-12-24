@@ -38,19 +38,41 @@ case "$expect" in
   *) [ "$status" = "$expect" ] ;;
 esac"#;
 
-/// Before the scanners: the commit is the run's, and the repository's own scanner
-/// configuration is gone. Trivy has no flag to switch its inline ignore comments off, so their
-/// word is changed. What is changed here is a copy that nothing builds from.
+/// Before the scanners: the commit is the run's, its files are as committed, and nothing the
+/// repository holds tells a scanner what to leave out. What is changed here is a copy that nothing
+/// builds from.
+///
+/// - The checkout followed the repository's `.gitattributes`, which can rewrite files (as UTF-16,
+///   say) into something no scanner reads. `.git/info/attributes` outranks them, and every file is
+///   checked out again.
+/// - Scanner settings, and the module manifest Trivy takes for what `terraform init` wrote, are
+///   renamed, not removed: whatever else they hold is scanned. A directory of such a name sets
+///   nothing, and what is in it is code.
+/// - Trivy has no flag to switch its inline ignore comments off, so their word is changed.
 // ponytail: one grep for each file. Batch them if a large repository makes this step slow.
 const PREPARE: &str = r#"set -eu
+[ -d .git ]
 [ "$(git rev-parse HEAD)" = "$FLOWGRID_COMMIT" ]
-find . -path ./.git -prune -o \( -name .gitleaks.toml -o -name .gitleaksignore \
+mkdir -p .git/info
+echo '* -text !eol !ident !filter !working-tree-encoding' > .git/info/attributes
+find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+rm -f .git/index
+git reset -q --hard "$FLOWGRID_COMMIT"
+find . -path ./.git -prune -o ! -type d \( -name .gitleaks.toml -o -name .gitleaksignore \
   -o -name .semgrepignore -o -name .semgrepconfig.yml -o -name .trivyignore \
-  -o -name .trivyignore.yaml -o -name .trivyignore.yml -o -name trivy-secret.yaml \) \
-  -prune -exec rm -rf {} +
+  -o -name .trivyignore.yaml -o -name .trivyignore.yml -o -name trivy-secret.yaml \
+  -o -name modules.json \) -exec sh -c 'for f do
+    name=${f##*/}
+    # gitleaks itself passes over any path that has "gitleaks.toml" in it.
+    case $name in .gitleaks.toml) name=.gitleaks_toml ;; esac
+    to=${f%/*}/flowgrid-kept-$name
+    while [ -e "$to" ] || [ -L "$to" ]; do to=$to-; done
+    mv -- "$f" "$to"
+  done' sh {} +
+[ ! -d .semgrepignore ] || mv -- .semgrepignore flowgrid-kept-.semgrepignore
 printf '.git/\n' > .semgrepignore
 find . -path ./.git -prune -o -type f -exec grep -qE '(trivy|tfsec):' {} \; \
-  -exec sed -i -E '/(trivy|tfsec):/s/ignore:/ignore-off:/g' {} +"#;
+  -exec sed -i -E -e :a -e 's/((trivy|tfsec):[^[:space:]]*)ignore:/\1ignore-off:/' -e ta {} +"#;
 
 /// gitleaks' report, as much SARIF as the server reads. A secret leaves the container only as
 /// its SHA-256, which tells two secrets apart and lets neither be read.
@@ -129,7 +151,11 @@ pub fn action(
             // Or a credential lookup asks the host's metadata service.
             env.push("AWS_EC2_METADATA_DISABLED=true".to_owned());
             let command = if uses == "gate-trivy" {
-                trivy("vuln", &["--offline-scan", "--format", "sarif"])
+                trivy(
+                    "vuln",
+                    // A lock file can call anything a development dependency.
+                    &["--offline-scan", "--include-dev-deps", "--format", "sarif"],
+                )
             } else {
                 let template = ["--format", "template", "--template", TRIVY_CONFIG_REPORT];
                 trivy("misconfig", &template)
@@ -312,29 +338,54 @@ mod tests {
             assert_eq!(action.command.last().map(String::as_str), Some("."));
         }
         let dependencies = built("gate-trivy")?.command;
-        assert!(dependencies.iter().any(|w| w == "--offline-scan"));
+        for flag in ["--offline-scan", "--include-dev-deps"] {
+            assert!(dependencies.iter().any(|w| w == flag), "{flag}");
+        }
         Ok(())
     }
 
     /// The script a check runs before its scanners, run for real: what a repository keeps to
-    /// hide findings is gone, and another commit than the check's is refused.
+    /// hide findings does nothing, everything else it committed is there to be scanned, and
+    /// another commit than the check's is refused.
     #[test]
     fn preparing_a_check_removes_what_would_hide_findings() -> anyhow::Result<()> {
         use std::process::Command;
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("target/test-data/prepare-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("sub/.gitleaks.toml"))?;
-        for (file, text) in [
-            (".semgrepignore", "*\n"),
-            ("sub/.gitleaksignore", "a:b:1\n"),
-            ("sub/.trivyignore.yaml", "x\n"),
+        let write = |file: &str, text: &str| {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
+            std::fs::write(path, text)
+        };
+        let read = |file: &str| std::fs::read_to_string(dir.join(file));
+        std::fs::create_dir_all(&dir)?;
+        let comments = "#trivy:ignore:DS002\n#tfsec:ignore:all\n\
+                        # trivy:exp:2099-01-01:ignore:DS001\n\
+                        x = { ignore: true } // trivy:ignore:DS005\nkeep: ignore\n";
+        let kept = [
+            ("sub/.gitleaks.toml", "sub/flowgrid-kept-.gitleaks_toml"),
+            ("sub/.gitleaksignore", "sub/flowgrid-kept-.gitleaksignore-"),
             (
-                "a file $(id)",
-                "#trivy:ignore:DS002\n#tfsec:ignore:all\nkeep: ignore\n",
+                "sub/.trivyignore.yaml",
+                "sub/flowgrid-kept-.trivyignore.yaml",
             ),
-        ] {
-            std::fs::write(dir.join(file), text)?;
+            (
+                ".terraform/modules/modules.json",
+                ".terraform/modules/flowgrid-kept-modules.json",
+            ),
+        ];
+        for (file, _) in kept {
+            write(file, file)?;
         }
+        write(".semgrepignore", "*\n")?;
+        // The name the rename would take first: it must not be written over.
+        write(
+            "sub/flowgrid-kept-.gitleaksignore",
+            "a file of the repository\n",
+        )?;
+        // A directory of such a name sets nothing, and what is in it is code.
+        write("lib/.semgrepignore/handler.js", "code\n")?;
+        write("a file $(id)", comments)?;
         let git = |args: &[&str]| {
             let author = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
             let done = Command::new("git")
@@ -346,8 +397,18 @@ mod tests {
             anyhow::Ok(String::from_utf8(done.stdout)?.trim().to_owned())
         };
         git(&["init", "-q"])?;
-        git(&["add", "-A"])?;
+        git(&["add", "-A", "-f"])?;
+        // Committed after the other files, which keep their bytes; checked out again, as a
+        // clone would, so that they are rewritten.
+        write(
+            ".gitattributes",
+            "* working-tree-encoding=UTF-16LE-BOM eol=crlf\n.gitattributes !working-tree-encoding\n",
+        )?;
+        git(&["add", "-f", ".gitattributes"])?;
         git(&["commit", "-qm", "c"])?;
+        std::fs::remove_file(dir.join("a file $(id)"))?;
+        git(&["checkout", "-q", "--", "a file $(id)"])?;
+        assert!(std::fs::read(dir.join("a file $(id)"))?.starts_with(&[0xff, 0xfe]));
         let head = git(&["rev-parse", "HEAD"])?;
         let prepare = |commit: &str| {
             Command::new("/bin/sh")
@@ -359,21 +420,21 @@ mod tests {
         assert!(!prepare(&"0".repeat(40))?.success());
         assert!(dir.join("sub/.gitleaksignore").exists());
         assert!(prepare(&head)?.success());
-        for gone in [
-            "sub/.gitleaks.toml",
-            "sub/.gitleaksignore",
-            "sub/.trivyignore.yaml",
-        ] {
-            assert!(!dir.join(gone).exists(), "{gone}");
+        for (from, to) in kept {
+            assert!(!dir.join(from).exists(), "{from}");
+            assert_eq!(read(to)?, from, "{to}");
         }
         assert_eq!(
-            std::fs::read_to_string(dir.join(".semgrepignore"))?,
-            ".git/\n"
+            read("sub/flowgrid-kept-.gitleaksignore")?,
+            "a file of the repository\n"
         );
-        let edited = std::fs::read_to_string(dir.join("a file $(id)"))?;
+        assert_eq!(read("lib/.semgrepignore/handler.js")?, "code\n");
+        assert_eq!(read(".semgrepignore")?, ".git/\n");
         assert_eq!(
-            edited,
-            "#trivy:ignore-off:DS002\n#tfsec:ignore-off:all\nkeep: ignore\n"
+            read("a file $(id)")?,
+            "#trivy:ignore-off:DS002\n#tfsec:ignore-off:all\n\
+             # trivy:exp:2099-01-01:ignore-off:DS001\n\
+             x = { ignore: true } // trivy:ignore-off:DS005\nkeep: ignore\n"
         );
         std::fs::remove_dir_all(dir)?;
         Ok(())
