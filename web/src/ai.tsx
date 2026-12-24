@@ -10,7 +10,7 @@ interface Tested { ok: boolean; error: string; models: string[] }
 
 function Form({ saved, onSaved }: { saved: Saved; onSaved: () => Promise<void> }) {
   const [form, setForm] = useState(() => formOf(saved));
-  const [tested, setTested] = useState<Tested>();
+  const [tested, setTested] = useState<Tested & { asked: string }>();
   const [done, setDone] = useState(false);
   const action = useAction();
   const set = (patch: Partial<typeof form>) => { setForm((f) => ({ ...f, ...patch })); setDone(false); };
@@ -64,13 +64,14 @@ function Form({ saved, onSaved }: { saved: Saved; onSaved: () => Promise<void> }
         Switch the assistant on
       </label>
       {tested && !action.busy && (tested.ok
-        ? <p className="notice" role="status">{form.model ? "Connected, and the model answered." : "Connected. Choose a model."}</p>
+        ? <p className="notice" role="status">{!form.model ? "Connected. Choose a model."
+          : tested.asked === form.model ? "Connected, and the model answered." : "Connected. Test again to try this model."}</p>
         : <p className="alert" role="alert">{tested.error}</p>)}
       {done && <p className="notice" role="status">Saved.</p>}
       <div className="actions">
         <button type="button" disabled={action.busy || !form.base_url} onClick={() => action.run(async () => {
           setTested(undefined);
-          setTested(await api<Tested>("/ai/test", form));
+          setTested({ ...await api<Tested>("/ai/test", form), asked: form.model });
         })}>{action.busy ? "Working…" : "Test"}</button>
         <button type="submit" className="primary" disabled={action.busy}>Save</button>
       </div>

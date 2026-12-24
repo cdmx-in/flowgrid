@@ -511,10 +511,25 @@ fn outline(job: &str) -> String {
     out
 }
 
-/// The first step that did not get through.
-fn failed_step(steps: &[StepRow]) -> Option<&StepRow> {
-    let bad = |s: &&StepRow| matches!(s.state.as_str(), "failure" | "timed_out" | "lost");
-    steps.iter().find(bad)
+/// The step that failed the run: of those that did not get through and were not set to be
+/// ignored, the first that ended as the run did, or else the first.
+fn failed_step<'a>(
+    steps: &'a [StepRow],
+    job: Option<&Pipeline>,
+    run_state: &str,
+) -> Option<&'a StepRow> {
+    // Step 0 is the checkout, which is not the pipeline's.
+    let ignored = |idx: i64| {
+        usize::try_from(idx - 1)
+            .ok()
+            .and_then(|at| job?.steps.get(at))
+            .is_some_and(|p| p.on_failure == "ignore")
+    };
+    let counted = |s: &&StepRow| {
+        matches!(s.state.as_str(), "failure" | "timed_out" | "lost") && !ignored(s.idx)
+    };
+    let as_the_run = steps.iter().filter(counted).find(|s| s.state == run_state);
+    as_the_run.or_else(|| steps.iter().find(counted))
 }
 
 /// What is asked about a failed run: either the answer, where code already has it, or the message.
@@ -551,13 +566,13 @@ async fn failure(
         let at = usize::try_from(idx - 1).ok()?;
         job.as_ref()?.steps.get(at)
     };
-    let failed = failed_step(&steps);
+    let failed = failed_step(&steps, job.as_ref(), &run.state);
     let log = match failed {
         Some(s) => Some(logs::read_newest(app, run_id, s.idx, 0, LOG_READ).await?),
         None => None,
     };
     if run.state == "timed_out" || failed.is_some_and(|s| s.state == "timed_out") {
-        let step = steps.iter().find(|s| s.state == "timed_out");
+        let step = failed.filter(|s| s.state == "timed_out");
         return Ok(Err(known(match step {
             Some(s) => {
                 let limit = planned(s.idx)
@@ -640,7 +655,7 @@ async fn failure(
         Some(last) => {
             let (before, after) = (outline(&last.job), outline(&run.job));
             if before == after {
-                let same = "The steps are the same as in the last successful run.";
+                let same = "The step names, images and scripts are the same as in the last successful run.";
                 prompt.add(CHANGES, same, SHORT_CAP, Keep::Start);
             } else {
                 prompt.pieces.push(Piece::Changes { before, after });

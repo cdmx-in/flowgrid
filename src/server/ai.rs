@@ -125,8 +125,9 @@ pub fn plain(text: &str) -> String {
                 // CSI: parameters, then one final byte.
                 Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
                 // OSC: up to BEL or ST.
+                // One that never ends stops at its line, so that it cannot hide what follows.
                 Some(']') => {
-                    while let Some(c) = chars.next() {
+                    while let Some(c) = chars.next_if(|c| *c != '\n') {
                         if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
                             break;
                         }

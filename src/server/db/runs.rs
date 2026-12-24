@@ -536,7 +536,8 @@ pub struct Queued {
     pub labels: String,
 }
 
-/// The runs that were already queued at `made_before`.
+/// The runs that were already queued at `made_before` and have not said why themselves: one that
+/// was given back holds its own reason.
 pub async fn queued_before(
     c: &impl Conn,
     access: &Access,
@@ -546,7 +547,7 @@ pub async fn queued_before(
         "SELECT r.id AS id, r.project_id AS project_id, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = r.project_id), '') AS labels \
-         FROM runs r WHERE r.state = 'queued' AND r.created_at <= ",
+         FROM runs r WHERE r.state = 'queued' AND r.error = '' AND r.created_at <= ",
     )
     .bind(made_before)
     .within(access, "r.project_id")

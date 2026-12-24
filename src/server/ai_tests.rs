@@ -219,6 +219,26 @@ async fn ask(app: &App, cookie: &str, about: &str) -> anyhow::Result<(StatusCode
     send(app, form("/api/v1/runs/1/explain", cookie, body)?).await
 }
 
+#[tokio::test]
+async fn an_ignored_step_is_not_blamed_for_the_failure() -> anyhow::Result<()> {
+    let fake = fake_openai::start().await?;
+    let (app, dir, admin, operator) = failed_run("error: the tests failed").await?;
+    for sql in [
+        "UPDATE runs SET job = json_set(job, '$.steps[0].on_failure', 'ignore') WHERE id = 1",
+        "UPDATE steps SET state = 'timed_out' WHERE step_index = 1",
+    ] {
+        sqlx::query(sql).execute(&app.db).await?;
+    }
+    switch_on(&app, &admin, &fake).await?;
+    let (code, answer) = ask(&app, &operator, "failure").await?;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let sent = fake.asked();
+    assert!(sent.contains("Name: test"), "{sent}");
+    assert!(sent.contains("error: the tests failed"), "{sent}");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
 /// Each is planted in the log, and none may arrive. Those a secret scanner knows by their shape
 /// are joined at compile time, so that no key-shaped string is committed.
 const PLANTED: [&str; 10] = [

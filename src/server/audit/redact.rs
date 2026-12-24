@@ -80,6 +80,11 @@ pub fn redact_line(line: &str) -> String {
                 from = end;
                 continue;
             }
+            // `-v $PWD:/src` mounts the current folder: what follows is no password.
+            if *key == "pwd" && line[..from + at].ends_with('$') && line[end..].starts_with(":/") {
+                from = end;
+                continue;
+            }
             // The rest of the name (`SECRET_ACCESS_KEY`), a closing quote (`"password": …`) and
             // blanks may stand between the word and the `:` or `=`.
             let name_end = line[end..]
@@ -164,7 +169,7 @@ fn runs(word: &str) -> String {
                 run.chars().any(|c| c.is_ascii_digit()),
             ];
             let digest = chars[..i].ends_with(&['s', 'h', 'a', '2', '5', '6', ':']);
-            if kinds.iter().filter(|k| **k).count() >= 2 && !digest {
+            if kinds.iter().filter(|k| **k).count() >= 2 && !digest && !is_path(&run, &chars[j..]) {
                 out.push_str(MASK);
             } else {
                 out.push_str(&run);
@@ -179,6 +184,52 @@ fn runs(word: &str) -> String {
         }
     }
     out
+}
+
+/// What a source or build file ends in.
+const FILES: [&str; 36] = [
+    "c", "cc", "class", "cpp", "cs", "css", "dart", "go", "h", "hpp", "html", "java", "jar", "js",
+    "json", "jsx", "kt", "lock", "log", "md", "php", "py", "rb", "rs", "scala", "scss", "sh", "so",
+    "sql", "svelte", "swift", "toml", "ts", "tsx", "vue", "yaml",
+];
+
+/// A file path is not a key, and a log that hides the file that broke helps nobody. A path is
+/// either followed by a source file's extension, with words for folders, or has two `/` or more
+/// and only plain folder names: `test/e2e/k8s/Locale`. Random base64 mixes its cases and digits
+/// inside a piece, so it is neither.
+// ponytail: a list of extensions and a rule of thumb; widen it when a real log shows a path masked.
+fn is_path(run: &str, after: &[char]) -> bool {
+    let Some((folders, file)) = run.rsplit_once('/') else {
+        return false;
+    };
+    if run.contains(['+', '=']) {
+        return false;
+    }
+    // Letters, then a version or a year (`java17`): how many of the piece are letters.
+    let numbered = |piece: &str| {
+        let letters = piece.trim_end_matches(|c: char| c.is_ascii_digit());
+        (piece.len() - letters.len() <= 4 && letters.bytes().all(|b| b.is_ascii_alphabetic()))
+            .then_some(letters.len())
+    };
+    let word = |piece: &str| piece.len() <= 8 || numbered(piece).is_some();
+    // Lower case but for a first capital, or too short to hide anything in.
+    let plain = |piece: &str| {
+        piece.len() <= 4
+            || (piece.len() <= 8 && !piece.bytes().any(|b| b.is_ascii_uppercase()))
+            || numbered(piece)
+                .is_some_and(|n| !piece[..n].bytes().skip(1).any(|b| b.is_ascii_uppercase()))
+    };
+    let ending: String = match after {
+        ['.', rest @ ..] => rest
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect(),
+        _ => String::new(),
+    };
+    if FILES.contains(&ending.as_str()) {
+        return folders.split('/').all(word);
+    }
+    folders.contains('/') && folders.split('/').chain([file]).all(plain)
 }
 
 /// Line by line. A private key spans lines, so everything from its `-----BEGIN` line to its
@@ -428,13 +479,35 @@ mod tests {
             "ghp_0123456789abcdef",
             "0123456789abcdef0123456789abcdef01234567",
         ] {
-            let out = redact_line(&format!("run {secret} -v $PWD:/src img"));
-            assert!(out.ends_with(&format!("$PWD: {MASK}")), "{out}");
+            let out = redact_line(&format!("run {secret} -e DB_PWD=x img"));
+            assert!(out.ends_with(&format!("DB_PWD= {MASK}")), "{out}");
             assert!(
                 out.contains(MASK) && !out.contains("0123456789abcdef"),
                 "{out}"
             );
             assert!(!out.contains("hunter2"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_file_path_stays_and_a_key_with_slashes_does_not() {
+        for line in [
+            "src/main/java/com/example/service/UserService.java:42: error",
+            "/srv/app/src/components/ProjectSettingsPage.tsx(8,3)",
+            "modules/storage/S3ClientFactoryForTheUploadService.java",
+            "org/apache/logging/log4j/core/LoggerContext.java",
+            "test/e2e/k8s/i18n/Locale/fixtures2026/helpers",
+            "docker run -v $PWD:/src alpine make test",
+        ] {
+            assert_eq!(redact_line(line), line);
+        }
+        for secret in [
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "T01ABCDE2FG/B03HIJKL4MN/a1B2c3D4e5F6g7H8i9J0k1L2",
+            "c2VjcmV0L3ZhbHVlL2hlcmU/aGVsbG8gd29ybGQ/Zm9vYmFy",
+        ] {
+            let out = redact_line(&format!("got {secret} back"));
+            assert_eq!(out, format!("got {MASK} back"));
         }
     }
 
