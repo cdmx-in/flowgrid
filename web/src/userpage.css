@@ -1,8 +1,5 @@
 /* The Sessions and Activity tabs of a user's page, and the same list of sessions on the account page. */
 
-/* The type scale until ui/responsive-pass puts the same six steps in style.css. `:where`, so that those win. */
-:where(:root) { --text-xs: 0.75rem; --text-sm: 0.8125rem; --text-md: 0.875rem; --text-lg: 1rem; --text-xl: 1.25rem; --text-2xl: 1.5rem; }
-
 /* ---- Sessions: a table where there is room for it, a card each where there is not. */
 .sess-box { container: sess / inline-size; min-width: 0; }
 .sess { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: var(--text-md); }
