@@ -7,7 +7,7 @@
 
 use super::entity::{notify_channels, notify_outbox};
 use super::{Access, Conn, Result, Sql};
-use crate::protocol::Job;
+use crate::pipeline::Pipeline;
 use crate::server::auth::Role;
 use crate::server::notify::{Config, Event, MAX_PENDING, Outcome, Rule, Tls, clean};
 use sea_orm::{ColumnTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter};
@@ -51,8 +51,8 @@ struct StepFacts {
 
 /// Whether a step at this index (0 is the checkout, never ignored) was told to go unnoticed.
 fn ignored(job: &str, step_index: i64) -> bool {
-    let steps = serde_json::from_str::<Job>(job)
-        .map(|j| j.steps)
+    let steps = serde_json::from_str::<Pipeline>(job)
+        .map(|p| p.steps)
         .unwrap_or_default();
     usize::try_from(step_index - 1)
         .ok()
@@ -924,25 +924,23 @@ pub async fn mark_delivered(
 mod ignored_tests {
     use super::ignored;
 
+    /// `runs.job` as `queue.rs` writes it.
     fn job(on_failure: &[&str]) -> String {
-        let steps: Vec<_> = on_failure
+        let steps: String = on_failure
             .iter()
-            .map(|f| {
-                format!(
-                    r#"{{"image":"x","script":"x","timeout_secs":null,"on_failure":"{f}","uses":"","with":{{}},"headers":{{}}}}"#
-                )
+            .enumerate()
+            .map(|(i, f)| {
+                format!("  - name: s{i}\n    image: x\n    run: x\n    on_failure: {f}\n")
             })
             .collect();
-        format!(
-            r#"{{"run_id":1,"project_id":1,"repo_url":"","commit":"","depth":0,"clone_token":"",
-                "cache":[],"env":[],"steps":[{}]}}"#,
-            steps.join(",")
-        )
+        let yaml = format!("steps:\n{steps}");
+        let pipeline = crate::pipeline::parse(yaml.as_bytes(), 3600).unwrap();
+        serde_json::to_string(&pipeline).unwrap()
     }
 
     #[test]
     fn a_step_is_ignored_only_when_its_own_entry_says_so() {
-        let j = job(&["", "ignore", "continue"]);
+        let j = job(&["stop", "ignore", "continue"]);
         assert!(!ignored(&j, 0), "the checkout, index 0, is never ignored");
         assert!(!ignored(&j, 1));
         assert!(ignored(&j, 2));
