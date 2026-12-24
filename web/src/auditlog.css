@@ -86,7 +86,7 @@
 .al-field > span { font-size: var(--text-xs); color: var(--muted); font-weight: 500; }
 .al-field select, .al-field input { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .al-field .is-set { border-color: var(--accent); }
-.al-search { position: relative; flex: 1 1 16rem; min-width: 12rem; display: flex; align-items: center; }
+.al-search { position: relative; flex: 1 1 16rem; min-width: 12rem; display: flex; align-items: center; margin: 0; }
 .al-search .ico { position: absolute; left: 0.6rem; color: var(--muted); pointer-events: none; }
 .al-search input { width: 100%; height: var(--tap); padding-block: 0; padding-left: var(--space-6); border-color: transparent; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .al-search input:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
