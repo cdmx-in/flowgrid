@@ -48,6 +48,8 @@ pub struct NewRun<'a> {
     pub pool: &'a str,
     /// A gate run of the commit at the head of the default branch: since when.
     pub on_default_at: Option<i64>,
+    /// A check a person asked to be run again.
+    pub by_hand: bool,
 }
 
 /// Whether the project has no repository address: `Some(true)`. `None`: no such project, or
@@ -114,7 +116,7 @@ pub async fn create(
     let row: Option<Id> = Sql::new(
         "INSERT OR IGNORE INTO runs \
            (project_id, state, created_at, finished_at, error, job, kind, ref_name, branch, sha, \
-            author, message, gate, pool, on_default_at, number) \
+            author, message, gate, pool, on_default_at, by_hand, number) \
          SELECT ",
     )
     .bind(run.project_id)
@@ -146,6 +148,8 @@ pub async fn create(
     .bind(run.pool)
     .text(", ")
     .bind(run.on_default_at)
+    .text(", ")
+    .bind(run.by_hand)
     .text(", (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE project_id = ")
     .bind(run.project_id)
     .text(") FROM projects WHERE id = ")

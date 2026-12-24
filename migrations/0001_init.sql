@@ -410,7 +410,10 @@ CREATE TABLE runs (
   judged_at INTEGER,
   -- A gate run: when its commit was first seen at the head of the default branch. NULL: not seen
   -- there. The newest judged one is what "new" is measured against.
-  on_default_at INTEGER
+  on_default_at INTEGER,
+  -- A check that a person asked to be run again. The server's own second check of a commit is
+  -- 'manual' too and has 0: it is dropped like any other when its ref moves on.
+  by_hand INTEGER NOT NULL DEFAULT 0 CHECK (by_hand IN (0, 1))
 ) STRICT;
 CREATE INDEX runs_state ON runs (state);
 -- The runs of a project in the order they were made (by id): the pages of a project's runs.

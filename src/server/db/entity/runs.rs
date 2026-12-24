@@ -32,6 +32,7 @@ pub struct Model {
     pub pool: String,
     pub judged_at: Option<i64>,
     pub on_default_at: Option<i64>,
+    pub by_hand: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

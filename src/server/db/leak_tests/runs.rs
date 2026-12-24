@@ -494,6 +494,7 @@ pub fn entries() -> Vec<Entry> {
                     gate: "",
                     pool: "build",
                     on_default_at: None,
+                    by_hand: false,
                 };
                 Ok(runs::create(&f.db, &a, &run, &["checkout"])
                     .await?

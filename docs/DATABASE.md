@@ -175,13 +175,15 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 
 A security run is a row of `runs` with `gate = 'security'`: `pool` says which runners may take it,
 `judged_at` when the server gave its verdict (NULL: it gave none), `on_default_at` when its commit was
-last seen as the head of the default branch.
+last seen as the head of the default branch, `by_hand` that a person asked for it to be run again.
 
 Indexes of `runs` worth knowing: `runs_number` is `UNIQUE (project_id, number)`, so two runs of a
 project never share a number (a database guarantee, not only a consequence of the one connection) and
 `MAX(number)` for the next run is one seek. `runs_runner_state (runner_id, state)` serves the count of
 what a runner holds, asked at every claim. `runs_once` (one build per change) covers only `gate = ''`;
-`runs_gate_once (project_id, sha, gate)` allows one check of each kind per commit. `runs_project (project_id)` and `runs_runner_id (runner_id)`
+`runs_gate_once (project_id, sha, gate)` allows one check of each kind per commit, and
+`runs_gate_started (project_id, started_at)` says when a project last had a check taken, which is
+whose turn it is. `runs_project (project_id)` and `runs_runner_id (runner_id)`
 stay because they give the lists of one project or runner their order by id without a sort: the unique
 and the composite indexes cannot.
 

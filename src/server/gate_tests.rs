@@ -971,6 +971,7 @@ async fn a_deploy_run_is_no_build() -> anyhow::Result<()> {
             gate: "",
             pool,
             on_default_at: None,
+            by_hand: false,
         };
         let id = db::runs::create(&w.app.store, &system, &run, &[])
             .await?
@@ -1166,6 +1167,38 @@ async fn a_waiting_check_of_a_ref_that_moved_is_dropped_until_the_ref_is_back() 
     assert_eq!(state('3').await?, "cancelled,queued");
     assert_eq!(state('4').await?, "cancelled");
     assert_eq!(status(&w, '3').await?.as_deref(), Some("pending"));
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+/// The server's own second check of a commit goes the way of any other, and would else be taken
+/// before the check of the ref's head. One a person asked for stays.
+#[tokio::test]
+async fn a_second_check_the_server_made_is_dropped_when_its_ref_moves_again() -> anyhow::Result<()>
+{
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    let state = |c: char| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT group_concat(state) FROM runs WHERE sha = ? AND gate != ''",
+        )
+        .bind(sha(c))
+        .fetch_one(&w.app.db)
+    };
+    // '3' is superseded, and pushed back: it gets a second check, which '4' then supersedes.
+    for commit in ['3', '4', '3', '4'] {
+        push(&w, "other", commit);
+        cycle(&w.app).await?;
+    }
+    assert_eq!(state('3').await?, "cancelled,cancelled");
+    assert_eq!(state('4').await?, "cancelled,queued");
+
+    scan(&w, clean(), None).await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    rerun(&w, &cookie, '4').await?;
+    push(&w, "other", '6');
+    cycle(&w.app).await?;
+    assert_eq!(state('4').await?, "cancelled,success,queued");
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }

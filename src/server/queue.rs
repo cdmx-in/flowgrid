@@ -37,6 +37,8 @@ pub struct NewRun {
     pub gate: &'static str,
     /// For a gate: the commit is at the head of the default branch, since then.
     pub on_default_at: Option<i64>,
+    /// For a gate: a person asked for it, so nothing drops it while it waits.
+    pub by_hand: bool,
 }
 
 pub enum Plan {
@@ -116,6 +118,7 @@ async fn insert_as(
             run.gate
         },
         on_default_at: run.on_default_at,
+        by_hand: run.by_hand,
     };
     let Some(id) = runs::create(tx, access, &new, &steps).await? else {
         return Ok(None);
@@ -234,6 +237,7 @@ pub async fn again(
         message: first.message,
         gate: super::gate::SECURITY,
         on_default_at: first.on_default_at,
+        by_hand: true,
     };
     let plan = Plan::Run(super::gate::pipeline());
     // The route asked for an operator; the run is made with that access.

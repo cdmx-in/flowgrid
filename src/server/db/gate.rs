@@ -113,7 +113,8 @@ pub async fn due(
 }
 
 /// The waiting checks of a ref whose commit is no longer any ref's head. `heads` is the JSON
-/// list of every head there is, some of them only the start of a hash.
+/// list of every head there is, some of them only the start of a hash. The server's own second
+/// check of a commit is `manual`, and one of them too.
 pub async fn superseded(
     c: &impl Conn,
     access: &Access,
@@ -126,20 +127,23 @@ pub async fn superseded(
     struct Id {
         id: i64,
     }
-    // A check somebody asked for is `manual`, and no ref's: it stays.
-    let found: Vec<Id> =
-        Sql::new("SELECT id FROM runs WHERE state = 'queued' AND gate != '' AND project_id = ")
-            .bind(project_id)
-            .text(" AND kind = ")
-            .bind(kind)
-            .text(" AND ref_name = ")
-            .bind(ref_name)
-            .text(" AND NOT EXISTS (SELECT 1 FROM json_each(")
-            .bind(heads)
-            .text(") h WHERE substr(runs.sha, 1, length(h.value)) = h.value)")
-            .within(access, "project_id")
-            .all(c)
-            .await?;
+    // A check somebody asked for stays.
+    let found: Vec<Id> = Sql::new(
+        "SELECT id FROM runs WHERE state = 'queued' AND gate != '' AND by_hand = 0 \
+             AND project_id = ",
+    )
+    .bind(project_id)
+    .text(" AND kind IN ('manual', ")
+    .bind(kind)
+    .text(")")
+    .text(" AND ref_name = ")
+    .bind(ref_name)
+    .text(" AND NOT EXISTS (SELECT 1 FROM json_each(")
+    .bind(heads)
+    .text(") h WHERE substr(runs.sha, 1, length(h.value)) = h.value)")
+    .within(access, "project_id")
+    .all(c)
+    .await?;
     Ok(found.into_iter().map(|r| r.id).collect())
 }
 
