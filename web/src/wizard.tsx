@@ -218,11 +218,8 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
                 </div>
               )}
               {view === "yaml" ? (
-                <>
-                  <CodeEditor name=".flowgrid.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
-                    marks={fileMarks(issues)} invalid={!!bad} />
-                  <p className="muted pl-hint">Escape, then Tab, leaves the editor.</p>
-                </>
+                <CodeEditor name=".flowgrid.yml" lang="yaml" label="Pipeline" value={now.pipeline} onChange={set("pipeline")} box={box}
+                  marks={fileMarks(issues)} invalid={!!bad} />
               ) : live ? (
                 <>
                   <StepsEditor form={live} issues={issues} checked={!!checked && !bad} target={target} onChange={change} />

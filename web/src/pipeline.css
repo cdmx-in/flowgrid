@@ -22,6 +22,8 @@ button.pl-copy .ico { width: 0.95rem; height: 0.95rem; }
 .pl-row.error .pl-no { color: var(--bad); font-weight: 600; }
 .pl-row.warning .pl-no { color: var(--accent); font-weight: 600; }
 .pl-foot { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-3); border-top: 1px solid var(--line); color: var(--muted); font: 400 var(--text-xs)/1.6 var(--mono); }
+/* A keyboard's hint: nothing to say to a finger. */
+@media (pointer: coarse), (max-width: 40rem) { .pl-keys { display: none; } }
 .pl-t-c { color: var(--muted); font-style: italic; }
 .pl-t-k { color: var(--rose); }
 .pl-t-s { color: var(--ok); }

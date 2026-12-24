@@ -35,7 +35,7 @@ function Copy({ text, what }: { text: string; what: string }) {
 }
 
 /** `name` is on the tab. `what`, where that does not tell one box from another, is what a screen reader calls it. */
-function Frame({ name, what = name, lang, text, children }: { name: string; what?: string; lang: Lang; text: string; children: ReactNode }) {
+function Frame({ name, what = name, lang, text, hint, children }: { name: string; what?: string; lang: Lang; text: string; hint?: string; children: ReactNode }) {
   const count = text ? text.replace(/\n$/, "").split("\n").length : 0;
   return (
     <figure className="pl-code">
@@ -44,7 +44,7 @@ function Frame({ name, what = name, lang, text, children }: { name: string; what
         <Copy text={text} what={what} />
       </div>
       {children}
-      <figcaption className="pl-foot"><span>{LANG[lang].name}</span><span>{count} {count === 1 ? "line" : "lines"}</span></figcaption>
+      <figcaption className="pl-foot"><span>{LANG[lang].name}</span>{hint && <span className="pl-keys">{hint}</span>}<span>{count} {count === 1 ? "line" : "lines"}</span></figcaption>
     </figure>
   );
 }
@@ -103,12 +103,12 @@ export function CodeEditor({ name, what, lang, label, value, onChange, box, mark
     onChange(el.value);
   };
   return (
-    <Frame name={name} what={what} lang={lang} text={value}>
+    <Frame name={name} what={what} lang={lang} text={value} hint="Escape, then Tab, leaves the editor">
       <div className="pl-body">
         <div className="pl-edit">
           <div aria-hidden="true"><Rows tokens={tokens} marks={marks} /></div>
           <textarea id={id} ref={box} className="pl-input" aria-label={label} aria-invalid={invalid || undefined} aria-describedby={describedBy}
-            spellCheck={false} autoCapitalize="off" autoComplete="off" value={value} onKeyDown={key} onChange={(e) => onChange(e.target.value)}
+            spellCheck={false} autoCapitalize="off" autoComplete="off" value={value} onKeyDown={key} onBlur={() => { free.current = false; }} onChange={(e) => onChange(e.target.value)}
             onScroll={(e) => { e.currentTarget.scrollTop = 0; }} />
         </div>
       </div>
