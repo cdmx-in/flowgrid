@@ -558,17 +558,6 @@ mod tests {
         );
         assert_eq!(read("lib/flowgrid-kept-modules.json/handler.js")?, "code\n");
         assert_eq!(read(".semgrepignore/handler.js")?, "code\n");
-        // A name that cannot be made: the step fails, and no scanner runs.
-        let mut taken = "flowgrid-kept-.gitleaksignore".to_owned();
-        while taken.len() <= 255 {
-            write(&taken, "")?;
-            taken.push('-');
-        }
-        git(&["add", "-A", "-f"])?;
-        write(".gitleaksignore", "a.py:github-pat:1\n")?;
-        git(&["add", "-f", ".gitleaksignore"])?;
-        git(&["commit", "-qm", "taken"])?;
-        assert!(!prepare(&git(&["rev-parse", "HEAD"])?)?.success());
         assert_eq!(
             read("a file $(id)")?,
             "#trivy-off:ignore:DS002\n#tfsec-off:ignore:all\n\
@@ -580,6 +569,21 @@ mod tests {
             std::fs::read(dir.join("latin1.tf"))?,
             b"# caf\xe9 \xff trivy-off:ignore:*\n"
         );
+        // A name that cannot be made: the step fails, and no scanner runs.
+        let mut taken = "flowgrid-kept-.gitleaksignore".to_owned();
+        while taken.len() <= 255 {
+            write(&taken, "")?;
+            taken.push('-');
+        }
+        // Among renames that succeed, so that the failure is not the last word by itself.
+        for n in 0..30 {
+            write(&format!("m{n}/modules.json"), "{}\n")?;
+        }
+        git(&["add", "-A", "-f"])?;
+        write(".gitleaksignore", "a.py:github-pat:1\n")?;
+        git(&["add", "-f", ".gitleaksignore"])?;
+        git(&["commit", "-qm", "taken"])?;
+        assert!(!prepare(&git(&["rev-parse", "HEAD"])?)?.success());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
