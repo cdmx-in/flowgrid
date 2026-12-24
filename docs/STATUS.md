@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## One line
 
@@ -28,6 +28,31 @@ audit log with its event log. What was checked after the merge is under [The mer
 runtime sandbox on arm64. **To make Kata work**, and gVisor without host networking, the runner
 would have to give step containers a resolver they can reach.
 
+## AI features: what was verified
+
+2026-12-24, on the branch that added them.
+
+- **Tests** against an in-process fake of an OpenAI-compatible endpoint: nothing is sent while the
+  assistant is off or a project is left out; planted secrets (AWS, GitHub and `sk-` keys, a JWT, a
+  bearer token, a password in a URL, a private key, an address, the author's name) do not arrive;
+  the endpoint's key is in no answer, audit entry or database file; a redirect is not followed and
+  an upstream error is not repeated; text in a log that gives orders changes nothing; the limit of
+  questions; the reasons code already knows are said without a call; an empty answer from a model
+  that spent its tokens reasoning is reported as such.
+- **MCP tests**: both eras of the protocol, headers that do not match, a foreign `Origin`, no
+  token and a session cookie refused; a user without access is told "not found" by every tool; a
+  read token starts and cancels nothing.
+- **By hand**, on a throwaway server with rows written into its own database (no runner, no
+  Docker): the admin page saved a plain-http private address only after the acknowledgement, and
+  *Test* reached it; both questions were asked from the run page against a fake model; the
+  official MCP inspector's command line listed the tools and called `get_run` and
+  `read_step_log`. Pages looked at in both themes at 390 and 1440 px.
+
+**Not tried:** any real model, or a real proxy such as LiteLLM, so neither the quality of an answer
+nor which parameters a given proxy accepts is known. Step timing with a real runner (the stamps
+are taken where the server receives the runner's existing reports; `tests/e2e.rs` was not run).
+An MCP client other than the inspector. No security audit of these parts.
+
 ## What exists
 
 | Item | State |
@@ -50,6 +75,9 @@ would have to give step containers a resolver they can reach.
 | Access control | Users, per-project roles, one permission gate, login limit, dedicated runners. See below |
 | Audit log and event log | Every state change an entry with before and after in one transaction, hash-chained and checkable; events for what happens; Audit log, Activity and a project's Activity tab in the UI. See "Audit log and event log: what was verified" |
 | Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). Listing and ending another user's sessions. A host CLI password reset |
+| Step timing | Each step's start and end by the server's clock, queue wait and why a run waited, each step's share, median and p90 of the last 20 successful runs of the same trigger, "slower than usual", first run on a runner, pipeline changed. On the run page and `GET /api/v1/runs/{id}/timing`. No model involved. See [AI features](#ai-features-what-was-verified) |
+| AI assistant | Off until an admin saves an OpenAI-compatible endpoint (Admin > Integrations > AI assistant), and a per-project switch. *Why did it fail?* and *Why was it slow?* on a run, for operators, on a press only. **Tried only against fake model servers, never a real model** |
+| MCP server | `POST /mcp` with an API token: list projects and runs, get a run, its timing, a step's log, and with write scope start and cancel. Revision 2026-07-28 and the `initialize` handshake of older ones |
 | API | Personal API tokens: list projects, read runs and logs, start and cancel runs, with the user's own permissions and never more. OpenAPI document, rate limit, one error shape, cursor pages. [API.md](API.md). Not built: admin operations, OAuth2 client credentials, a CLI, client libraries |
 | Runner install | The server serves the runner as `.deb`, `.rpm` and archive, with checksums and an install script (`/install/…`), and the Runners page prints the commands. See [Runner install: what was verified](#runner-install-what-was-verified). **Unsigned. Never run on a real systemd host. arm64 not built or run here** |
 | Service units | [packaging/](../packaging): the runner unit is in the packages and CI runs it under systemd ([below](#real-systems-2026-12-24)). The server unit is not packaged, and has not been run |
@@ -831,6 +859,11 @@ internet traffic blocked at a firewall.
 - `when` filters, listed for v0.1 in PLAN.md section 3 but in no phase's checks, are not built.
 ## Known weaknesses
 
+- The AI assistant's redaction is a heuristic, and its answers can be wrong
+  ([SECURITY.md](SECURITY.md#15-the-ai-assistant-and-the-mcp-server)). Its endpoint cannot be given a
+  private CA: use a certificate the system trusts, or plain http. It has no time limit setting: a
+  question is given 55 s.
+- Step times are whole seconds, and a step's start is when the server heard of it.
 - The login limit is in memory and per client address (see SECURITY.md section 6): the
   connection's, or behind `--trusted-proxy` the one the proxy forwarded. Without that flag a proxy's
   one address is one budget for every client, single sign-on included. Password hashing is limited

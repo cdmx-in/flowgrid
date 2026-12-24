@@ -428,6 +428,72 @@ To check either one, and tick the boxes in the plan:
 | *Log out* from an SSO session (AuthBridge) | You end on the Flowgrid login page and AuthBridge no longer has the session |
 | Stop the provider, then sign in as the admin with the password | Works, unless password sign-in was turned off: then see [the way back in](#turning-password-sign-in-off) |
 
+## AI assistant
+
+Optional, and off until you set it up. It answers two questions on a run page: *Why did it
+fail?* and *Why was it slow?*, for operators, only when they press the button. It needs an
+OpenAI-compatible endpoint of your choice: a proxy such as LiteLLM, a local server such as vLLM
+or Ollama, or a hosted API.
+
+1. *Admin > Integrations > AI assistant*.
+2. **Address**: the base address, the part before `/chat/completions`, usually ending in `/v1`.
+3. A plain `http` address needs the box that accepts it: the key and the log excerpts then travel
+   unencrypted. Private and loopback addresses are allowed. When the server runs in a container,
+   `localhost` is the container itself: use the host's name or address as the container sees it.
+4. **API key**, if the endpoint asks for one. It is stored sealed and never shown again. Changing
+   the address means typing it again.
+5. **Test**, then choose the **model** from the list, or type its name. Switch it on and save.
+
+To keep a project out, clear *The AI assistant may be asked about this project's runs* under
+*Edit project* (admins).
+
+Before you switch it on, know what it does: a question sends the failed step's script, the end of
+its log and the change of the pipeline to that endpoint, after removing what looks like a secret.
+**Redaction can miss secrets, and an answer can be wrong.** The page shows exactly what was sent.
+Details: [SECURITY.md](SECURITY.md#15-the-ai-assistant-and-the-mcp-server).
+
+The server calls `GET {address}/models` and `POST {address}/chat/completions` with `model`,
+`messages`, `max_completion_tokens` (16384, to leave a reasoning model room) and `stream`, and
+waits at most 55 s. An endpoint that does not accept `max_completion_tokens` of that size refuses
+the request. It trusts the system's certificate authorities: there is no field for a private one.
+**Tried only against fake servers, never a real model.**
+
+## Connect an agent (MCP)
+
+An agent (a coding assistant, say) can look at runs and logs, and with your permission start and
+cancel runs, through `https://<your server>/mcp`. It needs no AI assistant setup: the model is
+the agent's own.
+
+1. *Account > API tokens*: make a token. Take **read** scope unless the agent must start or cancel
+   runs, and limit it to the projects it needs.
+2. Give the agent the address and the token. For Claude Code:
+
+   ```sh
+   claude mcp add --transport http flowgrid https://flowgrid.example.com/mcp \
+     --header "Authorization: Bearer $FLOWGRID_TOKEN"
+   ```
+
+   Many other clients take a configuration like this:
+
+   ```json
+   {"mcpServers": {"flowgrid": {"type": "http", "url": "https://flowgrid.example.com/mcp",
+     "headers": {"Authorization": "Bearer fgt_…"}}}}
+   ```
+
+| Tool | Scope | Does |
+|---|---|---|
+| `list_projects` | read | The projects the token can see |
+| `list_runs` | read | A project's runs, newest first |
+| `get_run` | read | A run and its steps, without logs; by `run_id`, or `project_id` and `number` |
+| `get_run_timing` | read | How long it and each step took, against what is usual |
+| `read_step_log` | read | The end of a step's log, a range of lines, or those matching a search; says what it left out |
+| `start_run` | write | Starts a run of a project added by URL |
+| `cancel_run` | write | Cancels, and says what state the run is in |
+
+The log tool hides what looks like a secret. It can miss some, and whatever the agent reads goes
+to its model. Tried with the official MCP inspector's command line; **not with any particular
+agent**, so the commands above follow those clients' documentation.
+
 ## Migrate from Jenkins
 
 Flowgrid does not run Jenkinsfiles. It can read a Jenkins, say honestly what each job needs,

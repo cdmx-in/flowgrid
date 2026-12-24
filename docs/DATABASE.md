@@ -149,7 +149,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 |---|---|---|
 | `github_app`, `bitbucket_workspace` | The one GitHub App and the one Bitbucket workspace, with sealed keys and tokens | |
 | `bitbucket_clone_scopes` | The scopes Bitbucket reported for the clone token, as it listed them | CASCADE |
-| `projects` | What is built (see above) | RESTRICT while it has runs |
+| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant | RESTRICT while it has runs |
 | `project_labels` | The labels a runner must all have to take its runs; none means any runner | CASCADE |
 | `project_url_sources`, `project_github_sources`, `project_bitbucket_sources` | Where the code comes from, one table per kind | CASCADE |
 | `project_polls` | `baselined`, the last poll error and the last webhook error of a forge project | CASCADE |
@@ -165,8 +165,8 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `runner_labels` | What a runner offers. A run goes to a runner that has every label of its project, whole words, so `linux2` does not satisfy `linux` | CASCADE |
 | `runner_projects` | The projects a restricted runner serves | CASCADE from both |
 | `registration_tokens` | What a new runner shows to register, once; carries `restricted` over | |
-| `runs` | One build: project, number, `state` (`queued`, `awaiting_approval`, `running`, `success`, `failure`, `timed_out`, `cancelled`, `lost`, `skipped`), `kind` (`manual`, `branch`, `tag`, `pr`), what it builds, the resolved `job` (a snapshot), runner, lease, `started_at` (NULL again when given back), `finished_at` | RESTRICT on project and runner |
-| `steps` | The steps of a run; step 0 is the checkout | CASCADE |
+| `runs` | One build: project, number, `state` (`queued`, `awaiting_approval`, `running`, `success`, `failure`, `timed_out`, `cancelled`, `lost`, `skipped`), `kind` (`manual`, `branch`, `tag`, `pr`), what it builds, the resolved `job` (a snapshot), runner, lease, `started_at` (NULL again when given back), `finished_at`, and `waited`: why it was still queued, as last seen | RESTRICT on project and runner |
+| `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured | CASCADE |
 
 Indexes of `runs` worth knowing: `runs_number` is `UNIQUE (project_id, number)`, so two runs of a
 project never share a number (a database guarantee, not only a consequence of the one connection) and
@@ -174,6 +174,12 @@ project never share a number (a database guarantee, not only a consequence of th
 what a runner holds, asked at every claim. `runs_project (project_id)` and `runs_runner_id (runner_id)`
 stay because they give the lists of one project or runner their order by id without a sort: the unique
 and the composite indexes cannot.
+
+### AI assistant
+
+| Table | Purpose | Delete |
+|---|---|---|
+| `ai_settings` | At most one row: the OpenAI-compatible endpoint, its sealed key, the model, whether it is on and whether plain http was accepted. **No row means off**, so the migration seeds none. Questions and answers are not stored; `ai.asked` in the audit log records that one was asked | |
 
 ### API tokens
 

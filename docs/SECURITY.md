@@ -38,6 +38,8 @@ compromised forge account that can push to a protected branch.
 Browser to server. Server to forge (outbound polling; the answers are untrusted input). Runner
 to server (outbound; the job payload carries secrets). Runner to step container. Container to
 host kernel. Runner to target host (shell executor: no boundary at all). Server to disk.
+Server to a model endpoint, only if an admin switches the AI assistant on (the answers are
+untrusted input). Agent to server over MCP, with an API token (section 15).
 
 Three rules follow:
 
@@ -95,6 +97,7 @@ Three rules follow:
 | A viewer makes the server build a huge answer from run logs | A step's log may hold 10 MiB and a run has up to 33 steps, so the run page and the log stream cap what they read: the newest 256 KiB of a step, 2 MiB for all the steps of a response, 64 KiB per step and 256 KiB per tick for a stream, and each says how much it left out (`skipped`). The whole log of one step is a download, read 64 KiB at a time | 1 | `api::tests::a_run_page_over_huge_logs_stays_small` (33 steps of 10 MiB: 12.6 MB at most, down from 2 GiB), `the_live_stream_sends_a_log_in_pieces` |
 | A slow client holds the server | The head of a request must arrive in 30 s (`first_request_timeout`, `header_read_timeout`), all of its body in 30 s (408 for a route that reads it before it knows who calls), at most 512 requests are served at once (the next gets 503 and `Retry-After`; `/healthz` and `/readyz` are exempt), and at most 256 log streams are open | 1 | `edge_tests` |
 | Token leak | Tokens are random, stored only as hashes, scoped, expiring, and carry a recognisable prefix so secret scanners catch them | 3 | Database inspection test |
+| Build data reaching a language model, and what a model or an agent can do here | Section 15 | built (AI assistant, MCP) | `ai_tests.rs`, `mcp_tests.rs`, against a fake model server |
 | API token leaked in logs, URLs or repositories | The token is accepted only in `Authorization: Bearer`, never in a URL, body or cookie, so it is not in access logs by construction. The header is never logged, and no log line, error, audit row or response holds a secret. The format is `fgt_[0-9a-f]{12}_[0-9a-f]{64}` for secret scanners ([API.md](API.md#the-token)). A name that holds a whole token is refused | API | Tests scan the database file, every response, the audit rows and captured log output for a planted token |
 | API token scope escalation | The gate takes the smallest of the user's role now, the token's scope (read: viewer, write: operator) and the token's project list, in the one gate that serves sessions. Every route declares what a token may do and a test fails for one that does not. The default is nothing. No token can make, list or revoke tokens, change passwords or reach admin routes | API | A write token of an admin on every route that is not declared; the role matrix with token principals |
 | Guessing an API token | 256 bits of secret. Unknown id, wrong secret, malformed, expired, revoked and disabled owner give one answer with one lookup, one hash and one constant-time comparison. An address that sends 300 unknown ids in ten minutes, or the whole server 50 in a second, is answered 429 without a lookup. Ten wrong secrets for one public id lock that id for a minute (the public id is not secret, so this is counted for the id and never for the address). The right secret always passes: the server remembers the stored hash of every id it looks up, for ten minutes, so nobody can lock out an owner by guessing, whether or not the token was ever used | API | Same-answer test, limiter tests with a fake clock, shared-address and known-id spraying tests |
@@ -767,7 +770,8 @@ be edited by the pipeline:
 - Scanners are a supply chain too. Their versions are pinned from the pin table in the skill's
   `fallbacks.md` and bumped by reviewed PR.
 - No telemetry and no update check. The server calls out only to the forge, the identity
-  providers you configure, and, later, notification targets.
+  providers you configure, notification and log-shipping targets you set up, a Jenkins server
+  you import from, and the model endpoint of the AI assistant if you switch it on.
 
 **Users':**
 
@@ -834,7 +838,8 @@ Rules for those runs:
 - The repo carries no scanner suppression without a reason and an expiry date.
 - Fixes go through normal review. `/security-audit-fix` and the dynamic scan are started by a
   person, never automatically.
-- The skill's LLM phase does not apply. The product has no LLM features.
+- The skill's LLM phase applies to the AI assistant and the MCP server (section 15). No
+  `/security-audit` run has been made of either yet.
 
 **Limits, copied from the skill because they are true:** a clean report means the checks that
 ran found nothing. It is not a penetration test, results differ between runs, and it misses
@@ -942,6 +947,8 @@ plugin.
   Follow-up: resolve the name ourselves and refuse private, loopback and link-local results
   unless an allow list names them.
 - **The token on the wire** when plain http was acknowledged.
+- **The AI assistant and MCP**: what their redaction does not recognise reaches the model or the
+  agent, and answers can be wrong or steered by text in a log (section 15).
 - **What the scanner does not find stays in the draft.** The scanner is a net, not a scan: it
   misses secrets split over lines, built by concatenation, or in files a script reads, and in the
   rare draft that is written as one quoted line it does not see a value in double quotes. What it
@@ -959,3 +966,58 @@ plugin.
   samples do not have may be read wrongly. What the
   reader does not understand becomes a finding, but a misreading that looks like success is
   possible.
+
+## 15. The AI assistant and the MCP server
+
+Two separate things. The **AI assistant** is this server calling a model: off until an admin
+saves an endpoint, and then only when a signed-in operator presses a button. **MCP** is an agent
+calling this server with an API token; it needs no model here, and is there whenever the server
+is.
+
+### What is sent to the model
+
+Nothing about a build without a press of *Why did it fail?* or *Why was it slow?*. No
+background, automatic or repeated calls. *Test* on the admin page asks for the list of models
+and, if a model is named, one fixed short question with no build data in it.
+
+- *Failed*: the run's state and error, the names of the steps that passed, the failed step's
+  name, image, script and exit code, the change of the pipeline's steps since the last success,
+  and the last 32 KiB of that step's log. Where the server already knows the reason (lost, timed
+  out, never started, image not pulled) it says it and calls nothing.
+- *Slow*: numbered sentences of measured times. No log and no script.
+- *Never added by the server*: author names, email addresses, other projects' names, the commit
+  message.
+
+All of it passes through one function: terminal escapes and control characters removed, the
+first, possibly half, line of a log tail dropped, both secret scanners (`jenkins::scan` and the
+audit log's), email addresses and the run author's name replaced, then cut to size, 64 KiB for
+the whole message. The page shows the message exactly as sent and how many things were hidden.
+
+**Redaction is a heuristic. It can miss a secret**: one split over lines, encoded, short and
+without a telling name, or of a kind it does not know. A person's name that stands in a log, other
+than the run's author, is not recognised. Log masking (section 5) is not built, so this is the
+only guard. If a project's logs must not reach the model at all, switch the assistant off for
+that project (*Edit project*), which only an admin can do. Where the data goes after that is up to
+the endpoint the admin chose and whoever runs it.
+
+| Threat | Control | Verified by |
+|---|---|---|
+| A secret or a person's address goes out in a question | The one function above | `planted_secrets_never_arrive`: ten planted values, none arrives, none in the audit log |
+| A log, a step name or a pipeline tells the model what to do | A fixed system prompt; the data sits between markers it cannot know; the model is given no tools; the answer is shown as plain text, without Markdown, links or images; a quoted line is shown only if it is in what was sent; in a "slow" answer a line with a figure that no fact it cites holds is left out; nothing is applied. **The model can still be talked into a wrong or misleading answer**, which is why the page says so | `an_injected_log_changes_nothing_and_the_questions_are_counted`, `only_lines_that_were_sent_are_shown_as_quotes`, `a_figure_must_come_from_a_fact_that_is_cited` |
+| SSRF through the endpoint's address | Only an admin sets it. `https`, or `http` after an acknowledgement that is in the audit log. **Private and loopback addresses are allowed on purpose**: a proxy for models on the same host or network is the usual set-up. Link-local, cloud-metadata, unspecified and broadcast addresses are refused, in the text and again for what a name resolves to. No user name, query or fragment. No redirect followed. An error's body is never shown, since it can echo the request and the key. The answer is capped at 256 KiB. With an HTTP proxy in the server's environment the proxy resolves the name, and the second check does not apply | `the_address_rule`, `a_redirect_is_not_followed_and_an_error_is_not_repeated` |
+| The API key leaks | Sealed with the master key, bound to the address. No route returns it, only that one is set. A changed address needs it typed again. Not in the audit log, a log line or the database in the clear | `off_until_an_admin_saves_it_and_the_key_is_written_down_nowhere`, `a_stored_key_never_follows_a_changed_address` |
+| Someone runs up the bill, or ties the server up | Operator role, a signed-in session (never an API token), 10 questions a user in 10 minutes, 2 under way on the server, 55 s, no retry | `ten_calls_in_ten_minutes_and_two_at_once` |
+| Who asked is not known | `ai.asked` in the audit log: who, which run, the model, bytes, things hidden, tokens used, outcome. Never the text | `planted_secrets_never_arrive` |
+
+### MCP (`POST /mcp`)
+
+| Threat | Control | Verified by |
+|---|---|---|
+| An agent reaches more than its user | An API token and nothing else: a session cookie is not looked at. The token's scope, project list and its user's role now, through the same checks as the REST API, with the same answer for "no access" as for "missing" | `the_tools_do_what_the_token_may_and_no_more` |
+| A web page in a browser talks to it | A request with an `Origin` that is not this server's is refused before the token is read | `it_speaks_the_protocol_new_and_old` |
+| Secrets in logs reach the agent's model | `read_step_log` removes terminal codes and hides what the two scanners recognise. **The same limits as above, and it does not remove email addresses or names.** The same token can read the raw log over the REST API | `the_tools_do_what_the_token_may_and_no_more` |
+| Text in a log steers the agent | Flowgrid cannot control an agent. The server's instructions say to treat such text as data; the only tools that change anything start a run and cancel one, both need write scope and are audited. **Give an agent a read token unless it has to start or cancel runs** | Review |
+
+The per-project AI switch is about the AI assistant only. It does not limit what an API token may
+read, over MCP or the REST API: to keep a project from an agent, give it a token with a project
+list that leaves it out.

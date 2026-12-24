@@ -115,6 +115,11 @@ flowgrid/
 │   │   ├── deploy.rs        ★  environments, allowed branches, approvals, deployment records
 │   │   ├── artifacts.rs        artifact files and digests
 │   │   ├── logs.rs             ✓ log files and their cap, and what one page or one stream tick may read of them
+│   │   ├── timing.rs           ✓ where a run's time went and what is usual for it, in plain code
+│   │   ├── ai.rs            ★  ✓ the AI assistant's one endpoint: settings, the address rule, the client, the limits
+│   │   ├── explain.rs       ★  ✓ "why did it fail" and "why was it slow": the one function everything sent passes through, what of an answer is shown
+│   │   ├── mcp.rs           ★  ✓ `POST /mcp`: the protocol and the seven tools, with the permissions of the API token
+│   │   ├── ai_tests.rs, mcp_tests.rs, fake_openai.rs  ✓ against a fake model server: off means nothing sent, planted secrets, injection; the protocol and the tools' permissions
 │   │   ├── edge.rs          ★  ✓ the client address behind a trusted proxy (`--trusted-proxy`), the deadline of a body, the room for requests and streams
 │   │   ├── shipper/            ✓ log shipping to OpenSearch
 │   │   │   ├── mod.rs             ✓ settings of timing, counters, the handle the server holds
@@ -129,10 +134,11 @@ flowgrid/
 │   │   │   ├── mod.rs          ✓ `Db` (the one pooled connection, SeaORM on the sqlx pool), `Tx`, `Conn`, `Error`; opens and migrates
 │   │   │   ├── access.rs    ★  ✓ `Access` (Admin, Member, Token, Runner, System) and the visibility rule: `condition` for the query builder, `Sql::within` / `within_role` for raw statements
 │   │   │   ├── sql.rs       ★  ✓ `Sql`: fixed `&'static str` fragments and bound values, the one raw-statement type
-│   │   │   ├── entity/         ✓ 54 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
+│   │   │   ├── entity/         ✓ 57 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
 │   │   │   ├── projects.rs, forge.rs, github.rs, bitbucket.rs  ✓ projects, sources, polls, hooks, refs, members; the forge settings; the role of a caller in a project or run
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
+│   │   │   ├── ai.rs           ✓ the AI assistant's settings and the per-project switch
 │   │   │   ├── notify.rs, jenkins.rs, shipping.rs, health.rs  ✓ channels and the outbox, the importer, log shipping, whole-server counts
 │   │   │   ├── audit/          ✓ both logs: `write.rs`, `read.rs`, `maintain.rs`, `names.rs` (the facts an entry names)
 │   │   │   ├── entity_tests.rs ✓ the entity files and the compiled entities against the schema
@@ -175,6 +181,7 @@ flowgrid/
 │                                 logbits.tsx, entrydialog.tsx, auditselect.tsx, icons.tsx, auditlib.ts, auditTime.ts, auditlog.css (the logs)
 │                               ✓ the background: ambient.ts, ambient-toggle.tsx, ambient.css; the project pages: run.tsx, wizard.tsx,
 │                                 editor.ts, log.ts, art.tsx (own SVG), scene.ts, starter.yml
+│                               ✓ timing.tsx (the run page's timing), explain.tsx (asking the AI assistant), ai.tsx (its admin page)
 │                               ✓ the pipeline as steps and code: pipeline-ui.tsx, steps.ts (edits one step's lines of the file),
 │                                 code.tsx (every code block and editor), highlight.ts, pipeline.css,
 │                                 catalog.ts (the built-in step types of the add-step wizard)
@@ -245,6 +252,7 @@ a fuzz target. It also triggers the
 | A third executor | `runner/<name>.rs`. Ask first whether it is needed |
 | A notification channel | One file under `server/notify/`, like `chat.rs`, `mail.rs` and `whatsapp.rs`, with its kind in `Config`, `routes::build`, the `kind` CHECK of `notify_channels`, the dropdown of `web/src/notify.tsx` (Slack and a generic webhook are not built) |
 | A database change | Before the first release, `migrations/0001_init.sql` in place; after it, a new numbered file that only adds. Either way: `docs/DATABASE.md`, `schema_seed.sql` for a new table, `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`, `cargo test schema_tests`, and the repository functions that read the new columns (with their leak-matrix entries) |
+| A new MCP tool | `tools()` and `run_tool` in `server/mcp.rs`, with the access check the REST route for the same thing uses, and a line in the MCP tests that someone without access is told "not found" |
 | A new query | A repository function in `src/server/db/<area>.rs` that takes an `&Access`, and its `Entry` in `db/leak_tests/<area>.rs`. See "How to add a query" in [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 | A new subcommand | `main.rs`, and ask first whether it is needed |
 | A new counter or gauge | `server/metrics.rs`. Labels are fixed lists, never a name or a path |

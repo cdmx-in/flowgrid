@@ -106,6 +106,8 @@ token into one for everything.
 | `GET /api/v1/runs/{id}` | read | viewer |
 | `GET /api/v1/runs/{id}/steps/{idx}/log` | read | viewer |
 | `POST /api/v1/runs/{id}/cancel` | write | operator |
+| `GET /api/v1/runs/{id}/timing` | read | viewer |
+| `POST /mcp` | read (write for the tools that start and cancel) | viewer, or operator for those |
 | `GET /api/v1/openapi.json` | none | none |
 
 Every other route is closed to tokens, and a token on one gets **403 `token_not_allowed`**
@@ -115,6 +117,9 @@ live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to ge
 That answer holds at most the newest 256 KiB of each step's log, and the steps of a run share 2 MiB
 (so a run of 33 steps gets about 62 KiB each): a step with `skipped` above 0 left that many bytes out.
 The whole log of one step, up to the 10 MiB the server keeps, is `GET /runs/{id}/steps/{idx}/log`: plain text, read in chunks by the server.
+
+`/mcp` is for agents and speaks the Model Context Protocol, not REST: setup in
+[GETTING_STARTED.md](GETTING_STARTED.md#connect-an-agent-mcp). It takes a token and nothing else.
 
 This is a table in the source, `src/server/tokens/declared.rs`. Every route of the router is
 named there, and a test fails for one that is not. The default for a route that is not listed

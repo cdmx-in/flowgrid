@@ -12,7 +12,7 @@
 ![Data kept in one SQLite file](https://img.shields.io/badge/SQLite-one_file-003b57?logo=sqlite&logoColor=white)
 ![Steps run in Docker containers](https://img.shields.io/badge/Docker-steps-2496ed?logo=docker&logoColor=white)
 
-[Quick start](#quick-start) · [How it works](#how-a-change-becomes-a-green-build) · [Tour](#tour) · [Screens](#screens) · [Docs](#documentation)
+[Quick start](#quick-start) · [How it works](#how-a-change-becomes-a-green-build) · [AI native](#ai-native) · [Tour](#tour) · [Screens](#screens) · [Docs](#documentation)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screens/jobs-dark.webp">
@@ -25,7 +25,7 @@
 
 > [!WARNING]
 > **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against real OpenSearch 2.19.9 and 3.10.1 containers, and the Jenkins importer once, read-only, against a real Jenkins.
-> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, or a real Chat space. **Does not work yet:** Kata Containers. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
+> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, a real Chat space, or a real model behind the AI assistant. **Does not work yet:** Kata Containers. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
 
 ## Why Flowgrid
 
@@ -49,6 +49,27 @@ Coming from Jenkins? The **migration assistant** reads a Jenkins with `GET` requ
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/runner-dark.svg">
   <img src="docs/assets/diagrams/runner-light.svg" alt="Diagram: the runner inside your network opens an https connection to the Flowgrid server to register, poll for work and send logs. Nothing connects in to the runner." width="640">
 </picture>
+
+## AI native
+
+Nothing here is needed to run builds, and no model is called until an admin switches the
+assistant on.
+
+- **Ask why.** *Why did it fail?* and *Why was it slow?* on a run page, answered by a model you
+  choose behind any OpenAI-compatible endpoint (LiteLLM, vLLM, Ollama or a hosted API). What
+  looks like a secret is removed first, the page shows exactly what was sent, and nothing the
+  model says is acted on. The "slow" answer works from times the server measured.
+- **Your agent can read your CI.** An MCP server at `/mcp`: projects, runs, timing and step logs,
+  and with a write token start and cancel. It has your token's permissions and never more.
+- **Timing without a model.** Queue wait, each step against its usual time, and "slower than
+  usual" on every run page.
+
+Explanations can be wrong and redaction can miss a secret: redacted log excerpts go to whatever
+model the admin chose ([what is sent](docs/SECURITY.md#15-the-ai-assistant-and-the-mcp-server)).
+So far the assistant has only talked to fake model servers, and MCP to the official inspector
+([status](docs/STATUS.md#ai-features-what-was-verified)). Setup:
+[AI assistant](docs/GETTING_STARTED.md#ai-assistant) ·
+[MCP](docs/GETTING_STARTED.md#connect-an-agent-mcp).
 
 ## Tour
 
