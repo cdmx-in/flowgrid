@@ -228,6 +228,19 @@ pub fn entries() -> Vec<Entry> {
             }
             Ok(seen)
         }),
+        Entry::read("runs::built", 1, |_f, a| async move {
+            let g = Fixture::new().await?;
+            let mut seen = Vec::new();
+            for index in 0..3 {
+                start(&g, index, g.runner_any).await?;
+            }
+            for index in 0..=3 {
+                if runs::built(&g.db, &a, run_of(index)).await?.is_some() {
+                    seen.push(g.pid(index));
+                }
+            }
+            Ok(seen)
+        }),
         Entry::read("runs::state_of", 2, |f, a| async move {
             let mut seen = Vec::new();
             for index in 0..=3 {
@@ -474,6 +487,7 @@ pub fn entries() -> Vec<Entry> {
                     sha: "",
                     author: "",
                     message: "",
+                    fork: false,
                     now: 5,
                     finished: None,
                 };

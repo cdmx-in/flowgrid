@@ -241,7 +241,8 @@
                         "on_failure": "",
                         "uses": "",
                         "with": {},
-                        "headers": {}
+                        "headers": {},
+                        "secrets": []
                       }
                     ],
                     "warnings": []
@@ -1438,6 +1439,13 @@
                     "when_odd": {
                       "type": "boolean",
                       "description": "`when` is written in a way the step editor cannot hold. Left out when false"
+                    },
+                    "secrets": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Names of the project's secrets the step is given. The values are never returned"
                     }
                   }
                 }

@@ -841,6 +841,7 @@ dependencies = [
 name = "flowgrid"
 version = "0.0.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "argon2",
  "aws-lc-rs",

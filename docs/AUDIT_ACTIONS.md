@@ -28,6 +28,9 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `project.github_connected` | projects | success | github | Priya connected the repository api-server |
 | `run.triggered` | runs | info | play | Priya started run #42 of api-server |
 | `run.cancel_requested` | runs | warning | ban | Priya cancelled run #42 of api-server |
+| `secret.created` | security | success | key | Priya added the secret NPM_TOKEN to api-server |
+| `secret.replaced` | security | warning | key | Priya replaced the secret NPM_TOKEN of api-server |
+| `secret.deleted` | security | warning | trash | Priya deleted the secret NPM_TOKEN of api-server |
 | `runner.registered` | runners | success | server | Runner build-01 registered |
 | `runner.token_created` | runners | info | key | Priya created a dedicated runner registration token |
 | `runner.paused` | runners | warning | pause | Priya paused runner build-01 |
@@ -100,6 +103,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 |---|---|---|---|---|---|
 | `run.created` | runs | info | rocket | Run #42 of api-server was created (push to branch main) |
 | `run.started` | runs | info | play | Runner build-01 started run #42 of api-server |
+| `run.secrets_sent` | security | info | key | Runner build-01 was given NPM_TOKEN for run #42 of api-server |
 | `run.succeeded` | runs | success | check_circle | Run #42 of api-server succeeded after 3 min 12 s |
 | `run.failed` | runs | danger | x_circle | Run #42 of api-server failed after 3 min 12 s |
 | `run.timed_out` | runs | warning | clock | Run #42 of api-server timed out after 3 min 12 s |

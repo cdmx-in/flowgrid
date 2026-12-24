@@ -183,6 +183,21 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             "/api/v1/projects/{id}/pipeline/validate",
             Need::Project(Maintainer),
         ),
+        (
+            "GET",
+            "/api/v1/projects/{id}/secrets",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/secrets",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/secrets/{name}/delete",
+            Need::Project(Maintainer),
+        ),
         ("GET", "/api/v1/projects/{id}", Need::Project(Viewer)),
         ("GET", "/api/v1/projects/{id}/runs", Need::Project(Viewer)),
         (
@@ -308,6 +323,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             .replace("{id}", "1")
             .replace("{idx}", "1")
             .replace("{event}", "1")
+            .replace("{name}", "NPM_TOKEN")
             + "?offset=0&signature=x&offsets=0&code=x&state=x";
         let request = |cookie: &str, bearer: &str| {
             Request::builder()
@@ -332,6 +348,15 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         }
         for &(who, id, role) in &people {
             let cookie = session(&app, id).await?;
+            // A secret to delete: whoever was let in before has removed it.
+            if path.contains("{name}") {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO project_secrets (project_id, name, value, updated_at)
+                     VALUES (1, 'NPM_TOKEN', x'00', 0)",
+                )
+                .execute(&app.db)
+                .await?;
+            }
             let (code, body) = call(&app, request(&cookie, "")?).await?;
             let refusal = match need {
                 Runner | Need::Mcp => Some(StatusCode::UNAUTHORIZED),

@@ -63,6 +63,9 @@ mod sso;
 mod sso_admin;
 #[cfg(test)]
 mod sso_tests;
+mod step_secrets;
+#[cfg(test)]
+mod step_secrets_tests;
 mod timing;
 mod tokens;
 #[cfg(test)]
@@ -205,6 +208,8 @@ pub struct Inner {
     /// `--force-password-login`. See `sso::password_login`.
     force_password_login: bool,
     shipping: shipper::Shipping,
+    /// What is hidden in the log of each run that is running.
+    maskers: step_secrets::Maskers,
     /// The questions asked of the AI assistant: how many, and how many at once.
     ai: ai::Limits,
     /// One check or prune of the audit log at a time: a prune moves where the chain starts.
@@ -505,6 +510,21 @@ fn routes() -> Vec<Route> {
             "/api/v1/projects/{id}/pipeline/validate",
             project(Maintainer),
             post(projects::validate),
+        ),
+        g(
+            "/api/v1/projects/{id}/secrets",
+            project(Maintainer),
+            get(step_secrets::list),
+        ),
+        p(
+            "/api/v1/projects/{id}/secrets",
+            project(Maintainer),
+            post(step_secrets::set),
+        ),
+        p(
+            "/api/v1/projects/{id}/secrets/{name}/delete",
+            project(Maintainer),
+            post(step_secrets::delete),
         ),
         g("/api/v1/projects/{id}", project(Viewer), get(api::project)),
         g(
@@ -944,6 +964,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         force_password_login: options.force_password_login,
         jenkins_scans: Mutex::default(),
         shipping: Default::default(),
+        maskers: Default::default(),
         ai: Default::default(),
         log_lock: tokio::sync::Mutex::new(()),
         trusted_proxies: options.trusted_proxy,
@@ -1187,6 +1208,7 @@ mod tests {
             force_password_login: false,
             jenkins_scans: Mutex::default(),
             shipping: Default::default(),
+            maskers: Default::default(),
             ai: Default::default(),
             log_lock: tokio::sync::Mutex::new(()),
             trusted_proxies: Vec::new(),

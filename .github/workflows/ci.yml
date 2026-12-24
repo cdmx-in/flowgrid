@@ -176,9 +176,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
       - run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz --version "$CARGO_FUZZ" --locked
-      - name: Fuzz the pipeline, forge-answer, ID token and Jenkins config and script parsers
+      - name: Fuzz the pipeline, forge-answer, ID token and Jenkins config and script parsers, and log masking
         run: |
-          for target in pipeline forge_answers id_token jenkins_config jenkins_script; do
+          for target in pipeline forge_answers id_token jenkins_config jenkins_script mask; do
             mkdir -p "fuzz/corpus/$target"
             cargo "+$FUZZ_TOOLCHAIN" fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/$target" -- \
               -max_total_time=600 -max_len=70000 -timeout=10

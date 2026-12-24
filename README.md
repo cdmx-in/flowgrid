@@ -25,7 +25,7 @@
 
 > [!WARNING]
 > **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against real OpenSearch 2.19.9 and 3.10.1 containers, and the Jenkins importer once, read-only, against a real Jenkins.
-> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, a real Chat space, or a real model behind the AI assistant. **Does not work yet:** Kata Containers. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
+> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, a real Chat space, or a real model behind the AI assistant. **Does not work yet:** Kata Containers. **Not built:** fork approval, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
 
 ## Why Flowgrid
 
@@ -33,6 +33,7 @@
 - **Runners that dial out**, like GitHub Actions or GitLab Runner. Nothing ever connects in to a build host. The server hands out the runner as a `.deb`, an `.rpm` or an archive, with checksums and a one-line install script that the Runners page fills in for you.
 - **One SQLite file, access you can reason about.** Users get a role per project (viewer, operator, maintainer). Every change lands in a hash-chained audit log with the before and after of each field, and the log can check itself.
 - **Forges without plugins, and webhooks that are never trusted.** GitHub App, Bitbucket Cloud or any public `https` repository. A signed webhook only makes the server fetch the refs itself, so a forged or replayed delivery cannot start a run. Pull requests from forks are recorded as skipped and not run.
+- **Secrets per step.** Write-only and encrypted at rest, given only to the steps that list them, and limited to branches or tags if you choose. Logs are masked, which is a courtesy, not a boundary.
 - **Sign-in and alerts built in.** OpenID Connect single sign-on (Google and AuthBridge presets, any other provider with PKCE), Google Chat cards and email, personal API tokens, a token-guarded Prometheus `/metrics`, and OpenSearch log shipping with daily, monthly or yearly indices.
 - **A UI you want to look at.** Dark and light themes, a mobile layout and a soft ambient background, under a strict content security policy: no inline script, no `eval`.
 

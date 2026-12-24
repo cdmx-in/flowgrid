@@ -6,6 +6,7 @@
 mod fake_github;
 
 use anyhow::{Context, bail, ensure};
+use base64::prelude::*;
 use reqwest::{Certificate, Client, StatusCode, redirect};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -1278,6 +1279,118 @@ async fn an_image_from_scratch_builds_in_an_ordinary_step() -> anyhow::Result<()
     let run = h.run(&project).await?;
     let page = h.wait_state(&run, "success", 240).await?;
     ensure!(logs(&page).contains("image-written"), "{page}");
+    Ok(())
+}
+
+/// A made-up value. The quotes make `set -x` print it differently from how it is.
+const FAKE_VALUE: &str = "fake value 'for' tests & only";
+
+/// A project added by URL whose secret `DEPLOY_PASS` is [`FAKE_VALUE`], with these steps in
+/// Alpine: name, script and the secrets the step lists. Returns its API path.
+async fn secret_project(h: &Harness, steps: &[(&str, &str, &[&str])]) -> anyhow::Result<String> {
+    let steps: String = steps
+        .iter()
+        .map(|(name, run, secrets)| {
+            let step = json!({"name": name, "image": ALPINE, "run": run, "secrets": secrets});
+            format!("  - {step}\n")
+        })
+        .collect();
+    let form = json!({"name": "p", "repo_url": REPO, "pipeline": format!("steps:\n{steps}")});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    let project = format!("/api/v1/projects/{}", answer["id"]);
+    let secret = json!({"name": "DEPLOY_PASS", "value": FAKE_VALUE, "only": []});
+    let (status, answer) = h.post(&format!("{project}/secrets"), &secret).await?;
+    ensure!(
+        status == StatusCode::NO_CONTENT,
+        "set the secret: {status} {answer}"
+    );
+    Ok(project)
+}
+
+#[tokio::test]
+async fn only_the_step_that_lists_a_secret_has_it() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    // The value is masked in the dump. Its length says whether the step really has it.
+    let dump = "echo length=${#DEPLOY_PASS}\nenv | sort";
+    let project = secret_project(
+        &h,
+        &[
+            ("before", dump, &[]),
+            ("listing", dump, &["DEPLOY_PASS"]),
+            ("after", dump, &[]),
+        ],
+    )
+    .await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "success", 90).await?;
+
+    let log = |step: usize| page["steps"][step]["log"].as_str().unwrap_or_default();
+    ensure!(
+        log(1).contains(&format!("length={}\n", FAKE_VALUE.len()))
+            && log(1).contains("DEPLOY_PASS=***\n"),
+        "the listing step:\n{page}"
+    );
+    for other in [0, 2] {
+        ensure!(
+            log(other).contains("length=0\n") && !log(other).contains("DEPLOY_PASS="),
+            "step {other} has it:\n{page}"
+        );
+    }
+    ensure!(!logs(&page).contains(FAKE_VALUE), "{page}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_printed_secret_is_masked_live_and_stored() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let script = r#"set -x
+echo "plain=$DEPLOY_PASS"
+echo "base64=$(printf %s "$DEPLOY_PASS" | base64)"
+echo "url=$(printf %s "$DEPLOY_PASS" | sed "s/ /%20/g; s/'/%27/g; s/&/%26/g")"
+set +x
+echo all-printed
+sleep 10
+echo unrelated output stays"#;
+    let project = secret_project(&h, &[("print", script, &["DEPLOY_PASS"])]).await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let run = h.run(&project).await?;
+
+    let forms = [
+        FAKE_VALUE.to_owned(),
+        BASE64_STANDARD.encode(FAKE_VALUE),
+        "fake%20value%20%27for%27%20tests%20%26%20only".to_owned(),
+        // As `set -x` quotes it.
+        FAKE_VALUE.replace('\'', r#"'"'"'"#),
+    ];
+    let masked = |page: &Value| -> anyhow::Result<()> {
+        let log = logs(page);
+        for form in &forms {
+            ensure!(!log.contains(form), "{form:?} is in the log:\n{page}");
+        }
+        // Each was printed, and so was the trace.
+        for line in [
+            "plain=***\n",
+            "base64=***\n",
+            "url=***\n",
+            "+ echo 'plain=***'\n",
+        ] {
+            ensure!(log.contains(line), "no {line:?} in\n{page}");
+        }
+        Ok(())
+    };
+
+    h.wait_log(&run, "all-printed\n").await?;
+    let live = h.json(&run).await?;
+    ensure!(live["state"] == "running", "{live}");
+    masked(&live)?;
+
+    let page = h.wait_state(&run, "success", 90).await?;
+    masked(&page)?;
+    ensure!(logs(&page).contains("unrelated output stays\n"), "{page}");
     Ok(())
 }
 

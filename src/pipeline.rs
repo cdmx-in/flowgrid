@@ -22,6 +22,7 @@ const MAX_PATTERN: usize = 200;
 const MAX_MATCH_WORK: usize = 50_000_000;
 /// What `when: {trigger}` takes: what started a run.
 pub const TRIGGERS: [&str; 4] = ["push", "tag", "pull_request", "manual"];
+const MAX_STEP_SECRETS: usize = 16;
 
 /// The step types the runner has built in (`uses:`), and the inputs each takes under `with:`.
 /// The image and the command of each are the runner's: `runner/native.rs`.
@@ -79,6 +80,10 @@ pub struct Step {
     pub headers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "When::is_empty")]
     pub when: When,
+    /// Names of the project's secrets this step gets, each as a variable of the same name. The
+    /// values are never here: the server reads them when a runner takes the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
 }
 
 /// When a step runs. Nothing given: in every run. Otherwise all that is given must hold, where
@@ -316,6 +321,8 @@ struct RawStep {
     headers: Option<Spanned<BTreeMap<String, String>>>,
     #[serde(default, deserialize_with = "present")]
     when: Option<Spanned<RawWhen>>,
+    #[serde(default)]
+    secrets: Option<Spanned<Vec<Spanned<String>>>>,
 }
 
 #[derive(Deserialize)]
@@ -457,6 +464,27 @@ fn valid_cache_path(path: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         })
+}
+
+/// Why a name cannot be a secret's. It becomes a variable of the step, so it may not take the
+/// place of one that the runner or a shell relies on.
+pub fn secret_name(name: &str) -> Result<(), &'static str> {
+    let shape = (1..=64).contains(&name.len())
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    if !shape {
+        return Err("a secret's name is A-Z 0-9 _, at most 64, and starts with no digit");
+    }
+    let reserved = ["CI", "PATH", "HOME"].contains(&name)
+        || ["FLOWGRID_", "FG_", "GIT_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+    if reserved {
+        return Err("CI, PATH, HOME and names starting FLOWGRID_, FG_ or GIT_ are reserved");
+    }
+    Ok(())
 }
 
 /// A file of the repository, and nothing a program could take for one of its options.
@@ -712,6 +740,24 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             None => When::default(),
             Some(node) => read_when(node).map_err(|e| e.of(i, "when"))?,
         };
+        let mut secrets: Vec<String> = Vec::new();
+        if let Some(list) = step.secrets {
+            if !matches!(uses, "" | "browser-test") {
+                let message = "secrets: only for a script step or uses: browser-test";
+                return Err(at(&list, message).of(i, "secrets"));
+            }
+            if list.value.len() > MAX_STEP_SECRETS {
+                return Err(at(&list, "secrets: at most 16 in a step").of(i, "secrets"));
+            }
+            for name in &list.value {
+                secret_name(&name.value)
+                    .map_err(|m| at(name, format!("secrets: {m}")).of(i, "secrets"))?;
+                if secrets.contains(&name.value) {
+                    return Err(at(name, "secrets: each name once").of(i, "secrets"));
+                }
+                secrets.push(name.value.clone());
+            }
+        }
         let timeout_secs = match &step.timeout {
             None => None,
             Some(t) => match seconds(&t.value) {
@@ -737,6 +783,7 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             with,
             headers: step.headers.map(|v| v.value).unwrap_or_default(),
             when,
+            secrets,
         });
     }
     if let Some(path) = raw.cache.get(MAX_CACHE) {
@@ -1113,6 +1160,35 @@ mod tests {
         let both = "{branch: main, paths: src/**}";
         assert!(skips(both, "branch", "main", Some(&docs)).is_some());
         assert!(skips(both, "branch", "dev", Some(&code)).is_some());
+    }
+
+    #[test]
+    fn a_step_lists_the_secrets_it_gets_by_name() {
+        let of = |step: &str| parse(format!("steps:\n  - name: a\n    {step}\n").as_bytes(), 1);
+        let script = "image: alpine\n    run: x\n    secrets: [NPM_TOKEN, _K2]";
+        assert_eq!(of(script).unwrap().steps[0].secrets, ["NPM_TOKEN", "_K2"]);
+        of("uses: browser-test\n    with: {version: 1.56.1}\n    secrets: [A]").unwrap();
+        let many: Vec<String> = (0..17).map(|i| format!("S{i}")).collect();
+        for (list, text) in [
+            ("[npm_token]", "A-Z 0-9 _"),
+            ("[1ABC]", "A-Z 0-9 _"),
+            ("['A B']", "A-Z 0-9 _"),
+            ("[CI]", "reserved"),
+            ("[PATH]", "reserved"),
+            ("[HOME]", "reserved"),
+            ("[FLOWGRID_RUN_URL]", "reserved"),
+            ("[FG_KEY]", "reserved"),
+            ("[GIT_DIR]", "reserved"),
+            ("[A, A]", "once"),
+            (&format!("[{}]", many.join(", ")), "at most 16"),
+            ("A", ""),
+        ] {
+            let error = of(&format!("image: alpine\n    run: x\n    secrets: {list}")).unwrap_err();
+            assert!(error.message.contains(text), "{list}: {error}");
+            assert_eq!(error.line, 5, "{list}: {error}");
+        }
+        let error = of("uses: secret-scan\n    secrets: [A]").unwrap_err();
+        assert_eq!((error.step, error.field), (Some(0), Some("secrets")));
     }
 
     #[test]

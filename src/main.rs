@@ -5,6 +5,7 @@ mod forge;
 mod hash;
 mod healthcheck;
 mod jenkins;
+mod mask;
 mod net;
 mod oidc;
 mod pipeline;

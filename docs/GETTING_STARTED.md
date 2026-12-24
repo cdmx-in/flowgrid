@@ -135,8 +135,8 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics).
 - **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal
   cancels them.
-- **Upgrade the server first, then the runners.** The server accepts the current and previous
-  runner protocol and refuses others.
+- **Upgrade the server first, then every runner.** The runner protocol is now version 4 and must
+  match exactly: an outdated runner is refused and given no work until it is upgraded.
 
 Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin flowgrid` runs the
 unit and server tests alone, against fakes of the GitHub and Bitbucket APIs, with no network. Nothing needs a
@@ -147,7 +147,7 @@ database to build. After changing the schema, regenerate the entities:
 
 A runner is the same `flowgrid` binary. The host it runs on does not have it yet, so the server
 carries the runner itself and serves it, which also keeps the runner at the version that the server's
-protocol wants (the server accepts the current and the previous runner version only).
+protocol wants (the server accepts only its own protocol version).
 
 **Needs on the runner host:** Linux on amd64 or arm64, systemd for the service, root or `sudo`,
 Docker or a compatible runtime that is running (the runner starts every step in a container, and
@@ -586,11 +586,12 @@ They also honour the repository's own ignore files (`.gitleaksignore`, `.trivyig
 `FLOWGRID_QASEPHIRE_URL`, `FLOWGRID_QASEPHIRE_KEY`), then restart the runner. The address must
 be reachable from a step container, so not `127.0.0.1`.
 
-**A `webhook` header is stored as plain text** in the pipeline: Flowgrid has no secrets for
-steps yet. Do not put a token there.
+**A `webhook` header is stored as plain text** in the pipeline, and a `webhook` step takes no
+[`secrets:`](#secrets). Do not put a token there: use a script step with `curl` that lists the
+secret.
 
-A runner from before built-in steps speaks an older protocol and is refused: upgrade the
-server, then each runner.
+A runner that speaks an older protocol is refused and given no work: upgrade the server, then
+each runner.
 
 The pipeline editor and `flowgrid lint` also warn, without refusing anything, about a variable
 that nothing sets, Jenkins variables and syntax, the importer's placeholders, paths of a Jenkins
@@ -668,6 +669,44 @@ Two that catch people out: a release tool that makes a `[skip ci]` commit and ta
 built for the tag either, and a squash merge whose body quotes `[skip ci]` from one of its commits
 builds nothing.
 
+### Secrets
+
+```yaml
+steps:
+  - name: publish
+    image: node:26
+    run: npm publish
+    secrets: [NPM_TOKEN]       # a variable of the same name, in this step only
+```
+
+Only a script step or `uses: browser-test` can list secrets, at most 16, each once. The values
+are read when a runner takes the run, so a queued run gets the newest. A name that is not set,
+or not allowed for the run's branch or tag, fails the step before it starts, with the reason in
+its log (`secret NPM_TOKEN is only for branch main`), and `on_failure` applies.
+
+Maintainers and admins manage them on the project's **Secrets** tab:
+
+- A name is `A-Z`, `0-9` and `_`, at most 64, and does not start with a digit. `CI`, `PATH`,
+  `HOME` and names starting `FLOWGRID_`, `FG_` or `GIT_` are reserved.
+- A value is 8 bytes to 16 KiB (spaces and newlines at its ends do not count for the 8), and a
+  project holds at most 100. A run is given at most 128 KiB of values in all its steps together,
+  each secret counted once: the step that would cross that fails, with the reason in its log. It is write-only: never shown
+  again, only replaced or deleted.
+- You must choose who a secret reaches: every branch, tag and pull request of the repository,
+  or only the branches and tags you list (`*` matches any text, at most 20). Pull requests and
+  runs started by hand never match a list. A run started by hand does meet a step's
+  `when: {branch: …}` (above), so such a step that lists a limited secret fails there. A project
+  added by URL has no branches or tags to
+  list. To change the choice, type the value again. A limited secret of a project since
+  disconnected from its forge cannot be replaced: delete it and add it again.
+- A run that is given a limited secret gets no build cache, in any of its steps, because any
+  branch can write the cache.
+- Pull requests from forks get no secrets (they are not run at all).
+
+**Anyone who can change a pipeline that receives a secret can read it.** Printed values are
+masked in logs, but that is a courtesy, not a boundary: see
+[SECURITY.md](SECURITY.md#5-secrets).
+
 ## What it will not be
 
 - A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in
@@ -727,7 +766,6 @@ steps:
   - name: build
     image: rust:1-slim
     run: cargo build --release --locked
-    secrets: [REGISTRY_TOKEN]     # Phase 3: explicit, per step
     artifacts: [target/release/app, deploy/]   # Phase 4
 
 deploy:                           # Phase 4

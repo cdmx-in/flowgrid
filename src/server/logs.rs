@@ -1,6 +1,7 @@
 //! One append-only file per step.
 
 use super::Inner;
+use crate::mask::Masker;
 use crate::protocol::LOG_CAP;
 use std::io::SeekFrom;
 use std::path::PathBuf;
@@ -36,12 +37,16 @@ static APPEND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Appends what the runner sent from `offset`, and returns the offset wanted next.
 /// Resending is harmless: bytes already stored are skipped.
+///
+/// What `masker` knows is overwritten with `*` of the same length, so that the runner's offsets
+/// still hold. The runner has masked already: this is for one that failed to.
 pub async fn append(
     app: &Inner,
     run_id: i64,
     step_index: i64,
     offset: u64,
     data: &[u8],
+    masker: &Masker,
 ) -> std::io::Result<u64> {
     let path = path(app, run_id, step_index);
     let _one_at_a_time = APPEND.lock().await;
@@ -59,10 +64,24 @@ pub async fn append(
     let room = usize::try_from(LOG_CAP - stored).unwrap_or(usize::MAX);
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
-        .append(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
         .open(&path)
         .await?;
-    file.write_all(&new[..new.len().min(room)]).await?;
+    // A value may be split over two appends: the end of what is stored is looked at again with
+    // the new bytes, and written back. All of `new` is masked before the cap cuts it.
+    let back = stored.min(masker.longest().saturating_sub(1) as u64);
+    let from = stored - back;
+    let back = usize::try_from(back).unwrap_or_default();
+    let mut joined = vec![0; back];
+    file.seek(SeekFrom::Start(from)).await?;
+    file.read_exact(&mut joined).await?;
+    joined.extend_from_slice(new);
+    masker.cover(&mut joined);
+    file.seek(SeekFrom::Start(from)).await?;
+    file.write_all(&joined[..back + new.len().min(room)])
+        .await?;
     if new.len() >= room {
         file.write_all(b"\n[log truncated]\n").await?;
     }
@@ -205,9 +224,9 @@ mod tests {
         let mut tasks = Vec::new();
         for _ in 0..300 {
             let (app, chunk) = (app.clone(), chunk.clone());
-            tasks.push(tokio::spawn(
-                async move { append(&app, 1, 0, 0, &chunk).await },
-            ));
+            tasks.push(tokio::spawn(async move {
+                append(&app, 1, 0, 0, &chunk, &Masker::default()).await
+            }));
         }
         for task in tasks {
             task.await??;

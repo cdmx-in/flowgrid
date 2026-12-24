@@ -45,6 +45,10 @@ INSERT INTO project_refs (project_id, kind, ref_name, sha) VALUES
   (2, 'pr', '7', 'cccccccccccccccccccccccccccccccccccccccc');
 INSERT INTO members (user_id, project_id, role) VALUES (2, 1, 'maintainer'), (2, 2, 'viewer');
 
+INSERT INTO project_secrets (id, project_id, name, value, updated_at, updated_by_user_id)
+  VALUES (1, 2, 'DEPLOY_KEY', x'00', 1700000000, 2);
+INSERT INTO project_secret_refs (project_secret_id, kind, pattern) VALUES (1, 'branch', 'main'), (1, 'tag', 'v*');
+
 INSERT INTO runners (id, name, capacity, credential_hash, protocol_version, restricted, last_seen_at)
   VALUES (1, 'build-01', 2, 'credential-hash-1', 2, 1, 1700000200);
 INSERT INTO runner_labels (runner_id, label) VALUES (1, 'linux'), (1, 'arm64'), (1, 'gpu');

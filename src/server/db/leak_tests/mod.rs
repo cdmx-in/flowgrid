@@ -32,6 +32,7 @@ mod notify;
 mod projects;
 mod runners;
 mod runs;
+mod secrets;
 mod sessions;
 mod shipping;
 mod sso;
@@ -328,6 +329,7 @@ async fn seed(db: Db) -> anyhow::Result<Fixture> {
     projects::seed(&fixture).await?;
     runners::seed(&fixture).await?;
     runs::seed(&fixture).await?;
+    secrets::seed(&fixture).await?;
     sessions::seed(&fixture).await?;
     shipping::seed(&fixture).await?;
     sso::seed(&fixture).await?;
@@ -426,6 +428,7 @@ pub fn entries() -> Vec<Entry> {
     all.extend(projects::entries());
     all.extend(runners::entries());
     all.extend(runs::entries());
+    all.extend(secrets::entries());
     all.extend(sessions::entries());
     all.extend(shipping::entries());
     all.extend(sso::entries());

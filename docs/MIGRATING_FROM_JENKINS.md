@@ -136,7 +136,7 @@ Every case has a code:
 | `unsupported_agent` | fatal | Agent type without an equivalent | Run the steps in an image on a runner with a matching label. |
 | `unsupported_trigger` | warn | Trigger without an equivalent | Start it by hand or from the repository's pushes. |
 | `windows_batch` | fatal | Windows batch or PowerShell step | Rewrite it as a shell script, or keep this job on Jenkins until Flowgrid has Windows runners (not planned for v0.1). |
-| `credentials_binding` | blocker | Uses Jenkins credentials | Create the secrets in Flowgrid by hand and rotate them while you are at it. Until step secrets exist (Phase 3) the build needs another way to reach them. |
+| `credentials_binding` | blocker | Uses Jenkins credentials | Create the secrets in Flowgrid by hand, rotate them while you are at it, and list them in [`secrets:`](GETTING_STARTED.md#secrets) on the steps that need them. |
 | `scm_credentials` | blocker | Repository needs credentials | Connect the repository through the GitHub integration so that Flowgrid gets a read token. |
 | `scm_not_https` | blocker | Repository address is not https | The project is created without a source: add an https address later, or connect the repository through the GitHub integration. |
 | `scm_unsupported` | blocker | Source control other than git | Move the code to a git repository, or keep this job on Jenkins. |
@@ -203,7 +203,7 @@ A code with an argument is written `code:argument`, for example `node_label:linu
 | Build parameters | `params:` (v0.2) | Wait, or one project per variant | `parameters_not_supported_yet`, defaults exported as environment variables |
 | Agent label | Runner label | Register a runner with the label | `node_label:*`, runner labels suggested and set on the project |
 | `agent { docker }` | `image:` on the step | Copy the name | The image is carried over when it is a valid name. `args` are refused (`docker_agent_args`) |
-| `withCredentials`, `credentials()` | `secrets:` on the step (Phase 3) | Create the secrets by hand | `credentials_binding:*`, the values are never imported |
+| `withCredentials`, `credentials()` | `secrets:` on the step | Create the secrets by hand | `credentials_binding:*`, the values are never imported |
 | `post { always, failure }`, freestyle publishers | `when: { status }` (v0.2) | Rewrite | `post_actions`, a blocker unless a `post` only notifies, reports, archives or tidies. Never carried over |
 | `when` | Stage conditions (planned) | Rewrite | `when_condition`, a blocker: the draft runs the stage every time |
 | `input` | Approval on an environment | Configure on the server | `input_step` |
@@ -446,8 +446,9 @@ $ echo $?
 1. Register runners with the labels the report lists.
 2. Choose the image of every step that still has the placeholder, and give projects without a
    repository their source.
-3. Create the secrets in Flowgrid, entering each credential again, and rotate them. Jenkins
-   never shows their values.
+3. Create the secrets on each project's Secrets tab, entering each credential again, rotate
+   them, and list them in `secrets:` on the steps that need them. Jenkins never shows their
+   values.
 4. Run the first build of each project.
 5. Compare the result with the last Jenkins build of the same job.
 6. Switch the SCM trigger: connect the repository under Admin > Integrations > GitHub so that Flowgrid polls
