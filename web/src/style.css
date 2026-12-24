@@ -1012,7 +1012,8 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-row[data-state="failure"], .jb-row[data-state="timed_out"], .jb-row[data-state="lost"] { --tone: var(--bad); }
 .jb-row[data-state="cancelled"], .jb-row[data-state="skipped"] { --tone: var(--muted); }
 .jb-state { grid-area: state; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
-.jb-run { grid-area: run; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); }
+/* The name and its number are running text: a name over two lines is followed by the number, not faced by it. */
+.jb-run { grid-area: run; }
 .jb-what { grid-area: what; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
 .jb-note { grid-area: note; margin: 0; padding-left: var(--space-2); border-left: 2px solid var(--tone); color: var(--ink); font-size: var(--text-sm); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .jb-note.t-bad { color: var(--bad); }
@@ -1032,7 +1033,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-pill.is-running .jb-ico { animation: jb-spin 1.8s linear infinite; }
 .jb-cancelling { color: var(--muted); font-size: var(--text-sm); }
 .jb-project { min-width: 0; font-weight: 600; color: var(--bright); overflow-wrap: anywhere; }
-.jb-num { flex: none; font-variant-numeric: tabular-nums; }
+.jb-num { margin-left: var(--space-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .jb-trigger { display: inline-flex; align-items: center; gap: var(--space-1); font-weight: 500; min-width: 0; max-width: 100%; }
 .jb-sha { color: var(--muted); }
 .jb-msg { min-width: 0; overflow-wrap: anywhere; }
@@ -1073,11 +1074,10 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0; padding-block: var(--space-1); min-height: 3.25rem;
     grid-template-areas: "state run when dur" ". what runner act" ". note note note"; }
   .jb-when, .jb-dur { justify-self: start; }
-  .jb-run { flex-wrap: nowrap; overflow: hidden; }
+  .jb-run { line-height: 1.25rem; }
   .jb-runner { overflow: hidden; }
-  /* A name is told apart by the whole of it: it has two lines, as the message beside it does. */
-  .jb-project > span, .jb-runner-link > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.25rem; }
-  .jb-num { white-space: nowrap; }
+  /* A name is told apart by the whole of it: a runner's has two lines, as the message beside it does. */
+  .jb-runner-link > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; line-height: 1.25rem; }
   /* Two lines: the message, then what started the run, its commit and who wrote it. What does not fit on the
      second line wraps to a third, which is not there: an author is shown whole or not at all. */
   .jb-what { align-content: flex-start; max-height: 2.5rem; overflow: hidden; line-height: 1.25rem; }
@@ -1085,7 +1085,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-trigger, .jb-sha, .jb-author { flex: none; max-width: 100%; font-size: var(--text-sm); }
   .jb-trigger > span, .jb-msg, .jb-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A focus ring inside a cell that clips is drawn inside it. */
-  .jb-run a:focus-visible { outline-offset: -2px; }
+  .jb-runner a:focus-visible { outline-offset: -2px; }
 }
 
 /* Outside the query below: a container query cannot style its own container, which `.jb` is. */
@@ -1104,8 +1104,9 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 @media (max-width: 48rem), (pointer: coarse) {
   .jb button, .jb input { min-height: 2.75rem; }
   .jb-opt { min-height: 2.75rem; }
-  .jb-project, .jb-num { display: inline-block; max-width: 100%; padding-block: var(--space-3); }
-  .jb-num { min-width: 2.75rem; }
+  /* Inline still, so that the number stays with the name: the padding is the tap target, and the cell makes its room. */
+  .jb-run, .jb-project, .jb-num { padding-block: var(--space-3) var(--space-4); }
+  .jb-num { margin-left: 0; padding-inline: var(--space-2) var(--space-5); }
   .jb-runner-link { display: flex; align-items: center; min-height: 2.75rem; }
 }
 @keyframes jb-spin { to { transform: rotate(360deg); } }
