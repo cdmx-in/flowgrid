@@ -857,6 +857,19 @@ internet traffic blocked at a firewall.
 - A second direct dependency on the YAML parser (`granit-parser`, already used by
   `serde-saphyr`) refuses anchors, aliases and tags before deserialisation.
 - `when` filters, listed for v0.1 in PLAN.md section 3 but in no phase's checks, are not built.
+## Run conditions: what was verified
+
+`when` (`branch`, `tag`, `trigger`, `paths`) and `[skip ci]`, by the test suite, against the
+**fake** GitHub and Bitbucket: the parser and matcher, the warnings, the comparison base (the last
+passed run of the branch; the base of a pull request), every case where the changed files are
+unknown, that a step left out is in no job, and the runner's numbering of the steps that remain.
+
+- **Not tried** against real GitHub or Bitbucket. The compare and diffstat routes are written from
+  their API descriptions.
+- **Not run:** a real runner executing a job with a step left out (no free Docker network). The
+  runner is unchanged: it gets a shorter list of steps.
+- The Jenkins importer does not turn a Jenkins `when` into this one.
+
 ## Known weaknesses
 
 - The AI assistant's redaction is a heuristic, and its answers can be wrong

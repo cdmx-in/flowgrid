@@ -14,6 +14,14 @@ pub const DEFAULT_MAX_TIMEOUT: u64 = 3600;
 pub const MAX_STEPS: usize = 32;
 const MAX_CACHE: usize = 8;
 const MAX_HEADERS: usize = 16;
+/// Entries of one list of `when`, and the bytes of each.
+const MAX_PATTERNS: usize = 16;
+const MAX_PATTERN: usize = 200;
+/// Bytes of a step's path patterns times bytes of changed paths: past this the list is not gone
+/// through, and counts as unknown. It bounds what one hostile push can cost.
+const MAX_MATCH_WORK: usize = 50_000_000;
+/// What `when: {trigger}` takes: what started a run.
+pub const TRIGGERS: [&str; 4] = ["push", "tag", "pull_request", "manual"];
 
 /// The step types the runner has built in (`uses:`), and the inputs each takes under `with:`.
 /// The image and the command of each are the runner's: `runner/native.rs`.
@@ -59,6 +67,170 @@ pub struct Step {
     pub with: BTreeMap<String, String>,
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "When::is_empty")]
+    pub when: When,
+}
+
+/// When a step runs. Nothing given: in every run. Otherwise all that is given must hold, where
+/// `branch` and `tag` are alternatives: one of them is enough. Fixed filters, no expressions.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Default, Clone)]
+pub struct When {
+    /// Patterns of branch names, as [`ref_matches`] reads them: a push to one of them. Never a
+    /// pull request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branch: Vec<String>,
+    /// Patterns of tag names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag: Vec<String>,
+    /// Some of [`TRIGGERS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trigger: Vec<String>,
+    /// Globs of paths: one of them has a change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+}
+
+/// What a run builds, as far as `when` asks about it.
+#[derive(Clone, Copy)]
+pub struct Change<'a> {
+    /// The run's kind: `manual`, `branch`, `tag` or `pr`.
+    pub kind: &'a str,
+    /// The branch or the tag.
+    pub ref_name: &'a str,
+    /// The paths that changed. `None`: not all of them are known.
+    pub files: Option<&'a [String]>,
+}
+
+impl When {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Why the step is not run for this change, `None` if it runs. A step is skipped only for
+    /// what is known to be so: what cannot be told (the name of the branch a run started by
+    /// hand builds, a list of changed files that is unknown or cut) never skips it.
+    pub fn skips(&self, change: Change) -> Option<String> {
+        let trigger = match change.kind {
+            "branch" => "push",
+            "pr" => "pull_request",
+            kind => kind,
+        };
+        if !self.trigger.is_empty() && !self.trigger.iter().any(|t| t == trigger) {
+            return Some(format!("only on {}", self.trigger.join(", ")));
+        }
+        if !self.branch.is_empty() || !self.tag.is_empty() {
+            let named = |limit, patterns: &[String]| {
+                patterns
+                    .iter()
+                    .any(|p| ref_matches(limit, p, change.kind, change.ref_name))
+            };
+            // A run started by hand builds the default branch, whatever it is called. The
+            // branch of a pull request is whatever its author called it, and names nothing.
+            let met = named("branch", &self.branch)
+                || named("tag", &self.tag)
+                || (change.kind == "manual" && !self.branch.is_empty());
+            if !met {
+                let part = |what, patterns: &[String]| {
+                    (!patterns.is_empty()).then(|| format!("{what} {}", patterns.join(", ")))
+                };
+                let wanted = [part("branch", &self.branch), part("tag", &self.tag)];
+                let wanted: Vec<String> = wanted.into_iter().flatten().collect();
+                return Some(format!("only for {}", wanted.join(" or ")));
+            }
+        }
+        let affordable = |files: &&[String]| {
+            let bytes = |texts: &[String]| texts.iter().map(String::len).sum::<usize>();
+            bytes(&self.paths).saturating_mul(bytes(files)) <= MAX_MATCH_WORK
+        };
+        if !self.paths.is_empty()
+            && let Some(files) = change.files.filter(affordable)
+            // The pipeline file itself counts for every step: a changed step is tried.
+            && !files
+                .iter()
+                .any(|f| f == FILE || self.paths.iter().any(|p| path_matches(p, f)))
+        {
+            return Some(format!("no changed file matches {}", self.paths.join(", ")));
+        }
+        None
+    }
+}
+
+/// Whether a ref is one that the limit `(limit, pattern)` names: `limit` is `branch` or `tag`,
+/// `*` in the pattern is any text (`/` too), the rest is itself. `kind` and `ref_name` are a
+/// run's. A pull request and a run started by hand are neither, so no limit names them.
+pub fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bool {
+    if !matches!(limit, "branch" | "tag") || limit != kind {
+        return false;
+    }
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = ref_name.strip_prefix(first) else {
+        return false;
+    };
+    let Some(last) = parts.next_back() else {
+        return rest.is_empty(); // no `*` at all
+    };
+    for part in parts {
+        let Some(found) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[found + part.len()..];
+    }
+    rest.ends_with(last)
+}
+
+/// A path pattern without `*` or `?` names a file, or a directory and everything below it.
+fn path_matches(pattern: &str, path: &str) -> bool {
+    if pattern.contains(['*', '?']) {
+        return glob(pattern, path);
+    }
+    let pattern = pattern.trim_end_matches('/');
+    path.strip_prefix(pattern)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// For paths. `*`: any run of characters but `/`. `**`: any run. `**/`: any directories, or
+/// none. `?`: one character but `/`. Everything else is itself. No backtracking: pattern times
+/// text at most.
+fn glob(pattern: &str, text: &str) -> bool {
+    let text: Vec<char> = text.chars().collect();
+    // `at[n]`: what of the pattern was read so far can match the first `n` characters.
+    let mut at = vec![false; text.len() + 1];
+    at[0] = true;
+    let mut rest = pattern;
+    while let Some(first) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("**/") {
+            let mut before = false;
+            for n in 0..at.len() {
+                let here = at[n];
+                at[n] |= before && text[n - 1] == '/';
+                before |= here;
+            }
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("**") {
+            for n in 1..at.len() {
+                at[n] |= at[n - 1];
+            }
+            rest = after;
+        } else {
+            if first == '*' {
+                for n in 1..at.len() {
+                    at[n] |= at[n - 1] && text[n - 1] != '/';
+                }
+            } else {
+                for n in (1..at.len()).rev() {
+                    let c = text[n - 1];
+                    at[n] = at[n - 1] && (c == first || (first == '?' && c != '/'));
+                }
+                at[0] = false;
+            }
+            rest = &rest[first.len_utf8()..];
+        }
+        if !at.contains(&true) {
+            return false;
+        }
+    }
+    at[text.len()]
 }
 
 #[derive(Debug, PartialEq)]
@@ -128,11 +300,121 @@ struct RawStep {
     with: Option<Spanned<BTreeMap<String, String>>>,
     #[serde(default)]
     headers: Option<Spanned<BTreeMap<String, String>>>,
+    #[serde(default, deserialize_with = "present")]
+    when: Option<Spanned<RawWhen>>,
 }
 
-/// A key that is there is read as text even when nothing follows it.
-fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Spanned<String>>, D::Error> {
-    Spanned::<String>::deserialize(d).map(Some)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWhen {
+    #[serde(default, deserialize_with = "present")]
+    branch: Option<Spanned<Texts>>,
+    #[serde(default, deserialize_with = "present")]
+    tag: Option<Spanned<Texts>>,
+    #[serde(default, deserialize_with = "present")]
+    trigger: Option<Spanned<Texts>>,
+    #[serde(default, deserialize_with = "present")]
+    paths: Option<Spanned<Texts>>,
+}
+
+/// One text, or a list of them.
+struct Texts(Vec<String>);
+
+impl<'de> Deserialize<'de> for Texts {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> serde::de::Visitor<'de> for Read {
+            type Value = Texts;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a text or a list of texts")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Texts, E> {
+                Ok(Texts(vec![v.to_owned()]))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Texts, A::Error> {
+                let mut all = Vec::new();
+                while let Some(one) = seq.next_element()? {
+                    all.push(one);
+                }
+                Ok(Texts(all))
+            }
+        }
+        d.deserialize_any(Read)
+    }
+}
+
+/// A key that is there is read even when nothing follows it.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Spanned<T>>, D::Error> {
+    Spanned::<T>::deserialize(d).map(Some)
+}
+
+/// Why this is not a pattern that could ever match what it looks like it matches.
+fn bad_pattern(key: &str, pattern: &str) -> Option<&'static str> {
+    if pattern.is_empty() || pattern.len() > MAX_PATTERN || pattern.chars().any(char::is_control) {
+        Some("1 to 200 bytes, one line")
+    } else if pattern.starts_with('!') {
+        Some("there is no `!`: list what it runs for")
+    } else if key != "paths" && pattern.contains(['{', '}', '[', '?']) {
+        Some("only `*` is special: list each name on its own")
+    } else if pattern.contains(['{', '}']) {
+        Some("only `*`, `**` and `?` are special: list each name on its own")
+    } else if key == "paths" && (pattern.starts_with('/') || pattern.starts_with("./")) {
+        Some("paths start at the top of the repository, without a leading `/` or `./`")
+    } else {
+        None
+    }
+}
+
+/// `when:` of one step. A filter that could never be true is refused: the step would look
+/// guarded and never run.
+fn read_when(node: &Spanned<RawWhen>) -> Result<When, Error> {
+    let mut when = When::default();
+    for (key, given, into) in [
+        ("branch", &node.value.branch, &mut when.branch),
+        ("tag", &node.value.tag, &mut when.tag),
+        ("trigger", &node.value.trigger, &mut when.trigger),
+        ("paths", &node.value.paths, &mut when.paths),
+    ] {
+        let Some(given) = given else { continue };
+        let texts = &given.value.0;
+        if texts.is_empty() || texts.len() > MAX_PATTERNS {
+            return Err(at(given, format!("when: {key}: 1 to 16 of them")));
+        }
+        for text in texts {
+            if key == "trigger" {
+                if !TRIGGERS.contains(&text.as_str()) {
+                    let message = format!("when: trigger: some of {}", TRIGGERS.join(", "));
+                    return Err(at(given, message));
+                }
+            } else if let Some(why) = bad_pattern(key, text) {
+                return Err(at(given, format!("when: {key}: {why}")));
+            }
+        }
+        into.clone_from(texts);
+    }
+    if when.is_empty() {
+        return Err(at(node, "when: branch, tag, trigger or paths"));
+    }
+    if !when.branch.is_empty() || !when.tag.is_empty() {
+        let never = |t: &&String| match t.as_str() {
+            "push" | "manual" => when.branch.is_empty(),
+            "tag" => when.tag.is_empty(),
+            _ => true,
+        };
+        if let (Some(t), Some(given)) = (when.trigger.iter().find(never), &node.value.trigger) {
+            let message = format!(
+                "when: trigger {t} can never be met here: branch is for pushes to a branch, \
+                 tag for tags, and neither for pull requests"
+            );
+            return Err(at(given, message));
+        }
+    }
+    Ok(when)
 }
 
 pub fn valid_image(image: &str) -> bool {
@@ -402,6 +684,10 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
                 return Err(at(headers, message).of(i, "headers"));
             }
         }
+        let when = match &step.when {
+            None => When::default(),
+            Some(node) => read_when(node).map_err(|e| e.of(i, "when"))?,
+        };
         let timeout_secs = match &step.timeout {
             None => None,
             Some(t) => match seconds(&t.value) {
@@ -426,6 +712,7 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             uses: step.uses.map(|v| v.value).unwrap_or_default(),
             with,
             headers: step.headers.map(|v| v.value).unwrap_or_default(),
+            when,
         });
     }
     if let Some(path) = raw.cache.get(MAX_CACHE) {
@@ -596,6 +883,199 @@ mod tests {
             let error = one(bad).unwrap_err();
             assert!(error.message.contains(text), "{bad}: {error}");
         }
+    }
+
+    fn when(yaml: &str) -> Result<When, Error> {
+        let file = format!("steps:\n  - name: a\n    image: x\n    run: x\n    when: {yaml}\n");
+        parse(file.as_bytes(), 1).map(|mut p| p.steps.remove(0).when)
+    }
+
+    #[test]
+    fn conditions_are_read_as_one_text_or_a_list() {
+        let w = when("{branch: main, paths: [src/**, \"*.toml\"]}").unwrap();
+        assert_eq!(w.branch, ["main"]);
+        assert_eq!(w.paths, ["src/**", "*.toml"]);
+        let block = "\n      tag:\n        - v*\n      trigger: tag";
+        assert_eq!(when(block).unwrap().trigger, ["tag"]);
+        // What a run keeps is what was read, and a step without conditions writes none.
+        let step = &parse(GOOD.as_bytes(), 3600).unwrap().steps[0];
+        assert!(!serde_json::to_string(step).unwrap().contains("when"));
+        let json = serde_json::to_string(&w).unwrap();
+        assert_eq!(serde_json::from_str::<When>(&json).unwrap(), w);
+    }
+
+    #[test]
+    fn conditions_that_say_nothing_or_could_never_hold_are_refused() {
+        for (yaml, text) in [
+            ("", ""),
+            ("{}", "branch, tag, trigger or paths"),
+            ("main", ""),
+            ("{branch: }", ""),
+            ("{branch: []}", "1 to 16"),
+            ("{paths: [a, ~]}", ""),
+            ("{branch: {a: b}}", ""),
+            ("{only: main}", "only"),
+            ("{if: 'branch == main'}", "if"),
+            ("{branch: main, branch: dev}", "duplicate"),
+            ("{trigger: pr}", "pull_request"),
+            ("{branch: '!main'}", "no `!`"),
+            ("{branch: 'release/{1,2}'}", "special"),
+            ("{tag: 'v[0-9]*'}", "special"),
+            ("{tag: v?}", "special"),
+            ("{paths: '*.{ts,tsx}'}", "special"),
+            ("{paths: /src/**}", "top of the repository"),
+            ("{paths: ./src}", "top of the repository"),
+            ("{branch: main, trigger: pull_request}", "never"),
+            ("{branch: main, trigger: [push, pull_request]}", "never"),
+            ("{branch: main, trigger: tag}", "never"),
+            ("{tag: v*, trigger: push}", "never"),
+            ("{tag: v*, trigger: manual}", "never"),
+        ] {
+            let error = when(yaml).unwrap_err();
+            assert!(error.message.contains(text), "{yaml}: {error}");
+        }
+        let many = format!("{{paths: [{}]}}", vec!["a"; 17].join(","));
+        assert!(when(&many).is_err());
+        let error = when("{branch: main, trigger: tag}").unwrap_err();
+        assert_eq!(
+            (error.line, error.step, error.field),
+            (5, Some(0), Some("when"))
+        );
+        when("{paths: 'app/[id]/page.tsx'}").unwrap();
+        when("{branch: main, tag: v*, trigger: [push, tag, manual]}").unwrap();
+    }
+
+    #[test]
+    fn a_star_in_a_ref_pattern_is_any_text() {
+        for (pattern, name, matches) in [
+            ("main", "main", true),
+            ("main", "maintenance", false),
+            ("main", "old/main", false),
+            ("release/*", "release/1.2", true),
+            ("release/*", "release/1/2", true),
+            ("release/*", "release", false),
+            ("v*", "v1.0", true),
+            ("v*", "nightly-v1", false),
+            ("*-rc", "v2-rc", true),
+            ("*-rc", "v2-rc1", false),
+            ("v*.*", "v1.2.3", true),
+            ("a*a", "a", false),
+            ("a*a", "aa", true),
+            ("*ab*ab", "ab", false),
+            ("*", "any/thing", true),
+        ] {
+            let got = ref_matches("branch", pattern, "branch", name);
+            assert_eq!(got, matches, "{pattern} {name}");
+            assert_eq!(ref_matches("tag", pattern, "tag", name), matches);
+        }
+        // A limit of one kind names nothing of another, and nothing is named but those two.
+        for (limit, kind) in [
+            ("branch", "tag"),
+            ("tag", "branch"),
+            ("branch", "pr"),
+            ("branch", "manual"),
+            ("pr", "pr"),
+            ("manual", "manual"),
+        ] {
+            assert!(!ref_matches(limit, "*", kind, "main"), "{limit} {kind}");
+        }
+    }
+
+    #[test]
+    fn globs() {
+        for (pattern, text, matches) in [
+            ("src/*", "src/a.rs", true),
+            ("src/*", "src/a/b.rs", false),
+            ("src/?.rs", "src/a.rs", true),
+            ("src/?.rs", "src/ab.rs", false),
+            ("a?b", "a/b", false),
+            ("*.md", "README.md", true),
+            ("*.md", "docs/a.md", false),
+            ("**/*.md", "a.md", true),
+            ("**/*.md", "docs/deep/a.md", true),
+            ("docs/**", "docs/a/b.txt", true),
+            ("docs/**", "docs", false),
+            ("src/**/test.rs", "src/test.rs", true),
+            ("src/**/test.rs", "src/a/b/test.rs", true),
+            ("src/**/test.rs", "src/a/test.rs.bak", false),
+            ("**", "anything/at/all", true),
+            ("*a*a*a*a*a*b", &"a".repeat(2000), false),
+            ("h\u{e9}?", "h\u{e9}\u{e8}", true),
+        ] {
+            assert_eq!(glob(pattern, text), matches, "{pattern} {text:.40}");
+        }
+        // Without a wildcard: the file, or a directory with all below it.
+        for (pattern, path, matches) in [
+            ("docs", "docs/a/b.md", true),
+            ("docs/", "docs/a.md", true),
+            ("docs", "docs", true),
+            ("docs", "docs-old/a.md", false),
+            ("src/main.rs", "src/main.rs", true),
+            ("src/main.rs", "src/main.rsx", false),
+        ] {
+            assert_eq!(path_matches(pattern, path), matches, "{pattern} {path}");
+        }
+    }
+
+    #[test]
+    fn a_step_is_skipped_only_for_what_is_known() {
+        let changed = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        let (docs, code) = (changed(&["docs/a.md"]), changed(&["src/a.rs", "docs/a.md"]));
+        let skips = |yaml: &str, kind, ref_name, files: Option<&[String]>| {
+            let change = Change {
+                kind,
+                ref_name,
+                files,
+            };
+            when(yaml).unwrap().skips(change)
+        };
+        let main = "{branch: main}";
+        assert_eq!(skips(main, "branch", "main", None), None);
+        assert_eq!(
+            skips(main, "branch", "dev", None).as_deref(),
+            Some("only for branch main")
+        );
+        // A tag or a pull request is not a push to main, whatever it is called.
+        assert!(skips(main, "tag", "main", None).is_some());
+        assert!(skips(main, "pr", "main", None).is_some());
+        // A run started by hand builds the default branch: its name is not known.
+        assert_eq!(skips(main, "manual", "", None), None);
+        assert!(skips("{tag: v*}", "manual", "", None).is_some());
+        assert_eq!(skips("{tag: v*}", "tag", "v2", None), None);
+        assert_eq!(skips("{branch: main, tag: v*}", "tag", "v2", None), None);
+        assert_eq!(
+            skips("{branch: main, tag: v*}", "pr", "4", None).as_deref(),
+            Some("only for branch main or tag v*")
+        );
+        assert_eq!(
+            skips("{trigger: [push, tag]}", "pr", "4", None).as_deref(),
+            Some("only on push, tag")
+        );
+        assert_eq!(skips("{trigger: pull_request}", "pr", "4", None), None);
+        assert_eq!(skips("{trigger: manual}", "manual", "", None), None);
+
+        let src = "{paths: src/**}";
+        assert_eq!(
+            skips(src, "branch", "main", Some(&docs)).as_deref(),
+            Some("no changed file matches src/**")
+        );
+        assert_eq!(skips(src, "branch", "main", Some(&code)), None);
+        // That nothing changed is known, too.
+        assert!(skips(src, "pr", "4", Some(&[])).is_some());
+        // Not known: every kind of run runs the step.
+        for kind in ["branch", "tag", "pr", "manual"] {
+            assert_eq!(skips(src, kind, "x", None), None, "{kind}");
+        }
+        // The pipeline file counts for every step.
+        let pipeline = changed(&[FILE]);
+        assert_eq!(skips(src, "branch", "main", Some(&pipeline)), None);
+        // More than is gone through: not known.
+        let many = vec!["x".repeat(1000); 20_000];
+        assert_eq!(skips(src, "branch", "main", Some(&many)), None);
+        // Everything given must hold.
+        let both = "{branch: main, paths: src/**}";
+        assert!(skips(both, "branch", "main", Some(&docs)).is_some());
+        assert!(skips(both, "branch", "dev", Some(&code)).is_some());
     }
 
     #[test]

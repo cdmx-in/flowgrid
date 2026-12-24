@@ -92,15 +92,15 @@ pub async fn queued_total(c: &impl Conn) -> Result<i64> {
         .unwrap_or(0))
 }
 
-/// Makes the run, numbered after the project's newest, and its steps (the names, in order, all
-/// `queued`). `None` if the change already has a run (the unique index says so) or the project is
+/// Makes the run, numbered after the project's newest, and its steps, in order: of each the name
+/// and why it is not run. A step with no such reason is `queued`, the others `skipped`. `None` if the change already has a run (the unique index says so) or the project is
 /// not there for this access: the number comes from the same statement, so two runs cannot
 /// share one.
 pub async fn create(
     c: &impl Conn,
     access: &Access,
     run: &NewRun<'_>,
-    steps: &[&str],
+    steps: &[(&str, &str)],
 ) -> Result<Option<i64>> {
     let row: Option<Id> = Sql::new(
         "INSERT OR IGNORE INTO runs \
@@ -143,14 +143,23 @@ pub async fn create(
         return Ok(None);
     };
     // The steps belong to the run just made, which the statement above let in.
-    for (index, name) in (0i64..).zip(steps) {
-        Sql::new("INSERT INTO steps (run_id, step_index, name, state) VALUES (")
+    for (index, &(name, skip_reason)) in (0i64..).zip(steps) {
+        let state = if skip_reason.is_empty() {
+            "queued"
+        } else {
+            "skipped"
+        };
+        Sql::new("INSERT INTO steps (run_id, step_index, name, state, skip_reason) VALUES (")
             .bind(row.id)
             .text(", ")
             .bind(index)
             .text(", ")
-            .bind(*name)
-            .text(", 'queued')")
+            .bind(name)
+            .text(", ")
+            .bind(state)
+            .text(", ")
+            .bind(skip_reason)
+            .text(")")
             .exec(c)
             .await?;
     }
@@ -358,25 +367,6 @@ pub async fn held_state(
         .one(c)
         .await?;
     Ok(row.map(|r| r.state))
-}
-
-/// Whether the run has a step with this index.
-pub async fn step_exists(
-    c: &impl Conn,
-    access: &Access,
-    run_id: i64,
-    step_index: i64,
-) -> Result<bool> {
-    let found: Option<i64> = Sql::new(
-        "SELECT s.step_index FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ",
-    )
-    .bind(run_id)
-    .text(" AND s.step_index = ")
-    .bind(step_index)
-    .within(access, "r.project_id")
-    .scalar(c)
-    .await?;
-    Ok(found.is_some())
 }
 
 /// Sets how a step stands, if it had not ended: `true` the first time. `running` stamps the
@@ -633,6 +623,7 @@ fn like(mut q: Sql, access: &Access, like: Like<'_>) -> Sql {
 
 #[derive(Clone, Debug, FromQueryResult)]
 pub struct Baseline {
+    pub sha: String,
     pub job: String,
     pub created_at: i64,
     pub started_at: Option<i64>,
@@ -642,8 +633,8 @@ pub struct Baseline {
 /// Newest first.
 pub async fn baseline(c: &impl Conn, access: &Access, of: Like<'_>) -> Result<Vec<Baseline>> {
     let q = Sql::new(
-        "SELECT b.job AS job, b.created_at AS created_at, b.started_at AS started_at, \
-                b.finished_at AS finished_at FROM runs b",
+        "SELECT b.sha AS sha, b.job AS job, b.created_at AS created_at, \
+                b.started_at AS started_at, b.finished_at AS finished_at FROM runs b",
     );
     like(q, access, of).all(c).await
 }
@@ -886,13 +877,16 @@ pub struct StepRow {
     pub exit_code: Option<i64>,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+    /// Why `when` left the step out; empty for a step of the job.
+    pub skip_reason: String,
 }
 
 /// The steps of a run, in order.
 pub async fn steps(c: &impl Conn, access: &Access, run_id: i64) -> Result<Vec<StepRow>> {
     Sql::new(
         "SELECT s.step_index AS idx, s.name AS name, s.state AS state, s.exit_code AS exit_code, \
-                s.started_at AS started_at, s.finished_at AS finished_at \
+                s.started_at AS started_at, s.finished_at AS finished_at, \
+                s.skip_reason AS skip_reason \
          FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.run_id = ",
     )
     .bind(run_id)

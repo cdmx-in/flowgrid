@@ -427,6 +427,9 @@ CREATE TABLE steps (
   -- By the server's clock, when the runner said the step began and ended. NULL: not measured.
   started_at INTEGER,
   finished_at INTEGER,
+  -- Why the step's `when` left it out of this run; such a step is made `skipped` and no runner is
+  -- told of it. Empty: the step is part of the job.
+  skip_reason TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
 

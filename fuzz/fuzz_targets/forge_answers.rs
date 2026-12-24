@@ -8,6 +8,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let _ = answers::refs(data);
     let _ = answers::pulls(data);
     let _ = answers::commit(data);
+    let _ = answers::compare(data);
     let _ = answers::app(data);
     let _ = answers::token(data);
     let _ = answers::installations(data);
@@ -20,5 +21,6 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let _ = answers::bitbucket::repos(data);
     let _ = answers::bitbucket::repo(data);
     let _ = answers::bitbucket::commit(data);
+    let _ = answers::bitbucket::diffstat(data);
     let _ = answers::bitbucket::hook(data);
 });

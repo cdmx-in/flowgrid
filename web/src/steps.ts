@@ -3,18 +3,39 @@
 // means. Pure, so that node tests it.
 import { yamlParts } from "./highlight.ts";
 
+/** The filters of a step's `when:`, in the order they are written. */
+export const WHEN_KEYS = ["branch", "tag", "trigger", "paths"] as const;
+export type WhenKey = (typeof WHEN_KEYS)[number];
+
 /** A step as `/pipeline/validate` answers it. `line` and `end_line`: the 1-based, inclusive lines of its list item. */
 export interface ServerStep {
   name: string; image: string; timeout_secs: number | null; run?: string; line?: number; end_line?: number;
   stage?: string; on_failure?: string; uses?: string; with?: Record<string, string>; headers?: Record<string, string>;
+  when?: Partial<Record<WhenKey, string[]>>;
+  /** `when` is written in a way the form cannot hold. */
+  when_odd?: boolean;
 }
 
 /** A script step has `image` and `run`; a built-in one has `uses` (catalog.ts). `headers` is a list, so that names can be typed. */
 export interface StepFields {
   name: string; image: string; run: string; timeout: string;
   stage: string; on_failure: string; uses: string; with: Record<string, string>; headers: [string, string][];
+  /** Each filter as typed: names with commas between them. */
+  when: Partial<Record<WhenKey, string>>;
 }
-export const BLANK: StepFields = { name: "", image: "", run: "", timeout: "", stage: "", on_failure: "", uses: "", with: {}, headers: [] };
+export const BLANK: StepFields = { name: "", image: "", run: "", timeout: "", stage: "", on_failure: "", uses: "", with: {}, headers: [], when: {} };
+
+/** "a, b" as the list it is written as. */
+export const whenList = (text = "") => text.split(",").map((v) => v.trim()).filter(Boolean);
+/** What the form holds of a filter the server read. */
+export const whenFields = (when: ServerStep["when"] = {}): StepFields["when"] =>
+  Object.fromEntries(Object.entries(when).map(([k, v]) => [k, v.join(", ")]));
+/** A step's conditions in a few words: "branch main or tag v*; changes in src/**". "" for a step that always runs. */
+export function whenText(when: StepFields["when"] = {}): string {
+  const [branch, tag, trigger, paths] = WHEN_KEYS.map((k) => whenList(when[k]).join(", "));
+  return [[branch && `branch ${branch}`, tag && `tag ${tag}`].filter(Boolean).join(" or "), trigger && `on ${trigger}`, paths && `changes in ${paths}`]
+    .filter(Boolean).join("; ");
+}
 /**
  * A step and where it is: the lines `start` to `end` (0-based, `end` not included). `key` follows it when it moves.
  * `locked`: it holds something a rewrite would lose, so only the YAML view changes it.
@@ -113,16 +134,21 @@ export function fromServer(source: string, steps: ServerStep[]): Form | null {
     // The timeout as it is written ("600s" stays "600s", and a wrong one is not dropped), else as the server read it.
     const written = own.map((l) => new RegExp(`^ {${column}}timeout:\\s*("[^"]*"|'[^']*'|[^\\s#]*)`).exec(l)?.[1]).find(Boolean);
     // A step in braces has its keys anywhere in it.
-    const keys = yamlParts(first.trimStart().startsWith("{") ? own : own.filter((l) => indentOf(l) <= column), "key").map(unquote);
-    const known = ["name", "stage", "on_failure", "uses", "with", "headers", "timeout", ...(s.uses ? [] : ["image", "run"])];
+    // The keys inside `when: {…}` on its own line are not the step's: the server has read those.
+    const level = own.filter((l) => indentOf(l) <= column).map((l) => (indentOf(l) === column && l.startsWith("when:", column) ? "when:" : l));
+    const keys = yamlParts(first.trimStart().startsWith("{") ? own : level, "key").map(unquote);
+    const known = ["name", "stage", "on_failure", "uses", "with", "headers", "timeout", "when", ...(s.uses ? [] : ["image", "run"])];
     const given = mapping(own, "with", column, s.with);
     const sent = mapping(own, "headers", column, s.headers);
-    const odd = given.odd ?? sent.odd ?? keys.find((k, n) => !known.includes(k) || keys.indexOf(k) !== n)
+    // A comma inside a name would be taken for two names.
+    const unheld = s.when_odd || Object.values(s.when ?? {}).some((list) => list.some((v) => v.includes(",") || v !== v.trim()));
+    const odd = (unheld ? "when" : undefined) ?? given.odd ?? sent.odd ?? keys.find((k, n) => !known.includes(k) || keys.indexOf(k) !== n)
       ?? (["name", "image", "run", "stage", "on_failure", "uses"] as const).find((k) => !s[k] && unread(own, k, column))
       ?? (!written && unread(own, "timeout", column) ? "timeout" : undefined);
     blocks.push({
       key: nextKey(), start, end, name: s.name, image: s.image, run: s.run, timeout: written === undefined ? secondsText(s.timeout_secs) : unquote(written),
-      stage: s.stage ?? "", on_failure: failure(s.on_failure), uses: s.uses ?? "", with: Object.fromEntries(given.entries), headers: sent.entries, locked: odd,
+      stage: s.stage ?? "", on_failure: failure(s.on_failure), uses: s.uses ?? "", with: Object.fromEntries(given.entries), headers: sent.entries,
+      when: whenFields(s.when), locked: odd,
     });
     floor = end;
   }
@@ -154,10 +180,15 @@ const yamlKey = (key: string) => (/^(?!(true|false|null)$)[A-Za-z][\w-]*$/i.test
 export function writeStep(s: StepFields, indent: string, comments: string[] = []): string[] {
   const under = (key: string, entries: [string, string][]) =>
     entries.length ? [`${indent}  ${key}:`, ...entries.map(([k, v]) => `${indent}    ${yamlKey(k)}: ${quote(v)}`)] : [];
+  const when = WHEN_KEYS.flatMap((k) => {
+    const list = whenList(s.when?.[k]);
+    return list.length ? [`${indent}    ${k}: [${list.map(quote).join(", ")}]`] : [];
+  });
   return [
     ...comments.map((c) => indent + c),
     `${indent}- name: ${quote(s.name)}`,
     ...(s.stage ? [`${indent}  stage: ${quote(s.stage)}`] : []),
+    ...(when.length ? [`${indent}  when:`, ...when] : []),
     ...(s.uses ? [`${indent}  uses: ${quote(s.uses)}`] : [`${indent}  image: ${quote(s.image)}`, ...runLines(s.run, indent)]),
     // An input left empty is not given. A header row is, once anything is in it.
     ...under("with", Object.entries(s.with).filter(([, v]) => v)),
@@ -267,7 +298,8 @@ export function differs(form: Form, steps: ServerStep[]): boolean {
     return s.name !== b.name || s.image !== b.image || end(s.run ?? "") !== end(b.run) || s.timeout_secs !== textSeconds(b.timeout)
       || (s.stage ?? "") !== b.stage || failure(s.on_failure) !== b.on_failure || (s.uses ?? "") !== b.uses
       || !same(Object.entries(b.with).filter(([, v]) => v), Object.fromEntries(Object.entries(s.with ?? {}).filter(([, v]) => v)))
-      || !same(b.headers.filter(([k, v]) => k || v), s.headers);
+      || !same(b.headers.filter(([k, v]) => k || v), s.headers)
+      || WHEN_KEYS.some((k) => JSON.stringify(whenList(b.when?.[k])) !== JSON.stringify(s.when?.[k] ?? []));
   });
 }
 
@@ -286,7 +318,7 @@ export function scriptLine(source: string, step: { line?: number; end_line?: num
   return n >= 1 ? n : null;
 }
 
-export type Field = "name" | "image" | "run" | "timeout" | "stage" | "on_failure" | "uses" | "with" | "headers";
+export type Field = "name" | "image" | "run" | "timeout" | "stage" | "on_failure" | "uses" | "with" | "headers" | "when";
 /** What `/pipeline/validate` answers, and `check` of a project. Step numbers count from 0, lines from 1. */
 export interface Checked {
   problem: { line: number; message: string; step?: number | null; field?: Field | null } | null;

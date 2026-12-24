@@ -57,6 +57,12 @@ pub struct Data {
     pub live: Vec<(String, String, String)>,
     /// Creating a hook takes this long, in milliseconds.
     pub hook_delay_ms: u64,
+    /// Commit to its message, where it is not the usual one.
+    pub messages: BTreeMap<String, String>,
+    /// `{base}...{head}` to what comparing the two answers. A pair that is not here is a 404.
+    pub compares: BTreeMap<String, Value>,
+    /// The commit every pull request says it is to be merged into. Empty: none is said.
+    pub pull_base: String,
 }
 
 #[derive(Clone)]
@@ -197,7 +203,7 @@ async fn answer(
                 json!({
                     "number": number, "title": title, "user": {"login": "contributor"},
                     "head": {"sha": sha, "ref": branch, "repo": {"id": if *fork { 2 } else { 1 }}},
-                    "base": {"repo": {"id": 1}},
+                    "base": {"repo": {"id": 1}, "sha": data.pull_base},
                 })
             })
             .collect(),
@@ -213,8 +219,14 @@ async fn answer(
             };
         }
         ("GET", ["repos", _, _, "git", "commits", sha]) => {
-            json!({"sha": sha, "message": "a <b>commit</b>\nmore", "author": {"name": "Ada"}})
+            let usual = "a <b>commit</b>\nmore";
+            let message = data.messages.get(*sha).map_or(usual, String::as_str);
+            json!({"sha": sha, "message": message, "author": {"name": "Ada"}})
         }
+        ("GET", ["repos", _, _, "compare", pair]) => match data.compares.get(*pair) {
+            Some(answer) => answer.clone(),
+            None => return StatusCode::NOT_FOUND.into_response(),
+        },
         ("POST", ["repos", owner, name, "hooks"]) => {
             if data.no_hooks {
                 return StatusCode::UNPROCESSABLE_ENTITY.into_response();

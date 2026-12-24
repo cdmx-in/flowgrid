@@ -55,6 +55,10 @@ pub struct Data {
     pub requests: Vec<String>,
     /// `retry-after` to answer everything with, as 429.
     pub limited: Option<u64>,
+    /// `{newer}..{older}?topic={bool}` to the paths that differ. One that is not here is a 404.
+    pub diffs: BTreeMap<String, Vec<String>>,
+    /// The commit every pull request is to be merged into. Empty: none is said.
+    pub pull_base: String,
 }
 
 #[derive(Clone)]
@@ -206,9 +210,23 @@ async fn answer(
                             "commit": {"hash": &sha[..12]}, "branch": {"name": branch},
                             "repository": {"uuid": source},
                         },
-                        "destination": {"repository": {"uuid": id}},
+                        "destination": {
+                            "repository": {"uuid": id},
+                            "commit": data.pull_base.get(..12).map(|hash| json!({"hash": hash})),
+                        },
                     })
                 })
+                .collect();
+            page(&data, &fake.url, &uri, items)
+        }
+        ("GET", ["repositories", WORKSPACE, _, "diffstat", spec]) => {
+            let topic = uri.query().is_some_and(|q| q.contains("topic=true"));
+            let Some(paths) = data.diffs.get(&format!("{spec}?topic={topic}")) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let items = paths
+                .iter()
+                .map(|p| json!({"old": null, "new": {"path": p}}))
                 .collect();
             page(&data, &fake.url, &uri, items)
         }

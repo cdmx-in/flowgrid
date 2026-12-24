@@ -761,6 +761,14 @@ be edited by the pipeline:
   the host's `git` as the job user, with the same settings.
 - Deploy jobs do not clone at all. They receive the artifact.
 
+**Run conditions are not a security boundary.** `when` and `[skip ci]` are in the repository, so
+whoever can push can change them, or ask for nothing to be built. They say what is worth running,
+never who may do what. A step left out is not part of the job, so nothing is fetched for it. A run
+that leaves out every step still passes, so a required check does not show that a given step ran;
+a run skipped by `[skip ci]` sends no status at all. When the list of changed files is unknown or
+incomplete, `paths` leaves nothing out. Patterns are matched without backtracking, and the work for
+one step is bounded: past the bound the list counts as unknown.
+
 ## 10. Supply chain
 
 **Ours:**

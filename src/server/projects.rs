@@ -225,7 +225,8 @@ pub struct Source {
 
 /// The parser and the warnings. Nothing is stored, run or fetched.
 pub async fn validate(State(app): State<App>, Json(form): Json<Source>) -> Json<Checked> {
-    Json(checks::check(&form.source, app.max_step_timeout))
+    // Only a project added by URL has its pipeline written here.
+    Json(checks::check_url(&form.source, app.max_step_timeout))
 }
 
 #[derive(Deserialize)]

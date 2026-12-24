@@ -8,7 +8,7 @@ import { useRemember } from "./entities";
 import { Chip } from "./entity-ui";
 import { Icon } from "./icons";
 import { fileMarks, noBubble, Problems, RepoSource, StepMark, StepsEditor, type Target, ViewSwitch, Wrong } from "./pipeline-ui";
-import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep } from "./steps";
+import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep, whenFields, whenText } from "./steps";
 import { Alert, Empty, go, guardLeaving, labelClass, labelList, Link, Loading, Title, useAction, useData, useQuery } from "./ui";
 
 interface Fields { name: string; repo_url: string; labels: string; pipeline: string }
@@ -312,7 +312,7 @@ const Outline = ({ steps }: { steps: ServerStep[] }) => (
         <StepMark name={s.name} uses={s.uses ?? ""} />
         <span className="pw-what">
           <strong>{s.name || "Unnamed step"}</strong>
-          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}</span>
+          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}{s.when && ` · Only ${whenText(whenFields(s.when))}`}</span>
         </span>
       </li>
     ))}

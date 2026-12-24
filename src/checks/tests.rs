@@ -409,3 +409,79 @@ fn hostile_text_ends_quietly() {
     check(&"- ".repeat(30_000), 3600);
     check(&format!("steps:\n{}", "  - {}\n".repeat(8000)), 3600);
 }
+
+fn conditional(when: &str) -> String {
+    format!("steps:\n  - name: a\n    image: alpine:3\n    run: true\n    when: {when}\n")
+}
+
+#[test]
+fn conditions_are_outlined_also_when_the_parser_refuses_them() {
+    let read = |when: &str| {
+        let step = check(&conditional(when), 3600).steps.remove(0);
+        (step.when, step.when_odd)
+    };
+    let (when, odd) = read("{branch: main, paths: [a, b/**]}");
+    assert_eq!(
+        (when.branch, when.paths, odd),
+        (vec!["main".into()], vec!["a".into(), "b/**".into()], false)
+    );
+    // The block form too.
+    let (when, odd) = read("\n      tag:\n        - v*\n      trigger: tag");
+    assert_eq!(
+        (when.tag, when.trigger, odd),
+        (vec!["v*".into()], vec!["tag".into()], false)
+    );
+    for more_than_held in [
+        "main",
+        "{only: main}",
+        "{branch: }",
+        "{paths: [a, [b]]}",
+        "{tag: {a: b}}",
+    ] {
+        assert!(read(more_than_held).1, "{more_than_held}");
+    }
+    let refused = check(&conditional("{branch: main, trigger: tag}"), 3600);
+    let problem = refused.problem.unwrap();
+    assert_eq!(
+        (problem.step, problem.field, problem.line),
+        (Some(0), Some("when"), 5)
+    );
+}
+
+#[test]
+fn a_condition_that_does_nothing_where_it_is_written_is_told() {
+    let codes = |checked: Checked| -> Vec<&'static str> {
+        assert_eq!(checked.problem, None);
+        checked.warnings.iter().map(|w| w.code).collect()
+    };
+    for (when, file, by_hand) in [
+        ("{branch: main}", None, Some("when_no_effect_by_hand")),
+        ("{paths: src/**}", None, Some("when_no_effect_by_hand")),
+        (
+            "{tag: v*, paths: src/**}",
+            Some("paths_never_checked"),
+            Some("when_never_by_hand"),
+        ),
+        (
+            "{trigger: manual, paths: a}",
+            Some("when_only_by_hand"),
+            Some("when_no_effect_by_hand"),
+        ),
+        ("{trigger: push}", None, Some("when_never_by_hand")),
+        ("{trigger: manual}", Some("when_only_by_hand"), None),
+        ("{trigger: [manual, push]}", None, None),
+        (
+            "{branch: main, tag: v*, paths: a}",
+            None,
+            Some("when_no_effect_by_hand"),
+        ),
+    ] {
+        let source = conditional(when);
+        assert_eq!(codes(check(&source, 3600)), Vec::from_iter(file), "{when}");
+        assert_eq!(
+            codes(check_url(&source, 3600)),
+            Vec::from_iter(by_hand),
+            "{when}"
+        );
+    }
+}

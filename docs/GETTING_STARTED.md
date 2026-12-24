@@ -600,6 +600,59 @@ Every step sees `CI=true`, `FLOWGRID_COMMIT`, `FLOWGRID_RUN_NUMBER`, `FLOWGRID_R
 by trigger `FLOWGRID_BRANCH` (branch and pull request), `FLOWGRID_TAG` or
 `FLOWGRID_PR_NUMBER`. They are values: branch names are never pasted into a script.
 
+### Run conditions
+
+A step is run for every change unless its `when` says otherwise. In the editor it is each step's
+**Run conditions**.
+
+```yaml
+steps:
+  - name: publish docs
+    image: node:26
+    run: ./publish.sh
+    when:
+      branch: main                     # pushes to these branches, never pull requests
+      paths: [docs/**, "*.md"]         # only if one of these changed
+  - name: release
+    image: rust:1-slim
+    run: ./release.sh
+    when: { tag: "v*" }
+  - name: lint
+    image: alpine:3
+    run: ./lint.sh
+    when: { trigger: [push, pull_request] }   # any of push, tag, pull_request, manual
+```
+
+- Everything given must hold. `branch` and `tag` together mean either one.
+- Each takes one value or a list of at most 16. There is no `!` and there are no expressions.
+- In `branch` and `tag` only `*` is special, and it stands for any text, `/` included.
+- In `paths`, `*` stays within one directory, `**` crosses them and `?` is one character. A name
+  without any of these is that file, or that directory with everything below it.
+
+A step left out is shown on the run as skipped, with the reason, and no runner is told of it. A
+run that leaves out every step runs the checkout and **passes**, and says so to the forge.
+
+**What changed** is known for:
+
+- a push to a branch: the difference from the last commit of that branch that was built and
+  passed, so that what failed or was not built since then still counts;
+- a pull request: what its head changed since it left the base.
+
+In every other case `paths` leaves nothing out: the first build of a branch, a tag, a run started
+by hand, a rewritten (force-pushed) branch on GitHub, a list the forge cuts (300 files on GitHub,
+1,000 paths on Bitbucket), or an error while asking. A change to `.flowgrid.yml` counts for every
+`paths`.
+
+A project added by a web address is only built by hand. That builds the default branch, whose
+name Flowgrid does not know there: `branch` counts as met, `tag` on its own does not, and `paths`
+does not limit anything. So only `trigger` and `tag` leave a step out; the editor warns.
+
+### Building nothing
+
+A commit whose message holds `[skip ci]` or `[ci skip]`, anywhere and in any case, is not built:
+a push, a tag or the head of a pull request. The run is listed as skipped and **no status** is
+sent to the forge, so a required check stays unmet.
+
 ## What it will not be
 
 - A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in

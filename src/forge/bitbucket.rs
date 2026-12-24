@@ -195,6 +195,25 @@ impl Client {
         bb::commit(&answer.body).map_err(|e| other(anyhow::anyhow!(e)))
     }
 
+    /// The paths that differ between two commits. With `topic`, what `head` did since it left
+    /// `base`; without, how the two trees differ.
+    pub async fn diffstat(
+        &self,
+        workspace: &str,
+        uuid: &str,
+        head: &str,
+        base: &str,
+        topic: bool,
+        token: &str,
+    ) -> Result<Vec<String>, Error> {
+        // Bitbucket writes the newer side first, the other way round from git.
+        let path = format!(
+            "{}/diffstat/{head}..{base}?topic={topic}&pagelen=100",
+            repo_path(workspace, uuid)
+        );
+        Ok(self.list(path, token, bb::diffstat).await?.0.concat())
+    }
+
     pub async fn status(
         &self,
         workspace: &str,

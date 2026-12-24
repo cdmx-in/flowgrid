@@ -29,6 +29,8 @@ pub struct NewRun {
     pub sha: String,
     pub author: String,
     pub message: String,
+    /// The paths that changed, for steps with `when: {paths}`. `None`: not all of them are known.
+    pub files: Option<Vec<String>>,
 }
 
 pub enum Plan {
@@ -81,12 +83,23 @@ async fn insert_as(
     let finished = (state != "queued").then_some(time);
     // Steps only for a run that will run: under a run that ended at once they would stay
     // `queued` for ever, and nothing would ever move them.
-    let steps: Vec<&str> = match plan {
-        Plan::Run(pipeline) if state == "queued" => std::iter::once("checkout")
-            .chain(pipeline.steps.iter().map(|s| s.name.as_str()))
+    let change = pipeline::Change {
+        kind: run.kind,
+        ref_name: &run.ref_name,
+        files: run.files.as_deref(),
+    };
+    let skips: Vec<(&str, String)> = match plan {
+        Plan::Run(pipeline) if state == "queued" => std::iter::once(("checkout", String::new()))
+            .chain(
+                pipeline
+                    .steps
+                    .iter()
+                    .map(|s| (s.name.as_str(), s.when.skips(change).unwrap_or_default())),
+            )
             .collect(),
         _ => Vec::new(),
     };
+    let steps: Vec<(&str, &str)> = skips.iter().map(|(n, why)| (*n, why.as_str())).collect();
     let new = runs::NewRun {
         project_id: run.project_id,
         state,
@@ -198,7 +211,13 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     let Some(run) = runs::next_claimable(&app.store, &access, runner_id, time).await? else {
         return Ok(None);
     };
-    let pipeline: Pipeline = serde_json::from_str(&run.job)?;
+    let mut pipeline: Pipeline = serde_json::from_str(&run.job)?;
+    // The job is made of the steps `when` did not leave out, and of nothing else: what a step
+    // asks the server for (an image today, secrets later) is asked for these only. The first
+    // row is the checkout.
+    let rows = runs::steps(&app.store, &access, run.id).await?;
+    let mut left_out = rows.iter().skip(1).map(|row| !row.skip_reason.is_empty());
+    pipeline.steps.retain(|_| !left_out.next().unwrap_or(false));
     // One statement, so that pause, revoke, cancel and capacity cannot race with the claim. The
     // start is written by the same statement that takes the run.
     let lease = lease_end(app);
@@ -547,6 +566,78 @@ mod tests {
             // The next case starts without the runs of this one.
             sqlx::query("DELETE FROM runs").execute(&app.db).await?;
         }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// A step `when` leaves out is in no job, and the runner numbers the steps of the job.
+    #[tokio::test]
+    async fn a_step_left_out_is_in_no_job_and_takes_no_report() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let file = "steps:\n\
+            - {name: a, image: alpine, run: a, when: {trigger: push}}\n\
+            - {name: b, image: alpine, run: b}\n\
+            - {name: c, image: alpine, run: c, when: {tag: 'v*'}}\n\
+            - {name: d, image: alpine, run: d, when: {branch: main, paths: docs/**}}\n";
+        let project = fixtures::project(&app.db, "p", "https://h/r", "", file).await?;
+        let hash = crate::server::auth::hash_token("fgr_t");
+        let runner = fixtures::runner(&app.db, "r", "", 1, &hash).await?;
+        let run = queued(&app, project).await?;
+        let job = claim(&app, runner).await?.context("no job")?.job;
+        let scripts: Vec<_> = job.steps.iter().map(|s| s.script.as_str()).collect();
+        assert_eq!(scripts, ["b", "d"]);
+
+        let send = |path: String, body: &'static str| {
+            let app = app.clone();
+            async move {
+                let request =
+                    axum::http::Request::post(format!("/api/v1/runner/runs/{run}/{path}"))
+                        .header("flowgrid-protocol", crate::protocol::VERSION.to_string())
+                        .header("authorization", "Bearer fgr_t")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(body))?;
+                anyhow::Ok(router(app).oneshot(request).await?.status())
+            }
+        };
+        let done = r#"{"state":"success","exit_code":0}"#;
+        // The runner's 1 is the job's first step, `b`; its 2 is `d`.
+        assert_eq!(send("steps/1".into(), done).await?, StatusCode::OK);
+        let running = r#"{"state":"running","exit_code":null}"#;
+        assert_eq!(send("steps/2".into(), running).await?, StatusCode::OK);
+        let log = "steps/2/log?offset=0".to_owned();
+        assert_eq!(send(log, "hello").await?, StatusCode::OK);
+        for gone in ["steps/3", "steps/-1"] {
+            assert_eq!(send(gone.into(), done).await?, StatusCode::NOT_FOUND);
+        }
+        let steps: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT name, state, skip_reason FROM steps WHERE run_id = ? ORDER BY step_index",
+        )
+        .bind(run)
+        .fetch_all(&app.db)
+        .await?;
+        let row = |name: &str, state: &str, why: &str| (name.into(), state.into(), why.into());
+        assert_eq!(
+            steps,
+            [
+                row("checkout", "queued", ""),
+                row("a", "skipped", "only on push"),
+                row("b", "success", ""),
+                row("c", "skipped", "only for tag v*"),
+                row("d", "running", ""),
+            ]
+        );
+        assert!(dir.join(format!("logs/{run}-4.log")).exists());
+
+        // The page says why, and the run of what is left ends like any other.
+        let (_, admin) = user(&app, "admin", true).await?;
+        let response = router(app.clone())
+            .oneshot(page(&format!("/api/v1/runs/{run}"), &admin)?)
+            .await?;
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        let json: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(json["steps"][1]["skip_reason"], "only on push");
+        assert_eq!(json["steps"][4]["log"], "hello");
+        end(&app, run, "success", "").await?;
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

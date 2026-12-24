@@ -166,7 +166,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `runner_projects` | The projects a restricted runner serves | CASCADE from both |
 | `registration_tokens` | What a new runner shows to register, once; carries `restricted` over | |
 | `runs` | One build: project, number, `state` (`queued`, `awaiting_approval`, `running`, `success`, `failure`, `timed_out`, `cancelled`, `lost`, `skipped`), `kind` (`manual`, `branch`, `tag`, `pr`), what it builds, the resolved `job` (a snapshot), runner, lease, `started_at` (NULL again when given back), `finished_at`, and `waited`: why it was still queued, as last seen | RESTRICT on project and runner |
-| `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured | CASCADE |
+| `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured. `skip_reason`: why the step's `when` left it out of this run, empty for a step of the job; the runner counts only those | CASCADE |
 
 Indexes of `runs` worth knowing: `runs_number` is `UNIQUE (project_id, number)`, so two runs of a
 project never share a number (a database guarantee, not only a consequence of the one connection) and

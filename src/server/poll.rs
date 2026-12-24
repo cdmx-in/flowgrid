@@ -4,6 +4,7 @@
 //! repository to be polled now (`ask`), and a repository whose hook has delivered is polled
 //! rarely (`interval`). Nothing here reads a webhook's payload.
 
+use super::db::runs::{self, Like};
 use super::db::{self, Access};
 use super::repo::{Repo, Status};
 use super::{App, hooks, now, queue};
@@ -217,9 +218,63 @@ pub struct Seen {
     pub pull: Option<answers::Pull>,
 }
 
+/// The paths a push or a pull request changed, for steps that run only `when` some did.
+/// `None` when that cannot be told, and then no step is left out for its paths.
+async fn changed(
+    app: &App,
+    access: &Access,
+    project: &Project,
+    repo: &str,
+    seen: &Seen,
+    head: &str,
+    token: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let base = match &seen.pull {
+        Some(pull) => pull.base.clone(),
+        // Since the last commit of this branch that was built and passed, not the last one
+        // seen: what failed, or was not built, since then is not forgotten.
+        None if seen.kind == "branch" => {
+            let like = Like {
+                project_id: project.id,
+                before: i64::MAX,
+                kind: seen.kind,
+                ref_name: &seen.name,
+                limit: 1,
+            };
+            let last = runs::baseline(&app.store, access, like).await;
+            let last = last.map_err(other)?.into_iter().next();
+            last.map(|run| run.sha).unwrap_or_default()
+        }
+        // A tag says nothing about what it is new against.
+        None => String::new(),
+    };
+    // The same commit again (a branch put back) would read as no change at all.
+    if base.is_empty() || base == head {
+        return Ok(None);
+    }
+    let pull = seen.pull.is_some();
+    match project
+        .repo
+        .changed(app, repo, &base, head, pull, token)
+        .await
+    {
+        Ok(files) => Ok(files),
+        Err(error @ Error::RateLimited(_)) => Err(error),
+        Err(error) => {
+            tracing::warn!(
+                project_id = project.id,
+                %error,
+                "changed files unknown: no step is left out for its paths"
+            );
+            Ok(None)
+        }
+    }
+}
+
 /// What a change becomes. `None` if the commit has no pipeline file.
 async fn plan(
     app: &App,
+    access: &Access,
     project: &Project,
     repo: &str,
     seen: &Seen,
@@ -269,8 +324,18 @@ async fn plan(
     };
     run.author = commit.author;
     run.message = commit.message;
+    if commit.skip_ci {
+        let why = "[skip ci] in the commit message: nothing is built";
+        return Ok(Some((run, queue::Plan::Skipped(why))));
+    }
     let plan = match pipeline::parse(&file, app.max_step_timeout) {
-        Ok(p) => queue::Plan::Run(p),
+        Ok(p) => {
+            // Asked only when a step wants to know.
+            if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
+                run.files = changed(app, access, project, repo, seen, &run.sha, token).await?;
+            }
+            queue::Plan::Run(p)
+        }
         Err(e) => queue::Plan::Invalid(e.to_string()),
     };
     Ok(Some((run, plan)))
@@ -338,7 +403,7 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         if known.get(&key) == Some(&item.sha) {
             continue;
         }
-        let planned = match plan(app, project, &name, item, &token).await {
+        let planned = match plan(app, access, project, &name, item, &token).await {
             Ok(planned) => planned,
             Err(error @ Error::RateLimited(_)) => return Err(error.into()),
             // One change that cannot be read must not hold back the others. It is not
