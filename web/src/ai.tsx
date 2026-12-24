@@ -1,26 +1,26 @@
 // The admin's page of the AI assistant: one OpenAI-compatible endpoint. The stored key is never
 // sent to the browser: an empty field keeps it, and a new address asks for it again.
 import { useState } from "react";
+import { formOf, type Saved } from "./ailogic";
 import { api } from "./api";
 import { Select } from "./select";
 import { Alert, Loading, Title, useAction, useData } from "./ui";
 
-interface Settings { enabled: boolean; base_url: string; allow_plain_http: boolean; key_set: boolean; model: string }
 interface Tested { ok: boolean; error: string; models: string[] }
 
-function Form({ saved, onSaved }: { saved: Settings; onSaved: () => Promise<void> }) {
-  const [form, setForm] = useState({ ...saved, key: "", remove_key: false });
+function Form({ saved, onSaved }: { saved: Saved; onSaved: () => Promise<void> }) {
+  const [form, setForm] = useState(() => formOf(saved));
   const [tested, setTested] = useState<Tested>();
   const [done, setDone] = useState(false);
   const action = useAction();
   const set = (patch: Partial<typeof form>) => { setForm((f) => ({ ...f, ...patch })); setDone(false); };
-  const { key_set, ...body } = form;
+  const { key_set } = saved;
   const moved = key_set && form.base_url.trim().replace(/\/+$/, "") !== saved.base_url;
   return (
     <form className="panel ai-form" onSubmit={(e) => {
       e.preventDefault();
       action.run(async () => {
-        await api("/ai/settings", body);
+        await api("/ai/settings", form);
         set({ key: "", remove_key: false });
         setDone(true);
         await onSaved();
@@ -70,7 +70,7 @@ function Form({ saved, onSaved }: { saved: Settings; onSaved: () => Promise<void
       <div className="actions">
         <button type="button" disabled={action.busy || !form.base_url} onClick={() => action.run(async () => {
           setTested(undefined);
-          setTested(await api<Tested>("/ai/test", body));
+          setTested(await api<Tested>("/ai/test", form));
         })}>{action.busy ? "Working…" : "Test"}</button>
         <button type="submit" className="primary" disabled={action.busy}>Save</button>
       </div>
@@ -79,7 +79,7 @@ function Form({ saved, onSaved }: { saved: Settings; onSaved: () => Promise<void
 }
 
 export function AiSettings() {
-  const { data, error, reload } = useData<Settings>("/ai/settings");
+  const { data, error, reload } = useData<Saved>("/ai/settings");
   if (!data) return <Loading error={error} />;
   return (
     <>
