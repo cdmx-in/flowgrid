@@ -197,6 +197,15 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
 .al-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .al-table .al-who-name, .al-table .al-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .al-table .al-target { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+/* In the table an actor is one line: an address is cut, never broken at its "@"; the title and keyboard focus show it whole.
+   The column takes what the others and a readable sentence leave, so it is wide from a laptop up. */
+@container al (min-width: 52.01rem) {
+  .c-actor { width: clamp(11rem, 100cqi - 47.5rem, 18rem); }
+  .al-table:has(th.c-project, th.c-from) .c-actor { width: clamp(11rem, 100cqi - 62rem, 18rem); }
+  .al-table .al-who-name { display: block; white-space: nowrap; text-overflow: ellipsis; }
+  .al-table .al-who-name wbr { display: none; } /* Chrome breaks at a wbr even under nowrap */
+  .al-row:focus-visible .al-who-name { white-space: normal; }
+}
 
 /* ---- Pages */
 .al-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); padding: var(--space-2) var(--space-1); }
@@ -328,6 +337,7 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-table .al-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: var(--space-1) var(--space-3); align-items: start; padding-block: var(--space-2); }
   .al-table .al-row td, .al-table .al-row td:first-child { display: block; padding: 0; }
   .al-table .al-row td.c-action { order: -1; grid-column: 1 / -1; }
+  .al-table .al-row td.c-actor { grid-column: span 2; }
   .al-row td:not(.c-action)::before { display: block; }
   .al-pages { width: auto; margin-left: auto; }
 }
