@@ -471,3 +471,36 @@ async fn why_it_was_slow_is_asked_with_measured_facts_only() -> anyhow::Result<(
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_model_that_ran_out_of_room_is_reported_plainly() -> anyhow::Result<()> {
+    let fake = fake_openai::start().await?;
+    let (app, dir, admin, operator) = failed_run("error: no\n").await?;
+    switch_on(&app, &admin, &fake).await?;
+    // A model that reasons can spend every token before its first word.
+    {
+        let mut state = fake.state.lock().unwrap();
+        (state.answer, state.finish) = (String::new(), "length");
+    }
+    let (code, refused) = ask(&app, &operator, "failure").await?;
+    assert_eq!(code, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        refused["error"]["message"],
+        "The model reached its length limit before it answered"
+    );
+    let room = fake
+        .state
+        .lock()
+        .unwrap()
+        .requests
+        .last()
+        .context("nothing sent")?
+        .body["max_completion_tokens"]
+        .as_u64();
+    assert_eq!(room, Some(16 * 1024));
+    fake.state.lock().unwrap().answer = "The test".into();
+    let (code, cut) = ask(&app, &operator, "failure").await?;
+    assert_eq!((code, &cut["cut"]), (StatusCode::OK, &json!(true)), "{cut}");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

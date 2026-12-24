@@ -25,7 +25,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 const TIMEOUT: Duration = Duration::from_secs(55);
 const MAX_ANSWER: usize = 256 * 1024;
 /// Generous: a model that reasons spends part of this before its first word.
-const MAX_COMPLETION_TOKENS: u32 = 4096;
+const MAX_COMPLETION_TOKENS: u32 = 16 * 1024;
 const MAX_KEY: usize = 1024;
 const MAX_MODEL: usize = 200;
 const MAX_MODELS: usize = 500;
@@ -517,6 +517,16 @@ mod tests {
             Ok("http://10.0.0.5:4000/v1")
         );
         assert!(check_url("http://10.0.0.5:4000/v1", false).is_err());
+        // A proxy for models on the same machine or network is the usual set-up.
+        for private in [
+            "http://10.1.2.3:4000",
+            "http://172.16.0.5:4000",
+            "http://192.168.1.10:4000",
+            "http://[fd00::10]:4000",
+            "http://host.docker.internal:4000",
+        ] {
+            assert!(check_url(private, true).is_ok(), "{private}");
+        }
         for bad in [
             "ftp://llm.example.com",
             "llm.example.com",
