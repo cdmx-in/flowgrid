@@ -1,6 +1,6 @@
 # Security design
 
-**Status: design, with the Phase 1 and 2 controls built (Phase 2 not yet run against real GitHub), and the Bitbucket and webhook controls of Phase 5 built against fakes (never tried against a real forge).** Each control names the phase that must ship
+**Status: design, with the Phase 1 and 2 controls built (Phase 2 not yet run against real GitHub), step secrets of Phase 3, and the Bitbucket and webhook controls of Phase 5 built against fakes (never tried against a real forge).** Each control names the phase that must ship
 it and how it is verified. What is verified so far is in [STATUS.md](STATUS.md). To report a vulnerability, see the [root SECURITY.md](../SECURITY.md).
 
 A CI server is a remote-code-execution service by design: it runs code from repositories, holds
@@ -25,7 +25,7 @@ code), private source code, availability.
 | Repo writer | Push branches, change the pipeline file | Read secrets or deploy from a branch the environment does not allow |
 | Logged-in viewer or operator | Read, or trigger, within their projects | Touch other projects, read secret values, change settings, approve a deploy |
 | Code inside a container step (a dependency, an image) | Anything a container process can | Reach the runner, the container API, other jobs, the server's data |
-| Code inside a shell-executor job | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
+| Code inside a shell-executor job (**not built**) | **Anything the job user can do on that host** | Read the runner's credential, become root, outlive the job |
 | Compromised runner | See the jobs, secrets and artifacts sent to it | See those of projects or environments it does not serve |
 | Reader of the database file or a backup | Read rows | Recover secret values or usable tokens |
 | Network attacker | Observe and replay | Steal tokens in transit, alter an artifact unnoticed |
@@ -37,7 +37,8 @@ compromised forge account that can push to a protected branch.
 
 Browser to server. Server to forge (outbound polling; the answers are untrusted input). Runner
 to server (outbound; the job payload carries secrets). Runner to step container. Container to
-host kernel. Runner to target host (shell executor: no boundary at all). Server to disk.
+host kernel. Runner to target host (deploys, **not built**: a shell executor would be no boundary at all).
+Server to disk.
 Server to a model endpoint, only if an admin switches the AI assistant on (the answers are
 untrusted input). Agent to server over MCP, with an API token (section 15).
 
@@ -64,7 +65,7 @@ Three rules follow:
 | Script injection through titles, branch names, parameters | **No string interpolation into commands, ever.** Values reach steps only as environment variables. The pipeline format has no expression language | 2 | Test with a hostile branch name and PR title |
 | Hostile pipeline file | Strict schema, unknown keys rejected, no anchors or aliases, size cap. No field exists for privileged mode, host mounts, host network or capabilities | 2 | Fuzz target, schema tests |
 | Job escapes its container | Section 4 | 1, 6 | Container inspection test, documented limits |
-| Untrusted code reaches a host through the shell executor | Section 4 | 4 | Dispatch tests on server and runner |
+| Untrusted code reaches a host through the shell executor (**not built**) | Section 4 | 4 | Dispatch tests on server and runner |
 | Secret theft | Section 5 | 3 | Tests in PLAN Phase 3 |
 | Fork PR abuse | Section 8 | 3 | Fork-flow test |
 | Unauthorised or tampered deploy | Section 12 | 4 | Tests in PLAN Phase 4 |
@@ -89,13 +90,13 @@ Three rules follow:
 | Client secret or token leak | The client secret is sealed under the master key with its provider bound in, never returned (the API says only whether one is set), and prints as `[redacted]`. The browser sees "Sign-in failed", a reference and at most the one-word kind of refusal; the reason is in the audit log without any token. The ID token kept for the provider's logout is sealed as well. Pointing a provider at another issuer needs the secret typed again, so that the stored one is never sent to an issuer an editor chose | SSO | `secrets_and_tokens_are_in_no_response_no_log_no_audit_row_and_not_in_the_file`, `a_stored_client_secret_does_not_follow_a_new_issuer_unless_it_is_typed_again` |
 | First-run takeover | Setup needs a one-time token printed to the server log | 1 | Test without the token |
 | SQL injection | Parameterised queries only: SQL is `&'static str` fragments with bound values (`db::Sql`), and nothing outside `src/server/db/` may name the database library | 1 | `db/conventions_tests.rs`, review rule, Semgrep |
-| Path traversal, tar-slip, links out of the workspace | The server never unpacks job output: an artifact is one opaque archive. The runner that unpacks it checks every entry. Paths are canonicalised and must stay inside their directory | 4 | Tests with `..`, absolute paths and links |
+| Path traversal, tar-slip, links out of the workspace | The server never writes job output out as files: an archive is stored as one file. Runner and server each read through it and refuse anything but plain files below it. [Details](#kept-files-artifacts) | Kept files built | `runner::archive`, `runner::keep`, `server::artifacts_tests` |
 | SSRF through notification URLs | Chat: only `https://chat.googleapis.com/v1/spaces/…/messages?key=…&token=…`, the host compared after parsing, no redirect followed. Mail: link-local, unspecified, multicast and the metadata host refused, plain text only to this host. WhatsApp: the host is fixed in the code (`graph.facebook.com`) and nobody types an address; the phone number ID that is part of the path is digits only, checked again when sending. Response bodies are never shown; of Meta's only `error.code` is read. [Details](#notifications) | Built, with Chat and mail | `only_a_chat_webhook_address_is_accepted`, `a_redirect_is_not_followed`, `a_channel_is_checked_when_it_is_made_and_when_it_is_changed` |
 | SSRF through notification URLs | Link-local and metadata addresses blocked by default, response bodies never shown | v0.2 | Test against 169.254.169.254 |
 | A hostile or compromised Jenkins (XXE, entity bombs, giant or deep input, hostile job names and scripts), a stolen Jenkins token, SSRF through the Jenkins address, secrets in scripts, YAML from outside | Section 14 | built (importer) | `jenkins::xml`, `client_tests`, `golden_tests`, `server::jenkins_tests`, `tests/jenkins_cli.rs`. Against a fake Jenkins, and one read-only run on a real one |
-| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits and a 30 s deadline for a body, a limit of 512 requests and 256 log streams at once, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
+| Resource exhaustion | Step and run timeouts, CPU, memory and PID limits on containers, log and artifact size caps, body size limits and a 30 s deadline for a body, a limit of 512 requests (256 of them may wait for a stranger's body) and 256 log streams at once, queue caps, rate limits, retention that prunes old runs | 1 to 6 | Limit tests, retention test |
 | A viewer makes the server build a huge answer from run logs | A step's log may hold 10 MiB and a run has up to 33 steps, so the run page and the log stream cap what they read: the newest 256 KiB of a step, 2 MiB for all the steps of a response, 64 KiB per step and 256 KiB per tick for a stream, and each says how much it left out (`skipped`). The whole log of one step is a download, read 64 KiB at a time | 1 | `api::tests::a_run_page_over_huge_logs_stays_small` (33 steps of 10 MiB: 12.6 MB at most, down from 2 GiB), `the_live_stream_sends_a_log_in_pieces` |
-| A slow client holds the server | The head of a request must arrive in 30 s (`first_request_timeout`, `header_read_timeout`), all of its body in 30 s (408 for a route that reads it before it knows who calls), at most 512 requests are served at once (the next gets 503 and `Retry-After`; `/healthz` and `/readyz` are exempt), and at most 256 log streams are open | 1 | `edge_tests` |
+| A slow client holds the server | The head of a request must arrive in 30 s (`first_request_timeout`, `header_read_timeout`), all of its body in 30 s, whatever the method (408 for a route that reads it before it knows who calls; a runner's upload of files has 10 minutes), at most 512 requests are served at once (the next gets 503 and `Retry-After`; `/healthz` and `/readyz` are exempt), of which at most 256 may still be waiting for a body from anyone but a runner on its own routes, and at most 256 log streams are open. A stranger can still fill those 256, and then other writes, sign-in and webhooks get 503 while reads and runners go on: there is no count per address. A proxy that reads a body before passing it on, as nginx does, stops this | 1 | `edge_tests` |
 | Token leak | Tokens are random, stored only as hashes, scoped, expiring, and carry a recognisable prefix so secret scanners catch them | 3 | Database inspection test |
 | Build data reaching a language model, and what a model or an agent can do here | Section 15 | built (AI assistant, MCP) | `ai_tests.rs`, `mcp_tests.rs`, against a fake model server |
 | API token leaked in logs, URLs or repositories | The token is accepted only in `Authorization: Bearer`, never in a URL, body or cookie, so it is not in access logs by construction. The header is never logged, and no log line, error, audit row or response holds a secret. The format is `fgt_[0-9a-f]{12}_[0-9a-f]{64}` for secret scanners ([API.md](API.md#the-token)). A name that holds a whole token is refused | API | Tests scan the database file, every response, the audit rows and captured log output for a planted token |
@@ -110,7 +111,7 @@ Three rules follow:
 | SSRF through the log shipping address | Only an admin sets it. `https`, or `http` for loopback only. No user name or password, query, fragment, `..`, percent sign or backslash in it. Checked on the text, because a URL parser quietly repairs some of these. Redirects are never followed. The stored password or key is not sent to a new address: changing the address needs it typed again. The paths and methods sent are fixed. The answer is capped at 4 MiB and **its body is never shown as it is**. What is shown of it, exactly: for a connection test the cluster name, the version and distribution, the health status, and the name and role names of the signed-in account; for the setup buttons the differences between the template or policy on the cluster and the one to be sent (each value cut at 100 characters) and the setting values of the cluster's own template; for any failure the HTTP status, OpenSearch's `error.type`, and `error.reason` with control characters and any secret removed and cut at 300 characters (for a bulk request, which carries log lines, the reason is not shown at all), and a fixed hint. A page that is not JSON shows nothing of its text. What an admin can still learn is whether a host and port answer as OpenSearch (refused, timeout, certificate, status), and the shape of what it answers: that is accepted, an admin can already run code on a runner | v0.1 | URL and redirect tests, `the_connection_test_names_what_is_wrong`, `a_stored_secret_does_not_follow_a_new_address_unless_it_is_typed_again` |
 | Theft of the OpenSearch credentials | Password and key are sealed with the master key, bound to their purpose. No route returns them: the page shows *set*, and for a key its last two characters. Credentials for one setup step are used once and not stored. They are scrubbed, in plain and base64 form, from every message, and never reach the audit log, the server log or the browser's storage. The account the wizard shows is limited to `<prefix>-*` | v0.1 | `a_secret_is_sealed_never_shown_and_never_written_anywhere_readable`, `credentials_for_one_step_are_used_once_and_kept_nowhere` |
 | Log injection into OpenSearch | A log line, a branch or a name is the only free text, and it reaches the NDJSON through serde only. Lines are split on a newline and never merged, a bulk request cannot be made to carry another action. Invalid UTF-8 is replaced and NUL removed | v0.1 | `invalid_utf8_nul_and_things_that_look_like_json_stay_in_their_line` |
-| Sensitive build output leaving Flowgrid | **Off by default, and a separate switch for step logs.** The wizard and the status page say that a build can print a secret and that shipping sends it out. Log masking (section 5) is **not built yet**, so what a runner uploads is what is shipped. OpenSearch has no per-project permissions for these documents: anyone who can read `<prefix>-*` reads the logs of every project, private repositories included, and the wizard and the status page say so. The prefix may not start with `security`, `opendistro` or `opensearch`, and the template, the retention policy and the writer's role cover only `<prefix>-2*` (a year follows the prefix), so that they cannot reach an index of the cluster's own or of someone else's. The wizard lists existing indices that match and are not named by Flowgrid | v0.1 | Documented. Not a control that can be tested |
+| Sensitive build output leaving Flowgrid | **Off by default, and a separate switch for step logs.** The wizard and the status page say that a build can print a secret and that shipping sends it out. Shipped lines are read from the stored log, so only what section 5 masks is hidden in them. OpenSearch has no per-project permissions for these documents: anyone who can read `<prefix>-*` reads the logs of every project, private repositories included, and the wizard and the status page say so. The prefix may not start with `security`, `opendistro` or `opensearch`, and the template, the retention policy and the writer's role cover only `<prefix>-2*` (a year follows the prefix), so that they cannot reach an index of the cluster's own or of someone else's. The wizard lists existing indices that match and are not named by Flowgrid | v0.1 | Documented. Not a control that can be tested |
 | Mapping-conflict poisoning | The template sets `dynamic: false` and `ignore_above`, so a new or odd field cannot be refused or break the mapping. A document the cluster still refuses for good (a `mapper_parsing_exception` or `document_parsing_exception`) is counted, logged without its content and skipped: it cannot block the stream. Every other refusal, a `400` for the cluster's own reasons too, is retried and shown, never skipped, so a misconfigured cluster cannot make Flowgrid throw its logs away. Per-item errors show their type only, because a reason can quote the document | v0.1 | `only_a_refusal_of_the_document_itself_is_skipped`, `a_document_the_cluster_refuses_for_good_is_skipped_and_counted` |
 | Resource exhaustion by log shipping | One batch in memory (default 5 MiB), a line is cut at 16 KiB, a 64 KiB read buffer, a hard timeout, back-off, and one task. A dead cluster raises the lag and nothing else. The setup buttons share four places | v0.1 | `memory_stays_bounded_with_a_200_mb_log_and_a_dead_destination`, `the_log_upload_is_as_fast_with_a_hanging_cluster_and_works_with_a_dead_one` |
 
@@ -166,10 +167,47 @@ any notation, it is checked). Delivery is at least once: a crash after a send an
 is recorded sends that message again. A Chat webhook address is a bearer secret held by
 whoever can read a channel's row and the master key. None of this has been tried against a real
 Chat space or mail server.
+### Kept files (`artifacts:`)
+
+A step can name files to keep. The build chose their names and bytes, and the runner that sends
+them may be compromised, so both are treated as hostile.
+
+| Risk | Control | Test |
+|---|---|---|
+| A path or a link takes a file from outside the workspace | A pipeline path is relative, without `.`, `..` or `.git` parts. The runner packs in a container of its own: no network, no capabilities, everything it mounts read-only, a fixed script that gets each path as one argument. The step's own container is removed first, however it ended. A match that is a symbolic link, or is reached through one, is left out; below a directory only regular files are taken. A line break in a name fails the step, so a name cannot add a line to the list `tar` reads | `artifacts_stay_inside_the_workspace`, `a_link_is_never_followed_and_git_is_never_kept`, `a_name_cannot_add_lines_to_the_list_or_options_to_tar`, `a_step_s_container_is_removed_however_the_daemon_fails_it` |
+| A build puts its own program in the packing container (a link `c -> /bin` with `cache: [c]`) | A cache is mounted for packing only if its path is a plain directory reached through no link, which a first container, with no cache mounted, looks at; otherwise none is. A cache inside another is never mounted | `a_cache_is_mounted_only_on_a_plain_directory`, `a_cache_inside_another_is_not_mounted_for_packing`, `a_step_s_files_are_kept_and_downloaded` |
+| A hostile archive (`..`, absolute paths, links, devices, or one another `tar` reads differently) | The runner reads through what the container wrote before sending it, and the server reads through it again before storing it, because it does not trust the runner. Only plain files and directories below the archive, in every gzip member: GNU headers with a type, numbers in plain octal and no name prefix; no data for a directory or a second name of a file; nothing but zeros after the end; no pax or sparse entries; names of at most 4096 bytes and 128 deep; no path twice or below a file | `anything_that_could_leave_the_directory_is_refused`, `what_another_tar_would_read_differently_is_refused`, `a_stream_that_runs_out_of_room_is_refused`, `what_could_not_be_unpacked_is_refused`, `a_long_name_is_read_and_a_huge_one_refused`, `an_upload_that_is_not_what_it_says_leaves_nothing` |
+| Altered on the way or half sent | The runner sends the length and SHA-256; the server stores the bytes only if both match. The page shows the digest | `an_upload_that_is_not_what_it_says_leaves_nothing` |
+| Filling the disk | One step: `--artifact-max-mb` (100), both for the files and for the archive, and at most 10,000 files. One project: `--artifact-project-mb` (2048), past which its oldest archives are removed; an upload of another ref never removes the default branch's newest ones (below). All together: `--artifact-store-mb` (5120), counting uploads under way, one a step. An upload that would leave less than 1 GiB free is refused. Removed after `--artifact-days` (30). No room does not fail the step: the run says its files were not kept. The server does not start with a step limit above the project's | `the_size_of_one_archive_and_of_all_of_them_is_limited`, `a_project_over_its_limit_loses_its_oldest_archives_only`, `another_ref_cannot_push_out_the_default_branch_s_newest_files`, `a_step_has_one_upload_under_way`, `the_counts_and_sizes_are_limits`, `a_server_with_no_room_is_told_apart_from_a_refusal`, `a_full_store_leaves_the_step_passed_and_says_so`, `a_step_may_not_keep_more_than_its_project_may`, `old_archives_go_except_those_still_needed` |
+| Another run, step or project is written to | Only the runner that holds the run, only for a step that is running and keeps files, once; checked again when the row is written, after the bytes have arrived. The file is named by the server's row ID; nothing from the runner or the build names a path on the server | `an_upload_that_is_not_what_it_says_leaves_nothing`, `a_step_that_ends_during_its_upload_stores_nothing` |
+| Read or removed by someone without the right | Downloading takes what reading the run takes (viewer, a session or a `read` token). Removing takes a maintainer and a session, and is in the audit log. Someone else's run answers as a missing one | `only_who_reads_the_run_downloads_and_only_a_maintainer_removes`, the role and leak matrices |
+| A download runs in the browser | Sent as `application/gzip` with `Content-Disposition: attachment`, a file name the server built, `nosniff` and `Content-Security-Policy: default-src 'none'; sandbox` | `a_step_s_archive_is_stored_downloaded_and_removed` |
+
+Not controlled:
+
+- **The files are whatever the build made.** Programs in them are not checked, and a build can
+  put anything into them that it could read, secrets included. Whoever reads the run can
+  download them. Unpack them as an ordinary user: the permissions are as the build left them,
+  setuid bits included.
+- The digest says the server holds what the runner sent. It does not say the build was honest.
+- What a push to another ref cannot push out of the project's limit is only the newest of the
+  default branch: the files of its newest run that kept any, and of its newest that passed. Its
+  older ones go like any others. If those newest leave no room, the other ref's files are not
+  kept. The default branch is the forge's, as the server last saw it when something changed. Age
+  (`--artifact-days`) removes these files too.
+- Downloads are not written to the audit log.
+- A file that only another user may read (mode 600 and not root's) cannot be packed, since the
+  packing container has no capabilities: it is left out, and the step's log names it. The
+  capability that would read it (`DAC_READ_SEARCH`) also opens files of the host by handle.
+- Projects share `--artifact-store-mb`. A project cannot take more than its own limit, but
+  enough projects at theirs fill the store, and the rest then keep nothing (their steps still
+  pass).
+
 ## 4. Job isolation
 
-There are two executors. One isolates weakly, the other not at all. Both facts are stated here
-so nobody has to discover them.
+There is one executor, the container one, and it isolates weakly. A second, a shell executor, is
+planned for deploys, is **not built**, and would not isolate at all. Both facts are stated here so
+nobody has to discover them.
 
 ### Container executor (Docker or Podman), the default
 
@@ -200,8 +238,43 @@ What the design does:
 | **All-in-one mode** puts the web server and the socket in one container | A bug in the server becomes root on the host | Use it for evaluation only. Fork PR builds cannot be enabled in this mode. The UI shows a permanent banner |
 | **Containers share the host kernel** | A kernel or runtime escape from a job lands on the runner host | Run untrusted work on a dedicated runner VM that holds nothing else. Use rootless Docker or Podman so an escape lands as an unprivileged user. Start the runner with `--runtime` set to gVisor or Kata |
 | **A runner sees the secrets of the jobs it runs** | A compromised runner leaks those secrets | Scope runners to projects. Never send secret-bearing jobs to a runner marked untrusted |
+| **A runner holds the registry logins of the runs it takes** | A compromised runner can pull whatever those logins can read | Only a runner limited to named projects is sent one. Give each login its own user that may only read |
+| **An image on a runner's daemon can be run by any project the runner serves**, private or not | See [Private images](#private-images-on-a-runner) | Give projects that must not share images runners with daemons of their own |
+| **A cache carries files from one run to a later one** | A push to any branch could plant files in what the default branch builds and keeps | A cache is one ref's: each branch, tag and pull request has its own, and runs started by hand share one. No run reads another's. So a new ref starts with an empty cache. A runner keeps 32 of a project's cache volumes and removes those unused the longest. CI: `a_cache_is_one_ref_s_and_a_project_keeps_only_so_many`, `each_ref_has_a_cache_of_its_own` |
 | **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither. Only `FROM scratch` and metadata-only images can be built in a step | See [below](#building-images-in-a-step) |
 | **Network egress is open by default** | A job can reach whatever the runner host can, including cloud metadata | Firewall the runner host. Require IMDSv2 with hop limit 1 on cloud VMs |
+
+### Private images on a runner
+
+**A pull is no wall between the projects of one runner.** What one project pulled stays in the
+daemon's image store, and a later step of another can run it:
+
+- by its digest: Docker's own store (overlay2) answers with the copy it holds, without a login
+  and without asking the registry (seen with Docker 29.3.1; Podman 5.8.2 asks each time);
+- through a registry of its own that answers with that image's manifest digest, by tag or by
+  digest, with no login (seen on the same host);
+- and, not reproduced, by an image whose configuration is made to name the layers already there.
+
+No check of an image can say whose it is, so Flowgrid makes none. Instead:
+
+- A registry login is sent only to a runner **limited to named projects** (*Admin > Runners*).
+  A runner of every project pulls without one: public images run there, private ones fail.
+  CI's `an_open_runner_never_holds_a_private_image` holds this.
+- **A runner that gets registry logins has a container daemon of its own. No runner serving
+  other projects uses that daemon. Every project on it may run every image it has pulled.**
+  The server cannot see which daemon a runner uses: this is yours to set up.
+- On any runner, an image already on its daemon, whoever put it there, can be run by a project
+  the runner serves.
+- Widening a limited runner, or adding a project to it, hands the new projects what its daemon
+  holds, and a run it has already taken keeps its login for its later steps. So, in this order:
+  pause the runner, let its runs finish, remove the pulled images from its host, widen it, resume
+  it.
+- A private image fails whenever a runner of every project takes the run first. Give the project
+  a runner label that only the limited runner has.
+- `--allow-local-images` uses what is on the daemon without a pull, so by a bare name too.
+- With Docker's classic image store, a configured registry mirror is signed in to with the same
+  login as Docker Hub: **the mirror is sent the Docker Hub login.** The runner warns in its log
+  when its daemon has a mirror and a job brings one.
 
 ### Building images in a step
 
@@ -229,8 +302,8 @@ steps:
 | `debian` with `RUN apt-get install` | `CHOWN` | Fails |
 | `debian` with `RUN apt-get install` | `CHOWN`, `SETUID`, `SETGID`, `FOWNER`, `DAC_OVERRIDE` | Works |
 
-The image stays a tar file in the workspace. Pushing it needs registry credentials, so it waits
-for secrets (Phase 3), and artifacts (Phase 4) to keep the file.
+The image stays a tar file in the workspace. `artifacts:` keeps the file. Pushing it needs
+registry credentials, which a step can get as [secrets](#5-secrets).
 
 BuildKit's rootless mode is not an option here: [its documentation](https://github.com/moby/buildkit/blob/master/docs/rootless.md)
 asks for unconfined seccomp, AppArmor and system paths in Docker. It, and Buildah, rely on user
@@ -243,17 +316,21 @@ admin allows, on runners that never take fork pull requests, preferably together
 real loosening. `no-new-privileges`, seccomp and AppArmor stay. Until then, build such images
 on a host set aside for it.
 
-### Shell executor, opt-in
+### Shell executor: not built
 
-Steps run as ordinary processes on the runner's host. This is how a deploy reaches a target
-system, and how a build can use tools that only exist on one machine.
+**Nothing in this subsection exists.** No runner runs a step as a process on its host, and there
+is no flag, setting or assignment that turns that on. This is the design a shell executor has to
+meet before it ships. Do not rely on any of it today.
 
-**It is not a sandbox. A job on a shell runner is a shell on that host.** It can read every
-file the job user can read, reach every service the host can reach, and try to leave things
-behind. Assigning a project to a shell runner is the same decision as giving its committers an
-SSH login as the job user.
+Steps would run as ordinary processes on the runner's host: how a deploy would reach a target
+system, and how a build could use tools that only exist on one machine.
 
-Guardrails, all in v0.1:
+**It would not be a sandbox. A job on a shell runner is a shell on that host.** It could read
+every file the job user can read, reach every service the host can reach, and try to leave
+things behind. Assigning a project to a shell runner would be the same decision as giving its
+committers an SSH login as the job user.
+
+Guardrails it must ship with:
 
 | Guardrail | Detail |
 |---|---|
@@ -266,7 +343,7 @@ Guardrails, all in v0.1:
 | One job at a time | So one job cannot read another's environment, and cleanup can be thorough |
 | Clean start and finish | Minimal environment, a fresh per-job home and workspace, both deleted afterwards. Every process still owned by the job user is killed when the job ends |
 
-What the guardrails do not do: stop a job from misusing whatever the job user is allowed to do.
+What the guardrails would not do: stop a job from misusing whatever the job user is allowed to do.
 If the deploy needs root, give the job user one narrow `sudo` rule for one script that root
 owns. Do not put the job user in the `docker` group and call it unprivileged.
 
@@ -275,7 +352,7 @@ itself a privilege close to root. A runner host is a host you have handed to CI.
 nothing else to guard.
 
 Recommended production layout: server on its own host, container runners on build hosts with a
-rootless runtime, shell runners only on the targets they deploy to. Details in
+rootless runtime, and, once they exist, shell runners only on the targets they deploy to. Details in
 [ARCHITECTURE.md](ARCHITECTURE.md#deployment-layouts).
 
 v0.1 is **not** advertised as safe for hostile code. That claim needs microVM or gVisor
@@ -307,15 +384,35 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   key separately. `backup` leaves the key out unless asked.
 - **Write-only:** no UI or API path returns a stored value. It can only be replaced or deleted.
   Notification channels follow this: the Chat address, the SMTP password and the WhatsApp token.
-- **Scopes:** project secrets and environment secrets. An environment's secrets go only to
-  deploy jobs of that environment, which already requires an allowed branch (section 12).
-- **Exposure:** a step gets a secret only if it lists it, and only if server-side rules allow
-  that branch and event. Fork PRs get none.
-- **In transit:** secrets go to the runner only when it claims the job, over TLS.
+  So do a project's step secrets, which a maintainer or an admin sets with a session (no API
+  token reaches them). Setting, replacing and deleting one are audited without the value, and
+  the event log names what each runner was sent.
+- **Registry logins** (Docker Hub, ghcr.io, any registry) are an admin's, sealed under the
+  registry and user name, and granted per project with a pattern of repositories. Writing one
+  takes a session. A runner is given a login only if it is limited to named projects
+  ([section 4](#private-images-on-a-runner)), and only for a step whose image the grant covers:
+  the host must be the same, not a suffix of it, and the repository must match. It signs the pull
+  and is never in a container, its environment or the pipeline file; the step's log is masked
+  for it like a secret, and the event log names the registry and user sent. Runs of forks and
+  runs not yet reviewed get none. Anyone who can push to a granted project can run the images
+  it may pull, and read what is in them. ghcr.io takes only a classic personal access token,
+  which reads every package its owner can: use a user made for this.
+- **Scopes:** project secrets. Environment secrets, which would go only to deploy jobs of that
+  environment (section 12), are **not built**, and neither are deploys.
+- **Exposure:** a step gets a secret only if it lists it (`secrets:`, on a script or
+  `browser-test` step). A secret is for every branch, tag and pull request of the repository,
+  or only for listed branch and tag patterns, which pull requests and runs started by hand
+  never match. Changing the patterns needs the value again, so that a limited secret cannot be
+  widened and printed. Anyone who can push can read an unlimited one. A name that is not set,
+  or not for this run, fails the step with the reason. A run that is given a limited secret
+  gets no cache. Fork PRs get none (they are not run).
+- **In transit:** secrets go to the runner only when it claims the job, over TLS. A queued run
+  holds the names only.
 - **On the runner host:** with the container executor, secrets become container environment
   variables: anyone with access to the runtime on that host can read them, and the runtime
-  keeps them in container metadata until the runner removes the container. With the shell
-  executor they are in the job process's environment, readable by the job user.
+  keeps them in container metadata until the runner removes the container. With the planned
+  shell executor (not built) they would be in the job process's environment, readable by the job
+  user.
 - **In memory and logs:** secrets live in a type whose debug output is `[redacted]`. A row type
   that carries a sealed secret (the GitHub App key, a hook secret, the Jenkins token, the log
   shipper's settings) has a written `Debug` that prints `[redacted]` for it, and so has each
@@ -324,14 +421,25 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   assertion prints none of it (`db::debug_tests`). **Not covered:** the `ActiveModel` that SeaORM's
   macro generates derives `Debug` and cannot be changed, so none is ever formatted: the data layer
   builds one only to write it. Request bodies and headers are never logged wholesale.
-- **Log masking:** replaced in the stream, in the runner before upload and again on the
-  server: the exact value, its URL-encoded form, its base64 form at all three byte alignments
-  in both alphabets, and its shell-quoted forms as `set -x` prints them. Longest match first.
-  Multi-line values are masked line by line. Values under 8 characters are refused as secrets
-  because they cannot be masked reliably. The list of forms follows what Jenkins' credentials
-  binding masks ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#8-credentials)).
-- **Masking is a courtesy, not a boundary.** A job that holds a secret can always leak it
-  (reverse it, split it, send it over the network). The real control is which job gets which secret.
+- **Log masking:** the runner masks what a step prints before it uploads it (`***`), and the
+  server masks again before it stores it (`*` over each byte, so that upload offsets still
+  hold), also where a value is split between two uploads, in the error a run ends with, and
+  after a server restart. Only what the run was given is masked, its secrets and its clone
+  token, so that printing a guess says nothing about the project's other secrets. Forms: the
+  exact value, URL-encoded, base64 at all three byte alignments in both alphabets,
+  shell-quoted as `set -x` prints it, and backslash-escaped; forms that overlap are hidden as one.
+  URL encoding includes what `encodeURIComponent` and Python's `quote` leave as it is. A value
+  with spaces or newlines at its ends is masked both with and without them, and multi-line values
+  also line by line. A form under 8 bytes is not hidden, which is why shorter secrets are
+  refused. The list of forms follows what Jenkins' credentials binding
+  masks ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#8-credentials)).
+- **What masking does not catch:** a value that is transformed or split (reversed, encrypted,
+  `base64` output wrapped at 76 columns, printed a few characters at a time), or a line under 8
+  bytes of a multi-line one; what a step writes to a file, an artifact or a cache, or sends over
+  the network; logs stored before the value was a secret; and Docker's own log and environment
+  metadata on the runner host, until the container is removed.
+- **Masking is a courtesy, not a boundary.** Anyone who can change a pipeline that receives a
+  secret can read it. The real control is which job gets which secret.
 - **Forge credentials differ.** GitHub gives a short-lived, single-repository, read-only token
   for each clone. Bitbucket has nothing shorter-lived than a token an admin makes, so there are
   two: the **admin token** (reads, build statuses, webhooks), which stays on the server, and a
@@ -347,8 +455,10 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   needs (that question concerns the admin token only). One clone token serves the workspace:
   a repository token therefore clones one repository, and several need a project or workspace
   token with Repository read, or per-repository clone tokens, which are not built.
-- **Rotation:** a `rotate-key` command re-encrypts under a new master key. v0.3 adds short-lived
-  OIDC tokens for jobs so cloud credentials need not be stored at all.
+- **Rotation:** replace a secret's value: queued runs get the new one, running ones keep the
+  old. A `rotate-key` command to re-encrypt under a new master key is **not built**. Short-lived
+  OIDC tokens for jobs, so that cloud credentials need not be stored at all, are planned for
+  v0.3.
 ## 6. Authentication and authorisation
 
 - **Login:** local users with Argon2id hashes and a minimum password length. No self sign-up.
@@ -452,7 +562,8 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   passes the same strict parser as a repository file and a run keeps the copy it started with.
   The audit log keeps the SHA-256 of each version and a line diff with what looks like a secret
   hidden (6.1), never the text. The mask is a heuristic, so **a secret must still never be
-  written into a pipeline**: secrets reach steps by name (Phase 3), not by being pasted.
+  written into a pipeline**: secrets reach steps by name ([section 5](#5-secrets)), not by being
+  pasted.
 - **API tokens:** per user, scoped to projects and a role no higher than the owner's, expiring.
   Each shows when it was last used, so stale ones are easy to revoke.
 - **Runner credentials:** a single-use, expiring registration token becomes a per-runner
@@ -460,7 +571,8 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   a runner (no new work) or revoke it (credential dead at once). A runner is shared by default;
   a dedicated one serves only the projects assigned to it (environments arrive with deploys).
 - **Runner versions:** every request carries the runner's protocol version. The server accepts
-  the current and the previous one and refuses anything else with a clear message.
+  only its own and refuses anything else with a clear message, so an older runner cannot run a
+  step without its secrets or print them unmasked.
 - **Audit log and event log:** two logs, described in [6.1](#61-the-audit-log-and-the-event-log):
   who changed what, kept and chained; and what happened in the system, kept for a while. The
   audit entries are also emitted as JSON on stdout for shipping to a log system.
@@ -734,8 +846,15 @@ not trusted for anything, so the logic above stays the single path. Details:
 | Push to any other branch, or a PR from a branch in the same repo | Automatically | Listed project secrets | Read and write | Trusted container runners. **No shell runner for PRs** |
 | PR from a fork | **Only after a maintainer approves that exact commit** | **None** | Read-only | Untrusted container pool only |
 
+The table is the design. **Today:** pushes and same-repository PRs get project secrets as
+[section 5](#5-secrets) allows, each ref has a cache of its own, a run given a limited secret
+gets none, and a fork PR is
+recorded as skipped and not run. Approval, environments and deploys are not built.
+
 - A PR run builds the PR's head commit with the pipeline file from that commit.
 - A new push to an approved fork PR needs a new approval.
+- A run of a fork, or one not yet reviewed, gets no registry login either. Once fork runs are
+  built, they must never go to a runner that gets logins: what it pulled is theirs to run.
 - There is no mode that runs fork code with base-repository secrets. That combination is the
   root of the well-known "pwn request" class of CI attacks, so it is not offered.
 - GitHub fork runs get a read-only, single-repository checkout token that expires within the
@@ -757,8 +876,8 @@ be edited by the pipeline:
 - Submodules are not fetched unless the project opts in on the server, because their URLs are
   attacker-controlled.
 - The checkout credential is never written to `.git/config`.
-- With the container executor the clone runs in a container. With the shell executor it runs
-  the host's `git` as the job user, with the same settings.
+- With the container executor the clone runs in a container. The planned shell executor (not
+  built) would run the host's `git` as the job user, with the same settings.
 - Deploy jobs do not clone at all. They receive the artifact.
 
 **Run conditions are not a security boundary.** `when` and `[skip ci]` are in the repository, so
@@ -794,10 +913,12 @@ one step is bounded: past the bound the list counts as unknown.
 
 - No plugin marketplace, so no plugin supply chain. "Plugins" are container images, isolated
   like any step.
-- A runner pulls a step's image before every step, so a pipeline cannot run an image that only
-  happens to be on the host. `--allow-local-images` turns that off.
+- A runner pulls a step's image before every step. That does not keep a project from an image
+  already on the runner's daemon: by digest, or through a registry of its own, it can run it
+  ([section 4](#private-images-on-a-runner)).
 - **Not built:** requiring digests or restricting registries. A pipeline may name any image the
-  runner's container daemon can pull without credentials.
+  runner's container daemon can pull without credentials, or with a login granted to the
+  project.
 ## Runner install files and packages
 
 The server serves the runner to hosts that do not have it (`/install/…`, see
@@ -865,6 +986,9 @@ for untrusted code.
 
 ## 12. Deploying to end systems
 
+**Not built.** There are no environments, no `deploy:` entries (the parser refuses the key) and
+no shell executor. This section is the design they have to meet.
+
 A deploy is the most dangerous thing Flowgrid does: it runs a script from a repository on a
 production host. The controls are few and each is server-side.
 
@@ -894,7 +1018,9 @@ What this does not cover:
 ## 13. Known gaps accepted for v0.1
 
 - Not safe for hostile code on a shared kernel (section 4).
-- The shell executor is no isolation at all (section 4).
+- The planned shell executor (not built) would be no isolation at all (section 4).
+- Nothing walls off the projects of one runner from the images on its daemon, and the server
+  cannot see which daemon a runner uses (section 4).
 - Image builds with `RUN` are not possible in a step (section 4).
 - Artifact integrity rests on the server (section 12).
 - The Bitbucket clone token is long-lived and may read every repository of the workspace
@@ -926,7 +1052,7 @@ What this does not cover:
   nor AuthBridge was tried by the author.
 - The Jenkins importer's controls end where the address is a host name that resolves to an
   internal host, and where a secret is spelled in a way the scanner does not know (section 14).
-- With log shipping on, step logs leave Flowgrid unmasked (masking is not built), and a cluster reader sees them. An admin can read what the shipping target is, but not a stored password.
+- With log shipping on, step logs leave Flowgrid with only what section 5 masks hidden, and a cluster reader sees them. An admin can read what the shipping target is, but not a stored password.
 - The shipper's connection test and setup buttons are an admin's way to ask a host whether it answers as OpenSearch (section 3, SSRF row).
 ## 14. Importing from Jenkins
 
@@ -1013,10 +1139,11 @@ the whole message. The page shows the message exactly as sent and how many thing
 
 **Redaction is a heuristic. It can miss a secret**: one split over lines, encoded, short and
 without a telling name, or of a kind it does not know. A person's name that stands in a log, other
-than the run's author, is not recognised. Log masking (section 5) is not built, so this is the
-only guard. If a project's logs must not reach the model at all, switch the assistant off for
-that project (*Edit project*), which only an admin can do. Where the data goes after that is up to
-the endpoint the admin chose and whoever runs it.
+than the run's author, is not recognised. Log masking (section 5) hides only what the run was
+given, so for any other secret this is the only guard. If a project's logs must not reach the
+model at all, switch the assistant off for that project (*Edit project*), which only an admin
+can do. Where the data goes after that is up to the endpoint the admin chose and whoever runs
+it.
 
 | Threat | Control | Verified by |
 |---|---|---|

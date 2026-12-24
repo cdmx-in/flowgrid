@@ -3,6 +3,7 @@
 use super::audit::events::{self, Event as LogEvent};
 use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::{self, Caller, ProjectAccess, Role, RunAccess};
+use super::db::artifacts;
 use super::db::audit::names;
 use super::db::runners as fleet;
 use super::db::runs;
@@ -534,6 +535,14 @@ pub async fn start_run(
 }
 
 #[derive(Serialize)]
+struct ArtifactView {
+    size: i64,
+    sha256: String,
+    /// Unix seconds, when retention removes it. `null`: it stays until someone deletes it.
+    expires_at: Option<i64>,
+}
+
+#[derive(Serialize)]
 struct StepView {
     idx: i64,
     name: String,
@@ -551,6 +560,10 @@ struct StepView {
     /// Bytes of the log, from the offset asked for, that `log` does not hold because more than
     /// the cap was waiting: the newest part is sent. The whole log is at `.../steps/{idx}/log`.
     skipped: u64,
+    /// The paths the step was to keep (`artifacts:`).
+    artifacts: Vec<String>,
+    /// The stored archive of what was found there, at `.../steps/{idx}/artifact`.
+    artifact: Option<ArtifactView>,
 }
 
 #[derive(Serialize)]
@@ -618,6 +631,7 @@ pub async fn run(
         .await?
         .ok_or_else(missing)?;
     let rows = runs::steps(&app.store, &reader, id).await?;
+    let kept = artifacts::of_run(&app.store, &reader, id).await?;
     let mut steps = Vec::new();
     let mut offsets = Vec::new();
     let plan = serde_json::from_str::<crate::pipeline::Pipeline>(&run.job).ok();
@@ -633,7 +647,20 @@ pub async fn run(
             .and_then(|p| p.steps.get(usize::try_from(row.idx - 1).ok()?));
         let stage = planned.map(|s| s.stage.clone()).unwrap_or_default();
         let on_failure = planned.map(|s| s.on_failure.clone()).unwrap_or_default();
+        // A step left out of the run was to keep nothing.
+        let asked = planned.filter(|_| row.skip_reason.is_empty());
+        let asked = asked.map(|s| s.artifacts.clone()).unwrap_or_default();
+        let artifact = kept
+            .iter()
+            .find(|a| a.step_index == row.idx)
+            .map(|a| ArtifactView {
+                size: a.size,
+                sha256: a.sha256.clone(),
+                expires_at: app.artifacts.expires_at(a.created_at),
+            });
         steps.push(StepView {
+            artifacts: asked,
+            artifact,
             idx: row.idx,
             stage,
             on_failure,
@@ -808,22 +835,7 @@ pub async fn step_log(
         return Err(missing());
     }
     let file = logs::open(&app, id, idx).await?;
-    // 64 KiB at a time: a log of 10 MiB is never in memory whole.
-    let body = axum::body::Body::from_stream(futures_util::stream::unfold(file, |file| async {
-        use tokio::io::AsyncReadExt;
-        let mut file = file?;
-        let mut buf = vec![0u8; 64 * 1024];
-        match file.read(&mut buf).await {
-            Ok(n) if n > 0 => {
-                buf.truncate(n);
-                Some((
-                    Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)),
-                    Some(file),
-                ))
-            }
-            _ => None,
-        }
-    }));
+    let body = logs::stream(file);
     Ok((
         [
             (header::CONTENT_TYPE, "text/plain; charset=utf-8".to_owned()),

@@ -188,6 +188,9 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 
 ### Phase 3: secrets, roles, fork trust (L). Completes M2.
 
+Project secrets for steps are built. Environment secrets and fork approval are not. A box is
+ticked only once its check has passed.
+
 - [ ] After creating a secret, `strings` on the database file and on a backup shows no plaintext.
       No UI or API path returns a stored value.
 - [ ] A step that prints a secret shows `***` live and in the stored log, in each of these forms:
@@ -240,9 +243,9 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 
 ### Phase 4: deploy to end systems (L). Completes M3.
 
-- [ ] A build step lists `artifacts:`. The artifact is downloadable afterwards and the SHA-256
+- [x] A build step lists `artifacts:`. The artifact is downloadable afterwards and the SHA-256
       shown in the UI equals `sha256sum` of the download.
-- [ ] An upload whose digest does not match, or that exceeds the size cap, is rejected.
+- [x] An upload whose digest does not match, or that exceeds the size cap, is rejected.
 - [ ] A shell runner is installed on a target host with a dedicated job user and assigned to an
       environment by an admin. It refuses to start if the job user is root.
 - [ ] Push to an allowed branch: the build runs on a container runner, then the deploy runs on

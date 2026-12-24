@@ -22,6 +22,9 @@ const MAX_PATTERN: usize = 200;
 const MAX_MATCH_WORK: usize = 50_000_000;
 /// What `when: {trigger}` takes: what started a run.
 pub const TRIGGERS: [&str; 4] = ["push", "tag", "pull_request", "manual"];
+const MAX_STEP_SECRETS: usize = 16;
+/// Paths one step may name under `artifacts:`.
+const MAX_ARTIFACTS: usize = 16;
 
 /// The step types the runner has built in (`uses:`), and the inputs each takes under `with:`.
 /// The image and the command of each are the runner's: `runner/native.rs`.
@@ -42,7 +45,7 @@ const SEVERITIES: [&str; 5] = ["UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"];
 pub struct Pipeline {
     /// Commits to fetch. `0` is the full history.
     pub depth: u32,
-    /// Directories, relative to the workspace, kept between runs of the project.
+    /// Directories, relative to the workspace, kept between runs of one ref.
     pub cache: Vec<String>,
     pub steps: Vec<Step>,
 }
@@ -79,6 +82,13 @@ pub struct Step {
     pub headers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "When::is_empty")]
     pub when: When,
+    /// Names of the project's secrets this step gets, each as a variable of the same name. The
+    /// values are never here: the server reads them when a runner takes the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<String>,
+    /// Files and directories of the workspace to keep when the step ends, `*` and `?` allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<String>,
 }
 
 /// When a step runs. Nothing given: in every run. Otherwise all that is given must hold, where
@@ -169,12 +179,14 @@ impl When {
 /// `*` in the pattern is any text (`/` too), the rest is itself. `kind` and `ref_name` are a
 /// run's. A pull request and a run started by hand are neither, so no limit names them.
 pub fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bool {
-    if !matches!(limit, "branch" | "tag") || limit != kind {
-        return false;
-    }
+    matches!(limit, "branch" | "tag") && limit == kind && wildcard(pattern, ref_name)
+}
+
+/// Whether `text` is the pattern, where `*` is any text (`/` too) and the rest is itself.
+pub fn wildcard(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = ref_name.strip_prefix(first) else {
+    let Some(mut rest) = text.strip_prefix(first) else {
         return false;
     };
     let Some(last) = parts.next_back() else {
@@ -316,6 +328,10 @@ struct RawStep {
     headers: Option<Spanned<BTreeMap<String, String>>>,
     #[serde(default, deserialize_with = "present")]
     when: Option<Spanned<RawWhen>>,
+    #[serde(default)]
+    secrets: Option<Spanned<Vec<Spanned<String>>>>,
+    #[serde(default)]
+    artifacts: Vec<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -449,6 +465,93 @@ pub fn valid_image(image: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"./:_-@".contains(&b))
 }
 
+/// Where an image comes from and what it names there, as Docker reads a reference.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ImageRef<'a> {
+    /// The host of the registry: `docker.io` for Docker Hub.
+    pub registry: &'a str,
+    /// The repository there: `library/node`, `acme/app`.
+    pub repository: String,
+    /// `""`, `:tag`, `@sha256:...` or both.
+    pub suffix: &'a str,
+}
+
+impl ImageRef<'_> {
+    /// The name with the registry written out.
+    pub fn full(&self) -> String {
+        format!("{}/{}{}", self.registry, self.repository, self.suffix)
+    }
+}
+
+/// Splits an image reference. `None` for one that is not plainly a registry's, which is given no
+/// login. It may refuse what Docker takes, never read another registry out of it than Docker.
+pub fn image_ref(image: &str) -> Option<ImageRef<'_>> {
+    let word = |b: u8| b.is_ascii_alphanumeric();
+    let named = match image.split_once('@') {
+        Some((named, digest)) => {
+            let (algorithm, hex) = digest.split_once(':')?;
+            let length = match algorithm {
+                "sha256" => 64,
+                "sha512" => 128,
+                _ => return None,
+            };
+            let lower = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            (hex.len() == length && hex.bytes().all(lower)).then_some(named)?
+        }
+        None => image,
+    };
+    // A `:` after the last `/` starts the tag; before it, it is the registry's port.
+    let name = match named.rfind(':') {
+        Some(at) if !named[at..].contains('/') => {
+            let tag = &named[at + 1..];
+            let fine = |b: u8| word(b) || b"_.-".contains(&b);
+            let started = tag.bytes().next().is_some_and(|b| word(b) || b == b'_');
+            (started && tag.len() <= 128 && tag.bytes().all(fine)).then_some(&named[..at])?
+        }
+        _ => named,
+    };
+    let suffix = &image[name.len()..];
+    let (registry, path) = match name.split_once('/') {
+        Some((first, rest)) if first == "localhost" || first.contains(['.', ':']) => (first, rest),
+        // Docker takes a first part with a capital for a host too. It is none we would know.
+        Some((first, _)) if first.bytes().any(|b| b.is_ascii_uppercase()) => return None,
+        _ => ("docker.io", name),
+    };
+    let registry = match registry {
+        "index.docker.io" => "docker.io",
+        other => other,
+    };
+    let (host, port) = registry
+        .split_once(':')
+        .map_or((registry, None), |(host, port)| (host, Some(port)));
+    let label = |l: &str| {
+        !l.is_empty()
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes().all(|b| word(b) || b == b'-')
+    };
+    let digits = |p: &str| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    let part = |p: &str| {
+        p.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && p.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && p.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+    };
+    if !host.split('.').all(label) || !port.is_none_or(digits) || !path.split('/').all(part) {
+        return None;
+    }
+    let repository = if registry == "docker.io" && !path.contains('/') {
+        format!("library/{path}")
+    } else {
+        path.to_owned()
+    };
+    Some(ImageRef {
+        registry,
+        repository,
+        suffix,
+    })
+}
+
 fn valid_cache_path(path: &str) -> bool {
     path.len() <= 128
         && path.split('/').all(|part| {
@@ -457,6 +560,40 @@ fn valid_cache_path(path: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
         })
+}
+
+/// Why a name cannot be a secret's. It becomes a variable of the step, so it may not take the
+/// place of one that the runner or a shell relies on.
+pub fn secret_name(name: &str) -> Result<(), &'static str> {
+    let shape = (1..=64).contains(&name.len())
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    if !shape {
+        return Err("a secret's name is A-Z 0-9 _, at most 64, and starts with no digit");
+    }
+    let reserved = ["CI", "PATH", "HOME"].contains(&name)
+        || ["FLOWGRID_", "FG_", "GIT_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix));
+    if reserved {
+        return Err("CI, PATH, HOME and names starting FLOWGRID_, FG_ or GIT_ are reserved");
+    }
+    Ok(())
+}
+
+/// A path below the workspace to keep, with a trailing `/` taken off. `None`: not one. The
+/// runner looks again at what it finds there: this says nothing about links.
+fn artifact_path(path: &str) -> Option<&str> {
+    let path = path.strip_suffix('/').unwrap_or(path);
+    let fine = path.len() <= 200
+        && !path.starts_with('-')
+        && !path.chars().any(char::is_control)
+        && path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".." | ".git"));
+    fine.then_some(path)
 }
 
 /// A file of the repository, and nothing a program could take for one of its options.
@@ -712,6 +849,24 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             None => When::default(),
             Some(node) => read_when(node).map_err(|e| e.of(i, "when"))?,
         };
+        let mut secrets: Vec<String> = Vec::new();
+        if let Some(list) = step.secrets {
+            if !matches!(uses, "" | "browser-test") {
+                let message = "secrets: only for a script step or uses: browser-test";
+                return Err(at(&list, message).of(i, "secrets"));
+            }
+            if list.value.len() > MAX_STEP_SECRETS {
+                return Err(at(&list, "secrets: at most 16 in a step").of(i, "secrets"));
+            }
+            for name in &list.value {
+                secret_name(&name.value)
+                    .map_err(|m| at(name, format!("secrets: {m}")).of(i, "secrets"))?;
+                if secrets.contains(&name.value) {
+                    return Err(at(name, "secrets: each name once").of(i, "secrets"));
+                }
+                secrets.push(name.value.clone());
+            }
+        }
         let timeout_secs = match &step.timeout {
             None => None,
             Some(t) => match seconds(&t.value) {
@@ -726,6 +881,18 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
                 some => some,
             },
         };
+        if let Some(path) = step.artifacts.get(MAX_ARTIFACTS) {
+            return Err(at(path, "artifacts: at most 16 paths").of(i, "artifacts"));
+        }
+        let mut artifacts = Vec::new();
+        for path in &step.artifacts {
+            let Some(clean) = artifact_path(&path.value) else {
+                let message =
+                    "artifacts: a relative path, none of its parts \".\", \"..\" or \".git\"";
+                return Err(at(path, message).of(i, "artifacts"));
+            };
+            artifacts.push(clean.to_owned());
+        }
         steps.push(Step {
             name: step.name.value,
             image: step.image.map(|v| v.value).unwrap_or_default(),
@@ -737,6 +904,8 @@ pub fn parse(source: &[u8], max_timeout: u64) -> Result<Pipeline, Error> {
             with,
             headers: step.headers.map(|v| v.value).unwrap_or_default(),
             when,
+            secrets,
+            artifacts,
         });
     }
     if let Some(path) = raw.cache.get(MAX_CACHE) {
@@ -1116,6 +1285,83 @@ mod tests {
     }
 
     #[test]
+    fn a_step_lists_the_secrets_it_gets_by_name() {
+        let of = |step: &str| parse(format!("steps:\n  - name: a\n    {step}\n").as_bytes(), 1);
+        let script = "image: alpine\n    run: x\n    secrets: [NPM_TOKEN, _K2]";
+        assert_eq!(of(script).unwrap().steps[0].secrets, ["NPM_TOKEN", "_K2"]);
+        of("uses: browser-test\n    with: {version: 1.56.1}\n    secrets: [A]").unwrap();
+        let many: Vec<String> = (0..17).map(|i| format!("S{i}")).collect();
+        for (list, text) in [
+            ("[npm_token]", "A-Z 0-9 _"),
+            ("[1ABC]", "A-Z 0-9 _"),
+            ("['A B']", "A-Z 0-9 _"),
+            ("[CI]", "reserved"),
+            ("[PATH]", "reserved"),
+            ("[HOME]", "reserved"),
+            ("[FLOWGRID_RUN_URL]", "reserved"),
+            ("[FG_KEY]", "reserved"),
+            ("[GIT_DIR]", "reserved"),
+            ("[A, A]", "once"),
+            (&format!("[{}]", many.join(", ")), "at most 16"),
+            ("A", ""),
+        ] {
+            let error = of(&format!("image: alpine\n    run: x\n    secrets: {list}")).unwrap_err();
+            assert!(error.message.contains(text), "{list}: {error}");
+            assert_eq!(error.line, 5, "{list}: {error}");
+        }
+        let error = of("uses: secret-scan\n    secrets: [A]").unwrap_err();
+        assert_eq!((error.step, error.field), (Some(0), Some("secrets")));
+    }
+
+    #[test]
+    fn artifacts_stay_inside_the_workspace() {
+        let one = |list: &str| {
+            let file = format!(
+                "steps:\n  - name: a\n    image: alpine\n    run: x\n    artifacts: {list}\n"
+            );
+            parse(file.as_bytes(), 1)
+        };
+        let parsed = one("[dist/, 'target/release/app', '*.log', 'my reports', .cache]").unwrap();
+        assert_eq!(
+            parsed.steps[0].artifacts,
+            [
+                "dist",
+                "target/release/app",
+                "*.log",
+                "my reports",
+                ".cache"
+            ]
+        );
+        // A built-in step keeps files too.
+        let file = "steps: [{name: a, uses: secret-scan, artifacts: [report]}]";
+        let parsed = parse(file.as_bytes(), 1).unwrap();
+        assert_eq!(parsed.steps[0].artifacts, ["report"]);
+        for bad in [
+            "['']",
+            "[.]",
+            "[/etc/passwd]",
+            "[../x]",
+            "[a/../../x]",
+            "[a//b]",
+            "[./dist]",
+            "[.git]",
+            "[sub/.git/config]",
+            "[-rf]",
+            "[\"a\\nb\"]",
+        ] {
+            let error = one(bad).unwrap_err();
+            assert_eq!(
+                (error.line, error.step, error.field),
+                (5, Some(0), Some("artifacts")),
+                "{bad}: {error}"
+            );
+        }
+        let many = format!("[{}]", "a, ".repeat(MAX_ARTIFACTS + 1));
+        assert!(one(&many).unwrap_err().message.contains("at most 16"));
+        assert!(one("dist").is_err(), "a list, not a word");
+    }
+
+    #[test]
     fn refusals_name_the_line() {
         let step = "steps:\n  - name: a\n    image: alpine\n    run: x\n";
         for (file, line, text) in [
@@ -1163,5 +1409,54 @@ mod tests {
         }
         assert_eq!(parse(b"steps:\n\xff", 1).unwrap_err().line, 2);
         assert!(parse(&[b'['; 60000], 1).is_err());
+    }
+
+    #[test]
+    fn an_image_names_the_registry_docker_would_ask() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        for (image, full) in [
+            ("node", "docker.io/library/node"),
+            ("node:24", "docker.io/library/node:24"),
+            ("acme/x", "docker.io/acme/x"),
+            ("index.docker.io/acme/x", "docker.io/acme/x"),
+            ("index.docker.io/node", "docker.io/library/node"),
+            ("docker.io/node", "docker.io/library/node"),
+            ("ghcr.io/acme/app:v1.2", "ghcr.io/acme/app:v1.2"),
+            ("localhost/x", "localhost/x"),
+            ("localhost:5000/x:1", "localhost:5000/x:1"),
+            // No `/`: a name of Docker Hub with a tag, not a host with a port.
+            ("localhost:5000", "docker.io/library/localhost:5000"),
+            ("GHCR.IO/acme/app", "GHCR.IO/acme/app"),
+            ("ghcr.io.example.com/a/b", "ghcr.io.example.com/a/b"),
+        ] {
+            assert_eq!(
+                image_ref(image).map(|r| r.full()).as_deref(),
+                Some(full),
+                "{image}"
+            );
+        }
+        let pinned = format!("ghcr.io/acme/app:1@{digest}");
+        let found = image_ref(&pinned).unwrap();
+        assert_eq!(found.repository, "acme/app");
+        assert_eq!(found.suffix, format!(":1@{digest}"));
+        assert_eq!(found.full(), pinned);
+        let short = "ghcr.io/a@sha256:abc";
+        for image in [
+            "",
+            "Node",
+            "Acme/x",
+            "ghcr.io/",
+            "ghcr.io//a",
+            "ghcr.io/Acme/x",
+            "ghcr.io/a/../b",
+            "ghcr.io/a:",
+            "ghcr.io/a:-x",
+            "-a.io/x",
+            "a.io:x/y",
+            "ghcr.io/a@sha1:abc",
+            short,
+        ] {
+            assert_eq!(image_ref(image), None, "{image}");
+        }
     }
 }

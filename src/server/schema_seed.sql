@@ -45,6 +45,15 @@ INSERT INTO project_refs (project_id, kind, ref_name, sha) VALUES
   (2, 'pr', '7', 'cccccccccccccccccccccccccccccccccccccccc');
 INSERT INTO members (user_id, project_id, role) VALUES (2, 1, 'maintainer'), (2, 2, 'viewer');
 
+INSERT INTO project_secrets (id, project_id, name, value, updated_at, updated_by_user_id)
+  VALUES (1, 2, 'DEPLOY_KEY', x'00', 1700000000, 2);
+INSERT INTO project_secret_refs (project_secret_id, kind, pattern) VALUES (1, 'branch', 'main'), (1, 'tag', 'v*');
+
+INSERT INTO registry_logins (id, registry, username, password, updated_at, updated_by_user_id)
+  VALUES (1, 'ghcr.io', 'acme-bot', x'00', 1700000000, 1), (2, 'docker.io', 'acme', x'00', 1700000000, 2);
+INSERT INTO registry_grants (project_id, registry, registry_login_id, pull)
+  VALUES (1, 'ghcr.io', 1, 'acme/*'), (2, 'ghcr.io', 1, 'acme/app'), (2, 'docker.io', 2, '*');
+
 INSERT INTO runners (id, name, capacity, credential_hash, protocol_version, restricted, last_seen_at)
   VALUES (1, 'build-01', 2, 'credential-hash-1', 2, 1, 1700000200);
 INSERT INTO runner_labels (runner_id, label) VALUES (1, 'linux'), (1, 'arm64'), (1, 'gpu');
@@ -61,6 +70,8 @@ INSERT INTO runs (id, project_id, number, state, kind, ref_name, branch, sha, cr
 INSERT INTO runs (id, project_id, number, state, created_at, available_at) VALUES (3, 1, 2, 'queued', 1700000060, 1700000070);
 INSERT INTO steps (run_id, step_index, name, state, exit_code) VALUES
   (1, 0, 'checkout', 'success', 0), (1, 1, 'build', 'running', NULL), (2, 0, 'checkout', 'success', 0);
+INSERT INTO artifacts (id, run_id, step_index, name, sha256, size, created_at) VALUES
+  (1, 1, 1, 'build', '0000000000000000000000000000000000000000000000000000000000000000', 10, 1700000100);
 
 INSERT INTO api_tokens (id, user_id, name, public_id, secret_hash, scope, all_projects, expires_at, created_at, last_used_at, last_used_address)
   VALUES (1, 2, 'ci script', 'abcdefghijkl', '0000000000000000000000000000000000000000000000000000000000000000',

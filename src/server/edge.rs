@@ -8,7 +8,7 @@ use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// A network, such as `10.0.0.0/8` or `::1/128`: the proxies whose `X-Forwarded-For` is believed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +97,16 @@ pub struct Limits {
     /// All of a request's body, from the moment the request is taken up. A body that is slow to
     /// arrive holds a task and its buffer until it is done or this is over.
     pub body: Duration,
+    /// The same for a runner's upload of kept files, which is much larger than any other body.
+    pub upload: Duration,
     /// Requests being served at once. A request over it is answered 503 at once, not queued.
     pub in_flight: Arc<Semaphore>,
+    /// Of those, the ones whose body is still on its way from a caller not yet known: anyone can
+    /// make the server wait for one, so they may not take every place. Over it: 503.
+    // ponytail: one pool for all addresses, so one address can still fill it and hold up other
+    // writes and webhooks. A count per client address if that happens; a proxy that buffers
+    // bodies, as nginx does, stops it today.
+    pub arriving: Arc<Semaphore>,
     /// Open log streams (server-sent events). They last, so they are counted apart.
     pub streams: Arc<Semaphore>,
     /// Whole logs being redacted for an agent. Each costs a core and several times its size in
@@ -108,9 +116,13 @@ pub struct Limits {
 
 /// A 30 s body is a log chunk of 256 KiB at 70 kbit/s, or a webhook of 1 MiB at 280 kbit/s.
 const BODY_SECS: u64 = 30;
+/// 100 MiB, the largest upload by default, at 1.4 Mbit/s.
+const UPLOAD_SECS: u64 = 600;
 /// A Flowgrid for a team answers a few requests a second; this is what a mistake or an attack
 /// takes before the server says "busy" instead of running out of memory or file descriptors.
 const IN_FLIGHT: usize = 512;
+/// Half: the other half stays for reads and for runners, whatever arrives.
+const ARRIVING: usize = IN_FLIGHT / 2;
 const STREAMS: usize = 256;
 const REDACTING: usize = 2;
 
@@ -118,30 +130,33 @@ impl Default for Limits {
     fn default() -> Self {
         Limits {
             body: Duration::from_secs(BODY_SECS),
+            upload: Duration::from_secs(UPLOAD_SECS),
             in_flight: Arc::new(Semaphore::new(IN_FLIGHT)),
+            arriving: Arc::new(Semaphore::new(ARRIVING)),
             streams: Arc::new(Semaphore::new(STREAMS)),
             redacting: Arc::new(Semaphore::new(REDACTING)),
         }
     }
 }
 
-/// `body`, ending in a `TimedOut` error if it has not arrived within `within` of now.
-pub fn bounded(body: Body, within: Duration) -> Body {
+/// `body`, ending in a `TimedOut` error if it has not arrived within `within` of now. `hold`
+/// is let go when all of it has arrived, or when it is dropped.
+pub fn bounded(body: Body, within: Duration, hold: Option<OwnedSemaphorePermit>) -> Body {
     let deadline = tokio::time::Instant::now() + within;
     // `true`: the error was given, and that is the end.
-    let source = (body.into_data_stream(), false);
+    let source = (body.into_data_stream(), false, hold);
     Body::from_stream(futures_util::stream::unfold(
         source,
-        move |(mut data, over)| async move {
+        move |(mut data, over, hold)| async move {
             if over {
                 return None;
             }
             match tokio::time::timeout_at(deadline, data.next()).await {
-                Ok(Some(chunk)) => Some((chunk, (data, false))),
+                Ok(Some(chunk)) => Some((chunk, (data, false, hold))),
                 Ok(None) => None,
                 Err(_) => {
                     let late = std::io::Error::from(std::io::ErrorKind::TimedOut);
-                    Some((Err(axum::Error::new(late)), (data, true)))
+                    Some((Err(axum::Error::new(late)), (data, true, hold)))
                 }
             }
         },
@@ -286,13 +301,13 @@ mod tests {
                 std::future::pending().await
             }
         }));
-        let body = bounded(stalled, Duration::from_millis(200));
+        let body = bounded(stalled, Duration::from_millis(200), None);
         let began = tokio::time::Instant::now();
         let error = axum::body::to_bytes(body, 1024).await.unwrap_err();
         assert!(timed_out(&error), "{error}");
         assert!(began.elapsed() < Duration::from_secs(5));
         // A body that arrives in time is untouched.
-        let body = bounded(Body::from("hello"), Duration::from_secs(5));
+        let body = bounded(Body::from("hello"), Duration::from_secs(5), None);
         let bytes = axum::body::to_bytes(body, 1024).await.unwrap();
         assert_eq!(bytes.as_ref(), b"hello");
     }

@@ -1,21 +1,28 @@
 //! The container executor: a network and a workspace volume per run, a container per step.
 
-use super::{Refused, RunOptions, Server, clone, native};
-use crate::protocol::{Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, State, StepReport};
+use super::{Refused, RunOptions, Server, archive, clone, keep, native};
+use crate::mask::{self, Masker};
+use crate::protocol::{
+    ARTIFACT_ENTRIES, Finish, Job, LOG_CAP, LOG_CHUNK, LogReply, Login, State, StepReport,
+};
 use anyhow::{Context, bail};
 use bollard::Docker;
+use bollard::auth::DockerCredentials;
+use bollard::container::LogOutput;
 use bollard::models::{
     ContainerCreateBody, HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
     NetworkCreateRequest, VolumeCreateRequest,
 };
 use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ListContainersOptionsBuilder,
-    ListNetworksOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+    AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
+    ListContainersOptionsBuilder, ListNetworksOptionsBuilder, ListVolumesOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+    WaitContainerOptions,
 };
 use futures_util::{StreamExt, TryStreamExt};
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -26,7 +33,9 @@ const RUNNER_LABEL: &str = "flowgrid.runner";
 const RUN_LABEL: &str = "flowgrid.run";
 /// Caches outlive runs, so they do not carry [`RUNNER_LABEL`].
 const CACHE_LABEL: &str = "flowgrid.cache";
-
+/// Cache volumes a runner keeps of one project: past it, those unused the longest go.
+// ponytail: a count, not bytes: a cache has no size limit.
+const MAX_CACHES: usize = 32;
 pub struct Executor {
     docker: Docker,
     /// Value of the label that marks what this runner created, and may remove.
@@ -40,17 +49,37 @@ pub struct Executor {
     subnets: Vec<String>,
     memory: i64,
     nano_cpus: i64,
+    /// Where a step's kept files wait to be uploaded, and when each cache was last used.
+    data_dir: PathBuf,
+    /// The cache volumes that the runs under way use, by run.
+    in_use: tokio::sync::Mutex<Vec<(i64, String)>>,
 }
 
 /// A step's output on its way to the server. Kept until the server has it.
-struct Log {
+struct Log<'a> {
     path: String,
+    /// Masked: offsets count these bytes, not what the step printed.
     bytes: Vec<u8>,
     sent: usize,
+    masker: &'a Masker,
+    stream: mask::Stream,
 }
 
-impl Log {
+impl Log<'_> {
     fn push(&mut self, data: &[u8]) {
+        let mut masked = Vec::new();
+        self.masker.push(&mut self.stream, data, &mut masked);
+        self.keep(&masked);
+    }
+
+    /// The step is over: what was held back as the start of a secret goes too.
+    fn end(&mut self) {
+        let mut masked = Vec::new();
+        self.masker.end(&mut self.stream, &mut masked);
+        self.keep(&masked);
+    }
+
+    fn keep(&mut self, data: &[u8]) {
         let cap = LOG_CAP as usize;
         // One byte past the cap is kept, so that the server sees it and marks the cut.
         let room = (cap + 1).saturating_sub(self.bytes.len());
@@ -78,6 +107,10 @@ impl Log {
     }
 }
 
+/// What the run page says when the server had no room for a step's files.
+const NOT_KEPT: &str = "Files this run was to keep were not: the server had no room for them. The \
+                        log of the step says why.";
+
 /// Sends until the server has it, however long the server is away.
 async fn deliver(
     server: &Server,
@@ -100,7 +133,27 @@ struct Scope {
     labels: HashMap<String, String>,
 }
 
-struct Container {
+/// What a failed pull with no login says beside the runtime's own words, when those are a
+/// registry's refusal.
+fn unsigned_hint(error: &str) -> &'static str {
+    let error = error.to_ascii_lowercase();
+    let refusals = [
+        "unauthorized",
+        "denied",
+        "authentication required",
+        "no basic auth",
+        "may require",
+    ];
+    if refusals.iter().any(|words| error.contains(words)) {
+        " (no registry login of this project covers this image, or this runner serves every \
+         project and is sent none: an administrator grants one, or limits the runner)"
+    } else {
+        ""
+    }
+}
+
+struct Container<'a> {
+    login: Option<&'a Login>,
     image: String,
     command: Vec<String>,
     env: Vec<String>,
@@ -143,6 +196,7 @@ impl Executor {
         // by the data directory as well.
         let dir = std::fs::canonicalize(&options.data_dir)?;
         let suffix = short_hash(dir.as_os_str().as_encoded_bytes());
+        keep::remove_stale(&dir);
         Ok(Self {
             docker,
             owner: format!("{runner_id}-{suffix}"),
@@ -156,6 +210,8 @@ impl Executor {
             },
             memory: i64::from(options.memory_mb) * 1024 * 1024,
             nano_cpus: i64::from(options.cpus) * 1_000_000_000,
+            data_dir: dir,
+            in_use: Default::default(),
         })
     }
 
@@ -216,32 +272,53 @@ impl Executor {
             .force(true)
             .v(true)
             .build();
-        if let Err(error) = self.docker.remove_container(id, Some(options)).await {
-            tracing::warn!(%error, id, "cannot remove container");
+        match self.docker.remove_container(id, Some(options)).await {
+            // Never made, or removed already.
+            Ok(())
+            | Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => {}
+            Err(error) => tracing::warn!(%error, id, "cannot remove container"),
         }
     }
 
     /// Runs the job and reports it. Nothing is left behind, whatever happens.
     pub async fn execute(&self, server: &Server, job: Job, mut cancel: watch::Receiver<bool>) {
         let run_id = job.run_id;
-        let outcome = self.steps(server, &job, &mut cancel).await;
+        // One for the whole run: a step may print what an earlier one saved.
+        let mut full = false;
+        let (masker, outcome) = match Masker::new(job.masked()) {
+            Ok(masker) => {
+                let outcome = self
+                    .steps(server, &job, &masker, &mut cancel, &mut full)
+                    .await;
+                (masker, outcome)
+            }
+            // Nothing runs that could not be masked.
+            Err(error) => (Masker::default(), Err(error.into())),
+        };
         if let Err(error) = self.remove_leftovers(Some(run_id)).await {
             tracing::error!(error = format!("{error:#}"), run_id, "cleanup failed");
         }
-        let finish = match outcome {
+        self.in_use.lock().await.retain(|(run, _)| *run != run_id);
+        let mut finish = match outcome {
             Ok(state) => Finish {
                 state,
                 error: String::new(),
             },
             Err(error) if error.downcast_ref::<Gone>().is_some() => return,
             Err(error) => {
-                tracing::warn!(error = format!("{error:#}"), run_id, "run failed");
+                let error = masker.text(&format!("{error:#}"));
+                tracing::warn!(error, run_id, "run failed");
                 Finish {
                     state: State::Failure,
-                    error: format!("{error:#}"),
+                    error,
                 }
             }
         };
+        if full {
+            finish.error = format!("{NOT_KEPT} {}", finish.error).trim_end().to_owned();
+        }
         let path = format!("runs/{run_id}/finish");
         if deliver(server, || server.post(&path).json(&finish))
             .await
@@ -251,11 +328,91 @@ impl Executor {
         }
     }
 
+    /// The volumes of the job's cache directories: one for each, of this runner, project and
+    /// ref. Then the project's volumes past [`MAX_CACHES`] are removed.
+    async fn caches<'a>(&self, job: &'a Job) -> anyhow::Result<Vec<(String, &'a String)>> {
+        let mut volumes = Vec::new();
+        if job.cache.is_empty() {
+            return Ok(volumes);
+        }
+        // Held to the end, so that no other run removes a volume while this one takes it.
+        let mut in_use = self.in_use.lock().await;
+        let used = self.data_dir.join("caches");
+        for path in &job.cache {
+            let name = cache_name(&self.owner, job.project_id, &job.cache_scope, path);
+            self.docker
+                .create_volume(VolumeCreateRequest {
+                    name: Some(name.clone()),
+                    labels: Some(HashMap::from([(
+                        CACHE_LABEL.to_owned(),
+                        self.owner.clone(),
+                    )])),
+                    ..Default::default()
+                })
+                .await
+                .context("cannot create a cache")?;
+            // The file's time says when the volume was last used.
+            if let Err(error) =
+                std::fs::create_dir_all(&used).and_then(|()| std::fs::write(used.join(&name), ""))
+            {
+                tracing::warn!(%error, %name, "cannot note that a cache was used");
+            }
+            in_use.push((job.run_id, name.clone()));
+            volumes.push((name, path));
+        }
+        if let Err(error) = self.trim_caches(job.project_id, &in_use).await {
+            tracing::warn!(error = format!("{error:#}"), "cannot remove old caches");
+        }
+        Ok(volumes)
+    }
+
+    /// Only volumes this runner made for this project, by name, and none that a run uses.
+    async fn trim_caches(&self, project: i64, in_use: &[(i64, String)]) -> anyhow::Result<()> {
+        let label = format!("{CACHE_LABEL}={}", self.owner);
+        let filters = HashMap::from([("label", vec![label])]);
+        let listed = self
+            .docker
+            .list_volumes(Some(
+                ListVolumesOptionsBuilder::new().filters(&filters).build(),
+            ))
+            .await?;
+        let prefix = format!("flowgrid-cache-{}-{project}-", self.owner);
+        let used = self.data_dir.join("caches");
+        // A volume never noted, as one of an earlier version, counts as the oldest.
+        let mut mine: Vec<_> = listed
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|volume| volume.name)
+            .filter(|name| name.starts_with(&prefix))
+            .map(|name| {
+                let at = std::fs::metadata(used.join(&name)).and_then(|m| m.modified());
+                (at.ok(), name)
+            })
+            .collect();
+        mine.sort();
+        let over = mine.len().saturating_sub(MAX_CACHES);
+        let idle = mine
+            .into_iter()
+            .filter(|(_, name)| !in_use.iter().any(|(_, held)| held == name));
+        for (_, name) in idle.take(over) {
+            let options = None::<bollard::query_parameters::RemoveVolumeOptions>;
+            match self.docker.remove_volume(&name, options).await {
+                Ok(()) => drop(std::fs::remove_file(used.join(&name))),
+                Err(error) => tracing::warn!(%error, %name, "cannot remove a cache"),
+            }
+        }
+        Ok(())
+    }
+
     async fn steps(
         &self,
         server: &Server,
         job: &Job,
+        masker: &Masker,
         cancel: &mut watch::Receiver<bool>,
+        // Set when the server had no room for a step's files.
+        full: &mut bool,
     ) -> anyhow::Result<State> {
         let name = format!("flowgrid-{}-{}", self.owner, job.run_id);
         let labels = HashMap::from([
@@ -273,34 +430,14 @@ impl Executor {
             .await
             .context("cannot create the run's workspace")?;
 
-        // One volume per project and directory, on this runner only.
-        let mut volumes = Vec::new();
-        for path in &job.cache {
-            let name = format!(
-                "flowgrid-cache-{}-{}-{}",
-                self.owner,
-                job.project_id,
-                short_hash(path.as_bytes())
-            );
-            self.docker
-                .create_volume(VolumeCreateRequest {
-                    name: Some(name.clone()),
-                    labels: Some(HashMap::from([(
-                        CACHE_LABEL.to_owned(),
-                        self.owner.clone(),
-                    )])),
-                    ..Default::default()
-                })
-                .await
-                .context("cannot create a cache")?;
-            volumes.push((name, path));
-        }
+        let volumes = self.caches(job).await?;
 
         let mut env = clone::env();
         env.extend(clone::credential(&job.repo_url, &job.clone_token));
         // Without the checkout there is nothing to go on with.
         let mut on_failures = vec![String::new()];
         let mut containers = vec![anyhow::Ok(Container {
+            login: None,
             image: clone::IMAGE.to_owned(),
             command: clone::command(&job.repo_url, &job.commit, job.depth),
             env,
@@ -345,14 +482,22 @@ impl Executor {
                     std::env::var(name).ok()
                 })
             };
+            // A step the server refused does not start.
+            let built = match step.refused.as_str() {
+                "" => built,
+                why => Err(anyhow::anyhow!("{why}")),
+            };
             // A step this runner cannot build fails as that step, and `on_failure` applies.
             containers.push(built.map(|built| {
                 let caches = step_caches(&built.env, &volumes);
+                let secrets = step.secrets.iter();
+                let secrets = secrets.map(|secret| format!("{}={}", secret.name, secret.value));
                 Container {
+                    login: step.login.as_ref(),
                     image: built.image,
                     command: built.command,
                     // Last, so that nothing of the run's can stand in for them.
-                    env: env.into_iter().chain(built.env).collect(),
+                    env: env.into_iter().chain(built.env).chain(secrets).collect(),
                     caches,
                     timeout: step.timeout_secs.map_or(self.step_timeout, |s| {
                         self.step_timeout.min(Duration::from_secs(s))
@@ -378,16 +523,27 @@ impl Executor {
                 path: format!("{path}/log"),
                 bytes: Vec::new(),
                 sent: 0,
+                masker,
+                stream: mask::Stream::default(),
             };
             let step_name = format!("{}-{idx}", scope.name);
+            // The checkout keeps nothing.
+            let paths = idx
+                .checked_sub(1)
+                .and_then(|i| job.steps.get(i))
+                .map_or(&[][..], |step| &step.artifacts);
+            let mut caches = Vec::new();
             let result = match container {
                 Ok(container) => {
+                    if !paths.is_empty() {
+                        caches.clone_from(&container.caches);
+                    }
                     self.step(server, &step_name, &scope, container, &mut log, cancel)
                         .await
                 }
                 Err(error) => Err(error),
             };
-            let (state, exit_code) = match &result {
+            let (mut state, mut exit_code) = match &result {
                 Err(error) if error.downcast_ref::<Gone>().is_some() => return Err(Gone.into()),
                 Ok(done) => *done,
                 Err(error) => {
@@ -396,6 +552,43 @@ impl Executor {
                     (State::Failure, None)
                 }
             };
+            // A failed step's files are kept too, such as its test report. These two states
+            // with no error mean that the step's container ran.
+            if !paths.is_empty()
+                && result.is_ok()
+                && matches!(state, State::Success | State::Failure)
+            {
+                let kept = Kept {
+                    name: format!("{step_name}-files"),
+                    step_path: &path,
+                    volume: &scope.name,
+                    caches,
+                    paths,
+                    max: job.artifact_max,
+                };
+                match self.keep(server, &scope, kept, &mut log, cancel).await {
+                    Ok(false) => {}
+                    Ok(true) => (state, exit_code) = (State::Cancelled, None),
+                    Err(error) if error.downcast_ref::<Gone>().is_some() => {
+                        return Err(Gone.into());
+                    }
+                    // A full server is not the step's failure.
+                    Err(error) if error.downcast_ref::<NoRoom>().is_some() => {
+                        log.push(format!("flowgrid: {error}\n").as_bytes());
+                        *full = true;
+                    }
+                    Err(error) => {
+                        log.push(
+                            format!("flowgrid: cannot keep the files: {error:#}\n").as_bytes(),
+                        );
+                        // What the step was to leave is part of what it was to do.
+                        if state == State::Success {
+                            (state, exit_code) = (State::Failure, None);
+                        }
+                    }
+                }
+            }
+            log.end();
             // The whole log arrives before the step is reported done.
             while !log.flush(server).await.map_err(|_| Gone)? {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -411,9 +604,6 @@ impl Executor {
         Ok(failed.unwrap_or(State::Success))
     }
 
-    /// A step's image must be pullable, so that a pipeline cannot run whatever happens to
-    /// be on the host, such as an image built there for another project. Only our pinned
-    /// clone image, or `--allow-local-images`, uses a local copy unasked.
     /// The daemon picks the addresses, unless the operator gave a range: then the first /28 of
     /// it that is free. The daemon refuses a taken one, so two runs never share a subnet.
     async fn create_network(&self, scope: &Scope) -> anyhow::Result<()> {
@@ -446,7 +636,12 @@ impl Executor {
         bail!("cannot create the run's network: every subnet of FLOWGRID_RUN_SUBNETS is in use")
     }
 
-    async fn pull(&self, image: &str) -> anyhow::Result<()> {
+    /// A step's image is pulled before the step, with the run's login or none. The pull is no
+    /// wall between the projects of one runner: what its daemon holds, a project it serves can
+    /// run, by digest or through a registry of its own that names the same content. So a login
+    /// goes only to a runner limited to named projects. Our pinned clone image, and with
+    /// `--allow-local-images` any image, is used from the daemon where it is there.
+    async fn pull(&self, image: &str, login: Option<&Login>) -> anyhow::Result<()> {
         if (self.allow_local_images || image == clone::IMAGE)
             && self
                 .docker
@@ -466,14 +661,39 @@ impl Executor {
         } else {
             format!("{image}:latest")
         };
+        let credentials = login.map(|login| DockerCredentials {
+            username: Some(login.username.clone()),
+            password: Some(login.password.clone()),
+            serveraddress: Some(login.registry.clone()),
+            ..Default::default()
+        });
+        let refused = |error: bollard::errors::Error| {
+            let hint = match login {
+                None => unsigned_hint(&error.to_string()),
+                Some(_) => "",
+            };
+            anyhow::Error::new(error).context(format!("cannot pull {image}{hint}"))
+        };
+        // Docker signs a mirror's requests with the same login as Docker Hub's.
+        if login.is_some_and(|login| login.registry == "docker.io")
+            && let Ok(info) = self.docker.info().await
+            && info
+                .registry_config
+                .and_then(|config| config.mirrors)
+                .is_some_and(|mirrors| !mirrors.is_empty())
+        {
+            tracing::warn!(
+                "this runner's daemon has a registry mirror, which with the classic image store is sent the Docker Hub login"
+            );
+        }
         let options = CreateImageOptionsBuilder::new()
             .from_image(&reference)
             .build();
         self.docker
-            .create_image(Some(options), None, None)
+            .create_image(Some(options), None, credentials)
             .try_collect::<Vec<_>>()
             .await
-            .with_context(|| format!("cannot pull {image}"))?;
+            .map_err(refused)?;
         Ok(())
     }
 
@@ -482,13 +702,13 @@ impl Executor {
         server: &Server,
         name: &str,
         scope: &Scope,
-        container: Container,
-        log: &mut Log,
+        container: Container<'_>,
+        log: &mut Log<'_>,
         cancel: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(State, Option<i64>)> {
         let deadline = Instant::now() + container.timeout;
         tokio::select! {
-            result = self.pull(&container.image) => result?,
+            result = self.pull(&container.image, container.login) => result?,
             () = cancelled(cancel) => return Ok((State::Cancelled, None)),
             () = tokio::time::sleep_until(deadline) => return Ok((State::TimedOut, None)),
         }
@@ -535,8 +755,23 @@ impl Executor {
         };
         let options = CreateContainerOptionsBuilder::new().name(name).build();
         self.docker.create_container(Some(options), body).await?;
-        self.docker.start_container(name, None).await?;
+        // However watching it ends, the container goes: one left running could change the
+        // workspace under the steps after it, and under the check before their files are packed.
+        let result = self.watch(server, name, deadline, log, cancel).await;
+        self.remove_container(name).await;
+        result
+    }
 
+    /// Starts a step's container and follows it to its end. The caller removes it.
+    async fn watch(
+        &self,
+        server: &Server,
+        name: &str,
+        deadline: Instant,
+        log: &mut Log<'_>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<(State, Option<i64>)> {
+        self.docker.start_container(name, None).await?;
         let options = LogsOptionsBuilder::new()
             .follow(true)
             .stdout(true)
@@ -583,7 +818,6 @@ impl Executor {
             .await?
             .state
             .and_then(|s| s.exit_code);
-        self.remove_container(name).await;
         let state = match stopping {
             Some(reason) => reason,
             None if exit_code == Some(0) => State::Success,
@@ -591,6 +825,225 @@ impl Executor {
         };
         Ok((state, exit_code))
     }
+}
+
+/// The files to keep of one step.
+struct Kept<'a> {
+    /// Of the container that packs them.
+    name: String,
+    step_path: &'a str,
+    /// The workspace volume.
+    volume: &'a str,
+    /// The step's cache volumes, so that a path inside one is found.
+    caches: Vec<(String, String)>,
+    paths: &'a [String],
+    max: u64,
+}
+
+impl Executor {
+    /// Packs and uploads the files a step named. `Ok(true)`: the run was cancelled meanwhile.
+    async fn keep(
+        &self,
+        server: &Server,
+        scope: &Scope,
+        kept: Kept<'_>,
+        log: &mut Log<'_>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<bool> {
+        log.push(b"flowgrid: keeping files\n");
+        if log.flush(server).await.is_err() {
+            bail!(Gone);
+        }
+        self.pull(clone::IMAGE, None).await?;
+        let result = tokio::select! {
+            result = self.pack_and_send(server, scope, &kept, log) => result.map(|()| false),
+            () = cancelled(cancel) => Ok(true),
+            () = tokio::time::sleep(keep::TRANSFER) => Err(anyhow::anyhow!(
+                "not done after {} seconds",
+                keep::TRANSFER.as_secs()
+            )),
+        };
+        self.remove_container(&kept.name).await;
+        // Left when the look at the caches was interrupted.
+        self.remove_container(&look(&kept.name)).await;
+        result
+    }
+
+    /// A container of our own to read what a step left: no network, no capabilities, no
+    /// environment of the run's, and everything it mounts read-only. The mounts are volumes and
+    /// where each goes.
+    async fn reader(
+        &self,
+        scope: &Scope,
+        name: &str,
+        command: Vec<String>,
+        mounts: Vec<(String, String)>,
+    ) -> anyhow::Result<()> {
+        let mounts = mounts
+            .into_iter()
+            .map(|(source, target)| Mount {
+                typ: Some(MountType::VOLUME),
+                source: Some(source),
+                target: Some(target),
+                read_only: Some(true),
+                ..Default::default()
+            })
+            .collect();
+        let mut command = command.into_iter();
+        let body = ContainerCreateBody {
+            image: Some(clone::IMAGE.to_owned()),
+            entrypoint: Some(command.by_ref().take(1).collect()),
+            cmd: Some(command.collect()),
+            working_dir: Some(WORKSPACE.to_owned()),
+            labels: Some(scope.labels.clone()),
+            host_config: Some(HostConfig {
+                privileged: Some(false),
+                runtime: self.runtime.clone(),
+                cap_drop: Some(vec!["ALL".to_owned()]),
+                security_opt: Some(vec!["no-new-privileges".to_owned()]),
+                network_mode: Some("none".to_owned()),
+                mounts: Some(mounts),
+                memory: Some(self.memory),
+                memory_swap: Some(self.memory),
+                nano_cpus: Some(self.nano_cpus),
+                pids_limit: Some(PIDS_LIMIT),
+                // The output is the archive: the daemon must not copy it to the host's disk.
+                log_config: Some(HostConfigLogConfig {
+                    typ: Some("none".to_owned()),
+                    config: None,
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::new().name(name).build();
+        self.docker.create_container(Some(options), body).await?;
+        Ok(())
+    }
+
+    /// Waits for a started container, and whether it succeeded.
+    async fn succeeded(&self, name: &str) -> anyhow::Result<bool> {
+        let exit = self
+            .docker
+            .wait_container(name, None::<WaitContainerOptions>)
+            .next()
+            .await;
+        match exit {
+            Some(Ok(done)) => Ok(done.status_code == 0),
+            Some(Err(bollard::errors::Error::DockerContainerWaitError { .. })) | None => Ok(false),
+            Some(Err(error)) => Err(error.into()),
+        }
+    }
+
+    /// The caches to mount for packing: all the step had, or none if the workspace could turn
+    /// the path of one into another directory of the packing container.
+    async fn safe_caches(
+        &self,
+        scope: &Scope,
+        kept: &Kept<'_>,
+        log: &mut Log<'_>,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let caches = outer(&kept.caches);
+        if caches.is_empty() {
+            return Ok(caches);
+        }
+        let dirs = caches.iter().filter_map(|(_, target)| {
+            let below = target.strip_prefix(WORKSPACE)?.strip_prefix('/')?;
+            Some(below.to_owned())
+        });
+        let name = look(&kept.name);
+        let workspace = vec![(kept.volume.to_owned(), WORKSPACE.to_owned())];
+        self.reader(scope, &name, keep::plain_dirs(dirs), workspace)
+            .await?;
+        let plain = async {
+            self.docker.start_container(&name, None).await?;
+            self.succeeded(&name).await
+        }
+        .await;
+        self.remove_container(&name).await;
+        if plain? {
+            return Ok(caches);
+        }
+        log.push(
+            b"flowgrid: a cache's path is not a plain directory: files in caches are not kept\n",
+        );
+        Ok(Vec::new())
+    }
+
+    async fn pack_and_send(
+        &self,
+        server: &Server,
+        scope: &Scope,
+        kept: &Kept<'_>,
+        log: &mut Log<'_>,
+    ) -> anyhow::Result<()> {
+        let mut mounts = vec![(kept.volume.to_owned(), WORKSPACE.to_owned())];
+        mounts.extend(self.safe_caches(scope, kept, log).await?);
+        let command = keep::command(ARTIFACT_ENTRIES, kept.max, kept.paths);
+        self.reader(scope, &kept.name, command, mounts).await?;
+        // Attached before the start, so that no output is missed.
+        let options = AttachContainerOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .stream(true)
+            .build();
+        let mut output = self
+            .docker
+            .attach_container(&kept.name, Some(options))
+            .await?
+            .output;
+        self.docker.start_container(&kept.name, None).await?;
+        let mut sink = keep::Sink::create(&self.data_dir, &kept.name, kept.max).await?;
+        while let Some(chunk) = output.next().await {
+            match chunk? {
+                LogOutput::StdOut { message } => sink.write(&message).await?,
+                other => log.push(&other.into_bytes()),
+            }
+        }
+        if !self.succeeded(&kept.name).await? {
+            bail!("packing failed");
+        }
+        let (file, size, sha256) = sink.close().await?;
+        // Nothing matched: there is no archive.
+        if size == 0 {
+            return Ok(());
+        }
+        // Read as whatever unpacks it will read it, before anything is sent.
+        let (read, limits) = (
+            file.to_owned(),
+            archive::Limits {
+                bytes: kept.max,
+                entries: ARTIFACT_ENTRIES,
+            },
+        );
+        tokio::task::spawn_blocking(move || archive::check(std::fs::File::open(read)?, limits))
+            .await??;
+        match keep::upload(server, kept.step_path, file, size, &sha256).await? {
+            keep::Sent::Kept => Ok(()),
+            keep::Sent::Not(why) => bail!("the server did not take them: {why}"),
+            keep::Sent::Full(why) => bail!(NoRoom(why)),
+            keep::Sent::Gone => bail!(Gone),
+        }
+    }
+}
+
+/// The name of the container that looks at the cache paths before `packer` mounts them.
+fn look(packer: &str) -> String {
+    format!("{packer}-look")
+}
+
+/// The caches that are not inside another: a nested one's path is read inside its parent's
+/// volume, which earlier runs wrote and which can hold a link there.
+fn outer(caches: &[(String, String)]) -> Vec<(String, String)> {
+    caches
+        .iter()
+        .filter(|(_, target)| {
+            !caches
+                .iter()
+                .any(|(_, other)| target.starts_with(&format!("{other}/")))
+        })
+        .cloned()
+        .collect()
 }
 
 /// A cache is a path the pipeline wrote, which a symlink can turn into /usr/local/bin. A step
@@ -628,11 +1081,22 @@ fn run_subnets(range: &str) -> anyhow::Result<Vec<String>> {
 }
 
 fn short_hash(data: &[u8]) -> String {
+    let mut hash = hex_sha256(data);
+    hash.truncate(8);
+    hash
+}
+
+fn hex_sha256(data: &[u8]) -> String {
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
-    digest.as_ref()[..4]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A cache volume is one ref's. All of the hash: whoever pushes chooses the ref's name, and
+/// must not find one that lands on another ref's volume.
+fn cache_name(owner: &str, project: i64, scope: &str, path: &str) -> String {
+    // Neither a ref's name nor a path holds a NUL.
+    let hash = hex_sha256(format!("{scope}\0{path}").as_bytes());
+    format!("flowgrid-cache-{owner}-{project}-{hash}")
 }
 
 /// The server no longer wants this run from us.
@@ -647,9 +1111,259 @@ impl std::fmt::Display for Gone {
 
 impl std::error::Error for Gone {}
 
+/// The server had no room for a step's files, and says why.
+#[derive(Debug)]
+struct NoRoom(String);
+
+impl std::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the files are not kept: {}", self.0)
+    }
+}
+
+impl std::error::Error for NoRoom {}
+
 #[cfg(test)]
 mod tests {
-    use super::{State, after, run_subnets, step_caches};
+    use super::{Container, Executor, Log, Scope, Server};
+    use super::{State, after, outer, run_subnets, step_caches};
+    use crate::mask::{self, Masker};
+    use crate::protocol::{Job, JobStep, Secret};
+    use axum::http::{Method, StatusCode, Uri};
+    use bollard::Docker;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    /// The daemon here is a stand-in that fails one call about a step's container, and notes
+    /// what it is asked to remove.
+    #[tokio::test]
+    async fn a_step_s_container_is_removed_however_the_daemon_fails_it() -> anyhow::Result<()> {
+        for failing in ["/start", "/logs", "/json", "nothing"] {
+            let removed = Arc::new(Mutex::new(Vec::new()));
+            let seen = removed.clone();
+            let daemon = axum::Router::new().fallback(move |method: Method, uri: Uri| {
+                let seen = seen.clone();
+                async move {
+                    let path = uri.path();
+                    if path.contains("/containers/") && path.ends_with(failing) {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, r#"{"message":"broken"}"#);
+                    }
+                    if method == Method::DELETE {
+                        let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                        seen.push(path.to_owned());
+                        (StatusCode::NO_CONTENT, "")
+                    } else if path.ends_with("/create") {
+                        (StatusCode::CREATED, r#"{"Id":"one","Warnings":[]}"#)
+                    } else if path.ends_with("/start") || path.ends_with("/logs") {
+                        (StatusCode::OK, "")
+                    } else {
+                        (StatusCode::OK, r#"{"State":{"ExitCode":0}}"#)
+                    }
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let address = format!("http://{}", listener.local_addr()?);
+            tokio::spawn(async move { axum::serve(listener, daemon).await });
+            let executor = Executor {
+                docker: Docker::connect_with_http(&address, 5, bollard::API_DEFAULT_VERSION)?,
+                owner: String::new(),
+                stop_grace: 1,
+                step_timeout: Duration::from_secs(60),
+                allow_local_images: true,
+                runtime: None,
+                subnets: Vec::new(),
+                memory: 0,
+                nano_cpus: 0,
+                data_dir: std::path::PathBuf::new(),
+                in_use: Default::default(),
+            };
+            // Never asked anything: there is no log to send.
+            let server = Server {
+                client: super::super::client(&address, None)?,
+                base: address,
+                credential: String::new(),
+            };
+            let scope = Scope {
+                name: String::new(),
+                labels: std::collections::HashMap::new(),
+            };
+            let container = Container {
+                login: None,
+                image: "image".to_owned(),
+                command: vec!["true".to_owned()],
+                env: Vec::new(),
+                caches: Vec::new(),
+                timeout: Duration::from_secs(60),
+            };
+            let masker = Masker::default();
+            let mut log = Log {
+                path: String::new(),
+                bytes: Vec::new(),
+                sent: 0,
+                masker: &masker,
+                stream: mask::Stream::default(),
+            };
+            let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+            let result = executor
+                .step(&server, "step", &scope, container, &mut log, &mut cancel)
+                .await;
+            assert_eq!(
+                result.is_ok(),
+                failing == "nothing",
+                "{failing}: {result:?}"
+            );
+            let removed = removed.lock().unwrap_or_else(PoisonError::into_inner);
+            assert!(
+                removed.len() == 1 && removed[0].ends_with("/containers/step"),
+                "{failing}: {removed:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The end of what a step said is held back while it could be the start of a secret, and the
+    /// lines about its kept files come after what it printed: the log ends only after those.
+    #[tokio::test]
+    async fn a_step_s_log_is_masked_and_whole_after_its_files() -> anyhow::Result<()> {
+        const TOKEN: &str = "not-a-real-token-value";
+        // Starts as the last line of the log ends.
+        const TAIL: &str = "tail\nnot-a-real-value";
+        let daemon = axum::Router::new().fallback(|method: Method, uri: Uri| async move {
+            let path = uri.path();
+            let (status, body) = if path.ends_with("/attach") {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"message":"broken-tail"}"#.into(),
+                )
+            } else if method == Method::DELETE || path.ends_with("/start") {
+                (StatusCode::NO_CONTENT, String::new())
+            } else if path.ends_with("/logs") {
+                let line = format!("printed {TOKEN}\n");
+                let mut frame = vec![1, 0, 0, 0];
+                frame.extend((line.len() as u32).to_be_bytes());
+                frame.extend(line.as_bytes());
+                (StatusCode::OK, String::from_utf8(frame).unwrap_or_default())
+            } else if path.ends_with("/networks/create") {
+                (StatusCode::CREATED, r#"{"Id":"one","Warning":""}"#.into())
+            } else if path.ends_with("/volumes/create") {
+                let volume =
+                    r#"{"Name":"v","Driver":"local","Mountpoint":"/","Labels":{},"Scope":"local","Options":{}}"#;
+                (StatusCode::CREATED, volume.into())
+            } else if path.ends_with("/containers/create") {
+                (StatusCode::CREATED, r#"{"Id":"one","Warnings":[]}"#.into())
+            } else if path.ends_with("/containers/json") || path.ends_with("/networks") {
+                (StatusCode::OK, "[]".into())
+            } else if path.ends_with("/volumes") {
+                (StatusCode::OK, "{}".into())
+            } else if path.contains("/containers/") {
+                (StatusCode::OK, r#"{"State":{"ExitCode":0}}"#.into())
+            } else {
+                (StatusCode::OK, "{}".into())
+            };
+            (status, body)
+        });
+        let stored = Arc::new(Mutex::new(Vec::new()));
+        let seen = stored.clone();
+        let api = axum::Router::new().fallback(move |uri: Uri, body: axum::body::Bytes| {
+            let seen = seen.clone();
+            async move {
+                // Every log is taken, and only step 1's is looked at.
+                let Some(offset) = uri.query().and_then(|q| q.strip_prefix("offset=")) else {
+                    return String::new();
+                };
+                let offset: usize = offset.parse().unwrap_or_default();
+                if uri.path().ends_with("/steps/1/log") {
+                    let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                    seen.extend_from_slice(&body);
+                }
+                format!(r#"{{"next":{}}}"#, offset + body.len())
+            }
+        });
+        let mut addresses = Vec::new();
+        for router in [daemon, api] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            addresses.push(format!("http://{}", listener.local_addr()?));
+            tokio::spawn(async move { axum::serve(listener, router).await });
+        }
+        let executor = Executor {
+            docker: Docker::connect_with_http(&addresses[0], 5, bollard::API_DEFAULT_VERSION)?,
+            owner: String::new(),
+            stop_grace: 1,
+            step_timeout: Duration::from_secs(60),
+            allow_local_images: true,
+            runtime: None,
+            subnets: Vec::new(),
+            memory: 0,
+            nano_cpus: 0,
+            data_dir: std::path::PathBuf::new(),
+            in_use: Default::default(),
+        };
+        let server = Server {
+            client: super::super::client(&addresses[1], None)?,
+            base: addresses[1].clone(),
+            credential: String::new(),
+        };
+        let secret = |name: &str, value: &str| Secret {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        };
+        let job = Job {
+            run_id: 1,
+            project_id: 1,
+            repo_url: "https://example.invalid/r".to_owned(),
+            commit: String::new(),
+            depth: 1,
+            clone_token: String::new(),
+            cache: Vec::new(),
+            cache_scope: String::new(),
+            env: Vec::new(),
+            artifact_max: 1 << 20,
+            steps: vec![JobStep {
+                image: "alpine".to_owned(),
+                script: "make".to_owned(),
+                timeout_secs: None,
+                on_failure: String::new(),
+                uses: String::new(),
+                with: Default::default(),
+                headers: Default::default(),
+                artifacts: vec!["dist".to_owned()],
+                secrets: vec![secret("TOKEN", TOKEN), secret("TAIL", TAIL)],
+                refused: String::new(),
+                login: None,
+            }],
+        };
+        let (_sender, cancel) = tokio::sync::watch::channel(false);
+        // A log the server does not get is sent again and again: do not wait for ever.
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            executor.execute(&server, job, cancel),
+        )
+        .await?;
+        let stored = stored.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(
+            String::from_utf8_lossy(&stored),
+            "printed ***\nflowgrid: keeping files\nflowgrid: cannot keep the files: Docker \
+             responded with status code 500: broken-tail\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_cache_inside_another_is_not_mounted_for_packing() {
+        let at = |path: &str| (path.to_owned(), format!("/workspace/{path}"));
+        assert_eq!(
+            outer(&[at("a/b"), at("a"), at("a-c"), at("d/e")]),
+            [at("a"), at("a-c"), at("d/e")]
+        );
+    }
+
+    #[test]
+    fn a_refusal_without_a_login_says_so() {
+        for error in ["unauthorized", "denied: denied", "pull access denied for x"] {
+            assert!(!super::unsigned_hint(error).is_empty(), "{error}");
+        }
+        assert!(super::unsigned_hint("manifest unknown").is_empty());
+    }
 
     #[test]
     fn a_step_with_its_own_key_gets_no_cache() {
@@ -667,6 +1381,96 @@ mod tests {
             "a step with its own env (zscan, qa-sephire) mounts none, \
              so a symlink in a cache cannot shadow a program it runs"
         );
+    }
+
+    /// A volume's name is one ref's, and of a project's volumes only so many are kept: the
+    /// least used go, never one a run holds, never another project's.
+    #[tokio::test]
+    async fn a_cache_is_one_ref_s_and_a_project_keeps_only_so_many() -> anyhow::Result<()> {
+        let name = |scope| super::cache_name("1-ab", 7, scope, "target");
+        assert_ne!(name("branch main"), name("branch evil"));
+        assert_ne!(name("branch main"), name("tag main"));
+        assert_eq!(name("branch main"), name("branch main"));
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/test-data/caches-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("caches"))?;
+        // One of an earlier version, never noted, then `old-0` the longest unused. One of
+        // project 71, which is not project 7.
+        let mine = |n: &str| format!("flowgrid-cache-1-ab-7-{n}");
+        let other = "flowgrid-cache-1-ab-71-old".to_owned();
+        let mut listed = vec![other, mine("earlier"), mine("held")];
+        for i in 0..super::MAX_CACHES {
+            listed.push(mine(&format!("old-{i}")));
+        }
+        for (age, volume) in listed
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| **v != mine("earlier"))
+        {
+            let file = std::fs::File::create(dir.join("caches").join(volume))?;
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(age as u64))?;
+        }
+        listed.push(name("branch main"));
+        let volumes: Vec<_> = listed
+            .iter()
+            .map(|name| {
+                serde_json::json!({"Name": name, "Driver": "local", "Mountpoint": "/",
+                "Labels": {}, "Scope": "local", "Options": {}})
+            })
+            .collect();
+        let removed = Arc::new(Mutex::new(Vec::new()));
+        let seen = removed.clone();
+        let daemon = axum::Router::new().fallback(move |method: Method, uri: Uri| {
+            let (seen, volumes) = (seen.clone(), volumes.clone());
+            async move {
+                let path = uri.path();
+                if method == Method::DELETE {
+                    let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+                    seen.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(name);
+                    (StatusCode::NO_CONTENT, String::new())
+                } else if path.ends_with("/create") {
+                    let made = serde_json::json!({"Name": "v", "Driver": "local",
+                        "Mountpoint": "/", "Labels": {}, "Scope": "local", "Options": {}});
+                    (StatusCode::CREATED, made.to_string())
+                } else {
+                    let list = serde_json::json!({"Volumes": volumes, "Warnings": []});
+                    (StatusCode::OK, list.to_string())
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move { axum::serve(listener, daemon).await });
+        let executor = Executor {
+            docker: Docker::connect_with_http(&address, 5, bollard::API_DEFAULT_VERSION)?,
+            owner: "1-ab".to_owned(),
+            stop_grace: 1,
+            step_timeout: Duration::from_secs(60),
+            allow_local_images: true,
+            runtime: None,
+            subnets: Vec::new(),
+            memory: 0,
+            nano_cpus: 0,
+            data_dir: dir.clone(),
+            in_use: tokio::sync::Mutex::new(vec![(2, mine("held"))]),
+        };
+        let job: Job = serde_json::from_value(serde_json::json!({
+            "run_id": 1, "project_id": 7, "repo_url": "", "commit": "", "depth": 1,
+            "clone_token": "", "cache": ["target"], "cache_scope": "branch main",
+            "env": [], "steps": [],
+        }))?;
+        let got = executor.caches(&job).await?;
+        assert_eq!(got[0].0, name("branch main"));
+        // MAX_CACHES + 3 of project 7: the run's own, `held` and the old ones.
+        assert_eq!(
+            *removed.lock().unwrap_or_else(PoisonError::into_inner),
+            [mine("earlier"), mine("old-0"), mine("old-1")]
+        );
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

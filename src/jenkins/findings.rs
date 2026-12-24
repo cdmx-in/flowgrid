@@ -326,8 +326,8 @@ fn words(name: &str) -> Words {
         ),
         "credentials_binding" => (
             "Uses Jenkins credentials",
-            "The job binds Jenkins credentials ({arg}): {detail}. Jenkins never gives out the secret values, so they cannot be imported, and Flowgrid steps cannot receive secrets yet.",
-            "Create the secrets in Flowgrid by hand and rotate them while you are at it. Until step secrets exist (Phase 3) the build needs another way to reach them.",
+            "The job binds Jenkins credentials ({arg}): {detail}. Jenkins never gives out the secret values, so they cannot be imported.",
+            "Create the secrets in Flowgrid by hand, rotate them while you are at it, and list them in `secrets:` on the steps that need them.",
         ),
         "scm_credentials" => (
             "Repository needs credentials",
@@ -416,8 +416,8 @@ fn words(name: &str) -> Words {
         ),
         "artifacts_not_supported_yet" => (
             "Archived artifacts",
-            "The job keeps files from the build ({detail}). Flowgrid's artifacts are not built yet.",
-            "Planned for Phase 4: a list of paths, with a checksum.",
+            "The job keeps files from the build ({detail}). The draft does not keep them.",
+            "Add `artifacts:` with those paths to the step that makes them. A directory is kept with everything in it.",
         ),
         "test_reports_not_supported" => (
             "Test reports",

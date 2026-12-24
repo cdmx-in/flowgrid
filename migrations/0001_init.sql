@@ -187,6 +187,9 @@ CREATE TABLE projects (
   source_kind TEXT NOT NULL DEFAULT 'url' CHECK (source_kind IN ('url', 'github', 'bitbucket')),
   -- Whether the AI assistant may be asked about this project's runs. An admin can switch it off.
   ai_allowed INTEGER NOT NULL DEFAULT 1 CHECK (ai_allowed IN (0, 1)),
+  -- The forge's default branch, as the poller last saw it: its newest kept files are not pushed
+  -- out by another ref's. '': not known, or a project by URL.
+  default_branch TEXT NOT NULL DEFAULT '',
   UNIQUE (id, source_kind)
 ) STRICT;
 
@@ -320,6 +323,61 @@ CREATE TABLE members (
 ) STRICT;
 CREATE INDEX members_project_id ON members (project_id);
 
+-- A value a build step is given by name. Write-only: no API returns it. Sealed under the master
+-- key with the purpose `project-secret:<project_id>:<name>`, so that it opens nowhere else.
+-- ON DELETE CASCADE from the project: a pure child. SET NULL from the user who set it.
+CREATE TABLE project_secrets (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64
+    AND name NOT GLOB '*[^A-Z0-9_]*' AND name GLOB '[A-Z_]*'),
+  value BLOB NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+  UNIQUE (project_id, name)
+) STRICT;
+CREATE INDEX project_secrets_updated_by_user_id ON project_secrets (updated_by_user_id);
+
+-- The branches and tags a secret is limited to. `*` in a pattern is any text. No rows: every
+-- branch, tag and pull request of the repository itself. A limited one never goes to a pull request.
+-- ON DELETE CASCADE: a pure child.
+CREATE TABLE project_secret_refs (
+  project_secret_id INTEGER NOT NULL REFERENCES project_secrets (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('branch', 'tag')),
+  pattern TEXT NOT NULL CHECK (length(pattern) BETWEEN 1 AND 255),
+  PRIMARY KEY (project_secret_id, kind, pattern)
+) STRICT, WITHOUT ROWID;
+
+-- A login to a container registry, for the whole server: admins set it and grant it to projects.
+-- `registry` is the host an image names ('docker.io' for Docker Hub). Write-only: no API returns
+-- the password. Sealed with the purpose `registry-login:<registry>:<username>`, so that it opens
+-- for no other host or user. SET NULL from the user who set it.
+CREATE TABLE registry_logins (
+  id INTEGER PRIMARY KEY,
+  registry TEXT NOT NULL CHECK (length(registry) BETWEEN 1 AND 255
+    AND registry NOT GLOB '*[^a-z0-9.:-]*'),
+  username TEXT NOT NULL CHECK (length(username) BETWEEN 1 AND 255),
+  password BLOB NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+  UNIQUE (registry, username),
+  UNIQUE (id, registry)
+) STRICT;
+CREATE INDEX registry_logins_updated_by_user_id ON registry_logins (updated_by_user_id);
+
+-- Which project may pull with which login, and which repositories of its registry: one login for
+-- a project and a registry. `*` in `pull` is any text. The registry is the login's own.
+-- ON DELETE CASCADE: a pure child of the project and of the login.
+CREATE TABLE registry_grants (
+  project_id INTEGER NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  registry TEXT NOT NULL,
+  registry_login_id INTEGER NOT NULL,
+  pull TEXT NOT NULL CHECK (length(pull) BETWEEN 1 AND 255),
+  PRIMARY KEY (project_id, registry),
+  FOREIGN KEY (registry_login_id, registry) REFERENCES registry_logins (id, registry) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX registry_grants_registry_login_id ON registry_grants (registry_login_id, registry);
+
 -- ================================================================================================
 -- 4. Runners
 -- ================================================================================================
@@ -395,7 +453,9 @@ CREATE TABLE runs (
   started_at INTEGER,                           -- a runner took it (NULL again if it was given back)
   finished_at INTEGER,                          -- it ended. NULL while it is not over
   -- Why it was still queued, as last seen (every 10 seconds) or as it was given back. '': never seen waiting.
-  waited TEXT NOT NULL DEFAULT ''
+  waited TEXT NOT NULL DEFAULT '',
+  -- A pull request from a fork: never given a secret. Last, as an ALTER TABLE would add it.
+  fork INTEGER NOT NULL DEFAULT 0 CHECK (fork IN (0, 1))
 ) STRICT;
 CREATE INDEX runs_state ON runs (state);
 -- The runs of a project in the order they were made (by id): the pages of a project's runs.
@@ -435,6 +495,22 @@ CREATE TABLE steps (
   skip_reason TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
+
+-- The files a step kept (`artifacts:` in the pipeline): one archive a step. The bytes are in the
+-- data directory, in artifacts/<id>.tar.gz; an id is never used twice. `name` is the step's.
+-- ON DELETE CASCADE: a pure child of its step.
+CREATE TABLE artifacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  step_index INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  size INTEGER NOT NULL CHECK (size > 0),
+  created_at INTEGER NOT NULL,
+  UNIQUE (run_id, step_index, name),
+  FOREIGN KEY (run_id, step_index) REFERENCES steps (run_id, step_index) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX artifacts_stored ON artifacts (created_at);
 
 -- What happened to a run (created, started, ended) is not kept here: it is in `events` (section 10)
 -- as `run.created`, `run.started`, `run.succeeded` ..., and the log shipper reads it from there.

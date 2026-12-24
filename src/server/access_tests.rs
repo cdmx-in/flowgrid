@@ -183,6 +183,36 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             "/api/v1/projects/{id}/pipeline/validate",
             Need::Project(Maintainer),
         ),
+        (
+            "GET",
+            "/api/v1/projects/{id}/secrets",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/secrets",
+            Need::Project(Maintainer),
+        ),
+        (
+            "POST",
+            "/api/v1/projects/{id}/secrets/{name}/delete",
+            Need::Project(Maintainer),
+        ),
+        ("GET", "/api/v1/registries", Admin),
+        ("POST", "/api/v1/registries", Admin),
+        ("POST", "/api/v1/registries/{id}", Admin),
+        ("POST", "/api/v1/registries/{id}/delete", Admin),
+        ("POST", "/api/v1/registries/{id}/grants", Admin),
+        (
+            "POST",
+            "/api/v1/registries/{id}/grants/{project}/delete",
+            Admin,
+        ),
+        (
+            "GET",
+            "/api/v1/projects/{id}/registries",
+            Need::Project(Maintainer),
+        ),
         ("GET", "/api/v1/projects/{id}", Need::Project(Viewer)),
         ("GET", "/api/v1/projects/{id}/runs", Need::Project(Viewer)),
         (
@@ -200,6 +230,16 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ),
         ("POST", "/api/v1/runs/{id}/cancel", Need::Run(Operator)),
         ("GET", "/api/v1/runs/{id}/timing", Need::Run(Viewer)),
+        (
+            "GET",
+            "/api/v1/runs/{id}/steps/{idx}/artifact",
+            Need::Run(Viewer),
+        ),
+        (
+            "POST",
+            "/api/v1/runs/{id}/steps/{idx}/artifact/delete",
+            Need::Run(Maintainer),
+        ),
         ("GET", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/settings", Admin),
         ("POST", "/api/v1/ai/test", Admin),
@@ -258,6 +298,11 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/runner/heartbeat", Runner),
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/log", Runner),
         ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", Runner),
+        (
+            "POST",
+            "/api/v1/runner/runs/{id}/steps/{idx}/artifact",
+            Runner,
+        ),
         ("POST", "/api/v1/runner/runs/{id}/finish", Runner),
     ];
     // Log shipping lists its own routes next to its tests.
@@ -299,6 +344,16 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         .execute(&app.db)
         .await?;
     fixtures::runner(&app.db, "r", "", 1, &auth::hash_token("fgr_test")).await?;
+    // Something to download for step 1 of run 1.
+    sqlx::query(
+        "INSERT INTO artifacts (id, run_id, step_index, name, sha256, size, created_at) \
+         VALUES (1, 1, 1, 'a', ?, 1, 0)",
+    )
+    .bind("0".repeat(64))
+    .execute(&app.db)
+    .await?;
+    std::fs::create_dir_all(dir.join("artifacts"))?;
+    std::fs::write(dir.join("artifacts/1.tar.gz"), "x")?;
 
     for &(method, path, need) in expected {
         if need == Public {
@@ -308,6 +363,8 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
             .replace("{id}", "1")
             .replace("{idx}", "1")
             .replace("{event}", "1")
+            .replace("{name}", "NPM_TOKEN")
+            .replace("{project}", "1")
             + "?offset=0&signature=x&offsets=0&code=x&state=x";
         let request = |cookie: &str, bearer: &str| {
             Request::builder()
@@ -332,6 +389,15 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         }
         for &(who, id, role) in &people {
             let cookie = session(&app, id).await?;
+            // A secret to delete: whoever was let in before has removed it.
+            if path.contains("{name}") {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO project_secrets (project_id, name, value, updated_at)
+                     VALUES (1, 'NPM_TOKEN', x'00', 0)",
+                )
+                .execute(&app.db)
+                .await?;
+            }
             let (code, body) = call(&app, request(&cookie, "")?).await?;
             let refusal = match need {
                 Runner | Need::Mcp => Some(StatusCode::UNAUTHORIZED),

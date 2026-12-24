@@ -12,7 +12,7 @@ use crate::server::auth::Role;
 use sea_orm::FromQueryResult;
 
 /// The rule of something a runner may do for a project it serves, and a user only with `min`.
-fn guard(q: &mut Sql, access: &Access, project: &'static str, min: Role) {
+pub(super) fn guard(q: &mut Sql, access: &Access, project: &'static str, min: Role) {
     if matches!(access, Access::Runner { .. }) {
         q.push_within(access, project);
     } else {
@@ -40,6 +40,8 @@ pub struct NewRun<'a> {
     pub sha: &'a str,
     pub author: &'a str,
     pub message: &'a str,
+    /// A pull request from a fork.
+    pub fork: bool,
     pub now: i64,
     pub finished: Option<i64>,
 }
@@ -105,7 +107,7 @@ pub async fn create(
     let row: Option<Id> = Sql::new(
         "INSERT OR IGNORE INTO runs \
            (project_id, state, created_at, finished_at, error, job, kind, ref_name, branch, sha, \
-            author, message, number) \
+            author, message, fork, number) \
          SELECT ",
     )
     .bind(run.project_id)
@@ -131,6 +133,8 @@ pub async fn create(
     .bind(run.author)
     .text(", ")
     .bind(run.message)
+    .text(", ")
+    .bind(run.fork)
     .text(", (SELECT COALESCE(MAX(number), 0) + 1 FROM runs WHERE project_id = ")
     .bind(run.project_id)
     .text(") FROM projects WHERE id = ")
@@ -177,6 +181,7 @@ pub struct Claimable {
     pub ref_name: String,
     pub branch: String,
     pub sha: String,
+    pub fork: bool,
     pub number: i64,
     pub project_id: i64,
     pub repo_url: String,
@@ -186,6 +191,8 @@ pub struct Claimable {
     pub github_repo_id: Option<i64>,
     pub bitbucket_repo: Option<String>,
     pub workspace: Option<String>,
+    /// Whether the runner that asks is limited to named projects.
+    pub restricted: bool,
 }
 
 /// The oldest queued run this runner may take, if any: one whose project lets the runner in
@@ -199,14 +206,19 @@ pub async fn next_claimable(
 ) -> Result<Option<Claimable>> {
     Sql::new(
         "SELECT r.id AS id, r.job AS job, r.kind AS kind, r.ref_name AS ref_name, \
-                r.branch AS branch, r.sha AS sha, r.number AS number, \
+                r.branch AS branch, r.sha AS sha, r.fork AS fork, r.number AS number, \
                 p.id AS project_id, \
                 (SELECT repo_url FROM project_repo_urls WHERE project_id = p.id) AS repo_url, \
                 CASE p.source_kind WHEN 'url' THEN '' ELSE p.source_kind END AS forge, \
                 g.github_installation_id AS github_installation, \
                 g.github_repo_id AS github_repo_id, \
                 b.bitbucket_repo_uuid AS bitbucket_repo, \
-                (SELECT slug FROM bitbucket_workspace) AS workspace \
+                (SELECT slug FROM bitbucket_workspace) AS workspace, \
+                (SELECT restricted FROM runners WHERE id = ",
+    )
+    .bind(runner_id)
+    .text(
+        ") AS restricted \
          FROM runs r \
          JOIN projects p ON p.id = r.project_id \
          LEFT JOIN project_github_sources g ON g.project_id = p.id \
@@ -237,12 +249,14 @@ pub async fn next_claimable(
 }
 
 /// Gives the queued run to the runner, if it still can have it: one statement, so that pause,
-/// revoke, cancel, capacity and another runner's claim cannot race with it. Starts the run in the
-/// same statement.
+/// revoke, cancel, capacity, a change of the runner's scope and another runner's claim cannot race
+/// with it. `restricted` is as the claim read it, as what it sends depends on it. Starts the run in
+/// the same statement.
 pub async fn take(
     c: &impl Conn,
     access: &Access,
     runner_id: i64,
+    restricted: bool,
     run_id: i64,
     lease_until: i64,
     now: i64,
@@ -265,8 +279,10 @@ pub async fn take(
                 < (SELECT capacity FROM runners WHERE id = ",
         )
         .bind(runner_id)
+        .text(" AND paused = 0 AND revoked = 0 AND restricted = ")
+        .bind(restricted)
         .text(
-            " AND paused = 0 AND revoked = 0) \
+            ") \
               AND ((SELECT restricted FROM runners WHERE id = ",
         )
         .bind(runner_id)
@@ -367,6 +383,27 @@ pub async fn held_state(
         .one(c)
         .await?;
     Ok(row.map(|r| r.state))
+}
+
+/// What a running run was built from: the server works out from it again, after a restart, what
+/// it hides in the run's log.
+#[derive(FromQueryResult)]
+pub struct Built {
+    pub project_id: i64,
+    pub job: String,
+    pub kind: String,
+    pub ref_name: String,
+    pub fork: bool,
+}
+
+pub async fn built(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Built>> {
+    Sql::new(
+        "SELECT project_id, job, kind, ref_name, fork FROM runs WHERE state = 'running' AND id = ",
+    )
+    .bind(run_id)
+    .within(access, "project_id")
+    .one(c)
+    .await
 }
 
 /// Sets how a step stands, if it had not ended: `true` the first time. `running` stamps the

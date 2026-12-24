@@ -102,6 +102,18 @@ use TargetKind as T;
 use Tone::{Danger, Info, Neutral, Success, Warning};
 
 const F_PASSWORD: &[Field] = &[f("password", "Password", V::Secret)];
+const F_PROJECT_SECRET: &[Field] = &[
+    f("name", "Name", V::Text),
+    f("only_for", "Only for", V::List),
+    f("value", "Value", V::Secret),
+];
+const F_REGISTRY: &[Field] = &[
+    f("registry", "Registry", V::Text),
+    f("username", "User name", V::Text),
+    f("password", "Password or token", V::Secret),
+    f("projects", "Projects", V::List),
+];
+const F_GRANT: &[Field] = &[f("pull", "May pull", V::Text)];
 const F_DISABLED: &[Field] = &[f("disabled", "Disabled", V::Bool)];
 const F_ADMIN: &[Field] = &[f("admin", "Administrator", V::Bool)];
 const F_ROLE: &[Field] = &[f("role", "Access", V::Role)];
@@ -414,6 +426,107 @@ pub static DEFS: &[Def] = &[
     ),
     d(
         Audit,
+        "secret.created",
+        "Added a secret",
+        Security,
+        Success,
+        I::Key,
+        Some(T::Project),
+        "{actor} added the secret {value} to {project}",
+    )
+    .fields(F_PROJECT_SECRET)
+    .value_of("name"),
+    d(
+        Audit,
+        "secret.replaced",
+        "Replaced a secret",
+        Security,
+        Warning,
+        I::Key,
+        Some(T::Project),
+        "{actor} replaced the secret {value} of {project}",
+    )
+    .fields(F_PROJECT_SECRET)
+    .value_of("name"),
+    d(
+        Audit,
+        "secret.deleted",
+        "Deleted a secret",
+        Security,
+        Warning,
+        I::Trash,
+        Some(T::Project),
+        "{actor} deleted the secret {value} of {project}",
+    )
+    .fields(F_PROJECT_SECRET)
+    .value_of("name"),
+    d(
+        Audit,
+        "registry.created",
+        "Added a registry login",
+        Security,
+        Success,
+        I::Key,
+        Some(T::Integration),
+        "{actor} added the registry login {target}",
+    )
+    .fields(F_REGISTRY),
+    d(
+        Audit,
+        "registry.replaced",
+        "Replaced a registry login",
+        Security,
+        Warning,
+        I::Key,
+        Some(T::Integration),
+        "{actor} replaced the registry login {target}",
+    )
+    .fields(F_REGISTRY),
+    d(
+        Audit,
+        "registry.deleted",
+        "Deleted a registry login",
+        Security,
+        Warning,
+        I::Trash,
+        Some(T::Integration),
+        "{actor} deleted the registry login {target}",
+    )
+    .fields(F_REGISTRY),
+    d(
+        Audit,
+        "registry.granted",
+        "Granted a registry login",
+        Security,
+        Warning,
+        I::Key,
+        Some(T::Integration),
+        "{actor} let {project} pull with the registry login {target}",
+    )
+    .fields(F_GRANT),
+    d(
+        Audit,
+        "registry.revoked",
+        "Revoked a registry login",
+        Security,
+        Info,
+        I::Key,
+        Some(T::Integration),
+        "{actor} stopped {project} pulling with the registry login {target}",
+    )
+    .fields(F_GRANT),
+    d(
+        Audit,
+        "artifact.deleted",
+        "Removed kept files",
+        Runs,
+        Warning,
+        I::Trash,
+        Some(T::Run),
+        "{actor} removed kept files of run {target} of {project}",
+    ),
+    d(
+        Audit,
         "runner.registered",
         "Registered a runner",
         Runners,
@@ -604,6 +717,16 @@ pub static DEFS: &[Def] = &[
         I::Play,
         Some(T::Run),
         "{actor} started run {target} of {project}",
+    ),
+    d(
+        Event,
+        "run.secrets_sent",
+        "Secrets sent to a runner",
+        Security,
+        Info,
+        I::Key,
+        Some(T::Run),
+        "{actor} was given {value} for run {target} of {project}",
     ),
     d(
         Event,
@@ -884,6 +1007,16 @@ pub static DEFS: &[Def] = &[
         I::Scissors,
         None,
         "{count} old events were removed",
+    ),
+    d(
+        Event,
+        "system.artifacts_expired",
+        "Old kept files removed",
+        System,
+        Neutral,
+        I::Scissors,
+        None,
+        "{count} old sets of kept files were removed",
     ),
     d(
         Event,

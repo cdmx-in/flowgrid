@@ -1,7 +1,9 @@
 //! Registration, the claim loop, lease renewal, drain.
 
+pub(crate) mod archive;
 mod clone;
 mod docker;
+mod keep;
 mod native;
 
 use crate::net::is_loopback;
@@ -126,6 +128,10 @@ fn check_server(url: &str) -> anyhow::Result<()> {
 fn client(server: &str, ca_file: Option<&Path>) -> anyhow::Result<Client> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(protocol::VERSION_HEADER, protocol::VERSION.into());
+    headers.insert(
+        protocol::FEATURES_HEADER,
+        reqwest::header::HeaderValue::from_static(protocol::ARTIFACTS),
+    );
     let mut builder = Client::builder()
         .default_headers(headers)
         .redirect(reqwest::redirect::Policy::none())

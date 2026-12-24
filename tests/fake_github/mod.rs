@@ -188,7 +188,7 @@ async fn answer(
         }
         ("GET", ["installation", "repositories"]) => json!({
             "repositories": data.repos.iter()
-                .map(|(id, name)| json!({"id": id, "full_name": name}))
+                .map(|(id, name)| json!({"id": id, "full_name": name, "default_branch": "main"}))
                 .collect::<Vec<_>>()
         }),
         ("GET", ["repos", _, _, "branches"]) => {

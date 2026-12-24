@@ -77,9 +77,10 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   is the proxy to the login limit and the audit log, and 50 failed logins from anyone lock
   everyone out for ten minutes. The proxy must add the client's address to the header
   (nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`).
-- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, takes 30 s at most
-  for the head and for the body of a request, and keeps 256 live log streams at most. None of
-  these is a flag.
+- The server answers 503 (`Retry-After: 1`) when 512 requests are being served, or when 256 are
+  waiting for a body from a caller it does not know yet. It takes 30 s at most for the head and
+  for the body of a request (10 minutes for a runner's upload of files), and keeps 256 live log
+  streams at most. None of these is a flag.
 - To run steps under a sandbox runtime, register it with the container daemon and start the
   runner with `--runtime runsc` (or `FLOWGRID_RUNTIME`).
   - **gVisor** must be registered with its host networking: `sudo runsc install -- --network=host`,
@@ -135,8 +136,8 @@ docker logs flowgrid 2>&1 | grep setup_token     # the one-time setup token
   [INTEGRATIONS.md](INTEGRATIONS.md#health-and-metrics).
 - **Stopping a runner** with `SIGTERM` finishes its current runs first. A second signal
   cancels them.
-- **Upgrade the server first, then the runners.** The server accepts the current and previous
-  runner protocol and refuses others.
+- **Upgrade the server first, then every runner.** The runner protocol is now version 5 and must
+  match exactly: an outdated runner is refused and given no work until it is upgraded.
 
 Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin flowgrid` runs the
 unit and server tests alone, against fakes of the GitHub and Bitbucket APIs, with no network. Nothing needs a
@@ -147,7 +148,7 @@ database to build. After changing the schema, regenerate the entities:
 
 A runner is the same `flowgrid` binary. The host it runs on does not have it yet, so the server
 carries the runner itself and serves it, which also keeps the runner at the version that the server's
-protocol wants (the server accepts the current and the previous runner version only).
+protocol wants (the server accepts only its own protocol version).
 
 **Needs on the runner host:** Linux on amd64 or arm64, systemd for the service, root or `sudo`,
 Docker or a compatible runtime that is running (the runner starts every step in a container, and
@@ -526,16 +527,56 @@ wizard has not been used against a real Jenkins.**
 ```yaml
 # .flowgrid.yml
 clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
-cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
+cache: [.cargo-home]       # optional. Kept for the next run of the same branch, tag or PR
 steps:                     # in order, each in its own container, stopping at the first failure
   - name: test
     image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
     run: CARGO_HOME=$PWD/.cargo-home cargo test --locked
     timeout: 30m           # optional: s, m or h, at most the server's --max-step-timeout (1h)
+    artifacts: [target/nextest, "*.log"]   # optional: files to download from the run
 ```
 
 Unknown keys, anchors, aliases, tags and files over 64 KiB are refused with file and line.
 `flowgrid lint` says the same before you push.
+
+### Keeping files
+
+`artifacts:` on a step names what to keep when it ends, whether it succeeded or failed (not after
+a timeout or a cancel):
+
+```yaml
+  - name: build
+    image: rust:1-slim
+    run: cargo build --release --locked
+    artifacts: [target/release/app, "reports/*.xml", dist]
+```
+
+- A path is inside the checkout: relative, no `.`, `..` or `.git` part, at most 16 of them.
+  `*` and `?` work, and a directory is kept with everything in it. Cache directories count too.
+- Each step's files become one `.tar.gz`, on the run page under **Files** and at
+  `GET /api/v1/runs/{id}/steps/{idx}/artifact`, with its SHA-256. Whoever may read the run may
+  download it; a maintainer may remove it.
+- Symbolic links and special files are left out, and the step's log says what was left out. A
+  path that matches nothing is noted and is not a failure. Files that are too large or too many
+  fail the step. When the server has no room for them (its limits, or its disk), the step passes,
+  and the step's log and the run say they were not kept. A file the runner may not read (mode
+  600, written by another user) is left out and named in the log.
+- A cache that is inside another cache, or whose path is a link, is not looked into.
+- Steps of one run already share the checkout: `artifacts:` is for people and for other
+  systems, not for passing files to the next step.
+
+The server's limits:
+
+| Option (variable) | Default | What it sets |
+|---|---|---|
+| `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 and no more than `--artifact-project-mb`: the server does not start otherwise |
+| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed, but another branch, tag or PR never removes the default branch's newest |
+| `--artifact-store-mb` (`FLOWGRID_ARTIFACT_STORE_MB`) | 5120 | all stored archives together |
+| `--artifact-days` (`FLOWGRID_ARTIFACT_DAYS`) | 30 | how long one is kept. 0: until someone removes it |
+
+A reverse proxy in front of the server must let a body of `--artifact-max-mb` through and give
+it time (nginx: `client_max_body_size`, 1 MiB unless set). Upgrade the runners with the server:
+an older one is refused.
 
 ### Stages, failures and built-in steps
 
@@ -586,11 +627,12 @@ They also honour the repository's own ignore files (`.gitleaksignore`, `.trivyig
 `FLOWGRID_QASEPHIRE_URL`, `FLOWGRID_QASEPHIRE_KEY`), then restart the runner. The address must
 be reachable from a step container, so not `127.0.0.1`.
 
-**A `webhook` header is stored as plain text** in the pipeline: Flowgrid has no secrets for
-steps yet. Do not put a token there.
+**A `webhook` header is stored as plain text** in the pipeline, and a `webhook` step takes no
+[`secrets:`](#secrets). Do not put a token there: use a script step with `curl` that lists the
+secret.
 
-A runner from before built-in steps speaks an older protocol and is refused: upgrade the
-server, then each runner.
+A runner that speaks an older protocol is refused and given no work: upgrade the server, then
+each runner.
 
 The pipeline editor and `flowgrid lint` also warn, without refusing anything, about a variable
 that nothing sets, Jenkins variables and syntax, the importer's placeholders, paths of a Jenkins
@@ -668,6 +710,74 @@ Two that catch people out: a release tool that makes a `[skip ci]` commit and ta
 built for the tag either, and a squash merge whose body quotes `[skip ci]` from one of its commits
 builds nothing.
 
+### Secrets
+
+```yaml
+steps:
+  - name: publish
+    image: node:26
+    run: npm publish
+    secrets: [NPM_TOKEN]       # a variable of the same name, in this step only
+```
+
+Only a script step or `uses: browser-test` can list secrets, at most 16, each once. The values
+are read when a runner takes the run, so a queued run gets the newest. A name that is not set,
+or not allowed for the run's branch or tag, fails the step before it starts, with the reason in
+its log (`secret NPM_TOKEN is only for branch main`), and `on_failure` applies.
+
+Maintainers and admins manage them on the project's **Secrets** tab:
+
+- A name is `A-Z`, `0-9` and `_`, at most 64, and does not start with a digit. `CI`, `PATH`,
+  `HOME` and names starting `FLOWGRID_`, `FG_` or `GIT_` are reserved.
+- A value is 8 bytes to 16 KiB (spaces and newlines at its ends do not count for the 8), and a
+  project holds at most 100. A run is given at most 128 KiB of values in all its steps together,
+  each secret counted once: the step that would cross that fails, with the reason in its log. It is write-only: never shown
+  again, only replaced or deleted.
+- You must choose who a secret reaches: every branch, tag and pull request of the repository,
+  or only the branches and tags you list (`*` matches any text, at most 20). Pull requests and
+  runs started by hand never match a list. A run started by hand does meet a step's
+  `when: {branch: …}` (above), so such a step that lists a limited secret fails there. A project
+  added by URL has no branches or tags to
+  list. To change the choice, type the value again. A limited secret of a project since
+  disconnected from its forge cannot be replaced: delete it and add it again.
+- A run that is given a limited secret gets no build cache, in any of its steps.
+- Pull requests from forks get no secrets (they are not run at all).
+
+**Anyone who can change a pipeline that receives a secret can read it.** Printed values are
+masked in logs, but that is a courtesy, not a boundary: see
+[SECURITY.md](SECURITY.md#5-secrets).
+
+### Private images
+
+A step can run a private image from Docker Hub, GitHub (`ghcr.io`) or another registry. An
+admin adds a login under *Admin > Integrations > Registries* and grants it to a project, with
+the repositories it may pull (`acme/app`, `acme/*`). The pipeline file does not change: a step
+whose `image:` the grant covers is pulled with the login. A project's maintainers see what it
+may pull on its Secrets tab.
+
+**A login is sent only to a runner limited to named projects** (*Admin > Runners*, the runner's
+Projects). A runner of every project is sent none, so a private image fails there.
+
+- Give such a runner a container daemon of its own, which no runner serving other projects
+  uses. **Every project on it may run every image it has pulled**, also one that another
+  project's login fetched.
+- To widen it, or add a project to it: pause the runner, let its runs finish (a run it has
+  taken keeps its login for its later steps), remove the pulled images from its host, then widen
+  it and resume it.
+- If a runner of every project can take the same runs, they fail whenever it gets one first.
+  Give the project a runner label that only the limited runner has (`--labels` when that runner
+  registers).
+
+- **Docker Hub:** a personal access token with *Repository Read-only* permission, or an
+  organization access token.
+- **ghcr.io:** a *classic* personal access token with `read:packages`. GitHub Packages takes no
+  fine-grained token, and a GitHub App or Actions token is refused here.
+- Make a user that may only read what CI needs: a personal token reads all that its owner can.
+- A project has one login for each registry. Forks and runs not yet reviewed get none.
+- What a pull does and does not keep apart is in
+  [SECURITY.md](SECURITY.md#private-images-on-a-runner).
+- Pushing images is **not built**.
+
 ## What it will not be
 
 - A drop-in Jenkins replacement. It will not run Jenkinsfiles. See the migration section in
@@ -698,6 +808,7 @@ create the first admin. Change anything with the shell or a `.env` file next to 
 | `FLOWGRID_TRUSTED_PROXY` | unset | the address or network of your reverse proxy, **as the server sees it**, comma separated. Without it every session and audit entry records the proxy's address. A proxy on the same host that reaches the published port is usually seen as the Docker bridge's gateway, not `127.0.0.1`: sign in once and use the address shown. See [Run it](#run-it) |
 | `FLOWGRID_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
 | `FLOWGRID_FORCE_PASSWORD_LOGIN` | unset | `true` offers password sign-in although an admin turned it off: [the way back in](#turning-password-sign-in-off) |
+| `FLOWGRID_ARTIFACT_MAX_MB`, `FLOWGRID_ARTIFACT_PROJECT_MB`, `FLOWGRID_ARTIFACT_STORE_MB`, `FLOWGRID_ARTIFACT_DAYS` | `100`, `2048`, `5120`, `30` | [kept files](#keeping-files) |
 | `FLOWGRID_IMAGE` | `flowgrid:local` | the image to run |
 
 What the file does and why:
@@ -707,7 +818,7 @@ What the file does and why:
 - **Hardening:** read-only root file system, a 16 MiB `noexec` tmpfs for `/tmp`, every capability
   dropped, `no-new-privileges`, and a distroless image that runs as an unprivileged user and writes only to
   `/data`. The image has a health check (`flowgrid healthcheck`).
-- **Data:** one named volume, `/data`: the database, the logs and `master.key`. Back up the whole
+- **Data:** one named volume, `/data`: the database, the logs, the kept files and `master.key`. Back up the whole
   volume; without `master.key` the stored secrets cannot be read. Changing the migration in a build
   from source needs a fresh volume (the database remembers a checksum of it).
 - **No Docker socket.** The server runs no jobs. A runner on a build host does, and it
@@ -727,8 +838,8 @@ steps:
   - name: build
     image: rust:1-slim
     run: cargo build --release --locked
-    secrets: [REGISTRY_TOKEN]     # Phase 3: explicit, per step
-    artifacts: [target/release/app, deploy/]   # Phase 4
+    secrets: [REGISTRY_TOKEN]     # explicit, per step
+    artifacts: [target/release/app, deploy/]
 
 deploy:                           # Phase 4
   - environment: staging          # which hosts, branches and approvals: set on the server

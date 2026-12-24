@@ -30,6 +30,7 @@ import { JobsPage } from "./jobs";
 import { BitbucketPage, GithubHandoff, GithubPage, Login, ProjectPage, Setup } from "./pages";
 import { ProjectsAdmin } from "./mgmtprojects";
 import { Projects } from "./projects";
+import { Registries } from "./registries";
 import { RunnerPage, Runners } from "./runners";
 import { Notifications } from "./notify";
 import { NotFound, SettingsIndex } from "./portal";
@@ -122,6 +123,8 @@ function Page({ path, me }: { path: string; me: Me }): ReactNode {
     case "bitbucket": return <BitbucketPage me={me} />;
 
     case "notifications": return <Notifications />;
+
+    case "registries": return <Registries />;
 
     case "account-tokens": return <ApiTokens me={me} />;
 

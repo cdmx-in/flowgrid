@@ -28,7 +28,7 @@ A rule that does not fit gets its exception written here and in the test, not si
 
 | Policy | Used for |
 |---|---|
-| `CASCADE` | A pure child: it means nothing without its parent. A user's picture, members, sessions, API tokens and their project list, identities, labels, the rows of a project's source, polls, hooks and refs, steps and a step's log offsets, notification recipients, subscriptions and outbox rows, everything a Jenkins scan found, a provider's scopes and domains |
+| `CASCADE` | A pure child: it means nothing without its parent. A user's picture, members, sessions, API tokens and their project list, identities, labels, the rows of a project's source, polls, hooks and refs, steps, a step's kept files and log offsets, notification recipients, subscriptions and outbox rows, everything a Jenkins scan found, a provider's scopes and domains |
 | `SET NULL` | A user who did something: `created_by_user_id`, `started_by_user_id`, `plain_http_acknowledged_by_user_id` of a Jenkins connection, and the project a Jenkins job became. The thing outlives him; the audit log keeps who |
 | `RESTRICT` | History: a project or a runner that has runs cannot be deleted (`runs.project_id`, `runs.runner_id`), and an audit entry that has changes. Users, projects and runners are disabled, paused or revoked, never deleted by the application |
 
@@ -55,6 +55,10 @@ erDiagram
   projects ||--o| project_polls : "is polled"
   projects ||--o| project_hooks : "has a webhook"
   projects ||--o{ project_refs : "last seen"
+  projects ||--o{ project_secrets : holds
+  project_secrets ||--o{ project_secret_refs : "limited to"
+  projects ||--o{ registry_grants : "may pull with"
+  registry_logins ||--o{ registry_grants : "granted as"
   projects ||--o{ runs : builds
   projects ||--o{ runner_projects : "served by"
   projects ||--o{ api_token_projects : "limits"
@@ -65,6 +69,7 @@ erDiagram
   runners ||--o{ runner_projects : serves
   runners ||--o{ runs : takes
   runs ||--o{ steps : has
+  steps ||--o| artifacts : keeps
   steps ||--o{ log_shipping_step_offsets : "shipped to"
   runs ||--o{ notify_outbox : "is reported by"
 
@@ -149,12 +154,16 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 |---|---|---|
 | `github_app`, `bitbucket_workspace` | The one GitHub App and the one Bitbucket workspace, with sealed keys and tokens | |
 | `bitbucket_clone_scopes` | The scopes Bitbucket reported for the clone token, as it listed them | CASCADE |
-| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant | RESTRICT while it has runs |
+| `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant. `default_branch` is the forge's, as the poller last saw it (`''`: not known) | RESTRICT while it has runs |
 | `project_labels` | The labels a runner must all have to take its runs; none means any runner | CASCADE |
 | `project_url_sources`, `project_github_sources`, `project_bitbucket_sources` | Where the code comes from, one table per kind | CASCADE |
 | `project_polls` | `baselined`, the last poll error and the last webhook error of a forge project | CASCADE |
 | `project_hooks` | The webhook: key (in its URL), sealed secret, the forge's id for it, time of the last signed delivery. No row, no hook | CASCADE |
 | `project_refs` | The last state seen of each branch, tag and pull request (`branch`, `tag`, `pr`) | CASCADE |
+| `project_secrets` | A value a build step is given by name: `name`, the sealed `value` (purpose `project-secret:<project_id>:<name>`, so it opens under no other project or name), when and by whom it was set. No route returns the value | project: cascade; user: set null |
+| `project_secret_refs` | The branches and tags a secret is limited to (`kind`, `pattern`, `*` any text). No rows: every branch, tag and pull request of the repository itself | secret: cascade |
+| `registry_logins` | A login to a container registry: `registry` (the host an image names, `docker.io` for Docker Hub), `username`, the sealed `password` (purpose `registry-login:<registry>:<username>`), when and by whom it was set | user: set null |
+| `registry_grants` | A project that may pull with a login, and the repositories (`pull`, `*` any text). One login a project and registry: the key is `(project_id, registry)`, and the foreign key on `(registry_login_id, registry)` keeps the two the same | CASCADE from both |
 | `members` | A user's role on a project (`viewer`, `operator`, `maintainer`) | CASCADE from both |
 
 ### Runners and runs
@@ -167,6 +176,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `registration_tokens` | What a new runner shows to register, once; carries `restricted` over | |
 | `runs` | One build: project, number, `state` (`queued`, `awaiting_approval`, `running`, `success`, `failure`, `timed_out`, `cancelled`, `lost`, `skipped`), `kind` (`manual`, `branch`, `tag`, `pr`), what it builds, the resolved `job` (a snapshot), runner, lease, `started_at` (NULL again when given back), `finished_at`, and `waited`: why it was still queued, as last seen | RESTRICT on project and runner |
 | `steps` | The steps of a run; step 0 is the checkout. `started_at` and `finished_at` are the server's clock when the runner said so, NULL where nothing was measured. `skip_reason`: why the step's `when` left it out of this run, empty for a step of the job; the runner counts only those | CASCADE |
+| `artifacts` | The archive a step kept: run, step, the step's `name`, `sha256`, `size`, `created_at`. The bytes are `artifacts/<id>.tar.gz` in the data directory, and an id is never used twice. Removed by a maintainer, by age, or when its project keeps too much, which removes the file too | CASCADE from steps |
 
 Indexes of `runs` worth knowing: `runs_number` is `UNIQUE (project_id, number)`, so two runs of a
 project never share a number (a database guarantee, not only a consequence of the one connection) and
@@ -278,7 +288,7 @@ handler / background job  ->  db::<area>::function(&Db or &Tx, &Access, ..)  -> 
   raw and ORM statements share the connection. **`Tx`** is a transaction on it (rolled back when
   dropped). A change and the audit entry that describes it are one `Tx`. Never hold either across
   slow work.
-* **Entities** (`db/entity/`, 54, one per table) are generated from the migrated schema and are
+* **Entities** (`db/entity/`, 59, one per table) are generated from the migrated schema and are
   private to `db/`: types come from the table (`INTEGER` `i64`, a `CHECK (x IN (0, 1))` flag
   `bool`, `TEXT` `String`, `BLOB` `Vec<u8>`, nullable `Option`). `entity_tests` fails when a file
   differs from what the schema generates, and when a compiled entity differs from its table (columns,

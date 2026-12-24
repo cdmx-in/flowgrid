@@ -69,7 +69,7 @@ test("the sidebars show what the role may see", () => {
   assert.deepEqual(labels(navFor(adminNav, admin)), ["Overview", "Users", "Runners", "Projects", "Authentication", "Integrations", "Audit and logs", "Settings"]);
   const group = (id) => labels(navFor(adminNav, admin).find((i) => i.id === id).children);
   assert.deepEqual(group("auth"), ["Single sign-on", "API tokens"]);
-  assert.deepEqual(group("integrations"), ["GitHub", "Bitbucket", "Notifications", "Jenkins import", "AI assistant"]);
+  assert.deepEqual(group("integrations"), ["GitHub", "Bitbucket", "Registries", "Notifications", "Jenkins import", "AI assistant"]);
   assert.deepEqual(group("logs"), ["Audit log", "Activity", "Log shipping"]);
   assert.ok(!labels(allItems(adminNav)).some((l) => /all integrations/i.test(l)), "no \"All integrations\"");
   // A hidden item is gone, not disabled.

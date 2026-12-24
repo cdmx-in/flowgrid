@@ -6,6 +6,7 @@
 mod fake_github;
 
 use anyhow::{Context, bail, ensure};
+use base64::prelude::*;
 use reqwest::{Certificate, Client, StatusCode, redirect};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -1117,19 +1118,14 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     ensure!(page["trigger"] == "push to branch feature" && page["author"] == "Ada");
     ensure!(!log.contains("FLOWGRID_PR_NUMBER") && !log.contains("FLOWGRID_TAG"));
 
-    // A tag, a pull request, and the cache of the runs before.
+    // A tag, and a pull request. A tag is another ref: it starts without the branch's cache.
     set(&|d| {
         d.tags.insert("v1".into(), MASTER.into());
     });
     let run = newest(&h, &project, 2).await?;
-    let started = Instant::now();
     let page = h.wait_state(&run, "success", 90).await?;
-    println!(
-        "run with empty cache {first:?}, with restored cache {:?}",
-        started.elapsed()
-    );
     ensure!(
-        logs(&page).contains("FLOWGRID_TAG=v1\n") && logs(&page).contains("cache-hit"),
+        logs(&page).contains("FLOWGRID_TAG=v1\n") && logs(&page).contains("cache-miss"),
         "{page}"
     );
 
@@ -1170,6 +1166,119 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         Ok((got == expected).then_some(()))
     })
     .await?;
+
+    // The branch again: its own cache is there, whatever the tag wrote to its own.
+    set(&|d| {
+        d.branches.insert("feature".into(), MASTER.into());
+    });
+    let run = newest(&h, &project, 4).await?;
+    let started = Instant::now();
+    let page = h.wait_state(&run, "success", 90).await?;
+    println!(
+        "run with empty cache {first:?}, with restored cache {:?}",
+        started.elapsed()
+    );
+    ensure!(logs(&page).contains("cache-hit"), "{page}");
+    Ok(())
+}
+
+/// Runs `script` once, with `cache` and `artifacts:` as written, and returns the path of the
+/// run and the run as it succeeded.
+async fn ran(
+    h: &mut Harness,
+    cache: &str,
+    script: &str,
+    artifacts: &str,
+) -> anyhow::Result<(String, Value)> {
+    let pipeline = format!(
+        "cache: {cache}\nsteps:\n  - {{name: build, image: {}, run: {}, artifacts: {artifacts}}}\n",
+        json!(ALPINE),
+        json!(script)
+    );
+    let form = json!({"name": "p", "repo_url": REPO, "pipeline": pipeline, "labels": ""});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    let run = h.run(&format!("/api/v1/projects/{}", answer["id"])).await?;
+    let done = h.wait_state(&run, "success", 90).await?;
+    Ok((run, done))
+}
+
+/// The same, with the names in the archive of its step, which the download's digest is checked
+/// against.
+async fn kept(
+    h: &mut Harness,
+    cache: &str,
+    script: &str,
+    artifacts: &str,
+) -> anyhow::Result<(Value, Vec<String>)> {
+    let (run, done) = ran(h, cache, script, artifacts).await?;
+    let response = h
+        .http
+        .get(format!("{}{run}/steps/1/artifact", h.url))
+        .header("cookie", &h.cookie)
+        .send()
+        .await?;
+    ensure!(response.status() == StatusCode::OK, "{}", logs(&done));
+    let bytes = response.bytes().await?;
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, &bytes);
+    let digest: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    ensure!(done["steps"][1]["artifact"]["sha256"] == digest, "{done}");
+    let mut names = Vec::new();
+    for entry in tar::Archive::new(flate2::read::GzDecoder::new(&bytes[..])).entries()? {
+        names.push(entry?.path()?.display().to_string());
+    }
+    Ok((done, names))
+}
+
+#[tokio::test]
+async fn a_step_s_files_are_kept_and_downloaded() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+
+    // A long name and a second name of one file, as the runner's `tar` writes them; links out
+    // of the workspace; a file of no mode, which the packing container may not read; a cache.
+    let long = "d".repeat(120);
+    let script = format!(
+        "mkdir -p dist/{long} && echo built > dist/app && ln -s /etc/passwd dist/leak && \
+         ln -s /etc out && echo x > dist/{long}/f && ln dist/{long}/f dist/{long}/g && \
+         echo s > dist/closed && chmod 000 dist/closed && echo pkg > deps/pkg"
+    );
+    let (done, names) = kept(&mut h, "[deps]", &script, "[dist, out, deps]").await?;
+    let expected = [
+        "./deps/pkg".to_owned(),
+        "./dist/app".to_owned(),
+        format!("./dist/{long}/f"),
+        format!("./dist/{long}/g"),
+    ];
+    ensure!(names == expected, "{names:?}");
+    for said in ["not kept", "./dist/closed: cannot be read"] {
+        ensure!(logs(&done).contains(said), "{}", logs(&done));
+    }
+
+    // The path of the cache becomes /bin: mounted there, it would take the place of the
+    // packing container's shell.
+    let script = "mv sub old && ln -s / sub && mkdir dist && echo built > dist/app";
+    let (done, names) = kept(&mut h, "[sub/bin]", script, "[dist]").await?;
+    ensure!(names == ["./dist/app"], "{names:?}");
+    ensure!(
+        logs(&done).contains("not a plain directory"),
+        "{}",
+        logs(&done)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_store_leaves_the_step_passed_and_says_so() -> anyhow::Result<()> {
+    let mut h = Harness::start_with("127.0.0.1", &["--artifact-store-mb", "0"], None).await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let (_, done) = ran(&mut h, "[]", "echo built > app", "[app]").await?;
+    ensure!(done["steps"][1]["artifact"].is_null(), "{done}");
+    ensure!(logs(&done).contains("no room"), "{}", logs(&done));
+    let note = done["note"].as_str().unwrap_or_default();
+    ensure!(note.contains("were not"), "{done}");
     Ok(())
 }
 
@@ -1281,6 +1390,119 @@ async fn an_image_from_scratch_builds_in_an_ordinary_step() -> anyhow::Result<()
     Ok(())
 }
 
+/// A made-up value. The quotes make `set -x` print it differently from how it is.
+const FAKE_VALUE: &str = "fake value 'for' tests & only";
+
+/// A project added by URL whose secret `DEPLOY_PASS` is [`FAKE_VALUE`], with these steps in
+/// Alpine: name, script and the secrets the step lists. Returns its API path.
+async fn secret_project(h: &Harness, steps: &[(&str, &str, &[&str])]) -> anyhow::Result<String> {
+    let steps: String = steps
+        .iter()
+        .map(|(name, run, secrets)| {
+            let step = json!({"name": name, "image": ALPINE, "run": run, "secrets": secrets});
+            format!("  - {step}\n")
+        })
+        .collect();
+    let form = json!({"name": "p", "repo_url": REPO, "pipeline": format!("steps:\n{steps}")});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    let project = format!("/api/v1/projects/{}", answer["id"]);
+    let secret = json!({"name": "DEPLOY_PASS", "value": FAKE_VALUE, "only": []});
+    let (status, answer) = h.post(&format!("{project}/secrets"), &secret).await?;
+    ensure!(
+        status == StatusCode::NO_CONTENT,
+        "set the secret: {status} {answer}"
+    );
+    Ok(project)
+}
+
+#[tokio::test]
+async fn only_the_step_that_lists_a_secret_has_it() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    // The value is masked in the dump. Its length says whether the step really has it.
+    let dump = "echo length=${#DEPLOY_PASS}\nenv | sort";
+    let project = secret_project(
+        &h,
+        &[
+            ("before", dump, &[]),
+            ("listing", dump, &["DEPLOY_PASS"]),
+            ("after", dump, &[]),
+        ],
+    )
+    .await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "success", 90).await?;
+
+    let log = |step: usize| page["steps"][step]["log"].as_str().unwrap_or_default();
+    // Step 0 is the checkout.
+    ensure!(
+        log(2).contains(&format!("length={}\n", FAKE_VALUE.len()))
+            && log(2).contains("DEPLOY_PASS=***\n"),
+        "the listing step:\n{page}"
+    );
+    for other in [1, 3] {
+        ensure!(
+            log(other).contains("length=0\n") && !log(other).contains("DEPLOY_PASS="),
+            "step {other} has it:\n{page}"
+        );
+    }
+    ensure!(!logs(&page).contains(FAKE_VALUE), "{page}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_printed_secret_is_masked_live_and_stored() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let script = r#"set -x
+echo "plain=$DEPLOY_PASS"
+echo "base64=$(printf %s "$DEPLOY_PASS" | base64)"
+echo "url=$(printf %s "$DEPLOY_PASS" | sed "s/ /%20/g; s/'/%27/g; s/&/%26/g")"
+set +x
+echo all-printed
+sleep 10
+echo unrelated output stays"#;
+    let project = secret_project(&h, &[("print", script, &["DEPLOY_PASS"])]).await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let run = h.run(&project).await?;
+
+    let forms = [
+        FAKE_VALUE.to_owned(),
+        BASE64_STANDARD.encode(FAKE_VALUE),
+        "fake%20value%20%27for%27%20tests%20%26%20only".to_owned(),
+        // As `set -x` quotes it.
+        FAKE_VALUE.replace('\'', r#"'"'"'"#),
+    ];
+    let masked = |page: &Value| -> anyhow::Result<()> {
+        let log = logs(page);
+        for form in &forms {
+            ensure!(!log.contains(form), "{form:?} is in the log:\n{page}");
+        }
+        // Each was printed, and so was the trace.
+        for line in [
+            "plain=***\n",
+            "base64=***\n",
+            "url=***\n",
+            "+ echo 'plain=***'\n",
+        ] {
+            ensure!(log.contains(line), "no {line:?} in\n{page}");
+        }
+        Ok(())
+    };
+
+    h.wait_log(&run, "all-printed\n").await?;
+    let live = h.json(&run).await?;
+    ensure!(live["state"] == "running", "{live}");
+    masked(&live)?;
+
+    let page = h.wait_state(&run, "success", 90).await?;
+    masked(&page)?;
+    ensure!(logs(&page).contains("unrelated output stays\n"), "{page}");
+    Ok(())
+}
+
 /// A pipeline of `step 1` and `step 2` in one image. JSON strings are YAML strings.
 fn two_steps(image: &str, step1: &str, step2: &str) -> String {
     let q = |s: &str| json!(s).to_string();
@@ -1293,4 +1515,244 @@ fn two_steps(image: &str, step1: &str, step2: &str) -> String {
         )
     };
     format!("steps:\n{}{}", step("step 1", step1), step("step 2", step2))
+}
+
+/// `registry:2` behind a password, on the loopback address, holding the private image
+/// `acme/private:1`, which has `/private.txt`. The daemon speaks plain http to 127.0.0.0/8.
+struct Registry {
+    name: String,
+    host: String,
+    /// Docker's own login, apart from the host's.
+    config: String,
+}
+
+const REGISTRY_IMAGE: &str =
+    "registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373";
+const REGISTRY_PASSWORD: &str = "fake-registry-password-for-tests";
+/// `bot` and that password, as `htpasswd -B` writes them.
+const HTPASSWD: &str = "bot:$2b$05$xyeuV5110o2nBXs5g6.YLee8BR6GNQe4FUIjLACjsB4fNvJv.jWjm\n";
+const PRIVATE_TEXT: &str = "only-the-private-image-says-this";
+
+impl Registry {
+    /// Returns it, and the private image by digest. The host has no copy of the image after this.
+    async fn start(h: &mut Harness) -> anyhow::Result<(Self, String)> {
+        let port = free_port()?;
+        let auth = h.dir.join("auth");
+        std::fs::create_dir_all(&auth)?;
+        std::fs::write(auth.join("htpasswd"), HTPASSWD)?;
+        let registry = Self {
+            name: format!("flowgrid-e2e-registry-{port}"),
+            host: format!("127.0.0.1:{port}"),
+            config: h.dir.join("docker").display().to_string(),
+        };
+        let mount = format!("{}:/auth:ro", auth.display());
+        let listen = format!("{}:5000", registry.host);
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &registry.name,
+            "-p",
+            &listen,
+            "-v",
+            &mount,
+            "-e",
+            "REGISTRY_AUTH=htpasswd",
+            "-e",
+            "REGISTRY_AUTH_HTPASSWD_REALM=e2e",
+            "-e",
+            "REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd",
+            REGISTRY_IMAGE,
+        ])?;
+        let url = format!("http://{}/v2/", registry.host);
+        until("the registry", 30, async || {
+            Ok(h.http.get(&url).send().await.ok().map(drop))
+        })
+        .await?;
+
+        let tagged = format!("{}/acme/private:1", registry.host);
+        let file = h.dir.join("private.txt");
+        std::fs::write(&file, PRIVATE_TEXT)?;
+        docker(&["pull", "-q", ALPINE])?;
+        let container = format!("{}-build", registry.name);
+        docker(&["create", "--name", &container, ALPINE])?;
+        let built = docker(&[
+            "cp",
+            &file.display().to_string(),
+            &format!("{container}:/private.txt"),
+        ])
+        .and_then(|_| docker(&["commit", &container, &tagged]));
+        docker(&["rm", "-v", &container])?;
+        built?;
+        h.images.push(tagged.clone());
+        let config = registry.config.as_str();
+        docker(&[
+            "--config",
+            config,
+            "login",
+            &registry.host,
+            "-u",
+            "bot",
+            "-p",
+            REGISTRY_PASSWORD,
+        ])?;
+        docker(&["--config", config, "push", "-q", &tagged])?;
+        let pinned = docker(&[
+            "image",
+            "inspect",
+            "-f",
+            "{{index .RepoDigests 0}}",
+            &tagged,
+        ])?;
+        // Which name takes the other with it depends on Docker's image store, so remove each on
+        // its own and check that neither is left: the tests are about what the host pulls.
+        let _ = docker(&["rmi", &tagged]);
+        let _ = docker(&["rmi", &pinned]);
+        ensure!(
+            docker(&["image", "inspect", &tagged]).is_err()
+                && docker(&["image", "inspect", &pinned]).is_err(),
+            "the private image is still on the host"
+        );
+        h.images.push(pinned.clone());
+        Ok((registry, pinned))
+    }
+}
+
+impl Drop for Registry {
+    fn drop(&mut self) {
+        let _ = docker(&["rm", "-fv", &self.name]);
+    }
+}
+
+/// A project added by URL with one step, `image` running `script`. Returns its API path and id.
+async fn image_project(
+    h: &Harness,
+    name: &str,
+    image: &str,
+    script: &str,
+) -> anyhow::Result<(String, i64)> {
+    let step = json!({"name": "use", "image": image, "run": script});
+    let form = json!({"name": name, "repo_url": REPO, "pipeline": format!("steps:\n  - {step}\n")});
+    let (status, answer) = h.post("/api/v1/projects", &form).await?;
+    ensure!(status == StatusCode::OK, "add project: {status} {answer}");
+    let id = answer["id"].as_i64().context("id")?;
+    Ok((format!("/api/v1/projects/{id}"), id))
+}
+
+/// Adds the registry's login and lets the project pull `acme/*` with it.
+async fn grant_login(h: &Harness, registry: &Registry, project: i64) -> anyhow::Result<()> {
+    let login =
+        json!({"registry": registry.host, "username": "bot", "password": REGISTRY_PASSWORD});
+    let (status, answer) = h.post("/api/v1/registries", &login).await?;
+    ensure!(status == StatusCode::OK, "add login: {status} {answer}");
+    let grants = format!("/api/v1/registries/{}/grants", answer["id"]);
+    let grant = json!({"project_id": project, "pull": "acme/*"});
+    let (status, answer) = h.post(&grants, &grant).await?;
+    ensure!(status == StatusCode::NO_CONTENT, "grant: {status} {answer}");
+    Ok(())
+}
+
+/// A login goes only to a runner limited to named projects. The first runner to register is 1.
+async fn limit_runner(h: &Harness, projects: &[i64]) -> anyhow::Result<()> {
+    let scope = json!({"restricted": true, "projects": projects});
+    let (status, answer) = h.post("/api/v1/runners/1/projects", &scope).await?;
+    ensure!(status == StatusCode::NO_CONTENT, "limit: {status} {answer}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_private_image_runs_and_its_login_is_in_no_step() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let (registry, pinned) = Registry::start(&mut h).await?;
+    let script = "cat /private.txt; echo; env; cat ~/.docker/config.json || echo no-config";
+    let tagged = format!("{}/acme/private:1", registry.host);
+    let (project, id) = image_project(&h, "allowed", &tagged, script).await?;
+    grant_login(&h, &registry, id).await?;
+    h.register("r", &[]).await?;
+    limit_runner(&h, &[id]).await?;
+    // Without --allow-local-images: the image is pulled, with the login.
+    let runner = h.start_runner_with("r", &[])?;
+    for _ in 0..2 {
+        let run = h.run(&project).await?;
+        let page = h.wait_state(&run, "success", 180).await?;
+        let log = logs(&page);
+        ensure!(
+            log.contains(PRIVATE_TEXT) && log.contains("no-config"),
+            "{page}"
+        );
+        ensure!(!log.contains(REGISTRY_PASSWORD), "{page}");
+    }
+    ensure!(!runner.output().contains(REGISTRY_PASSWORD));
+    ensure!(!h.server.output().contains(REGISTRY_PASSWORD));
+
+    // The same image by digest, which the host now has.
+    let first = id;
+    let (project, id) = image_project(&h, "pinned", &pinned, "cat /private.txt").await?;
+    limit_runner(&h, &[first, id]).await?;
+    let grants = h.json("/api/v1/registries").await?;
+    let grants_of = format!("/api/v1/registries/{}/grants", grants[0]["id"]);
+    let (status, answer) = h
+        .post(
+            &grants_of,
+            &json!({"project_id": id, "pull": "acme/private"}),
+        )
+        .await?;
+    ensure!(status == StatusCode::NO_CONTENT, "grant: {status} {answer}");
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "success", 180).await?;
+    ensure!(logs(&page).contains(PRIVATE_TEXT), "{page}");
+    Ok(())
+}
+
+/// Nothing walls off the projects of one runner from what its daemon holds. So a runner of every
+/// project is sent no login, whatever is granted, and pulls nothing private.
+#[tokio::test]
+async fn an_open_runner_never_holds_a_private_image() -> anyhow::Result<()> {
+    let mut h = Harness::start().await?;
+    let (registry, pinned) = Registry::start(&mut h).await?;
+    let (project, id) = image_project(&h, "granted", &pinned, "cat /private.txt").await?;
+    grant_login(&h, &registry, id).await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner_with("r", &[])?;
+
+    let run = h.run(&project).await?;
+    let page = h.wait_state(&run, "failure", 180).await?;
+    let log = logs(&page);
+    ensure!(!log.contains(PRIVATE_TEXT), "{page}");
+    ensure!(
+        log.contains("or this runner serves every project"),
+        "{page}"
+    );
+    ensure!(
+        docker(&["image", "inspect", &pinned]).is_err(),
+        "the private image is on the host"
+    );
+    Ok(())
+}
+
+/// A public image that is also kept in a private repository is still everyone's by its public
+/// name: a pull is by name, and nothing is refused for what an image holds.
+#[tokio::test]
+async fn a_public_image_copied_to_a_private_repository_still_runs_for_others() -> anyhow::Result<()>
+{
+    let mut h = Harness::start().await?;
+    let (registry, _) = Registry::start(&mut h).await?;
+    let copy = format!("{}/acme/copy:1", registry.host);
+    docker(&["tag", ALPINE, &copy])?;
+    h.images.push(copy.clone());
+    docker(&["--config", &registry.config, "push", "-q", &copy])?;
+    docker(&["rmi", &copy])?;
+    let (private, id) = image_project(&h, "copy", &copy, "echo the-copy-ran").await?;
+    grant_login(&h, &registry, id).await?;
+    let (public, other) = image_project(&h, "public", ALPINE, "echo the-public-one-ran").await?;
+    h.register("r", &[]).await?;
+    limit_runner(&h, &[id, other]).await?;
+    let _runner = h.start_runner_with("r", &[])?;
+
+    for (project, said) in [(private, "the-copy-ran"), (public, "the-public-one-ran")] {
+        let run = h.run(&project).await?;
+        let page = h.wait_state(&run, "success", 180).await?;
+        ensure!(logs(&page).contains(said), "{page}");
+    }
+    Ok(())
 }

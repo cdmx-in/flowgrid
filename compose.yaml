@@ -28,6 +28,10 @@ services:
       # Behind a reverse proxy: the address or network the server sees it at, so that sessions, the
       # audit log and the login limit get the client's address and not the proxy's.
       FLOWGRID_TRUSTED_PROXY:
+      FLOWGRID_ARTIFACT_MAX_MB:
+      FLOWGRID_ARTIFACT_PROJECT_MB:
+      FLOWGRID_ARTIFACT_STORE_MB:
+      FLOWGRID_ARTIFACT_DAYS:
     volumes:
       # Database, logs and master.key. Back up the whole volume: without master.key the stored
       # secrets cannot be read.

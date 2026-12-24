@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { TYPES } from "../src/catalog.ts";
 import { shell, yaml } from "../src/highlight.ts";
-import { addStep, differs, fromServer, moveStep, removeStep, scriptLine, secondsText, setStep, splitStep, stageHeadings, summary, textSeconds, whenText, writeStep } from "../src/steps.ts";
+import { addStep, differs, fromServer, moveStep, namesOf, removeStep, scriptLine, secondsText, setStep, splitStep, stageHeadings, summary, textSeconds, whenText, writeStep } from "../src/steps.ts";
 
 const FILE = `# The pipeline
 clone:
@@ -295,4 +295,104 @@ test("conditions are read, written as lists, and compared", () => {
   // What the form cannot hold is left to the YAML view.
   assert.equal(fromServer(flow, [{ ...one, when_odd: true }]).blocks[0].locked, "when");
   assert.equal(fromServer(flow, [{ ...one, when: { paths: ["a,b"] } }]).blocks[0].locked, "when");
+});
+
+// The secrets a step is given: names, and nothing else.
+const SECRETS = `steps:
+  - name: publish
+    image: node:22
+    run: npm publish
+    secrets: [NPM_TOKEN, "DEPLOY_KEY"]  # both
+  - name: e2e
+    uses: browser-test
+    secrets:
+      - E2E_PASSWORD # the login
+`;
+const WITH_SECRETS = [
+  { name: "publish", image: "node:22", run: "npm publish", timeout_secs: null, secrets: ["NPM_TOKEN", "DEPLOY_KEY"], line: 2, end_line: 5 },
+  { name: "e2e", image: "", run: "", timeout_secs: null, uses: "browser-test", secrets: ["E2E_PASSWORD"], line: 6, end_line: 9 },
+];
+
+test("secrets are read, rewritten and read back", () => {
+  const f = fromServer(SECRETS, WITH_SECRETS);
+  assert.deepEqual(f.blocks.map((b) => [b.locked, b.secrets]), [[undefined, ["NPM_TOKEN", "DEPLOY_KEY"]], [undefined, ["E2E_PASSWORD"]]]);
+  assert.equal(differs(f, WITH_SECRETS), false);
+  const out = setStep(f, 1, { name: "browser" });
+  assert.match(out.source, /  # the login\n  - name: "browser"\n    uses: "browser-test"\n    secrets: \[E2E_PASSWORD\]\n$/);
+  assert.match(setStep(f, 0, { image: "node:24" }).source, /    secrets: \[NPM_TOKEN, DEPLOY_KEY\]\n/);
+  // None left: the key goes too. A name YAML would read as something else is quoted.
+  assert.doesNotMatch(setStep(f, 0, { secrets: [] }).source.split("- name: e2e")[0], /secrets/);
+  assert.match(setStep(f, 0, { secrets: ["TRUE", "_A"] }).source, /secrets: \["TRUE", "_A"\]/);
+  assert.equal(differs(setStep(f, 0, { secrets: ["NPM_TOKEN"] }), WITH_SECRETS), true);
+  assert.deepEqual(namesOf(" NPM_TOKEN,DEPLOY_KEY  OTHER, "), ["NPM_TOKEN", "DEPLOY_KEY", "OTHER"]);
+});
+
+test("secrets written in a way the form cannot keep lock the step", () => {
+  const step = (written, secrets) => fromServer(`steps:\n  - name: a\n    image: b\n    run: c\n${written}`,
+    [{ name: "a", image: "b", run: "c", timeout_secs: null, secrets, line: 2, end_line: 4 + written.split("\n").length - 1 }]).blocks[0].locked;
+  for (const written of ["", "    secrets: []\n", "    secrets:\n    - A\n    - 'B'\n"]) {
+    assert.equal(step(written, written.includes("A") ? ["A", "B"] : []), undefined, written);
+  }
+  for (const [written, read] of [
+    ["    secrets: A\n", []], ["    secrets: [A, {b: c}]\n", ["A"]], ["    secrets: [A,\n      B]\n", ["A", "B"]], ["    secrets: ~\n", []],
+    ["    secrets:\n      - A\n        B\n", ["A B"]], ["    secrets:\n      - [A]\n", []], ["    secrets: [\"A B\"]\n", ["A B"]],
+    // A server that does not read them yet: a rewrite would drop them.
+    ["    secrets: [A]\n", undefined],
+  ]) assert.equal(step(written, read), "secrets", written);
+});
+
+test("artifacts: written as a list, read back, and never dropped by a rewrite", () => {
+  const source = `steps:
+  - name: build
+    image: alpine
+    run: make
+    artifacts: [dist, "*.log"]
+`;
+  const read = [{ name: "build", image: "alpine", run: "make", timeout_secs: null, line: 2, end_line: 5, artifacts: ["dist", "*.log"] }];
+  const form = fromServer(source, read);
+  assert.deepEqual(form.blocks[0].artifacts, ["dist", "*.log"]);
+  assert.equal(form.blocks[0].locked, undefined);
+  // The box's empty lines are not paths.
+  const out = setStep(form, 0, { artifacts: ["dist", "", "my reports", ""] });
+  assert.ok(out.source.includes('    artifacts:\n      - "dist"\n      - "my reports"'), out.source);
+  assert.equal(differs(out, [{ ...read[0], artifacts: ["dist", "my reports"] }]), false);
+  assert.equal(differs(out, [{ ...read[0], artifacts: ["dist"] }]), true);
+  assert.equal(differs(out, [{ ...read[0], artifacts: undefined }]), true);
+  assert.ok(!setStep(form, 0, { artifacts: [""] }).source.includes("artifacts"));
+  // Something there that the server did not read as a list: the form leaves the step alone.
+  const word = fromServer(source.replace('[dist, "*.log"]', "dist"), [{ ...read[0], artifacts: [] }]);
+  assert.equal(word.blocks[0].locked, "artifacts");
+});
+
+// One step with all a step can say: the three are written by one rewrite and none drops another.
+test("conditions, secrets and artifacts of one step live together", () => {
+  const source = `steps:
+  - name: ship
+    image: a
+    run: x
+    when:
+      branch: main
+    secrets: [TOKEN]
+    artifacts:
+      - dist
+`;
+  const read = [{ name: "ship", image: "a", run: "x", timeout_secs: null, line: 2, end_line: 9, when: { branch: ["main"] }, secrets: ["TOKEN"], artifacts: ["dist"] }];
+  const form = fromServer(source, read);
+  assert.equal(form.blocks[0].locked, undefined);
+  assert.equal(differs(form, read), false);
+  const out = setStep(form, 0, { name: "publish" });
+  assert.ok(out.source.includes('    when:\n      branch: ["main"]\n    image: "a"'), out.source);
+  assert.ok(out.source.includes('    secrets: [TOKEN]\n    artifacts:\n      - "dist"\n'), out.source);
+  const written = [{ ...read[0], name: "publish" }];
+  assert.equal(differs(out, written), false);
+  for (const lost of [{ when: undefined }, { secrets: undefined }, { artifacts: undefined }]) {
+    assert.equal(differs(out, [{ ...written[0], ...lost }]), true, Object.keys(lost)[0]);
+  }
+  // Each on its own change leaves the other two.
+  for (const change of [{ when: {} }, { secrets: [] }, { artifacts: [] }]) {
+    const kept = setStep(form, 0, change).source;
+    for (const key of ["when", "secrets", "artifacts"]) {
+      assert.equal(kept.includes(`${key}:`), !(key in change), `${key} after ${Object.keys(change)[0]}`);
+    }
+  }
 });

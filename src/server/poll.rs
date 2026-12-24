@@ -296,6 +296,7 @@ async fn plan(
         run.author.clone_from(&pull.author);
         run.message.clone_from(&pull.title);
         // Nothing of a fork is fetched or parsed. Approval arrives with roles.
+        run.fork = pull.fork;
         if pull.fork {
             let why = "pull request from a fork: not run";
             return Ok(Some((run, queue::Plan::Skipped(why))));
@@ -386,6 +387,19 @@ pub async fn project(app: &App, access: &Access, project: &Project) -> anyhow::R
         && project.repo.name(app, &token).await? != name
     {
         anyhow::bail!("the repository was renamed during the poll");
+    }
+    // Asked when something changed: runs follow changes, and their kept files follow runs.
+    // Only the quota reads it, so a forge that will not say stops no build: what is stored
+    // stays.
+    if differs {
+        match project.repo.default_branch(app, &token).await {
+            Ok(default) => {
+                db::forge::default_branch(&app.store, access, project.id, &default).await?;
+            }
+            Err(error) => {
+                tracing::warn!(%error, project_id = project.id, "default branch not read");
+            }
+        }
     }
 
     if !project.baselined {

@@ -53,6 +53,8 @@ pub struct App {
 pub struct Repo {
     pub id: i64,
     pub full_name: String,
+    /// Empty: the forge did not say.
+    pub default_branch: String,
 }
 
 fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, String> {
@@ -330,6 +332,7 @@ struct RawRepos {
 struct RawRepo {
     id: i64,
     full_name: String,
+    default_branch: Option<String>,
 }
 
 /// `owner/name`, safe to put into a URL.
@@ -354,6 +357,7 @@ pub fn repos(body: &[u8]) -> Result<Vec<Repo>, String> {
         .map(|r| Repo {
             id: r.id,
             full_name: r.full_name,
+            default_branch: text(&r.default_branch.unwrap_or_default(), 255),
         })
         .collect())
 }

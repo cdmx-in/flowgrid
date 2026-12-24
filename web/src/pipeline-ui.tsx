@@ -10,7 +10,7 @@ import { Chip, type Tone } from "./entity-ui";
 import { Icon } from "./icons";
 import { Select } from "./select";
 import {
-  addStep, BLANK, type Block, type Field, type Form, innerComments, type Issue, issuesOf, leadOf, moveStep, removeStep, scriptLine, secondsText, setStep,
+  addStep, BLANK, type Block, type Field, type Form, innerComments, type Issue, issuesOf, leadOf, moveStep, namesOf, removeStep, scriptLine, secondsText, setStep,
   splitStep, stageHeadings, type StepFields, summary, type Unit, whenFields, whenList, whenText,
 } from "./steps";
 import { Link } from "./ui";
@@ -122,8 +122,8 @@ export function ViewSwitch({ view, onView }: { view: "steps" | "yaml"; onView: (
 }
 
 /** One step of the list: its number on the rail, a head with name, facts, state and actions, and the body under it. */
-function Step({ i, name, image, uses, onFailure, timeout, when, issues, checked, open, onToggle, actions, children }: {
-  i: number; name: string; image: string; uses: string; onFailure?: string; timeout: string; when: string; issues: Issue[]; checked: boolean;
+function Step({ i, name, image, uses, onFailure, timeout, when, keeps, issues, checked, open, onToggle, actions, children }: {
+  i: number; name: string; image: string; uses: string; onFailure?: string; timeout: string; when: string; keeps?: boolean; issues: Issue[]; checked: boolean;
   open: boolean; onToggle: () => void; actions?: ReactNode; children: ReactNode;
 }) {
   const errors = issues.filter((x) => x.kind === "error").length;
@@ -137,6 +137,7 @@ function Step({ i, name, image, uses, onFailure, timeout, when, issues, checked,
     ["timeout", timeout && `${timeout} timeout`],
     ["failure", failureChip(onFailure)],
     ["when", when && `Only ${when}`],
+    ["files", keeps && "keeps files"],
   ];
   return (
     <li className={`pl-step${errors ? " error" : warnings ? " warning" : ""}`} id={`pl-s${i}`}>
@@ -238,12 +239,13 @@ export function ProjectPipeline({ p }: { p: Project }) {
             return (
               <Fragment key={i}>
                 {headings[i] && <StageHeading name={headings[i]} />}
-                <Step i={i} name={s.name} image={s.image} uses={s.uses ?? ""} onFailure={s.on_failure} timeout={secondsText(s.timeout_secs)} issues={own} checked={!check?.problem}
+                <Step i={i} name={s.name} image={s.image} uses={s.uses ?? ""} onFailure={s.on_failure} timeout={secondsText(s.timeout_secs)} keeps={!!s.artifacts?.length} issues={own} checked={!check?.problem}
                   when={whenText(whenFields(s.when))}
                   open={!folded.has(i)} onToggle={() => fold(i, !folded.has(i))}
                   actions={may && <Link to={`/projects/${p.id}/edit?step=${i + 1}`} className="btn"><Icon name="pencil" />Edit<span className="sr"> step {i + 1}</span></Link>}>
                   {s.uses ? <Given uses={s.uses} inputs={s.with ?? {}} headers={s.headers ?? {}} />
                     : <CodeBlock name="Commands" what={`commands of step ${i + 1}`} lang="shell" text={s.run!} marks={commandMarks(p.pipeline, s, own)} />}
+                  {!!s.artifacts?.length && <p className="muted pl-keeps">Files kept: {s.artifacts.map((path, n) => <code key={n}>{path}</code>)}</p>}
                   {own.map((issue, n) => <Note key={n} issue={issue} />)}
                 </Step>
               </Fragment>
@@ -345,6 +347,18 @@ function Inputs({ step, onChange, strict }: { step: StepFields; onChange: (field
   );
 }
 
+/** `artifacts:`, one path on a line. */
+function Keeps({ value, onChange, ...rest }: {
+  value: string[]; onChange: (value: string[]) => void; id?: string; disabled?: boolean; "aria-invalid"?: boolean; "aria-describedby"?: string;
+}) {
+  return (
+    <label>Files to keep, one path per line, optional
+      <textarea {...rest} rows={Math.min(Math.max(value.length, 2), 8)} value={value.join("\n")} placeholder="Such as dist or *.log" spellCheck={false} autoCapitalize="off"
+        onChange={(e) => onChange(e.target.value.split("\n"))} />
+    </label>
+  );
+}
+
 function OnFailure({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
   return (
     <label>If this step fails
@@ -387,6 +401,31 @@ function Conditions({ id, when, disabled, wrong, described, onChange }: {
   );
 }
 
+/** A script step and a browser test are the ones that can be given secrets. */
+const takesSecrets = (uses: string) => !uses || uses === "browser-test";
+
+/** The secrets a step is given, typed as names. `known`: those the project has, where that can be told. */
+export function StepSecrets({ id, value, onChange, known, disabled, described, invalid }: {
+  id?: string; value: string[]; onChange: (value: string[]) => void; known?: string[]; disabled?: boolean; described?: string; invalid?: boolean;
+}) {
+  const [text, setText] = useState(value.join(", "));
+  // What is typed stays as typed while it means these names; another change of the file replaces it.
+  const shown = namesOf(text).join() === value.join() ? text : value.join(", ");
+  const unset = known ? value.filter((name) => !known.includes(name)) : [];
+  return (
+    <>
+      <label>Secrets, optional
+        <input id={id} value={shown} placeholder="NPM_TOKEN, DEPLOY_KEY" disabled={disabled} spellCheck={false} autoCapitalize="off" autoComplete="off"
+          aria-invalid={invalid} aria-describedby={described} onChange={(e) => { setText(e.target.value); onChange(namesOf(e.target.value)); }} />
+        <small>Names of the project's secrets. The step gets each as a variable of the same name.</small>
+      </label>
+      {unset.length > 0 && (
+        <p className="pl-note warning" role="status"><Icon name="alert_triangle" /><span>Not set in this project: {unset.join(", ")}. The step fails until {unset.length === 1 ? "it is" : "they are"}.</span></p>
+      )}
+    </>
+  );
+}
+
 /** The first sentence of a type's description: the rest is said by its form. */
 const oneLine = (about: string) => `${about.split(". ")[0]!.replace(/\.$/, "")}.`;
 
@@ -404,8 +443,8 @@ function arrows(e: KeyboardEvent<HTMLDivElement>) {
 const fromTop = (form: HTMLFormElement | null) => { form?.parentElement?.scrollTo(0, 0); };
 
 /** A new step: first its type, under its stage, then its name and what it needs. */
-function AddStep({ open, number, image, onClose, onAdd }: {
-  open: boolean; number: number; image: string; onClose: () => void; onAdd: (fields: StepFields) => void;
+function AddStep({ open, number, image, known, onClose, onAdd }: {
+  open: boolean; number: number; image: string; known?: string[]; onClose: () => void; onAdd: (fields: StepFields) => void;
 }) {
   const [draft, setDraft] = useState<StepFields>();
   const [dirty, setDirty] = useState(false);
@@ -471,6 +510,8 @@ function AddStep({ open, number, image, onClose, onAdd }: {
             <Timeout id="pl-add-timeout" value={draft.timeout} disabled={false} onChange={(timeout) => set({ timeout })} />
             <OnFailure value={draft.on_failure} onChange={(on_failure) => set({ on_failure })} />
           </div>
+          <Keeps value={draft.artifacts} onChange={(artifacts) => set({ artifacts })} />
+          {takesSecrets(draft.uses) && <StepSecrets value={draft.secrets} known={known} onChange={(secrets) => set({ secrets })} />}
         </form>
       )}
     </Dialog>,
@@ -478,8 +519,8 @@ function AddStep({ open, number, image, onClose, onAdd }: {
   );
 }
 
-function StepForm({ i, block, count, issues, checked, open, onToggle, source, onChange, onMove, onRemove, onSplit }: {
-  i: number; block: Block; count: number; issues: Issue[]; checked: boolean; open: boolean; onToggle: () => void; source: string;
+function StepForm({ i, block, count, issues, checked, open, onToggle, source, known, onChange, onMove, onRemove, onSplit }: {
+  i: number; block: Block; count: number; issues: Issue[]; checked: boolean; open: boolean; onToggle: () => void; source: string; known?: string[];
   onChange: (fields: Partial<Block>) => void; onMove: (by: 1 | -1) => void; onRemove: () => void; onSplit: (at: number) => void;
 }) {
   const commands = useRef<HTMLTextAreaElement>(null);
@@ -487,9 +528,11 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
   const entered = useRef(false);
   const locked = !!block.locked;
   const builtin = !!block.uses;
+  // A step that may not have them, and has them in the file, shows them to be taken out.
+  const secrets = takesSecrets(block.uses) || block.secrets.length > 0;
   const of = (field: Field | null) => issues.filter((x) => x.field === field);
   // What has no field of its own here is said at the top.
-  const placed: (Field | null)[] = ["name", "stage", "timeout", "on_failure", "when", ...(builtin ? [] : ["image", "run"] as const)];
+  const placed: (Field | null)[] = ["name", "stage", "timeout", "on_failure", "when", "artifacts", ...(builtin ? [] : ["image", "run"] as const), ...(secrets ? ["secrets"] as const : [])];
   const props = (field: Field) => ({
     "aria-invalid": of(field).some((x) => x.kind === "error") || undefined,
     "aria-describedby": of(field).map((_, n) => `pl-s${i}-${field}-${n}`).join(" ") || undefined,
@@ -497,7 +540,7 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
   const notes = (field: Field) => of(field).map((issue, n) => <Note key={n} id={`pl-s${i}-${field}-${n}`} issue={issue} />);
   const run = props("run");
   return (
-    <Step i={i} name={block.name} image={block.image} uses={block.uses} onFailure={block.on_failure} timeout={block.timeout} when={whenText(block.when)}
+    <Step i={i} name={block.name} image={block.image} uses={block.uses} onFailure={block.on_failure} timeout={block.timeout} when={whenText(block.when)} keeps={block.artifacts.some((a) => a.trim())}
       issues={issues} checked={checked} open={open} onToggle={onToggle}
       actions={<>
         <button type="button" className="pl-icon" title="Move up" aria-label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => onMove(-1)}><Icon name="arrow_up" /></button>
@@ -537,6 +580,15 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
       <Conditions id={`pl-s${i}-when`} when={block.when} disabled={locked} wrong={of("when").length > 0} described={props("when")}
         onChange={(when) => onChange({ when })} />
       {notes("when")}
+      {secrets && (
+        <div className="pl-fields">
+          <div>
+            <StepSecrets id={`pl-s${i}-secrets`} value={block.secrets} known={known} disabled={locked} onChange={(secrets) => onChange({ secrets })}
+              invalid={props("secrets")["aria-invalid"]} described={props("secrets")["aria-describedby"]} />
+            {notes("secrets")}
+          </div>
+        </div>
+      )}
       {(builtin || Object.keys(block.with).length > 0 || block.headers.length > 0) && (
         <fieldset className="pl-commands pl-inputs" disabled={locked}>
           <legend className="sr">Inputs of step {i + 1}</legend>
@@ -555,6 +607,10 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
           {notes("run")}
         </>
       )}
+      <div className="pl-keep">
+        <Keeps id={`pl-s${i}-artifacts`} value={block.artifacts} disabled={locked} {...props("artifacts")} onChange={(artifacts) => onChange({ artifacts })} />
+        {notes("artifacts")}
+      </div>
     </Step>
   );
 }
@@ -563,8 +619,8 @@ function StepForm({ i, block, count, issues, checked, open, onToggle, source, on
 export interface Target { step: number; field: Field | null; n: number }
 
 /** The steps as forms. Each change rewrites only the lines of its step (steps.ts). `structure`: steps moved, came or went. */
-export function StepsEditor({ form, issues, checked, target, onChange }: {
-  form: Form; issues: Issue[]; checked: boolean; target?: Target; onChange: (form: Form, structure: boolean) => void;
+export function StepsEditor({ form, issues, checked, target, known, onChange }: {
+  form: Form; issues: Issue[]; checked: boolean; target?: Target; known?: string[]; onChange: (form: Form, structure: boolean) => void;
 }) {
   const [folded, fold] = useFolded();
   const [asking, setAsking] = useState<{ kind: "remove"; step: number } | { kind: "split"; step: number; at: number }>();
@@ -595,7 +651,7 @@ export function StepsEditor({ form, issues, checked, target, onChange }: {
         {form.blocks.map((block, i) => (
           <Fragment key={block.key}>
             {headings[i] && <StageHeading name={headings[i]} />}
-            <StepForm i={i} block={block} count={n} source={form.source} checked={checked} issues={issues.filter((x) => x.step === i)}
+            <StepForm i={i} block={block} count={n} source={form.source} known={known} checked={checked} issues={issues.filter((x) => x.step === i)}
               open={!folded.has(block.key)} onToggle={() => fold(block.key, !folded.has(block.key))}
               onChange={(fields) => onChange(setStep(form, i, fields), false)}
               onMove={(by) => { onChange(moveStep(form, i, by), true); reveal(i + by); }}
@@ -604,7 +660,7 @@ export function StepsEditor({ form, issues, checked, target, onChange }: {
         ))}
       </ol>
       <button type="button" className="pl-add" disabled={n >= 32} onClick={() => setAdding(true)}><Icon name="plus" />Add step</button>
-      <AddStep open={adding} number={n + 1} image={image === PLACEHOLDER ? "" : image} onClose={() => setAdding(false)}
+      <AddStep open={adding} number={n + 1} known={known} image={image === PLACEHOLDER ? "" : image} onClose={() => setAdding(false)}
         onAdd={(fields) => { onChange(addStep(form, fields), true); reveal(n, "name"); }} />
       <ConfirmDialog open={asking?.kind === "remove"} onClose={() => setAsking(undefined)} title={`Remove the step ${asked?.name || "without a name"}?`} tone="danger" confirm="Remove"
         onConfirm={() => { if (asking) { onChange(removeStep(form, asking.step), true); reveal(Math.min(asking.step, n - 2)); } setAsking(undefined); }}>
