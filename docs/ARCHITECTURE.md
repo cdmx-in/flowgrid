@@ -88,8 +88,8 @@ Nothing else asks. The token store, the limits and the OpenAPI document are in
    so it is skipped). It also decides which runners may take the run.
 4. The run is queued in SQLite. A runner's long-poll returns it with a lease. Which secrets each
    step gets is decided now, and their values read.
-5. The runner prepares an empty workspace, attaches the project's cache (read-only for
-   untrusted runs, none for a run given a secret limited to branches or tags), runs the fixed
+5. The runner prepares an empty workspace, attaches the ref's cache (each branch, tag and pull
+   request has its own; none for a run given a secret limited to branches or tags), runs the fixed
    clone step (shallow by default), then each step in order. It stops at the first failure.
    Every step gets the built-in variables: `CI`, commit, branch, PR number, run number, run URL.
    A step also gets the secrets it lists.

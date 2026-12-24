@@ -1118,19 +1118,14 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     ensure!(page["trigger"] == "push to branch feature" && page["author"] == "Ada");
     ensure!(!log.contains("FLOWGRID_PR_NUMBER") && !log.contains("FLOWGRID_TAG"));
 
-    // A tag, a pull request, and the cache of the runs before.
+    // A tag, and a pull request. A tag is another ref: it starts without the branch's cache.
     set(&|d| {
         d.tags.insert("v1".into(), MASTER.into());
     });
     let run = newest(&h, &project, 2).await?;
-    let started = Instant::now();
     let page = h.wait_state(&run, "success", 90).await?;
-    println!(
-        "run with empty cache {first:?}, with restored cache {:?}",
-        started.elapsed()
-    );
     ensure!(
-        logs(&page).contains("FLOWGRID_TAG=v1\n") && logs(&page).contains("cache-hit"),
+        logs(&page).contains("FLOWGRID_TAG=v1\n") && logs(&page).contains("cache-miss"),
         "{page}"
     );
 
@@ -1171,6 +1166,19 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
         Ok((got == expected).then_some(()))
     })
     .await?;
+
+    // The branch again: its own cache is there, whatever the tag wrote to its own.
+    set(&|d| {
+        d.branches.insert("feature".into(), MASTER.into());
+    });
+    let run = newest(&h, &project, 4).await?;
+    let started = Instant::now();
+    let page = h.wait_state(&run, "success", 90).await?;
+    println!(
+        "run with empty cache {first:?}, with restored cache {:?}",
+        started.elapsed()
+    );
+    ensure!(logs(&page).contains("cache-hit"), "{page}");
     Ok(())
 }
 

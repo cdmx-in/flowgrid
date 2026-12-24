@@ -45,7 +45,7 @@ const SEVERITIES: [&str; 5] = ["UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"];
 pub struct Pipeline {
     /// Commits to fetch. `0` is the full history.
     pub depth: u32,
-    /// Directories, relative to the workspace, kept between runs of the project.
+    /// Directories, relative to the workspace, kept between runs of one ref.
     pub cache: Vec<String>,
     pub steps: Vec<Step>,
 }

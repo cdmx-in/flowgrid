@@ -233,6 +233,7 @@ What the design does:
 | **A runner sees the secrets of the jobs it runs** | A compromised runner leaks those secrets | Scope runners to projects. Never send secret-bearing jobs to a runner marked untrusted |
 | **A runner holds the registry logins of the runs it takes** | A compromised runner can pull whatever those logins can read | Only a runner limited to named projects is sent one. Give each login its own user that may only read |
 | **An image on a runner's daemon can be run by any project the runner serves**, private or not | See [Private images](#private-images-on-a-runner) | Give projects that must not share images runners with daemons of their own |
+| **A cache carries files from one run to a later one** | A push to any branch could plant files in what the default branch builds and keeps | A cache is one ref's: each branch, tag and pull request has its own, and runs started by hand share one. No run reads another's. So a new ref starts with an empty cache. A runner keeps 32 of a project's cache volumes and removes those unused the longest. CI: `a_cache_is_one_ref_s_and_a_project_keeps_only_so_many`, `each_ref_has_a_cache_of_its_own` |
 | **Building images inside a job** usually tempts people into socket mounts or privileged mode | We offer neither. Only `FROM scratch` and metadata-only images can be built in a step | See [below](#building-images-in-a-step) |
 | **Network egress is open by default** | A job can reach whatever the runner host can, including cloud metadata | Firewall the runner host. Require IMDSv2 with hop limit 1 on cloud VMs |
 
@@ -392,9 +393,8 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   or only for listed branch and tag patterns, which pull requests and runs started by hand
   never match. Changing the patterns needs the value again, so that a limited secret cannot be
   widened and printed. Anyone who can push can read an unlimited one. A name that is not set,
-  or not for this run, fails the step with the reason. Any branch can write the project's
-  cache, so a run that is given a limited secret gets none. Fork PRs get none (they are not
-  run).
+  or not for this run, fails the step with the reason. A run that is given a limited secret
+  gets no cache. Fork PRs get none (they are not run).
 - **In transit:** secrets go to the runner only when it claims the job, over TLS. A queued run
   holds the names only.
 - **On the runner host:** with the container executor, secrets become container environment
@@ -835,7 +835,8 @@ not trusted for anything, so the logic above stays the single path. Details:
 | PR from a fork | **Only after a maintainer approves that exact commit** | **None** | Read-only | Untrusted container pool only |
 
 The table is the design. **Today:** pushes and same-repository PRs get project secrets as
-[section 5](#5-secrets) allows, a run given a limited one gets no cache, and a fork PR is
+[section 5](#5-secrets) allows, each ref has a cache of its own, a run given a limited secret
+gets none, and a fork PR is
 recorded as skipped and not run. Approval, environments and deploys are not built.
 
 - A PR run builds the PR's head commit with the pipeline file from that commit.

@@ -526,7 +526,7 @@ wizard has not been used against a real Jenkins.**
 ```yaml
 # .flowgrid.yml
 clone: { depth: 0 }        # optional. Default 1, shallow. 0 is the full history
-cache: [.cargo-home]       # optional. Directories below the workspace, kept between runs
+cache: [.cargo-home]       # optional. Kept for the next run of the same branch, tag or PR
 steps:                     # in order, each in its own container, stopping at the first failure
   - name: test
     image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
@@ -739,8 +739,7 @@ Maintainers and admins manage them on the project's **Secrets** tab:
   added by URL has no branches or tags to
   list. To change the choice, type the value again. A limited secret of a project since
   disconnected from its forge cannot be replaced: delete it and add it again.
-- A run that is given a limited secret gets no build cache, in any of its steps, because any
-  branch can write the cache.
+- A run that is given a limited secret gets no build cache, in any of its steps.
 - Pull requests from forks get no secrets (they are not run at all).
 
 **Anyone who can change a pipeline that receives a secret can read it.** Printed values are
