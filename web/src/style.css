@@ -1266,6 +1266,12 @@ a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focu
 /* A security finding: its title over its rule, and what has been done about it. */
 .finding { display: grid; gap: var(--space-0); min-width: 0; overflow-wrap: anywhere; }
 .finding code { color: var(--muted); }
+/* A scanner's title can be a paragraph: three lines of it in the table, all of it on a card and in the dialog. */
+@media (min-width: 45.01rem) { .finding strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; } }
+.finding-where { display: inline-block; min-width: 18ch; overflow-wrap: anywhere; }
+.dt td .chips .ent-chip { white-space: nowrap; }
+/* The note of an exception sits under its chips, small, three lines of it; all of it on hover. */
+.dt td .finding-excepted { flex-basis: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; min-width: 22ch; font-size: 0.8rem; color: var(--muted); }
 .dt td .chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; min-width: 0; }
 .finding-excepted { overflow-wrap: anywhere; color: var(--muted); }
 .advice { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2) var(--space-3); }

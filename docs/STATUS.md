@@ -792,6 +792,7 @@ check's run is refused as a duplicate of the build.
 | A repository with nothing to find | All three write a valid empty report |
 | Deleted or `ignore`-everything pipeline file, a scanner with no report, new against known, an exception, pools, a fork, a report from the wrong step or too large | Pass, in `server/gate_tests.rs`, against the fake GitHub API with scripted runner calls |
 | The upgrade of a database made from the previous migration, with a row in every table | No row lost, no schema difference, foreign keys clean, the server opens it and is ready. On a made-up database, not a copy of real data |
+| The server binary in a headless Chromium at 1440 and 390 px, 2026-12-24, with a stand-in for GitHub and the model, and a script in the runner's place sending the three tools' reports from the first row (for the default branch, without the token and the code findings) | Check switched on, runner token for security checks made and used. The default branch passed. A branch with a planted token and a command run from the request was red with 4 new findings, the token in no question to the model and not in the database files. One answer rated, one exception made, the run started again was red with 3. The repository had no `.flowgrid.yml` |
 
 **Slice 1b, the model's opinion** ([SECURITY.md section 16](SECURITY.md#what-the-model-is-asked-about-findings)).
 Tested against the fake model server only: a comment telling the model to call a High finding a false

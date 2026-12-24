@@ -73,7 +73,7 @@ function AdviceDialog({ project, finding, may, onClose, onSaved }: { project: nu
 
 const columns: DataColumn<Finding>[] = [
   { id: "title", header: "Finding", accessor: (f) => f.title || f.rule, searchable: true, searchBy: (f) => `${f.title} ${f.rule}`, sortable: true, hideable: false,
-    render: (f) => <span className="finding"><strong>{f.title || f.rule}</strong><code>{f.rule}</code></span> },
+    render: (f) => <span className="finding"><strong title={f.title}>{f.title || f.rule}</strong><code>{f.rule}</code></span> },
   { id: "severity", header: "Severity", accessor: (f) => f.severity, sortBy: (f) => RANK[f.severity], sortable: true,
     filter: { type: "select", label: "Severity", options: Object.keys(RANK).map((v) => ({ value: v, label: sentence(v) })) },
     render: (f) => <Chip tone={SEVERITY[f.severity]}>{sentence(f.severity)}</Chip> },
@@ -81,7 +81,7 @@ const columns: DataColumn<Finding>[] = [
     filter: { type: "select", label: "Kind", options: Object.entries(TOOL).map(([value, label]) => ({ value, label })) },
     render: (f) => TOOL[f.tool] },
   { id: "where", header: "Where", accessor: (f) => `${f.path}:${f.line}`, searchable: true, sortable: true, priority: 2,
-    render: (f) => <code className="wrap">{f.path}{f.line > 0 && `:${f.line}`}{f.count > 1 && ` (${f.count} times)`}</code> },
+    render: (f) => <code className="finding-where">{f.path}{f.line > 0 && `:${f.line}`}{f.count > 1 && ` (${f.count} times)`}</code> },
   { id: "state", header: "State", accessor: state,
     filter: { type: "multi", label: "State", options: [{ value: "blocks", label: "Blocks" }, { value: "new", label: "New" }, { value: "excepted", label: "Excepted" }] },
     render: (f) => (
@@ -211,7 +211,7 @@ export function SecurityTab({ p }: { p: Project }) {
       {data.check ? (
         <>
           <CheckLine check={data.check} />
-          {!!data.ratings?.rated && <p className="muted">Of {data.ratings.rated} answers from the AI that a person rated, {data.ratings.right} were right.</p>}
+          {!!data.ratings?.rated && <p className="muted">AI answers a person has rated: {data.ratings.rated}. Of them right: {data.ratings.right}.</p>}
           {p.role !== "viewer" && <p><RunAgain check={data.check} /></p>}
           <FindingList data={data} project={p.id} role={p.role} reload={reload} />
         </>
