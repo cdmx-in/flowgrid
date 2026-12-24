@@ -4,7 +4,7 @@
 use super::access_tests::user;
 use super::db::Access;
 use super::queue::{self, NewRun, Plan};
-use super::step_secrets::{For, masker, resolve};
+use super::step_secrets::{For, Taken, masker, resolve};
 use super::tests::{captured_logs, form, page, test_app};
 use super::{App, auth, fixtures, logs, router};
 use crate::protocol::{Job, LOG_CAP, State, VERSION};
@@ -330,7 +330,14 @@ async fn a_value_moved_to_another_row_does_not_open() -> anyhow::Result<()> {
 
 /// What `TOKEN` of project 2 does for a run: given, or why not.
 async fn asked(app: &App, run: For<'_>) -> anyhow::Result<String> {
-    let resolved = resolve(app, &Access::system(), &run, &["TOKEN".to_owned()]).await?;
+    let resolved = resolve(
+        app,
+        &Access::system(),
+        &run,
+        &["TOKEN".to_owned()],
+        &mut Taken::new(),
+    )
+    .await?;
     assert_eq!(resolved.given.is_empty(), !resolved.refused.is_empty());
     Ok(resolved.refused)
 }
@@ -403,7 +410,14 @@ async fn a_fork_or_gate_run_gets_nothing() -> anyhow::Result<()> {
     );
     // A fork is told the same of a name that is not set.
     let names = ["NOT_THERE".to_owned()];
-    let resolved = resolve(&w.app, &Access::system(), &fork(), &names).await?;
+    let resolved = resolve(
+        &w.app,
+        &Access::system(),
+        &fork(),
+        &names,
+        &mut Taken::new(),
+    )
+    .await?;
     assert_eq!(
         resolved.refused,
         "secret NOT_THERE: a fork's pull request gets none"
@@ -448,6 +462,41 @@ async fn the_event_names_what_was_sent() -> anyhow::Result<()> {
     let (_, events) = send(&w.app, page("/api/v1/events", &w.admin)?).await?;
     let sentence = "r was given TOKEN for run #1 of url";
     assert!(events.contains(sentence), "{events}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_is_given_no_more_than_128_kib_of_secrets() -> anyhow::Result<()> {
+    let w = world().await?;
+    // Nine values of 16 KiB: eight are the most a run is given.
+    let value = |i: usize| format!("{i:02}").repeat(8 * 1024);
+    for i in 0..9 {
+        let body = json!({"name": format!("S{i}"), "value": value(i), "only": []});
+        assert_eq!(w.set(1, body).await?.0, StatusCode::NO_CONTENT);
+    }
+    let steps = ["S0, S1, S2, S3", "S4, S5, S6, S7", "S0", "S0, S8"].map(|secrets| {
+        format!("{{name: '{secrets}', image: alpine, run: a, secrets: [{secrets}]}}")
+    });
+    sqlx::query("UPDATE project_url_sources SET pipeline = ? WHERE project_id = 1")
+        .bind(format!("steps: [{}]", steps.join(", ")))
+        .execute(&w.app.db)
+        .await?;
+    let job = w.claim().await?;
+    // One listed again counts once. The step that would cross the limit is given nothing.
+    let given: Vec<usize> = job.steps.iter().map(|s| s.secrets.len()).collect();
+    assert_eq!(given, [4, 4, 1, 0]);
+    assert_eq!(
+        job.steps[3].refused,
+        "secret S8 takes this run past 128 KiB of secrets, the most one run is given"
+    );
+    // After a restart the server works out the same: what was not given is not hidden.
+    w.app.maskers.forget(job.run_id);
+    let line = format!("{} {}", value(7), value(8));
+    w.post_log(job.run_id, 0, line.as_bytes()).await?;
+    assert_eq!(
+        w.stored(job.run_id)?,
+        format!("{} {}", stars(&value(7)), value(8))
+    );
     Ok(())
 }
 

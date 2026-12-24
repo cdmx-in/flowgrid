@@ -6,6 +6,7 @@
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use base64::prelude::*;
+use std::collections::BTreeSet;
 
 /// A shorter form would hide ordinary words. The server refuses a secret shorter than this.
 pub const MIN: usize = 8;
@@ -33,6 +34,8 @@ impl Masker {
         secrets: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, aho_corasick::BuildError> {
         let mut forms = Vec::new();
+        // Once each: every step that lists a secret hands it in again.
+        let secrets: BTreeSet<&str> = secrets.into_iter().collect();
         for secret in secrets {
             let value = secret.as_bytes();
             add_forms(value, &mut forms);
@@ -46,8 +49,8 @@ impl Masker {
         forms.dedup();
         // Not the full DFA that `AhoCorasick::new` picks for few patterns: it takes hundreds of
         // MB for large values, and the server holds a masker for every running run.
-        // ponytail: one automaton of every form. A 16 KiB value takes some 10 MB, so the most a
-        // project can hold, 100 of them in one run, 500 MB. Cap what a run is given if that nears.
+        // ponytail: one automaton of every form. A run is given at most 128 KiB of values (see
+        // `step_secrets`), which takes some 50 MB.
         let search = if forms.is_empty() {
             None
         } else {
@@ -369,12 +372,18 @@ mod tests {
 
     #[test]
     fn large_values_do_not_take_hundreds_of_megabytes() {
-        // 16 KiB of every printable character, so that each encoding differs.
-        let value: String = (0..16 * 1024_u32)
-            .map(|i| char::from(b' ' + (i * 7 % 95) as u8))
+        // Eight values of 16 KiB, the most a run is given, of every printable character, so
+        // that each encoding differs.
+        let values: Vec<String> = (0..8_u32)
+            .map(|v| {
+                (0..16 * 1024_u32)
+                    .map(|i| char::from(b' ' + ((i * 7 + v * 13) % 95) as u8))
+                    .collect()
+            })
             .collect();
-        let used = masker(&[&value]).search.unwrap().memory_usage();
-        assert!(used < 32 << 20, "{used} bytes");
+        let values: Vec<&str> = values.iter().map(String::as_str).collect();
+        let used = masker(&values).search.unwrap().memory_usage();
+        assert!(used < 100 << 20, "{used} bytes");
     }
 
     #[test]

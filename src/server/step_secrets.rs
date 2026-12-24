@@ -17,7 +17,7 @@ use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 /// Most secrets one project holds.
@@ -25,6 +25,12 @@ const MAX_SECRETS: usize = 100;
 /// Most branch and tag patterns one secret is limited to.
 const MAX_LIMITS: usize = 20;
 const MAX_VALUE: usize = 16 * 1024;
+/// Most bytes of values one run is given, each secret counted once: the server holds every form
+/// of them in memory, to mask the run's log.
+const MAX_RUN_BYTES: usize = 128 * 1024;
+
+/// What a run has been given so far: the bytes of each secret, by name.
+pub type Taken = BTreeMap<String, usize>;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -70,20 +76,34 @@ pub struct Resolved {
 }
 
 /// The secrets a step lists, as the run may have them now. A name that is not set, or not for
-/// this run, refuses the step: to run it without would hide the mistake.
+/// this run, refuses the step: to run it without would hide the mistake. So does one that would
+/// take the run past [`MAX_RUN_BYTES`]. Call it step by step, with the same `taken`.
 pub async fn resolve(
     app: &App,
     access: &Access,
     run: &For<'_>,
     names: &[String],
+    taken: &mut Taken,
 ) -> anyhow::Result<Resolved> {
     let mut resolved = Resolved::default();
     if names.is_empty() {
         return Ok(resolved);
     }
     let held = secrets::sealed(&app.store, access, run.project_id).await?;
+    // A step that is refused takes nothing, so it counts for nothing.
+    let mut after = taken.clone();
     for name in names {
-        match one(app, run, &held, name) {
+        let found = one(app, run, &held, name).and_then(|(value, limited)| {
+            after.insert(name.clone(), value.len());
+            if after.values().sum::<usize>() > MAX_RUN_BYTES {
+                return Err(format!(
+                    "secret {name} takes this run past 128 KiB of secrets, \
+                     the most one run is given"
+                ));
+            }
+            Ok((value, limited))
+        });
+        match found {
             Ok((value, limited)) => {
                 resolved.given.push(Secret {
                     name: name.clone(),
@@ -99,6 +119,7 @@ pub async fn resolve(
             }
         }
     }
+    *taken = after;
     Ok(resolved)
 }
 
@@ -231,20 +252,20 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
     let mut values = Vec::new();
     if !run.job.is_empty() {
         let pipeline: Pipeline = serde_json::from_str(&run.job)?;
-        let names: BTreeSet<&String> = pipeline.steps.iter().flat_map(|s| &s.secrets).collect();
-        if !names.is_empty() {
-            let held = secrets::sealed(&app.store, access, run.project_id).await?;
-            let asking = For {
-                project_id: run.project_id,
-                kind: &run.kind,
-                ref_name: &run.ref_name,
-                fork: run.fork,
-                gate: "",
-            };
-            let given = names
-                .iter()
-                .filter_map(|name| one(app, &asking, &held, name).ok());
-            values = given.map(|(value, _)| value).collect();
+        let asking = For {
+            project_id: run.project_id,
+            kind: &run.kind,
+            ref_name: &run.ref_name,
+            fork: run.fork,
+            gate: "",
+        };
+        // Step by step, as the claim decided it.
+        // ponytail: a secret deleted since then refuses its step here, so the step's others are
+        // no longer hidden by the server. The runner still hides them.
+        let mut taken = Taken::new();
+        for step in &pipeline.steps {
+            let resolved = resolve(app, access, &asking, &step.secrets, &mut taken).await?;
+            values.extend(resolved.given.into_iter().map(|secret| secret.value));
         }
     }
     // ponytail: the clone token of before the restart is not known here. The runner masks it.

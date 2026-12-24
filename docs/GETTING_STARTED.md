@@ -621,7 +621,8 @@ Maintainers and admins manage them on the project's **Secrets** tab:
 - A name is `A-Z`, `0-9` and `_`, at most 64, and does not start with a digit. `CI`, `PATH`,
   `HOME` and names starting `FLOWGRID_`, `FG_` or `GIT_` are reserved.
 - A value is 8 bytes to 16 KiB (spaces and newlines at its ends do not count for the 8), and a
-  project holds at most 100. It is write-only: never shown
+  project holds at most 100. A run is given at most 128 KiB of values in all its steps together,
+  each secret counted once: the step that would cross that fails, with the reason in its log. It is write-only: never shown
   again, only replaced or deleted.
 - You must choose who a secret reaches: every branch, tag and pull request of the repository,
   or only the branches and tags you list (`*` matches any text, at most 20). Pull requests and

@@ -213,9 +213,10 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
         gate: "",
     };
     let mut limited = false;
+    let mut taken = step_secrets::Taken::new();
     let mut steps = Vec::with_capacity(pipeline.steps.len());
     for s in pipeline.steps {
-        let resolved = step_secrets::resolve(app, &access, &asking, &s.secrets).await?;
+        let resolved = step_secrets::resolve(app, &access, &asking, &s.secrets, &mut taken).await?;
         limited |= resolved.limited;
         steps.push(JobStep {
             image: s.image,
