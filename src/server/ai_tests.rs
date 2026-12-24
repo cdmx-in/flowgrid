@@ -409,3 +409,65 @@ async fn what_code_already_knows_is_said_without_a_model() -> anyhow::Result<()>
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn why_it_was_slow_is_asked_with_measured_facts_only() -> anyhow::Result<()> {
+    let fake = fake_openai::start().await?;
+    let (app, dir, admin, operator) = failed_run("a secret of the log\n").await?;
+    switch_on(&app, &admin, &fake).await?;
+    // Nothing measured yet: said without a model.
+    let (_, none) = ask(&app, &operator, "slow").await?;
+    assert!(
+        none["known"]
+            .as_str()
+            .is_some_and(|k| k.contains("measured")),
+        "{none}"
+    );
+    assert_eq!(fake.seen(), 0);
+
+    // Five runs of a minute, then one of 400 s.
+    for _ in 0..5 {
+        queue::create(&app, 1).await?.context("no run")?;
+    }
+    for sql in [
+        "UPDATE runs SET state = 'success', created_at = 1000, started_at = 1010, finished_at = 1070",
+        "UPDATE steps SET state = 'success', started_at = 1010, finished_at = 1010 WHERE step_index = 0",
+        "UPDATE steps SET state = 'success', started_at = 1010, finished_at = 1030 WHERE step_index = 1",
+        "UPDATE steps SET state = 'success', started_at = 1030, finished_at = 1070 WHERE step_index = 2",
+        "UPDATE runs SET finished_at = 1410 WHERE id = 6",
+        "UPDATE steps SET finished_at = 1410 WHERE run_id = 6 AND step_index = 2",
+    ] {
+        sqlx::query(sql).execute(&app.db).await?;
+    }
+    fake.state.lock().unwrap().answer =
+        "The test step is nearly all of it [5].\nIt took 6 min 20 s [5].\nThat is 10 times usual."
+            .into();
+    let body = json!({"about": "slow"}).to_string();
+    let (code, answer) = send(&app, form("/api/v1/runs/6/explain", &operator, body)?).await?;
+    assert_eq!(code, StatusCode::OK, "{answer}");
+    let sent = fake.asked();
+    assert!(
+        sent.contains("[2] The run took 6 min 40 s; usually 1 min"),
+        "{sent}"
+    );
+    assert!(
+        sent.contains(
+            "[5] Step \u{201c}test\u{201d} took 6 min 20 s, 95% of the run; usually 40 s"
+        ),
+        "{sent}"
+    );
+    assert!(
+        !sent.contains("make") && !sent.contains("secret of the log"),
+        "{sent}"
+    );
+    let facts = answer["facts"].as_array().context("no facts")?;
+    assert!(
+        facts
+            .iter()
+            .all(|f| sent.contains(f.as_str().unwrap_or("?")))
+    );
+    assert_eq!(answer["dropped"], 1);
+    assert_eq!(answer["answer"].as_array().map(Vec::len), Some(2));
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

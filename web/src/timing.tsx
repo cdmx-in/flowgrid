@@ -1,6 +1,7 @@
 // How long a run took, against what is usual for it. The server measures and compares: this draws.
 import type { Run, Spread, Timing } from "./api";
 import { Chip, Usage } from "./entity-ui";
+import { Explain } from "./explain";
 import { Icon } from "./icons";
 import { formatDuration } from "./time";
 import { Alert, useData } from "./ui";
@@ -27,6 +28,7 @@ export function TimingPanel({ run }: { run: Run }) {
   const { data, error } = useData<Timing>(`/runs/${run.id}/timing`, run.live ? 5000 : 0);
   if (!data) return <Alert>{error}</Alert>;
   const runs = data.baseline_runs;
+  const slow = data.total.slower || data.queue.slower || data.steps.some((s) => s.slower);
   return (
     <details className="card timing" open={data.total.slower || undefined}>
       <summary>
@@ -57,6 +59,9 @@ export function TimingPanel({ run }: { run: Run }) {
           {data.first_on_runner && <li>First run of this project on this runner, so nothing was cached there.</li>}
           {data.pipeline_changed && <li>The pipeline changed since the last successful run.</li>}
         </ul>
+        {run.ai && !run.live && data.total.seconds !== null && (
+          <Explain key={run.id} runId={run.id} about="slow" label={slow ? "Why was it slow?" : "What took the time?"} />
+        )}
       </div>
     </details>
   );

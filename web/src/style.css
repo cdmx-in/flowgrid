@@ -386,6 +386,8 @@ summary::-webkit-details-marker { display: none; }
 .explain-answer summary { display: flex; align-items: center; min-height: var(--tap); padding: 0; }
 .explain-answer .code { margin: 0; padding: var(--space-3); white-space: pre-wrap; border-radius: var(--radius-lg); }
 .explain-by { font-size: 0.875rem; }
+.explain-facts { padding-left: var(--space-5); font-size: 0.875rem; color: var(--muted); }
+.timing .explain { margin-bottom: 0; }
 .inline { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-self: stretch; }
 .inline > * { min-width: 0; }
 .inline input[type="password"] { width: auto; flex: 1 1 14rem; max-width: 22rem; }

@@ -95,6 +95,8 @@ export interface Run {
 /** What the assistant says about a run, or the server itself where it already knows. */
 export interface Explanation {
   known: string | null; answer: { quote: boolean; text: string }[]; cut: boolean;
+  /** Measured by the server, in the order the answer cites them; lines of it that did not match are left out. */
+  facts: string[]; dropped: number;
   model: string | null; sent: string | null; redactions: number;
 }
 export interface Runner {
