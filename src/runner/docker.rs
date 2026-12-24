@@ -85,6 +85,10 @@ impl Log {
     }
 }
 
+/// What the run page says when the server had no room for a step's files.
+const NOT_KEPT: &str = "Files this run was to keep were not: the server had no room for them. The \
+                        log of the step says why.";
+
 /// Sends until the server has it, however long the server is away.
 async fn deliver(
     server: &Server,
@@ -225,19 +229,25 @@ impl Executor {
             .force(true)
             .v(true)
             .build();
-        if let Err(error) = self.docker.remove_container(id, Some(options)).await {
-            tracing::warn!(%error, id, "cannot remove container");
+        match self.docker.remove_container(id, Some(options)).await {
+            // Never made, or removed already.
+            Ok(())
+            | Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => {}
+            Err(error) => tracing::warn!(%error, id, "cannot remove container"),
         }
     }
 
     /// Runs the job and reports it. Nothing is left behind, whatever happens.
     pub async fn execute(&self, server: &Server, job: Job, mut cancel: watch::Receiver<bool>) {
         let run_id = job.run_id;
-        let outcome = self.steps(server, &job, &mut cancel).await;
+        let mut full = false;
+        let outcome = self.steps(server, &job, &mut cancel, &mut full).await;
         if let Err(error) = self.remove_leftovers(Some(run_id)).await {
             tracing::error!(error = format!("{error:#}"), run_id, "cleanup failed");
         }
-        let finish = match outcome {
+        let mut finish = match outcome {
             Ok(state) => Finish {
                 state,
                 error: String::new(),
@@ -251,6 +261,9 @@ impl Executor {
                 }
             }
         };
+        if full {
+            finish.error = format!("{NOT_KEPT} {}", finish.error).trim_end().to_owned();
+        }
         let path = format!("runs/{run_id}/finish");
         if deliver(server, || server.post(&path).json(&finish))
             .await
@@ -265,6 +278,8 @@ impl Executor {
         server: &Server,
         job: &Job,
         cancel: &mut watch::Receiver<bool>,
+        // Set when the server had no room for a step's files.
+        full: &mut bool,
     ) -> anyhow::Result<State> {
         let name = format!("flowgrid-{}-{}", self.owner, job.run_id);
         let labels = HashMap::from([
@@ -434,6 +449,11 @@ impl Executor {
                     Err(error) if error.downcast_ref::<Gone>().is_some() => {
                         return Err(Gone.into());
                     }
+                    // A full server is not the step's failure.
+                    Err(error) if error.downcast_ref::<NoRoom>().is_some() => {
+                        log.push(format!("flowgrid: {error}\n").as_bytes());
+                        *full = true;
+                    }
                     Err(error) => {
                         log.push(
                             format!("flowgrid: cannot keep the files: {error:#}\n").as_bytes(),
@@ -584,8 +604,23 @@ impl Executor {
         };
         let options = CreateContainerOptionsBuilder::new().name(name).build();
         self.docker.create_container(Some(options), body).await?;
-        self.docker.start_container(name, None).await?;
+        // However watching it ends, the container goes: one left running could change the
+        // workspace under the steps after it, and under the check before their files are packed.
+        let result = self.watch(server, name, deadline, log, cancel).await;
+        self.remove_container(name).await;
+        result
+    }
 
+    /// Starts a step's container and follows it to its end. The caller removes it.
+    async fn watch(
+        &self,
+        server: &Server,
+        name: &str,
+        deadline: Instant,
+        log: &mut Log,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<(State, Option<i64>)> {
+        self.docker.start_container(name, None).await?;
         let options = LogsOptionsBuilder::new()
             .follow(true)
             .stdout(true)
@@ -632,7 +667,6 @@ impl Executor {
             .await?
             .state
             .and_then(|s| s.exit_code);
-        self.remove_container(name).await;
         let state = match stopping {
             Some(reason) => reason,
             None if exit_code == Some(0) => State::Success,
@@ -679,6 +713,8 @@ impl Executor {
             )),
         };
         self.remove_container(&kept.name).await;
+        // Left when the look at the caches was interrupted.
+        self.remove_container(&look(&kept.name)).await;
         result
     }
 
@@ -764,7 +800,7 @@ impl Executor {
             let below = target.strip_prefix(WORKSPACE)?.strip_prefix('/')?;
             Some(below.to_owned())
         });
-        let name = format!("{}-look", kept.name);
+        let name = look(&kept.name);
         let workspace = vec![(kept.volume.to_owned(), WORKSPACE.to_owned())];
         self.reader(scope, &name, keep::plain_dirs(dirs), workspace)
             .await?;
@@ -834,9 +870,15 @@ impl Executor {
         match keep::upload(server, kept.step_path, file, size, &sha256).await? {
             keep::Sent::Kept => Ok(()),
             keep::Sent::Not(why) => bail!("the server did not take them: {why}"),
+            keep::Sent::Full(why) => bail!(NoRoom(why)),
             keep::Sent::Gone => bail!(Gone),
         }
     }
+}
+
+/// The name of the container that looks at the cache paths before `packer` mounts them.
+fn look(packer: &str) -> String {
+    format!("{packer}-look")
 }
 
 /// The caches that are not inside another: a nested one's path is read inside its parent's
@@ -907,9 +949,108 @@ impl std::fmt::Display for Gone {
 
 impl std::error::Error for Gone {}
 
+/// The server had no room for a step's files, and says why.
+#[derive(Debug)]
+struct NoRoom(String);
+
+impl std::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the files are not kept: {}", self.0)
+    }
+}
+
+impl std::error::Error for NoRoom {}
+
 #[cfg(test)]
 mod tests {
+    use super::{Container, Executor, Log, Scope, Server};
     use super::{State, after, outer, run_subnets, step_caches};
+    use axum::http::{Method, StatusCode, Uri};
+    use bollard::Docker;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    /// The daemon here is a stand-in that fails one call about a step's container, and notes
+    /// what it is asked to remove.
+    #[tokio::test]
+    async fn a_step_s_container_is_removed_however_the_daemon_fails_it() -> anyhow::Result<()> {
+        for failing in ["/start", "/logs", "/json", "nothing"] {
+            let removed = Arc::new(Mutex::new(Vec::new()));
+            let seen = removed.clone();
+            let daemon = axum::Router::new().fallback(move |method: Method, uri: Uri| {
+                let seen = seen.clone();
+                async move {
+                    let path = uri.path();
+                    if path.contains("/containers/") && path.ends_with(failing) {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, r#"{"message":"broken"}"#);
+                    }
+                    if method == Method::DELETE {
+                        let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                        seen.push(path.to_owned());
+                        (StatusCode::NO_CONTENT, "")
+                    } else if path.ends_with("/create") {
+                        (StatusCode::CREATED, r#"{"Id":"one","Warnings":[]}"#)
+                    } else if path.ends_with("/start") || path.ends_with("/logs") {
+                        (StatusCode::OK, "")
+                    } else {
+                        (StatusCode::OK, r#"{"State":{"ExitCode":0}}"#)
+                    }
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let address = format!("http://{}", listener.local_addr()?);
+            tokio::spawn(async move { axum::serve(listener, daemon).await });
+            let executor = Executor {
+                docker: Docker::connect_with_http(&address, 5, bollard::API_DEFAULT_VERSION)?,
+                owner: String::new(),
+                stop_grace: 1,
+                step_timeout: Duration::from_secs(60),
+                allow_local_images: true,
+                runtime: None,
+                subnets: Vec::new(),
+                memory: 0,
+                nano_cpus: 0,
+                data_dir: std::path::PathBuf::new(),
+            };
+            // Never asked anything: there is no log to send.
+            let server = Server {
+                client: super::super::client(&address, None)?,
+                base: address,
+                credential: String::new(),
+            };
+            let scope = Scope {
+                name: String::new(),
+                labels: std::collections::HashMap::new(),
+            };
+            let container = Container {
+                image: "image".to_owned(),
+                command: vec!["true".to_owned()],
+                env: Vec::new(),
+                caches: Vec::new(),
+                timeout: Duration::from_secs(60),
+            };
+            let mut log = Log {
+                path: String::new(),
+                bytes: Vec::new(),
+                sent: 0,
+            };
+            let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+            let result = executor
+                .step(&server, "step", &scope, container, &mut log, &mut cancel)
+                .await;
+            assert_eq!(
+                result.is_ok(),
+                failing == "nothing",
+                "{failing}: {result:?}"
+            );
+            let removed = removed.lock().unwrap_or_else(PoisonError::into_inner);
+            assert!(
+                removed.len() == 1 && removed[0].ends_with("/containers/step"),
+                "{failing}: {removed:?}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_cache_inside_another_is_not_mounted_for_packing() {

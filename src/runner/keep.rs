@@ -182,6 +182,8 @@ pub enum Sent {
     Kept,
     /// The server will not have it, and says why.
     Not(String),
+    /// The server has no room for it: nothing the step did.
+    Full(String),
     /// The run is no longer ours, or the server will not talk to this runner.
     Gone,
 }
@@ -212,7 +214,12 @@ pub async fn upload(
                 {
                     let why = r.json::<serde_json::Value>().await.ok();
                     let why = why.and_then(|v| v["error"]["message"].as_str().map(str::to_owned));
-                    return Ok(Sent::Not(why.unwrap_or_else(|| status.to_string())));
+                    let why = why.unwrap_or_else(|| status.to_string());
+                    return Ok(if status == StatusCode::INSUFFICIENT_STORAGE {
+                        Sent::Full(why)
+                    } else {
+                        Sent::Not(why)
+                    });
                 }
                 status => tracing::warn!(%status, "server error, will retry the upload"),
             },
@@ -483,6 +490,34 @@ mod tests {
         super::remove_stale(&dir);
         assert_eq!(std::fs::read_dir(&dir)?.count(), 1);
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_server_with_no_room_is_told_apart_from_a_refusal() -> anyhow::Result<()> {
+        use super::{Sent, StatusCode};
+        let file = workspace("noroom")?.join("archive");
+        std::fs::write(&file, b"a")?;
+        for (code, full) in [
+            (StatusCode::INSUFFICIENT_STORAGE, true),
+            (StatusCode::UNPROCESSABLE_ENTITY, false),
+        ] {
+            let app = axum::Router::new()
+                .fallback(move || async move { (code, r#"{"error":{"message":"why"}}"#) });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let base = format!("http://{}", listener.local_addr()?);
+            tokio::spawn(async move { axum::serve(listener, app).await });
+            let server = super::Server {
+                client: super::super::client(&base, None)?,
+                base,
+                credential: String::new(),
+            };
+            match super::upload(&server, "runs/1/steps/1", &file, 1, "0").await? {
+                Sent::Full(why) => assert!(full && why == "why", "{code}: {why}"),
+                Sent::Not(why) => assert!(!full && why == "why", "{code}: {why}"),
+                Sent::Kept | Sent::Gone => panic!("{code}"),
+            }
+        }
         Ok(())
     }
 }

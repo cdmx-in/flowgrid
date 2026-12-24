@@ -556,9 +556,10 @@ a timeout or a cancel):
   `GET /api/v1/runs/{id}/steps/{idx}/artifact`, with its SHA-256. Whoever may read the run may
   download it; a maintainer may remove it.
 - Symbolic links and special files are left out, and the step's log says what was left out. A
-  path that matches nothing is noted and is not a failure. Files that cannot be kept (too large,
-  too many, no room) fail the step. A file the runner may not read (mode 600, written by another
-  user) is left out and named in the log.
+  path that matches nothing is noted and is not a failure. Files that are too large or too many
+  fail the step. When the server has no room for them (its limits, or its disk), the step passes,
+  and the step's log and the run say they were not kept. A file the runner may not read (mode
+  600, written by another user) is left out and named in the log.
 - A cache that is inside another cache, or whose path is a link, is not looked into.
 - Steps of one run already share the checkout: `artifacts:` is for people and for other
   systems, not for passing files to the next step.
@@ -567,7 +568,7 @@ The server's limits:
 
 | Option (variable) | Default | What it sets |
 |---|---|---|
-| `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 |
+| `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 and no more than `--artifact-project-mb`: the server does not start otherwise |
 | `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed |
 | `--artifact-store-mb` (`FLOWGRID_ARTIFACT_STORE_MB`) | 5120 | all stored archives together |
 | `--artifact-days` (`FLOWGRID_ARTIFACT_DAYS`) | 30 | how long one is kept. 0: until someone removes it |

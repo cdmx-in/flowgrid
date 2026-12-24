@@ -50,7 +50,8 @@ const DEPTH_MAX: usize = 128;
 const PER_ENTRY: u64 = 12 * 1024;
 
 /// A header every `tar` reads the same way: GNU's, as the runner's `tar` writes it, with a
-/// name, nothing where the other format keeps the start of one, and numbers in plain octal. A
+/// name, nothing where the other format keeps the start of one, numbers in plain octal and a
+/// type: without one, some read a directory off the name even when a long name replaces it. A
 /// reader that reads a header otherwise, or gives up on it, goes on to find headers in the data.
 // ponytail: this also refuses a file of 8 GiB or more, whose size is written in base 256. Allow
 // that form if a limit that large is ever wanted.
@@ -58,6 +59,7 @@ fn plain(header: &Header) -> bool {
     let raw = header.as_bytes();
     header.as_gnu().is_some()
         && raw[0] != 0
+        && raw[156] != 0
         && raw[124..135].iter().all(|b| (b'0'..=b'7').contains(b))
         && raw[135] == 0
         && raw[148..156]
@@ -379,6 +381,7 @@ mod tests {
     /// One header of one file, changed before its checksum, with its data.
     fn block(mut header: Header, change: impl FnOnce(&mut Header), data: &[u8]) -> Vec<u8> {
         header.as_old_mut().name[0] = b'a';
+        header.set_entry_type(EntryType::Regular);
         header.set_size(data.len() as u64);
         change(&mut header);
         header.set_cksum();
@@ -421,6 +424,16 @@ mod tests {
             let bad = gz(&block(header, change, b"x"))?;
             assert!(check(&bad[..], ROOMY).is_err(), "change {i}");
         }
+        // No type, and a name ending in `/` that a long name replaces: Python reads a
+        // directory, does not skip the data, and finds the headers in it.
+        let long = |h: &mut Header| h.set_entry_type(EntryType::GNULongName);
+        let mut untyped = block(gnu(), long, b"safe\0");
+        let as_v7 = |h: &mut Header| {
+            h.as_old_mut().name[..2].copy_from_slice(b"x/");
+            h.as_mut_bytes()[156] = 0;
+        };
+        untyped.extend(block(gnu(), as_v7, &hidden));
+        assert!(check(&gz(&untyped)?[..], ROOMY).is_err());
         // Something after the end, which a reader that goes past a zero block would find.
         let mut after = block(gnu(), |_| {}, b"x");
         after.extend([0; 512]);
@@ -472,6 +485,7 @@ mod tests {
             let mut header = Header::new_gnu();
             header.set_size(1);
             header.set_mode(0o644);
+            header.set_entry_type(EntryType::Regular);
             // Longer than the header's 100 bytes: written as a GNU long name before it.
             builder.append_data(&mut header, name, &b"x"[..])?;
             Ok(builder.into_inner()?.finish()?)
@@ -493,6 +507,7 @@ mod tests {
         let mut builder = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
         for i in 0..8 {
             let mut header = Header::new_gnu();
+            header.set_entry_type(EntryType::Regular);
             header.set_size(0);
             header.set_mode(0o644);
             builder.append_data(&mut header, format!("{long}{i}"), &b""[..])?;

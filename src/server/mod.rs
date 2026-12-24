@@ -917,6 +917,16 @@ fn check_transport(listen: SocketAddr, tls: bool, insecure_http: bool) -> anyhow
     Ok(())
 }
 
+/// A step allowed more than its project may keep would have every large archive refused.
+fn check_artifact_limits(max_mb: u32, project_mb: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        max_mb <= project_mb,
+        "--artifact-max-mb ({max_mb}) is more than --artifact-project-mb ({project_mb}), all \
+         that one project may keep: lower the first or raise the second"
+    );
+    Ok(())
+}
+
 pub async fn run(options: Options) -> anyhow::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     // Before anything is created, and without the value in the error.
@@ -935,6 +945,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         options.tls_cert.is_some(),
         options.insecure_http,
     )?;
+    check_artifact_limits(options.artifact_max_mb, options.artifact_project_mb)?;
     let hsts = wants_hsts(options.tls_cert.is_some(), external_url.as_deref());
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -1342,6 +1353,13 @@ mod tests {
         assert!(check_transport(open, true, false).is_ok());
         assert!(check_transport(open, false, true).is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn a_step_may_not_keep_more_than_its_project_may() {
+        assert!(check_artifact_limits(100, 2048).is_ok());
+        assert!(check_artifact_limits(2048, 2048).is_ok());
+        assert!(check_artifact_limits(2049, 2048).is_err());
     }
 
     pub fn form(

@@ -288,7 +288,7 @@ pub async fn upload(
         drain(body).await;
         return Err(Fail::Status(
             StatusCode::INSUFFICIENT_STORAGE,
-            "no room for more kept files of this project on the server",
+            "the server has no room for these files",
         ));
     }
 

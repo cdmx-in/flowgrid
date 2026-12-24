@@ -1173,14 +1173,14 @@ async fn github_project_from_connect_to_commit_status() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Runs `script` once, with `cache` and `artifacts:` as written, and returns the finished run
-/// and the names in the archive of its step, which the download's digest is checked against.
-async fn kept(
+/// Runs `script` once, with `cache` and `artifacts:` as written, and returns the path of the
+/// run and the run as it succeeded.
+async fn ran(
     h: &mut Harness,
     cache: &str,
     script: &str,
     artifacts: &str,
-) -> anyhow::Result<(Value, Vec<String>)> {
+) -> anyhow::Result<(String, Value)> {
     let pipeline = format!(
         "cache: {cache}\nsteps:\n  - {{name: build, image: {}, run: {}, artifacts: {artifacts}}}\n",
         json!(ALPINE),
@@ -1191,7 +1191,18 @@ async fn kept(
     ensure!(status == StatusCode::OK, "add project: {status} {answer}");
     let run = h.run(&format!("/api/v1/projects/{}", answer["id"])).await?;
     let done = h.wait_state(&run, "success", 90).await?;
+    Ok((run, done))
+}
 
+/// The same, with the names in the archive of its step, which the download's digest is checked
+/// against.
+async fn kept(
+    h: &mut Harness,
+    cache: &str,
+    script: &str,
+    artifacts: &str,
+) -> anyhow::Result<(Value, Vec<String>)> {
+    let (run, done) = ran(h, cache, script, artifacts).await?;
     let response = h
         .http
         .get(format!("{}{run}/steps/1/artifact", h.url))
@@ -1246,6 +1257,19 @@ async fn a_step_s_files_are_kept_and_downloaded() -> anyhow::Result<()> {
         "{}",
         logs(&done)
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_store_leaves_the_step_passed_and_says_so() -> anyhow::Result<()> {
+    let mut h = Harness::start_with("127.0.0.1", &["--artifact-store-mb", "0"], None).await?;
+    h.register("r", &[]).await?;
+    let _runner = h.start_runner("r")?;
+    let (_, done) = ran(&mut h, "[]", "echo built > app", "[app]").await?;
+    ensure!(done["steps"][1]["artifact"].is_null(), "{done}");
+    ensure!(logs(&done).contains("no room"), "{}", logs(&done));
+    let note = done["note"].as_str().unwrap_or_default();
+    ensure!(note.contains("were not"), "{done}");
     Ok(())
 }
 

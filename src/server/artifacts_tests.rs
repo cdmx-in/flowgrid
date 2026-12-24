@@ -62,6 +62,7 @@ fn packed(name: &str, content: &[u8]) -> anyhow::Result<Vec<u8>> {
     let mut tar = tar::Builder::new(gz);
     let mut header = tar::Header::new_gnu();
     header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+    header.set_entry_type(tar::EntryType::Regular);
     header.set_size(content.len() as u64);
     header.set_mode(0o644);
     header.set_cksum();
