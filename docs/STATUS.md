@@ -15,6 +15,19 @@ theme), the user pages, personal API tokens, the Jobs list, health and metrics, 
 webhooks, single sign-on, the runner packages, the Jenkins importer, log shipping, the background, and the hash-chained
 audit log with its event log. What was checked after the merge is under [The merge](#the-merge-what-was-verified). The fifteen migrations were then replaced by one, normalized schema: [The schema](#the-schema-what-was-verified).
 
+## Real systems, 2026-12-24
+
+| What | Result | How |
+|---|---|---|
+| Mail through a real Postfix (Debian 12): STARTTLS and implicit TLS with a private CA, SASL sign-in, delivery to a mailbox; a wrong password and an untrusted certificate refused for good | Pass, here and in CI | `tests/mail/run.sh` |
+| The runner as a systemd service on Ubuntu 26.04, amd64 and arm64: installed by the server's own script, a run; stopped mid-run (the run finishes, a new one waits); started again; killed (systemd restarts it); uninstalled with `--purge` | Pass, in CI | `tests/install/systemd.sh` |
+| The end-to-end tests with every step and clone container under gVisor `release-20261223.0` | 13 of 13 pass, **with `runsc install -- --network=host`**. Without it, 9 failed: nothing resolves a name | CI job `sandbox` |
+| The same under Kata Containers 4.5.0 | **Fail**, 9 of 13: the guest kernel boots, and every clone ends in `Could not resolve host` | CI, once; not kept as a job |
+
+**Not tried:** a hosted mail service; upgrading a package under systemd; the server's unit file; a
+runtime sandbox on arm64. **To make Kata work**, and gVisor without host networking, the runner
+would have to give step containers a resolver they can reach.
+
 ## What exists
 
 | Item | State |
@@ -39,7 +52,7 @@ audit log with its event log. What was checked after the merge is under [The mer
 | Not built | Secrets for steps and fork approval (Phase 3). Shell executor, artifacts, deploy (Phase 4). Bitbucket request budget by git `info/refs`, and Bitbucket fork pull requests (Phase 5, v0.3). `backup` exits 1. Removing a project, the GitHub App or the Bitbucket connection (a repository can be disconnected). Re-running a forge run. Admin operations in the API (tokens are for the user's own work). Listing and ending another user's sessions. A host CLI password reset |
 | API | Personal API tokens: list projects, read runs and logs, start and cancel runs, with the user's own permissions and never more. OpenAPI document, rate limit, one error shape, cursor pages. [API.md](API.md). Not built: admin operations, OAuth2 client credentials, a CLI, client libraries |
 | Runner install | The server serves the runner as `.deb`, `.rpm` and archive, with checksums and an install script (`/install/…`), and the Runners page prints the commands. See [Runner install: what was verified](#runner-install-what-was-verified). **Unsigned. Never run on a real systemd host. arm64 not built or run here** |
-| Service units | [packaging/](../packaging): the runner unit is in the packages and was **never started under systemd**. The server unit is not packaged |
+| Service units | [packaging/](../packaging): the runner unit is in the packages and CI runs it under systemd ([below](#real-systems-2026-12-24)). The server unit is not packaged, and has not been run |
 | CI | [ci.yml](../.github/workflows/ci.yml). Passed on GitHub through Phase 2. **The web UI change is not pushed, so not run there.** The nightly fuzz job has not been seen to run |
 | Performance numbers | Only the measurements below. [PLAN.md](PLAN.md#4-targets-not-measured) holds targets |
 | Security review | Diff audits of Phases 1 and 2 done, and an audit of the merged tree on 2026-12-23 ([below](#security-audit-2026-12-23)): 3 Medium and 9 Low findings, fixed. See the log below. No independent review |
@@ -161,7 +174,7 @@ accepts it. Packages and the server's answers are also served only from this one
 | Image | Builds. 38.3 MB on disk against 18.4 MB without the packages: **+19.9 MB**, which is the three files (the packages are compressed already, so the registry copy grows as much: `docker save` gzip about 28 MB). The final image is still distroless, and its `USER` and entrypoint did not change |
 | The Runners page in headless Chrome (a dev server in front of the real server), 320, 768, 1280 and 1920 px, both colour schemes | Walked in six states: no packages, packages without a token, token just created, plain http, no external URL, runner connected. `ui-review`: no horizontal scroll at six widths; one polish finding fixed (Copy button height on touch). Screenshots are not committed |
 
-**Not verified:** a real `systemd` (enable, start, restart on upgrade, drain on stop); the packages on
+**Not verified:** a restart on upgrade under a real `systemd` (the rest is in [Real systems](#real-systems-2026-12-24)); the packages on
 arm64 (CI builds them on an arm64 runner; this host could not); `dnf` and `apt` with real mirrors
 beyond the containers' own; the older distributions (RHEL 8, Ubuntu 20.04); `yum`; a private CA
 (`--ca-file`) end to end; a real browser other than headless Chrome; the copy button over plain
@@ -174,7 +187,7 @@ integration), `cargo deny check`: pass. Not yet through CI or a security review.
 
 | Check | Result | Not verified |
 |---|---|---|
-| `--runtime`: a missing runtime stops the runner, a registered one reaches the step container | Pass, with `io.containerd.runc.v2`, Docker's second name for runc | **gVisor and Kata were not installed or run.** Podman |
+| `--runtime`: a missing runtime stops the runner, a registered one reaches the step container | Pass, with `io.containerd.runc.v2`, Docker's second name for runc | gVisor and Kata: see [Real systems](#real-systems-2026-12-24). Podman |
 | A round cut short by a rate limit resumes after the last repository tried | Pass, against the fake. The test fails without the change | Real GitHub limits |
 | A `FROM scratch` image builds in an ordinary step | Pass, end to end. The tar was also loaded and run once by hand | Pushing to a registry |
 | Which Dockerfiles need which capabilities | [Table](SECURITY.md#building-images-in-a-step), `docker run` with the step settings | arm64 |

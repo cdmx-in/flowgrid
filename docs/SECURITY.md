@@ -184,8 +184,12 @@ What the design does:
 - The operator may put every step and clone container under another OCI runtime with
   `flowgrid runner run --runtime <name>`, such as gVisor's `runsc` or Kata Containers. The
   runtime must be listed by `docker info`, else the runner does not start: it never falls back
-  to the default one. A pipeline file cannot choose it. **Tested only that the flag reaches the
-  container, with the daemon's second name for runc. Not tried with gVisor, Kata or Podman.**
+  to the default one. A pipeline file cannot choose it. **CI runs the end-to-end tests under
+  gVisor registered with `--network=host`**: without that no step can resolve a name, because gVisor's
+  network stack cannot reach Docker's DNS on the run's network. With it, the host kernel handles the
+  step's network traffic (in the container's own network namespace), so that part of the sandbox is
+  given up. **Kata Containers does not work**: its containers start, and cannot resolve names.
+  Podman has not been tried with either.
   It is off by default, and the server does not know which runtime a runner uses.
 
 | Limit | Consequence | What to do |

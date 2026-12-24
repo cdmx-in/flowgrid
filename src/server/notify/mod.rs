@@ -13,6 +13,8 @@ pub mod mail;
 pub mod routes;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_real;
 pub mod whatsapp;
 
 use super::db::{self, Access};

@@ -25,7 +25,7 @@
 
 > [!WARNING]
 > **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against real OpenSearch 2.19.9 and 3.10.1 containers, and the Jenkins importer once, read-only, against a real Jenkins.
-> **Not yet tried:** a real GitHub App, Bitbucket Cloud, Google or AuthBridge sign-in, a real Chat space or mail server, the runner under systemd, gVisor or Kata. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
+> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, or a real Chat space. **Does not work yet:** Kata Containers. **Not built:** secrets for steps, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
 
 ## Why Flowgrid
 
@@ -129,7 +129,7 @@ Everything else, including building from source, GitHub and Bitbucket, SSO and n
 
 ## What it is not
 
-Not a drop-in Jenkins replacement: it does not run Jenkinsfiles. Not a sandbox for hostile code: step containers drop all capabilities but share the host kernel, and `--runtime runsc` or Kata support is untried ([docs/SECURITY.md](docs/SECURITY.md#4-job-isolation)).
+Not a drop-in Jenkins replacement: it does not run Jenkinsfiles. Not a sandbox for hostile code: step containers drop all capabilities but share the host kernel, `--runtime runsc` works only with gVisor's host networking, and Kata does not work yet ([docs/SECURITY.md](docs/SECURITY.md#4-job-isolation)).
 
 ## License
 

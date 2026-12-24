@@ -32,6 +32,8 @@ env:
   LINTIAN_BASE: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
   RPMLINT_BASE: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
   CARGO_DENY: "0.22.3"
+  GVISOR: release-20261223.0
+  GVISOR_SHA256: 77b0064b8043fd96aa1ad37bea3ce295cc3230a5b90a4cd785e5bb17c292803e
   CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
 
 jobs:
@@ -47,6 +49,36 @@ jobs:
       - run: cargo test --locked # includes tests against the Docker daemon of the runner
       # 600,000 rows seeded: alone, so that it does not starve the tests that depend on the clock
       - run: cargo test --locked --bin flowgrid -- --ignored a_log_of_this_size
+      - name: Mail through a real Postfix
+        run: tests/mail/run.sh
+
+  # The end-to-end tests with every step and clone container under gVisor. Kata Containers is not
+  # here: its guest cannot reach Docker's DNS on a run's network, so every clone fails.
+  sandbox:
+    runs-on: ubuntu-26.04
+    env:
+      FLOWGRID_RUNTIME: runsc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install gVisor
+        run: |
+          curl -fsSLo gvisor.tar.zstd "https://github.com/google/gvisor/releases/download/$GVISOR/gvisor-x86_64.tar.zstd"
+          echo "$GVISOR_SHA256  gvisor.tar.zstd" | sha256sum -c -
+          sudo tar --zstd -xf gvisor.tar.zstd -C /usr/local/bin
+          rm gvisor.tar.zstd
+          # Each run has its own Docker network, and gVisor's own network stack cannot reach Docker's
+          # DNS there (gVisor FAQ, "docker-bridge"; docs/GETTING_STARTED.md says what this costs).
+          sudo /usr/local/bin/runsc install -- --network=host
+          sudo systemctl restart docker
+      - name: A container runs under it, on a kernel that is not the host's
+        run: |
+          guest=$(docker run --rm --runtime "$FLOWGRID_RUNTIME" alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f uname -r)
+          echo "host $(uname -r), container $guest"
+          test "$guest" != "$(uname -r)"
+      - run: rustup toolchain install
+      - run: cargo test --locked --test e2e
 
   web:
     runs-on: ubuntu-26.04
@@ -213,8 +245,8 @@ jobs:
           diff <(cd packages && sha256sum -- * | sort -k2) <(cd again && sha256sum -- * | sort -k2)
       - name: shellcheck on the install script, the packaging scripts and the tests
         run: |
-          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK" -s sh -S style src/server/install_runner.sh packaging/build.sh packaging/scripts/*.sh tests/install/scenarios.sh tests/install/fake-scenarios.sh
-          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK" -s bash -S style tests/install/run.sh tests/install/make-fixtures.sh tests/install/fake.sh
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK" -s sh -S style src/server/install_runner.sh packaging/build.sh packaging/scripts/*.sh tests/install/scenarios.sh tests/install/fake-scenarios.sh tests/mail/postfix.sh
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK" -s bash -S style tests/install/run.sh tests/install/make-fixtures.sh tests/install/fake.sh tests/install/systemd.sh tests/mail/run.sh
       - name: lintian on the .deb. Errors fail, warnings are printed
         run: |
           docker run --rm -v "$PWD/packages:/pk:ro" "$LINTIAN_BASE" sh -c \
@@ -227,6 +259,10 @@ jobs:
         run: tests/install/fake.sh
       - name: The install script in Ubuntu, Debian, Rocky, Alma and Alpine, against this server
         run: tests/install/run.sh ./flowgrid packages
+      - name: The runner as a systemd service on this machine
+        run: tests/install/systemd.sh ./flowgrid packages
+        env:
+          FLOWGRID_THROWAWAY_HOST: "yes"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runner-packages-${{ matrix.arch }}
