@@ -6,7 +6,6 @@
   --tone-bad: var(--bad);
   --tone-info: var(--queued);
   --tone-muted: var(--muted);
-  --field: 2.5rem;
   --gap: 1rem;
   min-width: 0;
 }
@@ -14,8 +13,8 @@
 .jenkins h3 { font-size: 0.95rem; font-weight: 600; color: var(--bright); margin: var(--space-4) 0 var(--space-2); }
 .jenkins .jcard h2, .jenkins .panel h2:first-child { margin-top: 0; }
 .jenkins button, .jenkins a.button, .jenkins input, .jenkins textarea { border-radius: var(--radius-sm); font-size: 0.875rem; }
-.jenkins button { font-weight: 600; min-height: var(--field); }
-.jenkins input:not([type="checkbox"]) { min-height: var(--field); font-family: var(--sans); }
+.jenkins button { font-weight: 600; min-height: var(--tap); }
+.jenkins input:not([type="checkbox"]) { min-height: var(--tap); font-family: var(--sans); }
 .jenkins textarea { font-family: var(--mono); font-size: 0.8rem; }
 .jenkins label { font-size: 0.875rem; font-weight: 600; color: var(--ink); }
 .jenkins label small { font-size: 0.8rem; font-weight: 400; color: var(--muted); }
@@ -35,7 +34,7 @@
 .jenkins button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); font-weight: 500; text-align: left; text-decoration: underline; text-underline-offset: 0.18em; }
 .jenkins button.link:hover:enabled { border: 0; text-decoration-thickness: 2px; }
 .jenkins a.button {
-  display: inline-flex; align-items: center; min-height: var(--field); padding: var(--space-2) var(--space-4); border: 1px solid var(--line-strong); background: var(--raised);
+  display: inline-flex; align-items: center; min-height: var(--tap); padding: var(--space-2) var(--space-4); border: 1px solid var(--line-strong); background: var(--raised);
   color: var(--ink); text-decoration: none; font-weight: 600;
 }
 .jenkins a.button:hover { border-color: var(--accent); }

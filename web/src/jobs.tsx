@@ -217,8 +217,8 @@ function Summary({ counts }: { counts?: Record<string, number> }) {
   const { running, queued } = summary(counts);
   return (
     <p className="jb-summary">
-      <span className={"jb-live" + (running ? " is-live" : "")}><span className="jb-dot t-run" aria-hidden="true" /><strong>{running}</strong> running now</span>
-      <span className="jb-live"><span className="jb-dot t-queued" aria-hidden="true" /><strong>{queued}</strong> queued</span>
+      <span className={"jb-live" + (running ? " is-live" : "")}><span className="jb-dot t-run" aria-hidden="true" />Running now <strong>{running}</strong></span>
+      <span className="jb-live"><span className="jb-dot t-queued" aria-hidden="true" />Queued <strong>{queued}</strong></span>
     </p>
   );
 }

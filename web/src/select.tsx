@@ -160,7 +160,9 @@ export function Select(props: SelectProps) {
     if (["ArrowDown", "ArrowUp", "Enter", " "].includes(e.key)) { e.preventDefault(); setOpen(true); }
   };
 
-  const none = variant === "filter" ? allLabel : variant === "chip" ? (options.find((o) => o.value === "")?.label ?? allLabel) : placeholder;
+  // An option whose value is "" is a choice too ("All projects", "Off"): show its name, not the placeholder.
+  const blank = options.find((o) => o.value === "")?.label;
+  const none = blank ?? (variant === "field" ? placeholder : allLabel);
   const text = multiple ? (real.length === 0 ? none : real.length === 1 ? real[0]!.label : `${real.length} selected`)
     : (real[0]?.label ?? none);
   const empty = real.length === 0;
@@ -180,7 +182,7 @@ export function Select(props: SelectProps) {
         {/* In a toolbar a filter that is not set is only its name: "Category". Screen readers still hear its value. */}
         {label && <span className="select-label">{label}{toolbar && empty ? "" : ": "}</span>}
         {!multiple && real[0]?.icon}
-        <span className={`select-value${empty && variant === "field" ? " placeholder" : ""}${toolbar && empty ? " sr" : ""}`}>{text}</span>
+        <span className={`select-value${empty && variant === "field" && !blank ? " placeholder" : ""}${toolbar && empty ? " sr" : ""}`}>{text}</span>
         <svg className="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {props.clearable && !empty && !disabled && (

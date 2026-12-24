@@ -110,12 +110,12 @@ test("every state has a word, a tone and an icon, and they say it is not colour 
 test("a run's timing, in one place", () => {
   const now = 5000;
   // Waiting runs count from when they were made.
-  assert.deepEqual(timing(job({ state: "queued", created_at: 4000 }), now), { label: "waiting", secs: 1000, ticking: true });
+  assert.deepEqual(timing(job({ state: "queued", created_at: 4000 }), now), { label: "Waiting", secs: 1000, ticking: true });
   // Running: from the start, and without one nothing is claimed.
-  assert.deepEqual(timing(job({ state: "running", started_at: 4990 }), now), { label: "running", secs: 10, ticking: true });
+  assert.deepEqual(timing(job({ state: "running", started_at: 4990 }), now), { label: "Running", secs: 10, ticking: true });
   assert.equal(timing(job({ state: "running" }), now), null);
   // Ended: the time between its start and its end, and without both nothing is claimed.
-  assert.deepEqual(timing(job({ started_at: 100, finished_at: 190 }), now), { label: "took", secs: 90, ticking: false });
+  assert.deepEqual(timing(job({ started_at: 100, finished_at: 190 }), now), { label: "Took", secs: 90, ticking: false });
   assert.equal(timing(job({ started_at: 100 }), now), null);
   assert.equal(timing(job({ state: "failure" }), now), null);
   assert.equal(began(job({ created_at: 7 })), 7);

@@ -176,13 +176,13 @@ export interface Timing { label: string; secs: number; ticking: boolean }
  */
 export function timing(j: Pick<Job, "state" | "created_at" | "started_at" | "finished_at">, now: number): Timing | null {
   if (j.state === "queued") {
-    return { label: "waiting", secs: now - j.created_at, ticking: true };
+    return { label: "Waiting", secs: now - j.created_at, ticking: true };
   }
   if (j.state === "running") {
-    return j.started_at === null ? null : { label: "running", secs: now - j.started_at, ticking: true };
+    return j.started_at === null ? null : { label: "Running", secs: now - j.started_at, ticking: true };
   }
   if (j.started_at !== null && j.finished_at !== null) {
-    return { label: "took", secs: j.finished_at - j.started_at, ticking: false };
+    return { label: "Took", secs: j.finished_at - j.started_at, ticking: false };
   }
   return null;
 }
