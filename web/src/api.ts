@@ -61,6 +61,10 @@ export interface User {
   /** The single sign-on providers linked to the account, and how many sessions are open. */
   providers: string[]; sessions: number;
 }
+/** Where a project secret may be used. */
+export interface SecretRef { kind: "branch" | "tag"; pattern: string }
+/** A project secret. No route returns its value. `only: []`: every branch, tag and same-repository pull request. */
+export interface Secret { name: string; only: SecretRef[]; updated_at: number; updated_by: string }
 export interface RunRow { id: number; number: number; state: State; trigger: string; message: string }
 export interface Project {
   id: number; name: string; repo_url: string; pipeline: string; pipeline_sha256: string;

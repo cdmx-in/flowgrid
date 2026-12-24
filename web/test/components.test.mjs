@@ -196,6 +196,68 @@ test("SessionList: the device in words and the whole user agent, how it was sign
   assert.match(html, /aria-label="Revoke Unknown browser, unknown address"/);
 });
 
+test("SecretDialog: who may read it is chosen, never assumed, and the value is never filled in", () => {
+  const { SecretDialog } = components;
+  const dialog = (props) => draw(h(SecretDialog, { id: "1", url: false, open: true, onClose() {}, onSaved: async () => {}, ...props }));
+  let html = dialog();
+  assert.match(html, /Every branch, tag and pull request of this repository/);
+  assert.match(html, /Only these branches and tags/);
+  assert.equal((html.match(/type="radio" name="reach"/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /checked=""/);
+  for (const hint of [
+    "Anyone who can push to this repository can read an unlimited secret.",
+    "Tags limit nothing unless the forge protects them.",
+    "Runs that get a limited secret use no cache.",
+  ]) assert.ok(html.includes(hint), hint);
+  // Replacing: the name is fixed, the value empty, the choice still to be made, and what holds now is said.
+  html = dialog({ secret: { name: "NPM_TOKEN", only: [{ kind: "tag", pattern: "v*" }], updated_at: 1, updated_by: "" } });
+  assert.match(html, /<input[^>]*readOnly=""[^>]*value="NPM_TOKEN"|<input[^>]*value="NPM_TOKEN"[^>]*readOnly=""/);
+  assert.match(html, /<textarea[^>]*><\/textarea>/);
+  assert.match(html, /Now: tag v\*\./);
+  assert.doesNotMatch(html, /checked=""/);
+  // A project added by URL has no branches to limit to.
+  html = dialog({ url: true });
+  assert.doesNotMatch(html, /type="radio"|Only these branches/);
+  assert.match(html, /can read an unlimited secret/);
+});
+
+test("secretBody: what is sent, and what is not", () => {
+  const { secretBody } = components;
+  const form = (over) => ({ name: "NPM_TOKEN", value: "12345678", reach: "every", only: [{ kind: "branch", pattern: "" }], ...over });
+  assert.deepEqual(secretBody(form(), false, false), { name: "NPM_TOKEN", value: "12345678", only: [], replace: false });
+  assert.deepEqual(secretBody(form({ reach: "only", only: [{ kind: "branch", pattern: " release/* " }, { kind: "tag", pattern: "" }] }), true, false),
+    { name: "NPM_TOKEN", value: "12345678", only: [{ kind: "branch", pattern: "release/*" }], replace: true });
+  // "Only these" with nothing listed must not turn into "every branch".
+  assert.match(secretBody(form({ reach: "only" }), false, false), /at least one/);
+  assert.match(secretBody(form({ reach: "" }), false, false), /Choose/);
+  assert.deepEqual(secretBody(form({ reach: "" }), false, true).only, []);
+  const two = [{ kind: "branch", pattern: "main" }, { kind: "branch", pattern: "main" }];
+  assert.match(secretBody(form({ reach: "only", only: two }), false, false), /twice/);
+  assert.match(secretBody(form({ reach: "only", only: Array.from({ length: 21 }, (_, i) => ({ kind: "tag", pattern: `v${i}` })) }), false, false), /At most 20/);
+  for (const name of ["", "npm", "1A", "A-B", "A".repeat(65)]) assert.match(secretBody(form({ name }), false, false), /capital letters/, name);
+  for (const name of ["CI", "PATH", "HOME", "FLOWGRID_X", "FG_X", "GIT_X"]) assert.match(secretBody(form({ name }), false, false), /reserved/, name);
+  assert.equal(typeof secretBody(form({ name: "CIRCLE" }), false, false), "object");
+  // Bytes, not characters.
+  for (const value of ["1234567", "x".repeat(16385)]) assert.match(secretBody(form({ value }), false, false), /8 bytes to 16 KiB/);
+  assert.equal(typeof secretBody(form({ value: "é".repeat(4) }), false, false), "object");
+  assert.match(secretBody(form({ value: "1234567\0" }), false, false), /NUL/);
+});
+
+test("StepSecrets: a name the project has not set is warned of, and nothing is where the names are not known", () => {
+  const { StepSecrets } = components;
+  const field = (props) => draw(h(StepSecrets, { value: ["NPM_TOKEN", "MISSING"], onChange() {}, ...props }));
+  assert.match(field(), /value="NPM_TOKEN, MISSING"/);
+  assert.doesNotMatch(field(), /Not set in this project/);
+  assert.match(field({ known: ["NPM_TOKEN"] }), /Not set in this project: MISSING\. The step fails until it is\./);
+  assert.doesNotMatch(field({ known: ["NPM_TOKEN", "MISSING"] }), /Not set/);
+});
+
+test("ProjectTabs: Secrets is there only for who keeps them", () => {
+  const { ProjectTabs } = components;
+  assert.doesNotMatch(draw(h(ProjectTabs, { id: "1", at: "runs" })), /Secrets/);
+  assert.match(draw(h(ProjectTabs, { id: "1", at: "secrets", secrets: true })), /href="\/projects\/1\?tab=secrets"[^>]*aria-current="page"/);
+});
+
 // A server render draws each state once, so it cannot see a hook that only some renders reach.
 test("DataTable: every hook runs before it can return early", () => {
   const src = readFileSync(new URL("../src/datatable.tsx", import.meta.url), "utf8");

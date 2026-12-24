@@ -8,5 +8,7 @@ export { Tabs } from "../src/tabs";
 export { Chip, EntityHeader, Fact, FactCard, FactList, Usage } from "../src/entity-ui";
 export { Fields as ChannelFields, kindOptions } from "../src/notify";
 export { projectColumns } from "../src/projects";
-export { ProjectPipeline } from "../src/pipeline-ui";
+export { ProjectPipeline, StepSecrets } from "../src/pipeline-ui";
+export { secretBody, SecretDialog } from "../src/secrets";
+export { ProjectTabs } from "../src/activity";
 export { SessionList } from "../src/sessions";

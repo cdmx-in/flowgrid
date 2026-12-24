@@ -150,7 +150,7 @@ function TokenCard({ t, now, admin, busy, onRevoke }: { t: TokenRow; now: number
   );
 }
 
-function Choice({ checked, onChange, name, title, text }: { checked: boolean; onChange: () => void; name: string; title: string; text?: string }) {
+export function Choice({ checked, onChange, name, title, text }: { checked: boolean; onChange: () => void; name: string; title: string; text?: string }) {
   return (
     <label className="tk-choice">
       <input type="radio" name={name} checked={checked} onChange={onChange} />

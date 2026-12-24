@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { TYPES } from "../src/catalog.ts";
 import { shell, yaml } from "../src/highlight.ts";
-import { addStep, differs, fromServer, moveStep, removeStep, scriptLine, secondsText, setStep, splitStep, stageHeadings, summary, textSeconds, writeStep } from "../src/steps.ts";
+import { addStep, differs, fromServer, moveStep, namesOf, removeStep, scriptLine, secondsText, setStep, splitStep, stageHeadings, summary, textSeconds, writeStep } from "../src/steps.ts";
 
 const FILE = `# The pipeline
 clone:
@@ -259,4 +259,48 @@ test("a heading where the stage changes", () => {
   assert.deepEqual(stageHeadings(["", "QA", "QA", "", "", "QA", "Security"]), ["", "QA", "", "No stage", "", "QA", "Security"]);
   assert.deepEqual(stageHeadings([undefined, undefined]), ["", ""]);
   assert.deepEqual(stageHeadings(["Notify", "Notify"]), ["Notify", ""]);
+});
+
+// The secrets a step is given: names, and nothing else.
+const SECRETS = `steps:
+  - name: publish
+    image: node:22
+    run: npm publish
+    secrets: [NPM_TOKEN, "DEPLOY_KEY"]  # both
+  - name: e2e
+    uses: browser-test
+    secrets:
+      - E2E_PASSWORD # the login
+`;
+const WITH_SECRETS = [
+  { name: "publish", image: "node:22", run: "npm publish", timeout_secs: null, secrets: ["NPM_TOKEN", "DEPLOY_KEY"], line: 2, end_line: 5 },
+  { name: "e2e", image: "", run: "", timeout_secs: null, uses: "browser-test", secrets: ["E2E_PASSWORD"], line: 6, end_line: 9 },
+];
+
+test("secrets are read, rewritten and read back", () => {
+  const f = fromServer(SECRETS, WITH_SECRETS);
+  assert.deepEqual(f.blocks.map((b) => [b.locked, b.secrets]), [[undefined, ["NPM_TOKEN", "DEPLOY_KEY"]], [undefined, ["E2E_PASSWORD"]]]);
+  assert.equal(differs(f, WITH_SECRETS), false);
+  const out = setStep(f, 1, { name: "browser" });
+  assert.match(out.source, /  # the login\n  - name: "browser"\n    uses: "browser-test"\n    secrets: \[E2E_PASSWORD\]\n$/);
+  assert.match(setStep(f, 0, { image: "node:24" }).source, /    secrets: \[NPM_TOKEN, DEPLOY_KEY\]\n/);
+  // None left: the key goes too. A name YAML would read as something else is quoted.
+  assert.doesNotMatch(setStep(f, 0, { secrets: [] }).source.split("- name: e2e")[0], /secrets/);
+  assert.match(setStep(f, 0, { secrets: ["TRUE", "_A"] }).source, /secrets: \["TRUE", "_A"\]/);
+  assert.equal(differs(setStep(f, 0, { secrets: ["NPM_TOKEN"] }), WITH_SECRETS), true);
+  assert.deepEqual(namesOf(" NPM_TOKEN,DEPLOY_KEY  OTHER, "), ["NPM_TOKEN", "DEPLOY_KEY", "OTHER"]);
+});
+
+test("secrets written in a way the form cannot keep lock the step", () => {
+  const step = (written, secrets) => fromServer(`steps:\n  - name: a\n    image: b\n    run: c\n${written}`,
+    [{ name: "a", image: "b", run: "c", timeout_secs: null, secrets, line: 2, end_line: 4 + written.split("\n").length - 1 }]).blocks[0].locked;
+  for (const written of ["", "    secrets: []\n", "    secrets:\n    - A\n    - 'B'\n"]) {
+    assert.equal(step(written, written.includes("A") ? ["A", "B"] : []), undefined, written);
+  }
+  for (const [written, read] of [
+    ["    secrets: A\n", []], ["    secrets: [A, {b: c}]\n", ["A"]], ["    secrets: [A,\n      B]\n", ["A", "B"]], ["    secrets: ~\n", []],
+    ["    secrets:\n      - A\n        B\n", ["A B"]], ["    secrets:\n      - [A]\n", []], ["    secrets: [\"A B\"]\n", ["A B"]],
+    // A server that does not read them yet: a rewrite would drop them.
+    ["    secrets: [A]\n", undefined],
+  ]) assert.equal(step(written, read), "secrets", written);
 });
