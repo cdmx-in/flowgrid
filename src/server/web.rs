@@ -3,7 +3,7 @@
 
 use super::Fail;
 use axum::extract::Path;
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/ui_files.rs"));
@@ -31,6 +31,18 @@ fn file(name: &str) -> Result<Response, Fail> {
 /// Every page of the UI is the same document. The script picks what to show.
 pub async fn shell() -> Result<Response, Fail> {
     file("index.html")
+}
+
+/// A path that no route has. A page address gets the app, which says there is no such page and leads
+/// back; an address of the API or of a file gets the API's error. 404 either way.
+pub async fn missing(method: Method, uri: Uri) -> Result<Response, Fail> {
+    let file_or_api = ["/api/", "/assets/", "/install/"]
+        .iter()
+        .any(|prefix| uri.path().starts_with(prefix));
+    if method != Method::GET || file_or_api {
+        return Err(Fail::Status(StatusCode::NOT_FOUND, "not found"));
+    }
+    Ok((StatusCode::NOT_FOUND, file("index.html")?).into_response())
 }
 
 pub async fn github_shell() -> Result<Response, Fail> {

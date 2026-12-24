@@ -235,7 +235,7 @@ export function Account({ me }: { me: Me }) {
   return (
     <div className="up">
       <Title>Your account</Title>
-      <nav className="tabs utabs" aria-label="Account sections">
+      <nav className="tabs utabs atabs" aria-label="Account sections">
         {TABS.map(([id, label]) => <a key={id} href={`#${id}`} aria-current={tab === id ? "page" : undefined}>{label}</a>)}
       </nav>
       <div ref={body} className="utab">{content[tab]}</div>

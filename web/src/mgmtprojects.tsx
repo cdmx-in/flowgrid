@@ -5,7 +5,7 @@ import { Pill } from "./art";
 import { stateView } from "./jobs-logic";
 import type { MenuEntry } from "./menu";
 import type { ProjectRow, State, User } from "./api";
-import { stateTone } from "./entity-ui";
+import { RepoAddress, stateTone } from "./entity-ui";
 import { labelClass, Link, Loading, navigate, Title, useData } from "./ui";
 
 const source = (url: string): "github" | "bitbucket" | "other" => {
@@ -30,7 +30,7 @@ export function ProjectsAdmin() {
     { id: "name", header: "Name", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line lead-name" title={p.name}>{p.name}</strong> },
     { id: "source", header: "Source", card: "line", accessor: (p) => source(p.repo_url), sortable: true, searchBy: (p) => p.repo_url, grow: true,
       filter: { type: "select", label: "Source", options: Object.entries(SOURCE).map(([value, label]) => ({ value, label })) },
-      render: (p) => <span className="source" title={p.repo_url}><span className="tag">{SOURCE[source(p.repo_url)]}</span> <span className="muted one-line">{p.repo_url.replace(/^https?:\/\//, "")}</span></span> },
+      render: (p) => <span className="source" title={p.repo_url}><span className="tag">{SOURCE[source(p.repo_url)]}</span> <RepoAddress url={p.repo_url} className="muted" /></span> },
     { id: "state", header: "Last run", card: "badge", accessor: (p) => p.last_state ?? "none", sortable: true,
       filter: { type: "select", label: "State", options: ["success", "failure", "running", "queued", "timed_out", "cancelled", "lost", "skipped", "none"].map((v) => ({ value: v, dot: stateTone(v as State), label: v === "none" ? "No runs" : stateView(v).label })) },
       render: (p) => p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span> },
