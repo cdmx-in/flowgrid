@@ -21,12 +21,12 @@ const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
 export function projectColumns(labels: string[]): DataColumn<Row>[] {
   return [
     { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line" title={p.name}>{p.name}</strong> },
-    { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true,
+    { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true, card: "line",
       render: (p) => (p.repo_url ? <span className="one-line" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
-    { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true,
+    { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true, card: "badge",
       filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s), dot: stateTone(s as State) })) },
       render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>) },
-    { id: "when", header: "When", accessor: (p) => p.last_at ?? 0, sortable: true, priority: 2,
+    { id: "when", header: "When", accessor: (p) => p.last_at ?? 0, sortable: true, priority: 2, card: "bare",
       render: (p) => (p.last_at != null ? <span className="muted">Run {p.last_number} · <Time at={p.last_at} relative /></span> : null) },
     { id: "labels", header: "Runner labels", accessor: labelsOf, searchable: true, priority: 2,
       filter: { type: "multi", label: "Label", options: labels.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },

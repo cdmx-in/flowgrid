@@ -642,6 +642,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt-filters select { max-width: 14rem; }
 .dt-tools { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; align-items: center; }
 .dt-sortbar { display: none; align-items: center; gap: var(--space-2); width: 100%; }
+.dt-controls { display: contents; }
 .dt-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 1.5rem; }
 .dt-meta p { margin: 0; }
 .dt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius-md); }
@@ -700,29 +701,47 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 @media (max-width: 70rem) and (min-width: 45.01rem) { .dt .col-p3 { display: none; } }
 @media (max-width: 58rem) and (min-width: 45.01rem) { .dt .col-p2 { display: none; } }
 @media (max-width: 45rem) {
-  .dt-sortbar { display: flex; flex-wrap: wrap; }
+  /* Two rows at any width: the search, then everything else in one row that is swiped. */
+  .dt-controls { display: flex; flex: 0 0 100%; contain: inline-size; min-width: 0; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; padding: var(--space-1); margin: calc(var(--space-1) * -1); }
+  .dt-controls > div { display: flex; flex: none; flex-wrap: nowrap; width: auto; max-width: none; }
+  .dt-controls button { white-space: nowrap; }
   .dt-tools { margin-left: 0; width: 100%; }
   .dt-search { max-width: none; }
   .dt, .dt tbody, .dt tr, .dt td { display: block; }
   .dt { border: 0; background: none; box-shadow: none; }
   .dt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dt tbody tr { position: relative; margin-bottom: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
-  /* A card: the names of the values in one column, the values in another, read from the left, however long. */
-  .dt td { display: flex; align-items: center; gap: var(--space-3); min-width: 0; height: auto; padding: var(--space-1) 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  /* A card reads as a heading with its state beside it, a line or two of its own, and the rest run together. */
+  .dt tbody tr { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); }
+  .dt td { order: 3; flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; height: auto; padding: 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  .dt td:empty { display: none; }
+  .dt td::before { content: attr(data-label); color: var(--muted); font-size: var(--text-sm); }
   .dt td:not(.grow, .sel, .act) { width: auto; white-space: normal; }
   .dt td:not(.grow) .chips { width: auto; max-width: 100%; }
   .dt .one-line { contain: none; min-width: 0; white-space: normal; }
   .dt td > * { min-width: 0; }
-  .dt td::before { content: attr(data-label); flex: 0 0 6.5rem; color: var(--muted); font-size: var(--text-sm); }
-  /* A person is the card's heading: it needs no label beside it. */
-  .dt td:has(.who)::before { display: none; }
+  .dt td.card-lead { order: 0; flex: 1 1 10rem; }
+  .dt td.card-badge { order: 1; }
+  .dt td.card-line { order: 2; flex-basis: 100%; flex-wrap: nowrap; }
+  /* Contained, so that a long address is cut at the card's edge instead of widening the card. */
+  .dt td.card-line .one-line { contain: inline-size; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dt td.card-lead::before, .dt td.card-badge::before, .dt td.card-line::before, .dt td.card-bare::before { display: none; }
   .dt td.end, .dt td.center { text-align: left; }
-  .dt td.sel { position: absolute; top: var(--space-2); left: var(--space-2); width: auto; padding: 0; }
+  /* What is first to go from a narrow table is not on a card: the row's own page has it. */
+  .dt td.col-p3 { display: none; }
+  .dt td.sel, .dt td.act { position: absolute; top: var(--space-2); width: auto; padding: 0; }
+  .dt td.sel { left: var(--space-2); }
+  .dt td.act { right: var(--space-2); }
   .dt td.sel::before, .dt td.act::before { display: none; }
-  .dt td.act { position: absolute; top: var(--space-2); right: var(--space-2); width: auto; padding: 0; }
-  /* The first value is the card's heading: it keeps clear of those corners. */
-  .dt tr:has(td.act) > td:first-child, .dt td.sel + td { min-height: var(--tap); padding-right: var(--tap); }
-  .dt td.sel + td { padding-left: var(--tap); }
+  /* The card keeps clear of those corners. */
+  .dt tr:has(td.act) { padding-right: calc(var(--tap) + var(--space-3)); }
+  .dt tr:has(td.sel) { padding-left: calc(var(--tap) + var(--space-3)); }
+  .dt tr:has(td.act, td.sel) td.card-lead { min-height: var(--tap); }
+  /* Beside a box to tick and a menu there is no room for the state too: it goes to the line below. */
+  .dt tr:has(td.sel) td.card-lead { flex-basis: 14rem; }
+  /* A name or an address is read whole on a card: it has the height. */
+  .dt td.card-lead .who .clip { display: block; min-width: 0; max-width: 100%; overflow: visible; }
+  .dt-tools .menu-wrap { display: none; }
   .dt tbody tr:hover td, .dt tr.picked td { background: none; }
   .dt tr.picked { border-color: var(--accent); }
   .dialog-foot > button { flex: 1 1 auto; }

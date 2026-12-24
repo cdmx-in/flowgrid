@@ -166,7 +166,7 @@ export function Menu({ icon, label, children }: { icon: string; label: string; c
     return () => { document.removeEventListener("click", away); document.removeEventListener("keydown", esc); };
   }, []);
   return (
-    <details className="al-menu" ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className={`al-menu al-${label.toLowerCase()}`} ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary ref={button}><Icon name={icon} />{label}</summary>
       <div ref={panel} className="al-menu-pop menu-drop">{children}</div>
     </details>

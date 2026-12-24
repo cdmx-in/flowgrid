@@ -80,7 +80,7 @@ test("DataTable: the table, the pages, the sort, the filters and the selection",
   assert.match(html, /Export CSV/);
   assert.doesNotMatch(draw(table({ noExport: true })), /Export CSV/);
   // The first column takes the spare room; the others are as wide as what is in them.
-  assert.match(html, /<th scope="col" class="col-p1  grow"/);
+  assert.match(html, /<th scope="col" class="col-p1  grow card-lead"/);
   assert.match(html, /<th scope="col"[^>]*aria-sort="none"/);
   assert.match(html, /Showing 1 to 10 of 25/);
   assert.match(html, /Page 1 of 3/);

@@ -24,6 +24,9 @@ export interface DataColumn<T> extends ColumnBase<T> {
   priority?: 1 | 2 | 3;
   /** Takes the room the other columns leave: those are as wide as what is in them. Default: the first column. */
   grow?: boolean;
+  /** On a phone's card, where the first column is the heading: "badge" stands beside it, "line" has a line of its
+   * own, "bare" is among the details without its name. Default: among the details, named. */
+  card?: "badge" | "line" | "bare";
 }
 export interface BulkAction<T> { id: string; label: string; tone?: "danger"; run: (rows: T[]) => void }
 
@@ -159,33 +162,35 @@ export function DataTable<T>(p: DataTableProps<T>) {
     return <Empty title={`No ${noun[1]} yet`} action={emptyAction}>{emptyText}</Empty>;
   }
 
-  const cellClass = (c: DataColumn<T>) => `col-p${c.priority ?? 1} ${c.align ?? ""}${c.grow ?? c === columns[0] ? " grow" : ""}`;
+  const cellClass = (c: DataColumn<T>) => `col-p${c.priority ?? 1} ${c.align ?? ""}${c.grow ?? c === columns[0] ? " grow" : ""}${c === columns[0] ? " card-lead" : c.card ? ` card-${c.card}` : ""}`;
 
   return (
     <section className="dt-wrap" aria-label={noun[1]}>
       <div className="dt-bar">
         <input type="search" className="dt-search" aria-label={`Search ${noun[1]}`} placeholder={`Search ${noun[1]}`} value={typed} onChange={(e) => setTyped(e.target.value)} />
-        <div className="dt-filters" role="group" aria-label="Filters">
-          {columns.filter((c) => c.filter).map((c) => (
-            <FilterControl key={c.id} column={c} value={view.filters[c.id] ?? ""} onChange={(v) => setFilter(c.id, v)} />
-          ))}
-        </div>
-        <div className="dt-tools">
-          <ColumnsMenu columns={columns} hidden={prefs.hidden} onChange={(hidden) => savePrefs({ ...prefs, hidden })} />
-          {!noExport && (
-            <button type="button" onClick={exportCsv} disabled={!matching.length}>
-              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>Export CSV
+        <div className="dt-controls">
+          <div className="dt-filters" role="group" aria-label="Filters">
+            {columns.filter((c) => c.filter).map((c) => (
+              <FilterControl key={c.id} column={c} value={view.filters[c.id] ?? ""} onChange={(v) => setFilter(c.id, v)} />
+            ))}
+          </div>
+          <div className="dt-tools">
+            <ColumnsMenu columns={columns} hidden={prefs.hidden} onChange={(hidden) => savePrefs({ ...prefs, hidden })} />
+            {!noExport && (
+              <button type="button" onClick={exportCsv} disabled={!matching.length}>
+                <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>Export CSV
+              </button>
+            )}
+            {toolbarExtra}
+          </div>
+          <div className="dt-sortbar">
+            <Select size="md" label="Sort by" value={view.sorts[0]?.id ?? ""} placeholder="Default order"
+              options={[{ value: "", label: "Default order" }, ...columns.filter((c) => c.sortable).map((c) => ({ value: c.id, label: c.header }))]}
+              onChange={(id) => setView({ ...view, sorts: id ? [{ id, dir: view.sorts[0]?.dir ?? "asc" }] : [] })} />
+            <button type="button" disabled={!view.sorts[0]} onClick={() => setView({ ...view, sorts: view.sorts.map((s, i) => (i ? s : { ...s, dir: s.dir === "asc" ? "desc" : "asc" })) })}>
+              {view.sorts[0]?.dir === "desc" ? "Descending" : "Ascending"}
             </button>
-          )}
-          {toolbarExtra}
-        </div>
-        <div className="dt-sortbar">
-          <Select size="md" label="Sort by" value={view.sorts[0]?.id ?? ""} placeholder="Default order"
-            options={[{ value: "", label: "Default order" }, ...columns.filter((c) => c.sortable).map((c) => ({ value: c.id, label: c.header }))]}
-            onChange={(id) => setView({ ...view, sorts: id ? [{ id, dir: view.sorts[0]?.dir ?? "asc" }] : [] })} />
-          <button type="button" disabled={!view.sorts[0]} onClick={() => setView({ ...view, sorts: view.sorts.map((s, i) => (i ? s : { ...s, dir: s.dir === "asc" ? "desc" : "asc" })) })}>
-            {view.sorts[0]?.dir === "desc" ? "Descending" : "Ascending"}
-          </button>
+          </div>
         </div>
       </div>
       <div className="dt-meta">
