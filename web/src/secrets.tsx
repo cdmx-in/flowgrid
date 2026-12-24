@@ -32,6 +32,8 @@ export function secretBody(f: SecretForm, replace: boolean, url: boolean): strin
   const size = new TextEncoder().encode(f.value).length;
   if (size < 8 || size > 16384) return "The value must be 8 bytes to 16 KiB.";
   if (f.value.includes("\0")) return "The value cannot hold a NUL character.";
+  // The patterns of a limited secret, in a project that was since disconnected from its forge.
+  if (url && replace && f.only.some((r) => r.pattern)) return "This secret is limited to branches or tags, which a project added by URL has not: delete it and add it again.";
   let only: SecretRef[] = [];
   if (!url) {
     if (!f.reach) return "Choose who may read it.";

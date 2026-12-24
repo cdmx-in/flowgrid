@@ -341,8 +341,10 @@ same hardening and network as a script step, so a `webhook` reaches nothing a sc
   token, so that printing a guess says nothing about the project's other secrets. Forms: the
   exact value, URL-encoded, base64 at all three byte alignments in both alphabets,
   shell-quoted as `set -x` prints it, and backslash-escaped; forms that overlap are hidden as one.
-  Multi-line values are also masked line by line. A form under 8 bytes is not hidden, which is why
-  shorter secrets are refused. The list of forms follows what Jenkins' credentials binding
+  URL encoding includes what `encodeURIComponent` and Python's `quote` leave as it is. A value
+  with spaces or newlines at its ends is masked both with and without them, and multi-line values
+  also line by line. A form under 8 bytes is not hidden, which is why shorter secrets are
+  refused. The list of forms follows what Jenkins' credentials binding
   masks ([JENKINS_REFERENCE.md](JENKINS_REFERENCE.md#8-credentials)).
 - **What masking does not catch:** a value that is transformed or split (reversed, encrypted,
   `base64` output wrapped at 76 columns, printed a few characters at a time), or a line under 8

@@ -197,6 +197,11 @@ impl Maskers {
         Ok(masker)
     }
 
+    #[cfg(test)]
+    pub fn kept(&self) -> usize {
+        self.lock().len()
+    }
+
     /// The run has ended: nothing more is taken for its log.
     pub fn forget(&self, run_id: i64) {
         self.lock().remove(&run_id);
@@ -219,9 +224,12 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
     if let Some(masker) = app.maskers.lock().get(&run_id) {
         return Ok(masker.clone());
     }
+    // A run that has ended is not kept: nothing would ever drop its masker.
+    let Some(run) = runs::built(&app.store, access, run_id).await? else {
+        return Ok(Arc::default());
+    };
     let mut values = Vec::new();
-    let built = runs::built(&app.store, access, run_id).await?;
-    if let Some(run) = built.filter(|run| !run.job.is_empty()) {
+    if !run.job.is_empty() {
         let pipeline: Pipeline = serde_json::from_str(&run.job)?;
         let names: BTreeSet<&String> = pipeline.steps.iter().flat_map(|s| &s.secrets).collect();
         if !names.is_empty() {
@@ -279,8 +287,14 @@ pub struct Set {
 
 fn check(form: &Set) -> Result<Vec<Only>, Fail> {
     pipeline::secret_name(&form.name).map_err(bad)?;
-    if !(crate::mask::MIN..=MAX_VALUE).contains(&form.value.len()) || form.value.contains('\0') {
-        return Err(bad("value: 8 bytes to 16 KiB, and no NUL"));
+    // Spaces and newlines at the ends do not count: what is left without them is masked too.
+    if form.value.as_bytes().trim_ascii().len() < crate::mask::MIN
+        || form.value.len() > MAX_VALUE
+        || form.value.contains('\0')
+    {
+        return Err(bad(
+            "value: 8 bytes to 16 KiB, not counting spaces at the ends for the 8, and no NUL",
+        ));
     }
     let fine = |limit: &Limit| {
         matches!(limit.kind.as_str(), "branch" | "tag")
@@ -360,6 +374,13 @@ pub async fn set(
         return Err(Fail::Status(
             StatusCode::CONFLICT,
             "a secret of this name exists: replace it on purpose",
+        ));
+    }
+    // A project disconnected from its forge can name no branch: a replace would drop the limits.
+    if !project.forge && old.is_some_and(|s| !s.only.is_empty()) {
+        return Err(bad(
+            "this secret is limited to branches or tags, which a project added by URL has not: \
+             delete it and add it again",
         ));
     }
     if old.is_none() && held.len() >= MAX_SECRETS {

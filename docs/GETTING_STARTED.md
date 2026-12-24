@@ -620,12 +620,14 @@ Maintainers and admins manage them on the project's **Secrets** tab:
 
 - A name is `A-Z`, `0-9` and `_`, at most 64, and does not start with a digit. `CI`, `PATH`,
   `HOME` and names starting `FLOWGRID_`, `FG_` or `GIT_` are reserved.
-- A value is 8 bytes to 16 KiB, and a project holds at most 100. It is write-only: never shown
+- A value is 8 bytes to 16 KiB (spaces and newlines at its ends do not count for the 8), and a
+  project holds at most 100. It is write-only: never shown
   again, only replaced or deleted.
 - You must choose who a secret reaches: every branch, tag and pull request of the repository,
   or only the branches and tags you list (`*` matches any text, at most 20). Pull requests and
   runs started by hand never match a list. A project added by URL has no branches or tags to
-  list. To change the choice, type the value again.
+  list. To change the choice, type the value again. A limited secret of a project since
+  disconnected from its forge cannot be replaced: delete it and add it again.
 - A run that is given a limited secret gets no build cache, in any of its steps, because any
   branch can write the cache.
 - Pull requests from forks get no secrets (they are not run at all).

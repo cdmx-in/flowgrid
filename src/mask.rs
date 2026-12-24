@@ -4,7 +4,7 @@
 //!
 //! Self-contained (also compiled into the fuzz target).
 
-use aho_corasick::AhoCorasick;
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use base64::prelude::*;
 
 /// A shorter form would hide ordinary words. The server refuses a secret shorter than this.
@@ -34,17 +34,26 @@ impl Masker {
     ) -> Result<Self, aho_corasick::BuildError> {
         let mut forms = Vec::new();
         for secret in secrets {
-            add_forms(secret.as_bytes(), &mut forms);
+            let value = secret.as_bytes();
+            add_forms(value, &mut forms);
+            // A space or newline pasted with a value is lost by `echo $X` and by most clients.
+            if value.trim_ascii() != value {
+                add_forms(value.trim_ascii(), &mut forms);
+            }
         }
         forms.retain(|form| form.len() >= MIN);
         forms.sort_unstable();
         forms.dedup();
-        // ponytail: one automaton of every form. 100 secrets of 16 KiB make some 20 MB of forms;
-        // build it per step if a run ever carries that much.
+        // Not the full DFA that `AhoCorasick::new` picks for few patterns: it takes hundreds of
+        // MB for large values, and the server holds a masker for every running run.
+        // ponytail: one automaton of every form. A 16 KiB value takes some 10 MB, so the most a
+        // project can hold, 100 of them in one run, 500 MB. Cap what a run is given if that nears.
         let search = if forms.is_empty() {
             None
         } else {
-            Some(AhoCorasick::new(&forms)?)
+            let mut builder = AhoCorasick::builder();
+            builder.kind(Some(AhoCorasickKind::ContiguousNFA));
+            Some(builder.build(&forms)?)
         };
         Ok(Self { search, forms })
     }
@@ -145,9 +154,10 @@ impl Masker {
 fn add_forms(value: &[u8], out: &mut Vec<Vec<u8>>) {
     out.push(value.to_vec());
     quoted(value, out);
-    for plus in [false, true] {
-        for upper in [false, true] {
-            out.push(url(value, plus, upper));
+    for upper in [false, true] {
+        // By most, as a form field, by `encodeURIComponent`, by Python's `quote`.
+        for (also, plus) in [("", false), ("", true), ("!*'()", false), ("/", false)] {
+            out.push(url(value, also.as_bytes(), plus, upper));
         }
     }
     // Base64 of text around the value: the value can begin at any of three places in a group of
@@ -175,7 +185,7 @@ fn add_forms(value: &[u8], out: &mut Vec<Vec<u8>>) {
     }
     if value.contains(&b'\n') {
         for line in value.split(|&b| b == b'\n') {
-            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let line = line.trim_ascii();
             out.push(line.to_vec());
             quoted(line, out);
         }
@@ -206,10 +216,11 @@ fn quoted(value: &[u8], out: &mut Vec<Vec<u8>>) {
     ]));
 }
 
-fn url(value: &[u8], plus: bool, upper: bool) -> Vec<u8> {
+/// Percent encoded. `also`: bytes left as they are beside the unreserved ones.
+fn url(value: &[u8], also: &[u8], plus: bool, upper: bool) -> Vec<u8> {
     let mut out = Vec::new();
     for &byte in value {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) || also.contains(&byte) {
             out.push(byte);
         } else if byte == b' ' && plus {
             out.push(b'+');
@@ -324,6 +335,46 @@ mod tests {
             assert_eq!(run(&masker, &[&text[..i], &text[i..]]), "***.", "{i}");
         }
         assert_eq!(masker.text("passwordpassword"), "******");
+    }
+
+    #[test]
+    fn a_space_or_newline_pasted_with_a_value_does_not_unmask_it() {
+        let bare = "hunter2-hunter2";
+        for pasted in [" ", "\n", "\r\n"].map(|end| format!("\t{bare}{end}")) {
+            let masker = masker(&[&pasted]);
+            assert_eq!(masker.text(&format!("key={bare}.")), "key=***.");
+            for sent in [bare.to_owned(), format!("user:{bare}")] {
+                let sent = BASE64_STANDARD.encode(sent);
+                assert!(masker.text(&sent).contains("***"), "{pasted:?} {sent}");
+            }
+        }
+        let masker = masker(&["first-line-of-it  \n  second-line-of-it\t\n"]);
+        assert_eq!(
+            masker.text("first-line-of-it;second-line-of-it;"),
+            "***;***;"
+        );
+    }
+
+    #[test]
+    fn url_encoded_as_javascript_and_python_do_it() {
+        let masker = masker(&["pa ss/(word)!*'"]);
+        for seen in [
+            "pa%20ss%2F(word)!*'",
+            "pa%20ss/%28word%29%21%2A%27",
+            "pa%20ss/%28word%29%21%2a%27",
+        ] {
+            assert_eq!(masker.text(seen), "***", "{seen}");
+        }
+    }
+
+    #[test]
+    fn large_values_do_not_take_hundreds_of_megabytes() {
+        // 16 KiB of every printable character, so that each encoding differs.
+        let value: String = (0..16 * 1024_u32)
+            .map(|i| char::from(b' ' + (i * 7 % 95) as u8))
+            .collect();
+        let used = masker(&[&value]).search.unwrap().memory_usage();
+        assert!(used < 32 << 20, "{used} bytes");
     }
 
     #[test]

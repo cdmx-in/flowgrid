@@ -4,10 +4,10 @@
 use super::access_tests::user;
 use super::db::Access;
 use super::queue::{self, NewRun, Plan};
-use super::step_secrets::{For, resolve};
+use super::step_secrets::{For, masker, resolve};
 use super::tests::{captured_logs, form, page, test_app};
 use super::{App, auth, fixtures, logs, router};
-use crate::protocol::{Job, LOG_CAP, VERSION};
+use crate::protocol::{Job, LOG_CAP, State, VERSION};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::prelude::*;
@@ -152,7 +152,13 @@ async fn short_long_and_reserved_are_refused() -> anyhow::Result<()> {
         );
     }
     let longer = "x".repeat(16 * 1024 + 1);
-    for value in ["1234567", longer.as_str(), "nul\0in-the-middle"] {
+    for value in [
+        "1234567",
+        "1234567 ",
+        " 1234567\r\n",
+        longer.as_str(),
+        "nul\0in-the-middle",
+    ] {
         assert_eq!(set("A", value, json!([])).await?, StatusCode::BAD_REQUEST);
     }
     for name in [
@@ -215,6 +221,25 @@ async fn limits_change_only_with_the_value() -> anyhow::Result<()> {
     w.token(2, VALUE, &[("tag", "v*")]).await?;
     let listed = w.list(2).await?;
     assert!(listed.contains(r#""pattern":"v*""#) && !listed.contains("main"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replace_after_a_disconnect_does_not_remove_the_limits() -> anyhow::Result<()> {
+    let w = world().await?;
+    w.token(2, VALUE, &[("branch", "main")]).await?;
+    let disconnect = form("/api/v1/projects/2/disconnect", &w.admin, "{}")?;
+    let (status, answer) = send(&w.app, disconnect).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let replace = json!({"name": "TOKEN", "value": VALUE, "only": [], "replace": true});
+    let (status, answer) = w.set(2, replace.clone()).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert!(answer.contains("delete it and add it again"), "{answer}");
+    assert!(w.list(2).await?.contains(r#""pattern":"main""#));
+    // Deleted and added again, it reaches what was then said.
+    let delete = form("/api/v1/projects/2/secrets/TOKEN/delete", &w.admin, "")?;
+    assert_eq!(send(&w.app, delete).await?.0, StatusCode::NO_CONTENT);
+    assert_eq!(w.set(2, replace).await?.0, StatusCode::NO_CONTENT);
     Ok(())
 }
 
@@ -496,6 +521,19 @@ async fn masking_survives_a_restart() -> anyhow::Result<()> {
         .fetch_one(&w.app.db)
         .await?;
     assert_eq!(error, "bad token ***.");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_log_post_leaves_no_masker_behind() -> anyhow::Result<()> {
+    let w = world().await?;
+    w.token(1, VALUE, &[]).await?;
+    let job = w.claim().await?;
+    assert_eq!(w.app.maskers.kept(), 1);
+    queue::finish(&w.app, job.run_id, State::Success, "").await?;
+    // As for a post that passed the runner's check just before the run ended.
+    masker(&w.app, &Access::runner(1), job.run_id).await?;
+    assert_eq!(w.app.maskers.kept(), 0);
     Ok(())
 }
 

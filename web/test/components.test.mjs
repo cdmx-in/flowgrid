@@ -231,6 +231,10 @@ test("secretBody: what is sent, and what is not", () => {
   assert.match(secretBody(form({ reach: "only" }), false, false), /at least one/);
   assert.match(secretBody(form({ reach: "" }), false, false), /Choose/);
   assert.deepEqual(secretBody(form({ reach: "" }), false, true).only, []);
+  // A project disconnected from its forge: a replace would send no limits, and so remove them.
+  const limited = form({ reach: "", only: [{ kind: "branch", pattern: "main" }] });
+  assert.match(secretBody(limited, true, true), /delete it and add it again/);
+  assert.deepEqual(secretBody(form({ reach: "" }), true, true).only, []);
   const two = [{ kind: "branch", pattern: "main" }, { kind: "branch", pattern: "main" }];
   assert.match(secretBody(form({ reach: "only", only: two }), false, false), /twice/);
   assert.match(secretBody(form({ reach: "only", only: Array.from({ length: 21 }, (_, i) => ({ kind: "tag", pattern: `v${i}` })) }), false, false), /At most 20/);
