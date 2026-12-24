@@ -153,12 +153,12 @@ test("url: round trip, defaults left out, garbage ignored", () => {
 });
 
 test("stored preferences are validated", () => {
-  const defaults = { hidden: ["at"], density: "comfortable", size: 25, sorts: [] };
+  const defaults = { hidden: ["at"], size: 25, sorts: [] };
   assert.deepEqual(sanitizePrefs(null, columns, defaults), defaults);
   assert.deepEqual(sanitizePrefs("not json", columns, defaults), defaults);
   assert.deepEqual(sanitizePrefs(42, columns, defaults), defaults);
   const ok = sanitizePrefs(JSON.stringify({ hidden: ["n", "gone", 3], density: "compact", size: 50, sorts: [{ id: "name", dir: "desc" }, { id: "tags", dir: "asc" }, { id: "n", dir: "sideways" }, "x"] }), columns, defaults);
-  assert.deepEqual(ok, { hidden: ["n"], density: "compact", size: 50, sorts: [{ id: "name", dir: "desc" }] });
+  assert.deepEqual(ok, { hidden: ["n"], size: 50, sorts: [{ id: "name", dir: "desc" }] });
   const bad = sanitizePrefs({ hidden: "all", density: "huge", size: 7, sorts: "name" }, columns, defaults);
   assert.deepEqual(bad, defaults);
 });

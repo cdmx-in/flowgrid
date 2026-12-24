@@ -539,8 +539,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .select:has(.select-clear) .select-trigger { padding-right: calc(var(--space-7) + var(--space-2)); }
 .select-error { flex-basis: 100%; margin-top: var(--space-1); }
 .select-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-/* A filter of a toolbar: a flat, softly filled pill with no outline. Something chosen turns it accent. */
-.select:is(.filter, .chip) .select-trigger { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; border-radius: var(--radius-pill); padding-inline: var(--space-3) var(--space-2); font-size: var(--text-md); }
+/* A filter of a toolbar: flat and softly filled, with no outline. Something chosen turns it accent. */
+.select:is(.filter, .chip) .select-trigger { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; border-radius: var(--radius-md); padding-inline: var(--space-3) var(--space-2); font-size: var(--text-md); }
 .select:is(.filter, .chip).open .select-trigger { --bg: color-mix(in srgb, var(--ink) 13%, transparent); }
 .select:is(.filter, .chip)[data-active] .select-trigger { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
 .select:is(.filter, .chip) .select-label { color: var(--ink); }
@@ -603,7 +603,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt-none, .dt-wrap > .skeleton { padding: var(--space-3); }
 .dt-search { border-color: transparent; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .dt-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.dt-tools button, .dt-pager button { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; border-radius: var(--radius-pill); }
+.dt-tools button, .dt-pager button { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; }
 .dt-tools button[aria-pressed="true"] { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
 .dt-pages .select[data-active] .select-trigger, .dt-pages .select .select-trigger { --fg: var(--ink); }
 .dt-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
@@ -621,28 +621,47 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dates { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .dates input { width: auto; }
 .dt { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
-.dt th, .dt td { padding: var(--space-3) var(--space-4); text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: break-word; }
-.dt.compact td { padding-block: var(--space-1); }
+.dt th, .dt td { padding: var(--space-1) var(--space-3); text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: break-word; }
+.dt td { height: 2.25rem; }
+/* A column is as wide as what is in it; the growing ones share what is left. */
+.dt :is(th, td):not(.grow, .sel, .act) { width: 1%; white-space: nowrap; }
+/* Labels in a narrow column wrap between one another, never inside a name. */
+.dt td:not(.grow) .chips { width: max-content; max-width: 16rem; }
+/* A name is one line, cut with an ellipsis; its title says it all. Its length does not size the column. */
+.dt .one-line { display: block; flex: 1; contain: inline-size; width: 100%; min-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A person is two short lines beside an avatar, in the height of one row. */
+.dt .who-text { line-height: 1.2; }
+.dt td:has(.who) { padding-block: var(--space-0); }
+.dt td .inline { flex-wrap: nowrap; }
 .dt thead th { position: sticky; top: 3.5rem; z-index: 1; }
-.dt th { background: var(--raised); color: var(--muted); font-weight: 600; font-size: var(--text-sm); white-space: nowrap; }
+.dt th { height: 2.25rem; background: var(--raised); color: var(--muted); font-weight: 500; font-size: var(--text-sm); white-space: nowrap; }
 .dt thead th:first-child { border-top-left-radius: var(--radius-lg); } .dt thead th:last-child { border-top-right-radius: var(--radius-lg); }
 .dt tbody tr:last-child td { border-bottom: 0; }
 .dt td.end, .dt th.end { text-align: right; } .dt td.center, .dt th.center { text-align: center; }
 .dt .sel { width: 2.75rem; padding-inline: var(--space-2); text-align: center; }
-.dt .sel input { height: calc(var(--tap) - 0.5rem); }
-@media (max-width: 56rem), (pointer: coarse) { .dt .sel input { height: var(--tap); } .dt td a { display: inline-flex; align-items: center; min-width: var(--tap); min-height: var(--tap); } }
-.source { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-0) var(--space-2); }
+.dt .sel input { height: 1.75rem; }
+.dt .kebab { min-height: 1.75rem; min-width: 1.75rem; }
+.source { display: flex; align-items: center; gap: var(--space-0) var(--space-2); }
 .dt .act { width: 3.25rem; padding-inline: var(--space-2); text-align: right; }
 .dt tr.click { cursor: pointer; }
 .dt tbody tr:hover td { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .dt tr.picked td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .dt tr.hl td { animation: hl 2.4s ease-out; }
 @keyframes hl { from { background: color-mix(in srgb, var(--accent) 28%, transparent); } }
-.sort { margin-left: calc(var(--space-2) * -1); padding: var(--space-0) var(--space-2); font-weight: 600; font-size: var(--text-sm); }
+.sort { margin-left: calc(var(--space-2) * -1); min-height: 1.75rem; padding: var(--space-0) var(--space-2); font-weight: 500; font-size: var(--text-sm); }
+/* Over numbers, which end at the right: the arrow goes first, so that the heading ends there too. */
+.dt th.end .sort { flex-direction: row-reverse; margin: 0 calc(var(--space-2) * -1) 0 0; }
 .sort .arrow { display: inline-block; min-width: 0.8rem; }
-.row-open { all: unset; display: flex; align-items: center; min-height: var(--tap); max-width: 100%; cursor: pointer; border-radius: var(--radius-sm); color: inherit; }
+.row-open { all: unset; display: flex; align-items: center; min-height: 1.75rem; max-width: 100%; cursor: pointer; border-radius: var(--radius-sm); color: inherit; }
 .row-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row-open:hover:enabled { background: none; border-color: transparent; }
+/* Under a finger everything in a row is as tall as a button. */
+@media (max-width: 56rem), (pointer: coarse) {
+  .dt .sel input { height: var(--tap); }
+  .dt td a, .dt .row-open, .dt .sort { min-height: var(--tap); }
+  .dt td a { display: inline-flex; align-items: center; min-width: var(--tap); }
+  .dt .kebab { min-height: var(--tap); min-width: var(--tap); }
+}
 .skeleton .bone { display: block; height: 0.9rem; max-width: 10rem; border-radius: var(--radius-sm); background: linear-gradient(90deg, var(--raised), var(--line), var(--raised)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .dt-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-5); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); }
@@ -660,14 +679,15 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .dt { border: 0; background: none; box-shadow: none; }
   .dt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dt tbody tr { position: relative; margin-bottom: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
-  .dt td { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-width: 0; padding: var(--space-1) 0; border: 0; text-align: right; }
+  /* A card: the names of the values in one column, the values in another, read from the left, however long. */
+  .dt td { display: flex; align-items: center; gap: var(--space-3); min-width: 0; height: auto; padding: var(--space-1) 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  .dt td:not(.grow, .sel, .act) { width: auto; white-space: normal; }
+  .dt td:not(.grow) .chips { width: auto; max-width: 100%; }
+  .dt .one-line { contain: none; min-width: 0; white-space: normal; }
   .dt td > * { min-width: 0; }
-  .dt td .chips { justify-content: flex-end; }
-  .dt td .tag { text-align: left; }
-  .dt td::before { content: attr(data-label); flex: none; color: var(--muted); font-size: var(--text-sm); text-align: left; }
+  .dt td::before { content: attr(data-label); flex: 0 0 6.5rem; color: var(--muted); font-size: var(--text-sm); }
   /* A person is the card's heading: it needs no label beside it. */
   .dt td:has(.who)::before { display: none; }
-  .dt td:has(.who) { justify-content: flex-start; text-align: left; }
   .dt td.sel { justify-content: flex-start; width: auto; padding: 0; }
   .dt td.sel::before, .dt td.act::before { display: none; }
   .dt td.act { justify-content: flex-end; width: auto; }

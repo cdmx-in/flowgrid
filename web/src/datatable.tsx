@@ -1,4 +1,4 @@
-// A table of rows with everything a list of things needs: search, filters, sorting, columns, density, pages,
+// A table of rows with everything a list of things needs: search, filters, sorting, columns, pages,
 // selection with bulk actions, row actions, CSV, and a view that lives in the address. The logic is in tablelogic.ts.
 //
 // To use it: give it `rows`, a `rowId`, and `columns`. A column is { id, header, accessor, render? } and, to taste,
@@ -22,11 +22,13 @@ export interface DataColumn<T> extends ColumnBase<T> {
   defaultHidden?: boolean;
   /** 1 stays; 3 is the first to go when the screen is narrower than a table. */
   priority?: 1 | 2 | 3;
+  /** Takes the room the other columns leave: those are as wide as what is in them. Default: the first column. */
+  grow?: boolean;
 }
 export interface BulkAction<T> { id: string; label: string; tone?: "danger"; run: (rows: T[]) => void }
 
 export interface DataTableProps<T> {
-  /** Names the table for what is kept in the browser: columns, density, page size, sort. */
+  /** Names the table for what is kept in the browser: columns, page size, sort. */
   tableKey: string;
   rows: T[] | undefined;
   rowId: (row: T) => string;
@@ -52,13 +54,15 @@ export interface DataTableProps<T> {
   highlightId?: string;
   onHighlighted?: () => void;
   csvName?: string;
+  /** A list that is for finding things, not for taking away: no Export button. */
+  noExport?: boolean;
   /** More in the toolbar: next to Export. */
   toolbarExtra?: ReactNode;
   defaultSort?: View["sorts"];
 }
 
 const DEFAULT_PREFS = (columns: DataColumn<never>[], sorts: View["sorts"]): Prefs => ({
-  hidden: columns.filter((c) => c.defaultHidden).map((c) => c.id), density: "comfortable", size: 25, sorts,
+  hidden: columns.filter((c) => c.defaultHidden).map((c) => c.id), size: 25, sorts,
 });
 
 function usePrefs<T>(key: string, columns: DataColumn<T>[], sorts: View["sorts"]) {
@@ -78,7 +82,7 @@ function usePrefs<T>(key: string, columns: DataColumn<T>[], sorts: View["sorts"]
 const cellText = (v: Cell) => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
 
 export function DataTable<T>(p: DataTableProps<T>) {
-  const { tableKey, rows, rowId, columns, noun, error, onRetry, rowActions, bulkActions, selectable, rowHref, onRowClick, emptyText, emptyAction, highlightId, onHighlighted, csvName, toolbarExtra } = p;
+  const { tableKey, rows, rowId, columns, noun, error, onRetry, rowActions, bulkActions, selectable, rowHref, onRowClick, emptyText, emptyAction, highlightId, onHighlighted, csvName, noExport, toolbarExtra } = p;
   const label = (row: T) => p.rowLabel?.(row) ?? rowId(row);
   const [prefs, savePrefs] = usePrefs(tableKey, columns, p.defaultSort ?? []);
   const defaults: View = { ...emptyView(prefs.size), sorts: prefs.sorts };
@@ -155,6 +159,8 @@ export function DataTable<T>(p: DataTableProps<T>) {
     return <Empty title={`No ${noun[1]} yet`} action={emptyAction}>{emptyText}</Empty>;
   }
 
+  const cellClass = (c: DataColumn<T>) => `col-p${c.priority ?? 1} ${c.align ?? ""}${c.grow ?? c === columns[0] ? " grow" : ""}`;
+
   return (
     <section className="dt-wrap" aria-label={noun[1]}>
       <div className="dt-bar">
@@ -166,12 +172,11 @@ export function DataTable<T>(p: DataTableProps<T>) {
         </div>
         <div className="dt-tools">
           <ColumnsMenu columns={columns} hidden={prefs.hidden} onChange={(hidden) => savePrefs({ ...prefs, hidden })} />
-          <button type="button" aria-pressed={prefs.density === "compact"} onClick={() => savePrefs({ ...prefs, density: prefs.density === "compact" ? "comfortable" : "compact" })}>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>Compact
-          </button>
-          <button type="button" onClick={exportCsv} disabled={!matching.length}>
-            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>Export CSV
-          </button>
+          {!noExport && (
+            <button type="button" onClick={exportCsv} disabled={!matching.length}>
+              <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>Export CSV
+            </button>
+          )}
           {toolbarExtra}
         </div>
         <div className="dt-sortbar">
@@ -199,7 +204,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
         <p className="dt-more">All {pageIds.length} on this page are selected. <button type="button" className="ghost" onClick={() => setSelection(selectAllMatching())}>Select all {pickableIds.length} matching</button></p>
       )}
 
-      <table className={`dt ${prefs.density}`} aria-busy={loading}>
+      <table className="dt" aria-busy={loading}>
         <caption className="sr">{noun[1]}</caption>
         <thead>
           <tr>
@@ -209,7 +214,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
               </th>
             )}
             {shown.map((c) => (
-              <th key={c.id} scope="col" className={`col-p${c.priority ?? 1} ${c.align ?? ""}`} aria-sort={c.sortable ? ({ ascending: "ascending", descending: "descending", none: "none" } as const)[sortLabel(c.id) as "ascending"] : undefined}>
+              <th key={c.id} scope="col" className={cellClass(c)} aria-sort={c.sortable ? ({ ascending: "ascending", descending: "descending", none: "none" } as const)[sortLabel(c.id) as "ascending"] : undefined}>
                 {c.sortable
                   ? <button type="button" className="ghost sort" title="Click to sort. Shift and click to add a second key." onClick={(e) => setView({ ...view, sorts: toggleSort(view.sorts, c.id, e.shiftKey), page: 1 })}>
                       {c.header}<span className="arrow" aria-hidden="true">{view.sorts.find((s) => s.id === c.id)?.dir === "asc" ? "↑" : view.sorts.find((s) => s.id === c.id)?.dir === "desc" ? "↓" : ""}</span>
@@ -224,7 +229,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
           {loading && Array.from({ length: 6 }, (_, i) => (
             <tr key={i} className="skeleton" aria-hidden="true">
               {(bulkActions || selectable) && <td className="sel" />}
-              {shown.map((c) => <td key={c.id} className={`col-p${c.priority ?? 1}`}><span className="bone" /></td>)}
+              {shown.map((c) => <td key={c.id} className={cellClass(c)}><span className="bone" /></td>)}
               {rowActions && <td className="act" />}
             </tr>
           ))}
@@ -245,7 +250,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
                 {shown.map((c, i) => {
                   const body = c.render ? c.render(row) : cellText(c.accessor(row));
                   return (
-                    <td key={c.id} data-label={c.header} className={`col-p${c.priority ?? 1} ${c.align ?? ""}`}>
+                    <td key={c.id} data-label={c.header} className={cellClass(c)}>
                       {i === 0 && rowHref ? <Link to={rowHref(row)} className="row-open">{body}</Link>
                         : i === 0 && onRowClick ? <button type="button" className="row-open" onClick={() => onRowClick(row)}>{body}</button> : body}
                     </td>

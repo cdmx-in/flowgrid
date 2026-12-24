@@ -85,11 +85,11 @@ export function Runners() {
   const list = runners.data;
   const labelSet = useMemo(() => [...new Set((list ?? []).flatMap(labels))].sort(), [list]);
   const columns = useMemo<DataColumn<Runner>[]>(() => [
-    { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true, hideable: false, render: (r) => <strong className="wrap">{r.name}</strong> },
+    { id: "name", header: "Name", accessor: (r) => r.name, sortable: true, searchable: true, hideable: false, grow: true, render: (r) => <strong className="wrap">{r.name}</strong> },
     { id: "status", header: "Status", accessor: (r) => states(r), sortBy: (r) => r.status, sortable: true,
       filter: { type: "select", label: "Status", options: ["online", "paused", "offline", "outdated", "revoked"].map((v) => ({ value: v, label: sentence(v) })) },
       render: (r) => <span className={`tag ${tone(r)}`}>{sentence(r.status.replaceAll(",", ", "))}</span> },
-    { id: "labels", header: "Labels", accessor: labels, searchable: true, priority: 2,
+    { id: "labels", header: "Labels", accessor: labels, searchable: true, priority: 2, grow: true,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l })) },
       render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className="tag">{l}</span>)}</span> : <span className="muted">Any</span> },
     { id: "capacity", header: "In use", accessor: (r) => r.in_use, sortable: true, align: "end", priority: 2, render: (r) => `${r.in_use} of ${r.capacity}` },

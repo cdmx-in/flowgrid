@@ -74,7 +74,13 @@ const table = (props = {}) => h(DataTable, { tableKey: "t", rows: people, rowId:
 test("DataTable: the table, the pages, the sort, the filters and the selection", () => {
   shim("?size=10");
   let html = draw(table({ bulkActions: [{ id: "x", label: "Do", run() {} }] }));
-  assert.match(html, /<table class="dt comfortable"/);
+  assert.match(html, /<table class="dt"/);
+  // One density, and an Export button unless the table says no.
+  assert.doesNotMatch(html, />Compact</);
+  assert.match(html, /Export CSV/);
+  assert.doesNotMatch(draw(table({ noExport: true })), /Export CSV/);
+  // The first column takes the spare room; the others are as wide as what is in them.
+  assert.match(html, /<th scope="col" class="col-p1  grow"/);
   assert.match(html, /<th scope="col"[^>]*aria-sort="none"/);
   assert.match(html, /Showing 1 to 10 of 25/);
   assert.match(html, /Page 1 of 3/);

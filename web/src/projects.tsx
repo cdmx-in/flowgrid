@@ -19,9 +19,9 @@ const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
 /** `labels`: every runner label in use, for its filter. */
 export function projectColumns(labels: string[]): DataColumn<Row>[] {
   return [
-    { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, render: (p) => <strong className="wrap">{p.name}</strong> },
-    { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true,
-      render: (p) => (p.repo_url ? <span className="wrap" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
+    { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line" title={p.name}>{p.name}</strong> },
+    { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true,
+      render: (p) => (p.repo_url ? <span className="one-line" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
     { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true,
       filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s) })) },
       render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>) },
@@ -52,7 +52,7 @@ export function Projects({ me }: { me: Me }) {
       <Title aside={data.length > 0 && me.admin && <div className="actions">{add(" primary")}</div>}>Projects</Title>
       <Alert>{error}</Alert>
       <DataTable tableKey="my-projects" rows={data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} rowHref={(p) => `/projects/${p.id}`}
-        columns={projectColumns(labels)} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]}
+        columns={projectColumns(labels)} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]} noExport
         emptyText={me.admin ? "Create one, or bring your jobs over from Jenkins." : "Ask an administrator to add you to one."}
         emptyAction={add("")} />
     </>

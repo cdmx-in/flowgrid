@@ -73,7 +73,6 @@ export function LogTable(props: LogTableProps) {
   const [facets, setFacets] = useState<Facets | null>(null);
   const [fresh, setFresh] = useState(0);
   const [tick, setTick] = useState(0);
-  const [density, setDensity] = useState<"comfortable" | "compact">(() => store.read("fg-log-density", "comfortable"));
   const cols = useColumns(kind, features);
   const top = useRef<HTMLDivElement>(null);
   const pending = useRef<"first" | "last" | null>(null);
@@ -179,13 +178,6 @@ export function LogTable(props: LogTableProps) {
                 {LABELS[c]}
               </label>
             ))}
-            <p className="al-menu-title">Row height</p>
-            {(["comfortable", "compact"] as const).map((d) => (
-              <label key={d} className="al-check">
-                <input type="radio" name={`density-${kind}`} checked={density === d} onChange={() => { setDensity(d); store.write("fg-log-density", d); }} />
-                {d === "compact" ? "Compact" : "Comfortable"}
-              </label>
-            ))}
           </Menu>
         </>} />
 
@@ -206,7 +198,7 @@ export function LogTable(props: LogTableProps) {
       )}
 
       {!error && (
-        <table className={`al-table al-${density}${loading ? " is-loading" : ""}`} aria-busy={loading}>
+        <table className={`al-table al-compact${loading ? " is-loading" : ""}`} aria-busy={loading}>
           <caption className="sr">
             {noun} log, {f.sort === "desc" ? "newest" : "oldest"} first. Press Enter on a row to open its details.
           </caption>
