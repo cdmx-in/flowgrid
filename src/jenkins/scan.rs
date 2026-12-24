@@ -68,34 +68,40 @@ fn mask_lines(key: &str) -> String {
     lines.join("\n")
 }
 
+const MANY_VALUES: usize = 64;
+
 /// The text with everything `scan` finds replaced by [`REDACTED`], the whole of a private key
 /// included. It keeps the number of lines. Used when a draft is made, so that no secret is stored
 /// or shown, and when a job that had one is imported on purpose: the project's pipeline is
 /// readable by more people than the admin.
 pub fn redact(text: &str) -> String {
-    let mut out = text.to_owned();
+    let mut out = String::with_capacity(text.len());
     // Private keys, from header to footer. A header with no footer is taken out alone: what
     // follows it may be anything, and a script is not cut short for a line that says "BEGIN".
-    let mut from = 0;
-    while let Some(at) = out[from..].find("-----BEGIN ") {
+    let (mut copied, mut from) = (0, 0);
+    // Where the last footer looked for begins and ends. Kept, so that many headers before one
+    // footer, or before none, do not each search the rest of the text.
+    let mut footer: Option<(usize, Option<usize>)> = None;
+    while let Some(at) = text[from..].find("-----BEGIN ") {
         let begin = from + at;
-        let header_end = out[begin + 11..].find("-----").map(|e| begin + 11 + e + 5);
+        let header_end = text[begin + 11..].find("-----").map(|e| begin + 11 + e + 5);
         let Some(header_end) = header_end else { break };
-        if !out[begin..header_end].contains("PRIVATE KEY") {
-            from = header_end;
+        from = header_end;
+        if !text[begin..header_end].contains("PRIVATE KEY") {
             continue;
         }
-        let end = out[header_end..]
-            .find("-----END ")
-            .and_then(|e| {
-                let footer = header_end + e + 9;
-                out[footer..].find("-----").map(|f| footer + f + 5)
-            })
-            .unwrap_or(header_end);
-        let masked = mask_lines(&out[begin..end]);
-        out.replace_range(begin..end, &masked);
-        from = begin + masked.len();
+        if footer.is_none_or(|(start, _)| start < header_end) {
+            let start = text[header_end..].find("-----END ");
+            let start = start.map_or(text.len(), |e| header_end + e);
+            let end = text.get(start + 9..).and_then(|rest| rest.find("-----"));
+            footer = Some((start, end.map(|e| start + 9 + e + 5)));
+        }
+        let end = footer.and_then(|(_, end)| end).unwrap_or(header_end);
+        out.push_str(&text[copied..begin]);
+        out.push_str(&mask_lines(&text[begin..end]));
+        (copied, from) = (end, end);
     }
+    out.push_str(&text[copied..]);
     let mut result = String::with_capacity(out.len());
     for line in out.split_inclusive('\n') {
         let body = line.strip_suffix('\n').unwrap_or(line);
@@ -110,7 +116,14 @@ pub fn redact(text: &str) -> String {
             if values.is_empty() {
                 break;
             }
-            values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+            values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+            values.dedup();
+            // Each value is a pass over the line. A line with this many is a dump and not a
+            // script: it goes whole.
+            if values.len() > MANY_VALUES {
+                changed = REDACTED.to_owned();
+                break;
+            }
             for value in values {
                 changed = changed.replace(&value, REDACTED);
             }
@@ -138,7 +151,10 @@ fn line_findings(line: &str) -> Vec<(&'static str, String)> {
     for token in line.split(|c: char| !is_token_char(c)) {
         if let Some(kind) = known_format(token) {
             out.push((kind, token.to_owned()));
-        } else if high_entropy(token, line) {
+        } else if high_entropy(
+            token,
+            &line[..token.as_ptr() as usize - line.as_ptr() as usize],
+        ) {
             out.push(("high_entropy_string", token.to_owned()));
         }
     }
@@ -236,7 +252,7 @@ fn shannon(text: &str) -> f64 {
 }
 
 /// Long, random-looking, and not something that only looks like it: a hash, a path, a digest.
-fn high_entropy(token: &str, line: &str) -> bool {
+fn high_entropy(token: &str, before: &str) -> bool {
     if token.len() < 32 || token.len() > 512 {
         return false;
     }
@@ -250,9 +266,7 @@ fn high_entropy(token: &str, line: &str) -> bool {
         return false;
     }
     // `sha256:abc…` and `image@sha256:abc…` are public by construction.
-    if let Some(at) = line.find(token)
-        && line[..at].ends_with("sha256:")
-    {
+    if before.ends_with("sha256:") {
         return false;
     }
     // Paths and dotted names have separators in them; keys and tokens mostly do not.
@@ -332,17 +346,20 @@ fn assignment(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
     for name in NAMES {
         let mut from = 0;
+        // Where the identifier last walked ends, and what follows it. A line of one name over
+        // and over is walked once.
+        let (mut end, mut after) = (0, line);
         while let Some(found) = lower[from..].find(name) {
             let at = from + found;
             from = at + name.len();
             // The rest of the identifier (`_ID`, `_FILE`, `s`) belongs to the name.
-            let mut end = from;
-            while lower[end..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-            {
-                end += 1;
+            if from > end {
+                let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+                end = from
+                    + lower[from..]
+                        .find(|c| !word(c))
+                        .unwrap_or(lower.len() - from);
+                after = line[end..].trim_start_matches([' ', '\t']);
             }
             let suffix = &lower[from..end];
             // Where the secret is in a file or a store, the name says so.
@@ -354,7 +371,6 @@ fn assignment(line: &str) -> Option<String> {
             {
                 continue;
             }
-            let after = line[end..].trim_start_matches([' ', '\t']);
             let value = if let Some(v) = after.strip_prefix('=').or_else(|| after.strip_prefix(':'))
             {
                 v.trim_start_matches([' ', '\t', '=']) // `==` and `:=` too
@@ -365,6 +381,8 @@ fn assignment(line: &str) -> Option<String> {
             } else {
                 continue;
             };
+            // Every name left in this identifier ends here too, and so has this value.
+            from = end;
             let value = value.trim_start();
             let taken: String = match value.chars().next() {
                 Some(q @ ('\'' | '"')) => value[1..]
@@ -532,6 +550,34 @@ mod tests {
 
     fn kinds(text: &str) -> Vec<(u32, &'static str)> {
         scan(text).into_iter().map(|h| (h.line, h.kind)).collect()
+    }
+
+    /// Each of these took from seconds to minutes: a search to the end for every header, name or
+    /// token, and a pass over the line for every value found.
+    #[test]
+    fn hostile_text_is_scanned_in_time_that_grows_with_its_length() {
+        let began = std::time::Instant::now();
+        for unit in [
+            "-----BEGIN PRIVATE KEY-----\n",
+            "-----BEGIN PRIVATE KEY----- -----END ",
+            "token",
+            "token=",
+            "password=hunter22 ",
+            "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q ",
+        ] {
+            redact(&unit.repeat((1 << 20) / unit.len()));
+        }
+        let took = began.elapsed();
+        assert!(took < std::time::Duration::from_secs(60), "{took:?}");
+    }
+
+    #[test]
+    fn a_line_with_very_many_secrets_goes_whole() {
+        let line: String = (0..100)
+            .map(|i| format!("password=hunter{i:03} "))
+            .collect();
+        let line: String = line + &(0..100).map(|i| format!("sk-{i:020} ")).collect::<String>();
+        assert_eq!(redact(&line), REDACTED);
     }
 
     #[test]

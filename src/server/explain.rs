@@ -174,10 +174,16 @@ fn capped(text: &str, cap: usize, keep: Keep) -> &str {
     }
 }
 
+/// A line over this is a blob: it is not looked through and goes whole.
+const LINE_CHECKED: usize = 16 * 1024;
+
 /// A text without terminal escapes or control characters, and with what either scanner takes for
 /// a secret hidden. A heuristic.
 pub(super) fn cleaned(raw: &str) -> String {
     let text = ai::plain(&raw.replace("\r\n", "\n").replace('\r', "\n"));
+    // Keys first: the Jenkins scanner replaces a key's header, after which the rest of a key with
+    // no footer would no longer be known for one.
+    let text = audit::redact::hide_blocks(&text, LINE_CHECKED);
     audit::redact::redact(&crate::jenkins::scan::redact(&text))
 }
 
@@ -194,42 +200,92 @@ fn prepare(raw: &str, author: &str, cap: usize, keep: Keep) -> (String, usize) {
     (capped(&text, cap, keep).to_owned(), hidden)
 }
 
-/// The message being made. What it says of the run can only come in through `add`.
-struct Prompt<'a> {
-    author: &'a str,
-    body: String,
+/// One part of the message, as it was read.
+enum Piece {
+    Text {
+        title: &'static str,
+        raw: String,
+        cap: usize,
+        keep: Keep,
+    },
+    /// The steps before and now. Comparing them redacts both, so it waits with the rest.
+    Changes { before: String, after: String },
+    /// One numbered fact of "why was it slow".
+    Fact(String),
+}
+
+/// The message being made. What it says of the run can only come in through `add`, `changes` and
+/// `fact`, and only comes out of `render`, which puts each part through `prepare`.
+struct Prompt {
+    author: String,
+    pieces: Vec<Piece>,
+}
+
+struct Rendered {
+    /// The user message: the data between markers that the data cannot know, then the question.
+    message: String,
+    /// The facts as they were sent, which is how they are shown.
+    facts: Vec<String>,
     redactions: usize,
 }
 
-impl<'a> Prompt<'a> {
-    fn new(author: &'a str) -> Self {
+const CHANGES: &str = "Pipeline changes since the last success";
+
+impl Prompt {
+    fn new(author: &str) -> Self {
         Prompt {
-            author,
-            body: String::new(),
-            redactions: 0,
+            author: author.to_owned(),
+            pieces: Vec::new(),
         }
     }
 
     fn add(&mut self, title: &'static str, raw: &str, cap: usize, keep: Keep) {
-        let (text, hidden) = prepare(raw, self.author, cap, keep);
-        self.redactions += hidden;
-        let _ = writeln!(self.body, "## {title}\n{}", text.trim_end());
+        let raw = raw.to_owned();
+        self.pieces.push(Piece::Text {
+            title,
+            raw,
+            cap,
+            keep,
+        });
     }
 
-    /// One numbered fact, on one line. What of it was sent is what is shown.
-    fn fact(&mut self, number: usize, raw: &str) -> String {
-        let line = raw.replace(['\n', '\r'], " ");
-        let (text, hidden) = prepare(&line, self.author, SHORT_CAP, Keep::Start);
-        self.redactions += hidden;
-        let _ = writeln!(self.body, "[{number}] {text}");
-        text
-    }
-
-    /// The user message: the data between markers that the data cannot know, then the question.
-    fn message(&self, question: &'static str) -> String {
+    /// All the work of redaction. Not for a thread that serves requests.
+    fn render(self, question: &'static str) -> Rendered {
+        let (mut body, mut facts, mut redactions) = (String::new(), Vec::new(), 0);
+        for piece in self.pieces {
+            match piece {
+                Piece::Text {
+                    title,
+                    raw,
+                    cap,
+                    keep,
+                } => {
+                    let (text, hidden) = prepare(&raw, &self.author, cap, keep);
+                    redactions += hidden;
+                    let _ = writeln!(body, "## {title}\n{}", text.trim_end());
+                }
+                Piece::Changes { before, after } => {
+                    let diff = audit::redact::line_diff(&before, &after);
+                    let (text, hidden) = prepare(&diff, &self.author, DIFF_CAP, Keep::Start);
+                    redactions += hidden;
+                    let _ = writeln!(body, "## {CHANGES}\n{}", text.trim_end());
+                }
+                Piece::Fact(raw) => {
+                    let line = raw.replace(['\n', '\r'], " ");
+                    let (text, hidden) = prepare(&line, &self.author, SHORT_CAP, Keep::Start);
+                    redactions += hidden;
+                    let _ = writeln!(body, "[{}] {text}", facts.len() + 1);
+                    facts.push(text);
+                }
+            }
+        }
         let mark = audit::new_request_id();
-        let body = capped(&self.body, PROMPT_CAP, Keep::End);
-        format!("<<<DATA {mark}\n{body}DATA {mark}>>>\n{question}")
+        let body = capped(&body, PROMPT_CAP, Keep::End);
+        Rendered {
+            message: format!("<<<DATA {mark}\n{body}DATA {mark}>>>\n{question}"),
+            facts,
+            redactions,
+        }
     }
 }
 
@@ -399,21 +455,20 @@ fn measured(t: &Timing) -> Vec<String> {
 }
 
 /// A message that is ready to be sent, and what its answer is checked against.
-struct Ready<'a> {
+struct Ready {
     system: &'static str,
     question: &'static str,
-    prompt: Prompt<'a>,
-    facts: Vec<String>,
+    prompt: Prompt,
     names: Vec<String>,
 }
 
 /// What is asked about the time a run took: the measured facts and nothing else of the run.
-async fn slow<'a>(
+async fn slow(
     app: &App,
     access: &Access,
     run_id: i64,
-    run: &'a Detail,
-) -> Result<Result<Ready<'a>, Explanation>, Fail> {
+    run: &Detail,
+) -> Result<Result<Ready, Explanation>, Fail> {
     let t = timing::of(app, access, run_id).await?.ok_or_else(missing)?;
     if t.total.seconds.is_none() {
         return Ok(Err(known(if t.waited_for.is_empty() {
@@ -426,16 +481,13 @@ async fn slow<'a>(
         })));
     }
     let mut prompt = Prompt::new(&run.author);
-    let facts = measured(&t)
-        .iter()
-        .enumerate()
-        .map(|(i, fact)| prompt.fact(i + 1, fact))
-        .collect();
+    prompt
+        .pieces
+        .extend(measured(&t).into_iter().map(Piece::Fact));
     Ok(Ok(Ready {
         system: SLOW_PROMPT,
         question: "Why did this run take this long?",
         prompt,
-        facts,
         names: t.steps.into_iter().map(|s| s.name).collect(),
     }))
 }
@@ -466,12 +518,12 @@ fn failed_step(steps: &[StepRow]) -> Option<&StepRow> {
 }
 
 /// What is asked about a failed run: either the answer, where code already has it, or the message.
-async fn failure<'a>(
+async fn failure(
     app: &App,
     access: &Access,
     run_id: i64,
-    run: &'a Detail,
-) -> Result<Result<Ready<'a>, Explanation>, Fail> {
+    run: &Detail,
+) -> Result<Result<Ready, Explanation>, Fail> {
     if !matches!(run.state.as_str(), "failure" | "timed_out" | "lost") {
         return Err(Fail::Status(
             StatusCode::CONFLICT,
@@ -578,23 +630,23 @@ async fn failure<'a>(
         ref_name: &run.ref_name,
         limit: 1,
     };
-    let changes = match runs::baseline(&app.store, access, like).await?.first() {
-        None => "No earlier successful run to compare with.".to_owned(),
+    match runs::baseline(&app.store, access, like).await?.first() {
+        None => prompt.add(
+            CHANGES,
+            "No earlier successful run to compare with.",
+            SHORT_CAP,
+            Keep::Start,
+        ),
         Some(last) => {
             let (before, after) = (outline(&last.job), outline(&run.job));
             if before == after {
-                "The steps are the same as in the last successful run.".to_owned()
+                let same = "The steps are the same as in the last successful run.";
+                prompt.add(CHANGES, same, SHORT_CAP, Keep::Start);
             } else {
-                audit::redact::line_diff(&before, &after)
+                prompt.pieces.push(Piece::Changes { before, after });
             }
         }
-    };
-    prompt.add(
-        "Pipeline changes since the last success",
-        &changes,
-        DIFF_CAP,
-        Keep::Start,
-    );
+    }
     if let Some(log) = log {
         // A read that begins inside the file begins inside a line, and half a line can be the
         // half of a secret that no longer looks like one.
@@ -608,7 +660,6 @@ async fn failure<'a>(
         system: FAILURE_PROMPT,
         question: "Why did this run fail?",
         prompt,
-        facts: Vec::new(),
         names: Vec::new(),
     }))
 }
@@ -686,14 +737,21 @@ pub async fn explain(
         system,
         question: asking,
         prompt,
-        facts: measured,
         names: steps,
     } = match ready {
         Ok(ready) => ready,
         Err(explained) => return Ok(Json(explained)),
     };
     let endpoint: Endpoint = ai::endpoint(&app).await?.ok_or_else(off)?;
-    let message = prompt.message(asking);
+    // Before any of the work: who has asked too often, or finds both places taken, costs none.
+    let place = app.ai.admit(user.id)?;
+    let Rendered {
+        message,
+        facts: measured,
+        redactions,
+    } = tokio::task::spawn_blocking(move || prompt.render(asking))
+        .await
+        .map_err(anyhow::Error::from)?;
     let facts = names::run_facts(&app.store, &reader, run_id)
         .await?
         .ok_or_else(missing)?;
@@ -705,16 +763,14 @@ pub async fn explain(
         project: facts.project_name,
         about: question.about,
         bytes: system.len() + message.len(),
-        redactions: prompt.redactions,
+        redactions,
     };
-    let redactions = prompt.redactions;
-    let user_id = user.id;
     // Its own task: a page that is closed must not leave a question sent and not written down.
     let task = {
         let app = app.clone();
         let message = message.clone();
         audit::spawn(async move {
-            let _place = app.ai.admit(user_id)?;
+            let _place = place;
             let answer = endpoint.chat(system, &message).await;
             record(&app, &asked, &endpoint.model, &answer).await?;
             Ok::<_, Fail>((answer, endpoint.model.clone()))
@@ -784,6 +840,49 @@ mod tests {
             ]
         );
         assert_eq!(dropped, 3);
+    }
+
+    #[test]
+    fn no_line_of_a_key_that_is_cut_off_at_either_end_is_left() {
+        let body = "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfnAAAAAAAAAAAA\nshortLast1==";
+        // Put together here, so that no text shaped like a key is committed.
+        let name = "RSA PRIVATE KEY";
+        let (top, end) = (
+            format!("-----BEGIN {name}-----"),
+            format!("-----END {name}-----"),
+        );
+        for log in [
+            format!("out\n{top}\n{body}"),
+            format!("{body}\n{end}\nout"),
+            format!("out\n{top}\n{body}\n{end}"),
+        ] {
+            let (text, hidden) = prepare(&log, "", LOG_SENT, Keep::End);
+            assert!(
+                !text.contains("shortLast1") && !text.contains("MIIE"),
+                "{text}"
+            );
+            assert!(hidden > 0);
+        }
+    }
+
+    #[test]
+    fn a_hostile_log_of_the_largest_size_is_gone_through_quickly() {
+        let size = crate::protocol::LOG_CAP as usize;
+        let began = std::time::Instant::now();
+        // One line of it all, and as many lines as large as are still looked through.
+        let one = cleaned(&"token".repeat(size / 5));
+        assert!(one.len() < 100, "{}", one.len());
+        for unit in [
+            "token",
+            "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q.",
+            "password=hunter22 ",
+        ] {
+            let line = unit.repeat((LINE_CHECKED - 1) / unit.len());
+            let text = format!("{line}\n").repeat(size / line.len());
+            assert!(!cleaned(&text).contains("hunter22"));
+        }
+        let took = began.elapsed();
+        assert!(took < std::time::Duration::from_secs(120), "{took:?}");
     }
 
     #[test]

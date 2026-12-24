@@ -19,7 +19,7 @@ use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// What a call may take, and how much of an answer is read.
 const TIMEOUT: Duration = Duration::from_secs(55);
@@ -281,25 +281,26 @@ pub async fn offered(app: &Inner, access: &Access, project_id: i64) -> db::Resul
 /// Ten calls per user in ten minutes, and two at once on the whole server.
 pub struct Limits {
     calls: Mutex<HashMap<i64, VecDeque<Instant>>>,
-    running: Semaphore,
+    running: Arc<Semaphore>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             calls: Mutex::default(),
-            running: Semaphore::new(AT_ONCE),
+            running: Arc::new(Semaphore::new(AT_ONCE)),
         }
     }
 }
 
 impl Limits {
     /// Holds one of the server's places until it is dropped. A refused call costs nothing.
-    pub fn admit(&self, user: i64) -> Result<SemaphorePermit<'_>, Fail> {
+    pub fn admit(&self, user: i64) -> Result<OwnedSemaphorePermit, Fail> {
         let busy = |message| Fail::Status(StatusCode::TOO_MANY_REQUESTS, message);
         let place = self
             .running
-            .try_acquire()
+            .clone()
+            .try_acquire_owned()
             .map_err(|_| busy("The assistant is busy: try again in a moment"))?;
         let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
         let mine = calls.entry(user).or_default();

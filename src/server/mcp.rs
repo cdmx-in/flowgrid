@@ -564,6 +564,9 @@ async fn read_step_log(app: &App, reader: &Access, id: i64, args: &Args) -> Resu
         .into_iter()
         .find(|s| s.idx == idx)
         .ok_or_else(missing)?;
+    // Taken before the file is read, and held until it has been gone through.
+    let turn = app.limits.redacting.clone().acquire_owned().await;
+    let turn = turn.map_err(anyhow::Error::from)?;
     let mut bytes = Vec::new();
     if let Some(file) = logs::open(app, id, idx).await? {
         // A step's file stops at the cap the server writes it to.
@@ -574,6 +577,7 @@ async fn read_step_log(app: &App, reader: &Access, id: i64, args: &Args) -> Resu
     let (from, max, search) = (args.from_line, args.lines, args.search.clone());
     // Up to 10 MiB to go through: not on a thread that serves requests.
     let mut found = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
         let text = super::explain::cleaned(&String::from_utf8_lossy(&bytes));
         select(&text, from, max, search.as_deref())
     })

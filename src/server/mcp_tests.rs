@@ -343,6 +343,16 @@ async fn the_tools_do_what_the_token_may_and_no_more() -> anyhow::Result<()> {
         .map_err(anyhow::Error::msg)?;
     assert_eq!(log["text"], "3: error: no");
 
+    // Only so many logs are gone through at once: the next one waits its turn.
+    let turns = app.limits.redacting.clone().acquire_many_owned(2).await?;
+    let args = json!({"run_id": 1, "step": 1});
+    let waiting = tool(&app, &read, "read_step_log", args);
+    tokio::pin!(waiting);
+    let soon = std::time::Duration::from_millis(300);
+    assert!(tokio::time::timeout(soon, &mut waiting).await.is_err());
+    drop(turns);
+    waiting.await?.map_err(anyhow::Error::msg)?;
+
     // A read token changes nothing, and the tools take no other arguments.
     for (name, args) in [
         ("start_run", json!({"project_id": 1})),

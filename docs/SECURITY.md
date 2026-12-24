@@ -569,7 +569,8 @@ search results and in the server's log.
 so a pipeline never enters it whole. A change of one is recorded as the SHA-256 of the old and the
 new text (`pipeline_sha256`) and a unified line diff of at most 8 KiB (`pipeline`) made from the two
 texts *after* they were redacted: the value after `token`, `secret`, `password`, `api key`,
-`authorization`, `private key` and `bearer` followed by `:` or `=`, tokens that start `ghp_`,
+`authorization`, `private key`, `bearer`, `cookie`, `passphrase`, `pwd` and `_pass` followed by `:`
+or `=`, tokens that start `ghp_`,
 `github_pat_`, `glpat-`, `AKIA`, `xox*-`, `fgr_`, `fgt_`, private-key blocks, and any run
 of 32 or more base64 or hex characters (an image digest after `sha256:` excepted: it is how images
 are pinned, and public). It is a heuristic and misses what looks like none of these. A test pastes
@@ -989,7 +990,8 @@ and, if a model is named, one fixed short question with no build data in it.
   message.
 
 All of it passes through one function: terminal escapes and control characters removed, the
-first, possibly half, line of a log tail dropped, both secret scanners (`jenkins::scan` and the
+first, possibly half, line of a log tail dropped, private keys hidden whole (also one that is cut
+off at either end) and lines over 16 KiB left out, both secret scanners (`jenkins::scan` and the
 audit log's), email addresses and the run author's name replaced, then cut to size, 64 KiB for
 the whole message. The page shows the message exactly as sent and how many things were hidden.
 
@@ -1006,7 +1008,7 @@ the endpoint the admin chose and whoever runs it.
 | A log, a step name or a pipeline tells the model what to do | A fixed system prompt; the data sits between markers it cannot know; the model is given no tools; the answer is shown as plain text, without Markdown, links or images; a quoted line is shown only if it is in what was sent; in a "slow" answer a line with a figure that no fact it cites holds is left out; nothing is applied. **The model can still be talked into a wrong or misleading answer**, which is why the page says so | `an_injected_log_changes_nothing_and_the_questions_are_counted`, `only_lines_that_were_sent_are_shown_as_quotes`, `a_figure_must_come_from_a_fact_that_is_cited` |
 | SSRF through the endpoint's address | Only an admin sets it. `https`, or `http` after an acknowledgement that is in the audit log. **Private and loopback addresses are allowed on purpose**: a proxy for models on the same host or network is the usual set-up. Link-local, cloud-metadata, unspecified and broadcast addresses are refused, in the text and again for what a name resolves to. No user name, query or fragment. No redirect followed. An error's body is never shown, since it can echo the request and the key. The answer is capped at 256 KiB. With an HTTP proxy in the server's environment the proxy resolves the name, and the second check does not apply | `the_address_rule`, `a_redirect_is_not_followed_and_an_error_is_not_repeated` |
 | The API key leaks | Sealed with the master key, bound to the address. No route returns it, only that one is set. A changed address needs it typed again. Not in the audit log, a log line or the database in the clear | `off_until_an_admin_saves_it_and_the_key_is_written_down_nowhere`, `a_stored_key_never_follows_a_changed_address` |
-| Someone runs up the bill, or ties the server up | Operator role, a signed-in session (never an API token), 10 questions a user in 10 minutes, 2 under way on the server, 55 s, no retry | `ten_calls_in_ten_minutes_and_two_at_once` |
+| Someone runs up the bill, or ties the server up | Operator role, a signed-in session (never an API token), 10 questions a user in 10 minutes, 2 under way on the server, both checked before a log is redacted, 55 s, no retry | `ten_calls_in_ten_minutes_and_two_at_once` |
 | Who asked is not known | `ai.asked` in the audit log: who, which run, the model, bytes, things hidden, tokens used, outcome. Never the text | `planted_secrets_never_arrive` |
 
 ### MCP (`POST /mcp`)
@@ -1016,6 +1018,7 @@ the endpoint the admin chose and whoever runs it.
 | An agent reaches more than its user | An API token and nothing else: a session cookie is not looked at. The token's scope, project list and its user's role now, through the same checks as the REST API, with the same answer for "no access" as for "missing" | `the_tools_do_what_the_token_may_and_no_more` |
 | A web page in a browser talks to it | A request with an `Origin` that is not this server's is refused before the token is read | `it_speaks_the_protocol_new_and_old` |
 | Secrets in logs reach the agent's model | `read_step_log` removes terminal codes and hides what the two scanners recognise. **The same limits as above, and it does not remove email addresses or names.** The same token can read the raw log over the REST API | `the_tools_do_what_the_token_may_and_no_more` |
+| A hostile log ties up the CPU or memory | Both scanners take time in proportion to the text, a line over 16 KiB is not looked through at all, the work is done off the threads that serve requests, and two logs at a time are gone through for agents | `a_hostile_log_of_the_largest_size_is_gone_through_quickly`, `a_hostile_line_is_redacted_in_time_that_grows_with_its_length`, `hostile_text_is_scanned_in_time_that_grows_with_its_length`, `the_tools_do_what_the_token_may_and_no_more` |
 | Text in a log steers the agent | Flowgrid cannot control an agent. The server's instructions say to treat such text as data; the only tools that change anything start a run and cancel one, both need write scope and are audited. **Give an agent a read token unless it has to start or cancel runs** | Review |
 
 The per-project AI switch is about the AI assistant only. It does not limit what an API token may
