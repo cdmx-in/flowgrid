@@ -436,6 +436,8 @@ CREATE UNIQUE INDEX runs_gate_once ON runs (project_id, sha, gate) WHERE kind !=
 CREATE INDEX runs_on_default ON runs (project_id, on_default_at) WHERE on_default_at IS NOT NULL;
 -- The checks of one commit, the ones made again included.
 CREATE INDEX runs_gate_sha ON runs (project_id, sha) WHERE gate != '';
+-- When a project last had a check taken, which says whose turn it is.
+CREATE INDEX runs_gate_started ON runs (project_id, started_at) WHERE gate != '';
 
 -- The steps of a run. Step 0 is the checkout.
 -- ON DELETE CASCADE: a pure child.

@@ -246,9 +246,9 @@ pub async fn next_claimable(
     // the default branch's first, which more pushes would otherwise move to the back again.
     .text(
         " ORDER BY CASE WHEN r.gate = '' THEN 0 ELSE COALESCE(( \
-              SELECT x.started_at FROM runs x \
-              WHERE x.project_id = r.project_id AND x.gate != '' AND x.started_at IS NOT NULL \
-              ORDER BY x.id DESC LIMIT 1), 0) END, r.on_default_at IS NULL, r.id LIMIT 1",
+              SELECT MAX(x.started_at) FROM runs x \
+              WHERE x.project_id = r.project_id AND x.gate != ''), 0) END, \
+              r.on_default_at IS NULL, r.id LIMIT 1",
     )
     .one(c)
     .await

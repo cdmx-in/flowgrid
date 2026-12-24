@@ -1100,6 +1100,40 @@ async fn checks_are_taken_from_each_project_in_turn() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whose turn it is goes by when a project last had a check taken, and not by when the check
+/// made last was taken: the default branch's, made after many others and taken first, must not
+/// let all of those be next.
+#[tokio::test]
+async fn a_projects_turn_is_from_the_check_it_had_taken_last() -> anyhow::Result<()> {
+    let w = world().await?;
+    let other = fixtures::project(&w.app.db, "other", "https://example.com/r", "", "steps: []");
+    let other = other.await?;
+    for (project_id, commit) in [(1, '3'), (1, '4'), (other, '5'), (1, '6'), (other, '7')] {
+        let run = queue::NewRun {
+            project_id,
+            kind: "branch",
+            ref_name: commit.to_string(),
+            sha: sha(commit),
+            gate: gate::SECURITY,
+            ..queue::NewRun::default()
+        };
+        let tx = w.app.store.begin().await?;
+        queue::insert(&tx, &run, &queue::Plan::Run(gate::pipeline())).await?;
+        tx.commit().await?;
+    }
+    // Project 1's newest taken one, '4', was taken before the other's; its older '3' after.
+    for (commit, at) in [('1', 50), ('4', 100), ('5', 200), ('3', 300)] {
+        sqlx::query("UPDATE runs SET state = 'success', started_at = ? WHERE sha = ?")
+            .bind(at)
+            .bind(sha(commit))
+            .execute(&w.app.db)
+            .await?;
+    }
+    assert_eq!(taken(&w).await?, [(other, '7'), (1, '6')]);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_waiting_check_of_a_ref_that_moved_is_dropped_until_the_ref_is_back() -> anyhow::Result<()>
 {
