@@ -9,3 +9,4 @@ export { Chip, EntityHeader, Fact, FactCard, FactList, Usage } from "../src/enti
 export { Fields as ChannelFields, kindOptions } from "../src/notify";
 export { projectColumns } from "../src/projects";
 export { ProjectPipeline } from "../src/pipeline-ui";
+export { SessionList } from "../src/sessions";

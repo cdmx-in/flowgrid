@@ -214,8 +214,8 @@ JSON is `snake_case`. Times are Unix seconds, UTC (the audit log's `at` is the s
 - **A password change ends the tokens too, unless the box says not to.** The change-password form
   has *Also revoke my API tokens*, ticked, and the route takes `revoke_tokens` (default `true`).
   **An admin's reset of a password** (`revoke_tokens`, default `true`) ends that user's tokens and
-  the audit log has the count. Signing out of other sessions does not touch tokens, and there is
-  no "sign out everywhere" route.
+  the audit log has the count. Ending sessions, your own others or, by an admin, all of a user's,
+  does not touch tokens.
 - A user who signs in without a password (SSO) can make tokens like any other, after a recent sign-in.
 - An admin can list every user's tokens and revoke any of them. Both are audited.
 - Dead tokens stay listed for a month, then go.
@@ -255,6 +255,19 @@ These take a session, **not a token**, and are listed for completeness. The UI i
 | `GET /api/v1/admin/tokens` | Admin: everyone's, with `user`, `state`, `limit`, `cursor` |
 | `POST /api/v1/admin/tokens/{id}/revoke` | Admin |
 | `POST /api/v1/admin/api-settings` | Admin: `{allow_no_expiry}` |
+
+## A user's sessions
+
+Admins only, with a session, **not a token**.
+
+| Route | Does |
+|---|---|
+| `GET /api/v1/users/{id}/sessions` | The user's open sessions: `id` (public, not the cookie), `current`, `provider` (null for a password), `user_agent`, `address`, `created_at`, `last_seen_at`, `expires_at` |
+| `POST /api/v1/users/{id}/sessions/{session}/revoke` | Ends one. 404 if it is not that user's |
+| `POST /api/v1/users/{id}/sessions/revoke_all` | Ends all of them: `{revoked}` |
+
+Each end is audited (`session.revoked`, `session.all_revoked`). Ending your own current session
+this way is logging out.
 
 ## Signing in
 

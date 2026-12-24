@@ -1283,3 +1283,256 @@ async fn the_user_list_and_the_runner_list_carry_what_their_pages_show() -> anyh
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+// --- An admin and a user's sessions ----------------------------------------------------------
+
+async fn ids_of(app: &App, user: i64) -> anyhow::Result<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT public_id FROM sessions WHERE user_id = ? ORDER BY rowid")
+            .bind(user)
+            .fetch_all(&app.db)
+            .await?,
+    )
+}
+
+async fn session_audit(app: &App) -> anyhow::Result<Vec<(String, i64, i64, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT action, actor_id, target_id, note FROM audit_entries
+         WHERE action LIKE 'session.%' ORDER BY id",
+    )
+    .fetch_all(&app.db)
+    .await?)
+}
+
+#[tokio::test]
+async fn a_member_is_refused_the_sessions_of_users() -> anyhow::Result<()> {
+    let (app, dir) = test_app().await?;
+    let alice = person(&app, "alice", false).await?;
+    let bob = person(&app, "bob", false).await?;
+    let (hers, _) = sign_in(&app, alice, "", "").await?;
+    sign_in(&app, bob, "", "").await?;
+    let bobs = ids_of(&app, bob).await?.remove(0);
+    // Her own through the admin's address is refused too: that is what the account page is for.
+    for user in [alice, bob] {
+        let list = get(&app, &format!("/api/v1/users/{user}/sessions"), &hers).await?;
+        assert_eq!(list.code, StatusCode::FORBIDDEN, "{}", list.body);
+        for uri in [
+            format!("/api/v1/users/{user}/sessions/revoke_all"),
+            format!("/api/v1/users/{user}/sessions/{bobs}/revoke"),
+        ] {
+            assert_eq!(post(&app, &uri, &hers).await?.code, StatusCode::FORBIDDEN);
+        }
+    }
+    assert_eq!(ids_of(&app, alice).await?.len(), 1);
+    assert_eq!(ids_of(&app, bob).await?.len(), 1);
+    assert!(session_audit(&app).await?.is_empty());
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admin_lists_and_ends_the_sessions_of_a_user() -> anyhow::Result<()> {
+    let (app, dir) = test_app().await?;
+    let boss = person(&app, "boss", true).await?;
+    let alice = person(&app, "alice", false).await?;
+    let bob = person(&app, "bob", false).await?;
+    let (admin, _) = sign_in(&app, boss, "", "").await?;
+    let (one, one_hash) = sign_in(&app, alice, "curl/8.5.0", "203.0.113.7").await?;
+    let (two, two_hash) = sign_in(&app, alice, "Other/1.0", "203.0.113.8").await?;
+    let (his, _) = sign_in(&app, bob, "Bobs-Browser", "192.0.2.9").await?;
+    let base = format!("/api/v1/users/{alice}/sessions");
+
+    let reply = get(&app, &base, &admin).await?;
+    assert_eq!(reply.code, StatusCode::OK, "{}", reply.body);
+    let rows = reply.json();
+    let rows = rows.as_array().context("no list")?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r["current"] == false), "{}", reply.body);
+    assert!(
+        rows.iter().all(|r| r["provider"].is_null()),
+        "{}",
+        reply.body
+    );
+    assert!(!reply.body.contains("Bobs-Browser"));
+    for secret in [&one, &two, &one_hash, &two_hash] {
+        let secret = secret.split_once('=').map_or(secret.as_str(), |c| c.1);
+        assert!(!reply.body.contains(secret), "{secret} in {}", reply.body);
+    }
+
+    // Bob's session, through Alice's address, is as missing as none, and stays.
+    let bobs = ids_of(&app, bob).await?.remove(0);
+    let other = post(&app, &format!("{base}/{bobs}/revoke"), &admin).await?;
+    assert_eq!(other.code, StatusCode::NOT_FOUND, "{}", other.body);
+    assert_eq!(
+        get(&app, "/api/v1/projects", &his).await?.code,
+        StatusCode::OK
+    );
+    for bad in [
+        "not-an-id".to_owned(),
+        "0".repeat(32),
+        "f".repeat(5000),
+        bobs.to_uppercase(),
+    ] {
+        let reply = post(&app, &format!("{base}/{bad}/revoke"), &admin).await?;
+        assert_eq!(reply.code, StatusCode::NOT_FOUND);
+    }
+    assert!(session_audit(&app).await?.is_empty());
+
+    // One of hers: it stops working, the other goes on.
+    let first = ids_of(&app, alice).await?.remove(0);
+    let ended = post(&app, &format!("{base}/{first}/revoke"), &admin).await?;
+    assert_eq!(ended.code, StatusCode::NO_CONTENT, "{}", ended.body);
+    assert!(ended.cookie.is_none(), "the admin was not signed out");
+    assert_eq!(
+        get(&app, "/api/v1/projects", &one).await?.code,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get(&app, "/api/v1/projects", &two).await?.code,
+        StatusCode::OK
+    );
+
+    // All of hers.
+    let all = post(&app, &format!("{base}/revoke_all"), &admin).await?;
+    assert_eq!(all.code, StatusCode::OK, "{}", all.body);
+    assert_eq!(all.json()["revoked"], 1);
+    assert!(all.cookie.is_none());
+    assert!(ids_of(&app, alice).await?.is_empty());
+    assert_eq!(ids_of(&app, bob).await?.len(), 1);
+    assert_eq!(
+        get(&app, "/api/v1/projects", &two).await?.code,
+        StatusCode::UNAUTHORIZED
+    );
+    // Nothing left to end writes nothing.
+    let again = post(&app, &format!("{base}/revoke_all"), &admin).await?;
+    assert_eq!(again.json()["revoked"], 0);
+
+    assert_eq!(
+        session_audit(&app).await?,
+        [
+            (
+                "session.revoked".to_owned(),
+                boss,
+                alice,
+                format!("session {}", &first[..8])
+            ),
+            (
+                "session.all_revoked".to_owned(),
+                boss,
+                alice,
+                "1 sessions".to_owned()
+            ),
+        ]
+    );
+
+    // Nobody: not found.
+    for reply in [
+        get(&app, "/api/v1/users/999/sessions", &admin).await?,
+        post(&app, "/api/v1/users/999/sessions/revoke_all", &admin).await?,
+    ] {
+        assert_eq!(reply.code, StatusCode::NOT_FOUND, "{}", reply.body);
+    }
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// The same as on the account page: ending the session you are asking with is logging out.
+#[tokio::test]
+async fn an_admin_ending_their_own_current_session_is_logged_out() -> anyhow::Result<()> {
+    let (app, dir) = test_app().await?;
+    let boss = person(&app, "boss", true).await?;
+    let base = format!("/api/v1/users/{boss}/sessions");
+    let cleared = |cookie: &Option<String>| {
+        cookie
+            .as_deref()
+            .is_some_and(|c| c.contains("flowgrid_session=;") && c.contains("Max-Age=0"))
+    };
+
+    let (here, _) = sign_in(&app, boss, "", "").await?;
+    let rows = get(&app, &base, &here).await?.json();
+    assert_eq!(rows[0]["current"], true);
+    let id = rows[0]["id"].as_str().context("no id")?;
+    let reply = post(&app, &format!("{base}/{id}/revoke"), &here).await?;
+    assert_eq!(reply.code, StatusCode::NO_CONTENT, "{}", reply.body);
+    assert!(cleared(&reply.cookie), "{:?}", reply.cookie);
+    assert_eq!(
+        get(&app, &base, &here).await?.code,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (here, _) = sign_in(&app, boss, "", "").await?;
+    sign_in(&app, boss, "", "").await?;
+    let reply = post(&app, &format!("{base}/revoke_all"), &here).await?;
+    assert_eq!(reply.json()["revoked"], 2, "{}", reply.body);
+    assert!(cleared(&reply.cookie), "{:?}", reply.cookie);
+    assert_eq!(
+        get(&app, &base, &here).await?.code,
+        StatusCode::UNAUTHORIZED
+    );
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// Behind a reverse proxy a session records the client, not the proxy: on a password sign-in,
+/// and on the session a password change makes. Single sign-on: sso_tests.rs.
+#[tokio::test]
+async fn behind_a_trusted_proxy_a_session_records_the_client() -> anyhow::Result<()> {
+    let (mut app, dir) = test_app().await?;
+    std::sync::Arc::get_mut(&mut app)
+        .context("shared")?
+        .trusted_proxies = vec!["10.0.0.0/8".parse().map_err(|_| anyhow::anyhow!("cidr"))?];
+    let through =
+        |uri: &str, cookie: &str, body: String, client: &str| -> anyhow::Result<Request> {
+            let mut request = form(uri, cookie, body)?;
+            request
+                .headers_mut()
+                .insert("x-forwarded-for", client.parse()?);
+            let peer: std::net::SocketAddr = "10.0.0.2:4000".parse()?;
+            request
+                .extensions_mut()
+                .insert(axum::extract::ConnectInfo(peer));
+            Ok(request)
+        };
+    let who = format!(r#""email":"admin@example.com","password":"{PW}""#);
+    let setup = through(
+        "/api/v1/setup",
+        "",
+        format!(r#"{{"token":"t",{who}}}"#),
+        "203.0.113.1",
+    )?;
+    assert_eq!(call(&app, setup).await?.code, StatusCode::NO_CONTENT);
+    let login = through("/api/v1/login", "", format!("{{{who}}}"), "203.0.113.20")?;
+    let reply = call(&app, login).await?;
+    assert_eq!(reply.code, StatusCode::NO_CONTENT, "{}", reply.body);
+    let cookie = reply.cookie.context("no cookie")?;
+    let cookie = cookie.split(';').next().unwrap_or_default().to_owned();
+    let rows = get(&app, "/api/v1/account/sessions", &cookie).await?.json();
+    assert_eq!(rows[0]["address"], "203.0.113.20");
+
+    // The sign-in event keeps it too: the row, and the detail that a click on the row opens.
+    let list = get(&app, "/api/v1/events", &cookie).await?.json();
+    let event = list["entries"]
+        .as_array()
+        .and_then(|all| all.iter().find(|e| e["action"] == "auth.signed_in"))
+        .context("no sign-in event")?;
+    assert_eq!(event["client_address"], "203.0.113.20");
+    let id = event["id"].as_i64().context("no id")?;
+    let detail = get(&app, &format!("/api/v1/events/{id}"), &cookie).await?;
+    assert_eq!(detail.json()["client_address"], "203.0.113.20");
+
+    let change = through(
+        "/api/v1/password",
+        &cookie,
+        format!(r#"{{"current":"{PW}","new":"another long password"}}"#),
+        "203.0.113.30",
+    )?;
+    let reply = call(&app, change).await?;
+    assert_eq!(reply.code, StatusCode::NO_CONTENT, "{}", reply.body);
+    let cookie = reply.cookie.context("no cookie")?;
+    let cookie = cookie.split(';').next().unwrap_or_default().to_owned();
+    let rows = get(&app, "/api/v1/account/sessions", &cookie).await?.json();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["address"], "203.0.113.30");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

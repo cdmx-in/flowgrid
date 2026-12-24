@@ -4,7 +4,7 @@
 //! A session belongs to a user, not to a project: what the user may see in a project is decided by
 //! the role query of `db::projects`. The lookups before anyone is signed in (by cookie hash, by
 //! runner credential) take no access; a user's own sessions are filtered by `access.user()`;
-//! ending a user's sessions as an admin, or all sessions of a provider, is for an admin.
+//! listing or ending another user's, or all sessions of a provider, is for an admin.
 
 use super::entity::sessions;
 use super::{Access, Conn, Result, Sql};
@@ -138,13 +138,15 @@ pub async fn take(c: &impl Conn, token_hash: &str) -> Result<Option<Ended>> {
         .await
 }
 
-/// A session as its owner sees it: named by `public_id`, never by the token or its hash.
+/// A session as it is listed: named by `public_id`, never by the token or its hash.
 #[derive(Clone, Debug, FromQueryResult)]
 pub struct Listed {
     pub id: String,
     pub current: bool,
     pub user_agent: String,
     pub address: String,
+    /// The name of the provider it was signed in through. `None`: with a password.
+    pub provider: Option<String>,
     pub created_at: i64,
     pub last_seen_at: i64,
     pub expires_at: i64,
@@ -161,11 +163,35 @@ pub async fn list_own(
     let Some(user) = access.user() else {
         return Ok(Vec::new());
     };
+    listed(c, user, current_hash, now, limit).await
+}
+
+/// The same of any user, for an admin. `current_hash` marks the admin's own, if it is theirs.
+pub async fn list_for_user(
+    c: &impl Conn,
+    access: &Access,
+    user_id: i64,
+    current_hash: &str,
+    now: i64,
+    limit: i64,
+) -> Result<Vec<Listed>> {
+    access.require_admin()?;
+    listed(c, user_id, current_hash, now, limit).await
+}
+
+async fn listed(
+    c: &impl Conn,
+    user: i64,
+    current_hash: &str,
+    now: i64,
+    limit: i64,
+) -> Result<Vec<Listed>> {
     Sql::new("SELECT public_id AS id, token_hash = ")
         .bind(current_hash)
         .text(
-            " AS \"current\", user_agent, client_address AS address, created_at, last_seen_at,
-              expires_at FROM sessions WHERE user_id = ",
+            " AS \"current\", user_agent, client_address AS address,
+              (SELECT p.name FROM sso_providers p WHERE p.id = sessions.sso_provider_id) AS provider,
+              created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ",
         )
         .bind(user)
         .text(" AND expires_at >= ")
@@ -194,6 +220,27 @@ pub async fn revoke_own(
     let Some(user) = access.user() else {
         return Ok(None);
     };
+    revoke(c, user, public_id, current_hash).await
+}
+
+/// The same for a session of `user_id`, for an admin. A session of anyone else is `None`.
+pub async fn revoke_for_user(
+    c: &impl Conn,
+    access: &Access,
+    user_id: i64,
+    public_id: &str,
+    current_hash: &str,
+) -> Result<Option<bool>> {
+    access.require_admin()?;
+    revoke(c, user_id, public_id, current_hash).await
+}
+
+async fn revoke(
+    c: &impl Conn,
+    user: i64,
+    public_id: &str,
+    current_hash: &str,
+) -> Result<Option<bool>> {
     let gone: Option<Current> = Sql::new("DELETE FROM sessions WHERE public_id = ")
         .bind(public_id)
         .text(" AND user_id = ")

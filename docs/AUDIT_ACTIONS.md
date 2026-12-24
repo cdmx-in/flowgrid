@@ -51,6 +51,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `token.no_expiry_disallowed` | settings | info | settings | Priya stopped allowing API tokens that never expire |
 | `session.revoked` | auth | info | log_out | Priya signed out a session of something |
 | `session.others_revoked` | auth | info | log_out | Priya signed out their other sessions |
+| `session.all_revoked` | auth | info | log_out | Priya signed out every session of raj |
 | `auth.sso_login` | auth | info | log_in | Priya signed in with single sign-on |
 | `auth.sso_login_failed` | auth | warning | shield_alert | A single sign-on attempt was refused |
 | `user.sso_created` | users | info | user_plus | raj was created at the first sign-in with single sign-on |

@@ -143,6 +143,9 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/account/sign-ins", No),
     ("POST", "/api/v1/account/sessions/{id}/revoke", No),
     ("POST", "/api/v1/account/sessions/revoke_others", No),
+    ("GET", "/api/v1/users/{id}/sessions", No),
+    ("POST", "/api/v1/users/{id}/sessions/revoke_all", No),
+    ("POST", "/api/v1/users/{id}/sessions/{session}/revoke", No),
     // Tokens themselves: one cannot make, list or revoke another.
     ("GET", "/api/v1/tokens", No),
     ("POST", "/api/v1/tokens", No),

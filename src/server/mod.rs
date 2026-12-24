@@ -431,6 +431,21 @@ fn routes() -> Vec<Route> {
         p("/api/v1/users/{id}", Admin, post(users::change)),
         p("/api/v1/users/{id}/access", Admin, post(users::set_access)),
         g("/api/v1/users/{id}/avatar", User, get(users::avatar)),
+        g(
+            "/api/v1/users/{id}/sessions",
+            Admin,
+            get(sessions_list::list_of),
+        ),
+        p(
+            "/api/v1/users/{id}/sessions/revoke_all",
+            Admin,
+            post(sessions_list::revoke_all_of),
+        ),
+        p(
+            "/api/v1/users/{id}/sessions/{session}/revoke",
+            Admin,
+            post(sessions_list::revoke_of),
+        ),
         g("/api/v1/audit", Admin, get(audit::api::list)),
         g("/api/v1/audit/integrity", Admin, get(audit::api::integrity)),
         g("/api/v1/audit/facets", Admin, get(audit::api::facets)),

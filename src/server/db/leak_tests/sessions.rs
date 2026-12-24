@@ -53,6 +53,14 @@ pub fn entries() -> Vec<Entry> {
             "the caller's own session by public id, by access.user() (a test below)",
         ),
         Entry::open(
+            "sessions::list_for_user",
+            "admin-only: require_admin (a test below)",
+        ),
+        Entry::open(
+            "sessions::revoke_for_user",
+            "admin-only: require_admin (a test below)",
+        ),
+        Entry::open(
             "sessions::revoke_others",
             "the caller's own other sessions, by access.user()",
         ),
@@ -87,6 +95,28 @@ async fn a_user_sees_and_ends_only_their_own_sessions() -> anyhow::Result<()> {
     assert_eq!(
         sessions::revoke_own(&f.db, &a, &mine[0].id, "x").await?,
         Some(false)
+    );
+    // Listing or ending them by user is for an admin, and stays inside that user.
+    assert!(
+        sessions::list_for_user(&f.db, &a, f.user_b, "x", 0, 50)
+            .await
+            .is_err()
+    );
+    assert!(
+        sessions::revoke_for_user(&f.db, &a, f.user_b, &theirs, "x")
+            .await
+            .is_err()
+    );
+    let admin = Access::Admin { user: f.admin };
+    assert_eq!(
+        sessions::list_for_user(&f.db, &admin, f.user_b, "x", 0, 50)
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(
+        sessions::revoke_for_user(&f.db, &admin, f.user_a, &theirs, "x").await?,
+        None
     );
     // Ending a user's sessions is the user's own business, or an admin's.
     assert_eq!(sessions::end_for_user(&f.db, &a, f.user_b).await?, 0);

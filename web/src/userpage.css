@@ -1,0 +1,77 @@
+/* The Sessions and Activity tabs of a user's page, and the same list of sessions on the account page. */
+
+/* The type scale until ui/responsive-pass puts the same six steps in style.css. `:where`, so that those win. */
+:where(:root) { --text-xs: 0.75rem; --text-sm: 0.8125rem; --text-md: 0.875rem; --text-lg: 1rem; --text-xl: 1.25rem; --text-2xl: 1.5rem; }
+
+/* ---- Sessions: a table where there is room for it, a card each where there is not. */
+.sess-box { container: sess / inline-size; min-width: 0; }
+.sess { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); font-size: var(--text-md); }
+.sess th { padding: var(--space-2) var(--space-3); background: var(--raised); border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--text-sm); font-weight: 500; text-align: left; white-space: nowrap; }
+.sess th:first-child { border-top-left-radius: var(--radius-lg); }
+.sess th:last-child { border-top-right-radius: var(--radius-lg); }
+.sess td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); vertical-align: middle; }
+.sess tbody tr:last-child td { border-bottom: 0; }
+.sess code { font-size: var(--text-sm); background: none; white-space: nowrap; }
+.sess time { white-space: nowrap; }
+.sess .sess-c-device { width: 38%; }
+.sess .sess-c-end { width: 1%; text-align: right; white-space: nowrap; }
+
+.sess-device { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
+.sess-tile { position: relative; flex: none; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-md); background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.sess-tile svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.sess-browser { width: 1.25rem; height: 1.25rem; }
+.sess-system { position: absolute; right: -0.3rem; bottom: -0.3rem; width: 1.1rem; height: 1.1rem; padding: 1px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--muted); }
+.sess-what { display: grid; gap: var(--space-0); min-width: 0; }
+.sess-what p { margin: 0; }
+.sess-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.sess-agent { font-size: var(--text-xs); line-height: 1.4; overflow-wrap: anywhere; }
+
+@container sess (max-width: 62rem) {
+  .sess, .sess tbody, .sess td { display: block; }
+  .sess { border: 0; background: none; }
+  .sess thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sess tbody tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: var(--space-2) var(--space-3); margin-bottom: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+  .sess td { min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .sess code { white-space: normal; }
+  .sess td::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--text-xs); }
+  .sess .sess-c-device { grid-column: 1 / -1; width: auto; }
+  .sess .sess-c-end { grid-column: -2 / -1; width: auto; justify-self: end; align-self: end; }
+  .sess .sess-c-device::before, .sess .sess-c-end::before { display: none; }
+}
+
+/* ---- The two tabs. Their heads are .ent-toolbar (entity.css). */
+.utab-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-stack); }
+.utab-loading { display: grid; gap: var(--space-2); }
+.utab-about { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-md); }
+.utab-all { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--tap); font-size: var(--text-md); }
+/* The log's table inside a tab: one line to a row where there is room for a table, and room for an address. */
+.utab-log .c-from { width: 16rem; }
+.utab-log .al-table thead th { padding: var(--space-1) var(--space-3); }
+.utab-log .al .al-sort { min-height: 1.75rem; }
+.utab-log .al-day th { padding: var(--space-1) var(--space-3); }
+.utab-log .al-badge { width: 1.5rem; height: 1.5rem; }
+.utab-log .al-action { align-items: center; gap: var(--space-2); }
+@container al (min-width: 52.01rem) {
+  .utab-log .al-table td { padding: var(--space-1) var(--space-3); vertical-align: middle; }
+  .utab-log .al-when-rel { display: none; }
+}
+/* As a card: what happened first, then when, the outcome and the address on one line, which say what they are. */
+@container al (max-width: 52rem) {
+  .utab-log .al-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); }
+  .utab-log .al-row td, .utab-log .al-row td:first-child { display: block; width: auto; padding: 0; }
+  .utab-log .al-row td::before { display: none; }
+  .utab-log .al-row td.c-action { order: -1; width: 100%; }
+  .utab-log .al-row td.c-from:has(> .muted) { display: none; }
+  .utab-log .al-when { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); font-size: var(--text-sm); }
+}
+
+/* A phone: the entry's Copy link, Copy JSON and Close on one row, not two. */
+@media (max-width: 30rem) { .al-dlg-tools button { padding-inline: var(--space-2); } }
+
+/* A switch between a few views of one list: radios, drawn as one control. */
+.views { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; padding: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); min-width: 0; }
+.views label { position: relative; display: flex; align-items: center; margin: 0; min-height: var(--tap); padding: 0 var(--space-3); border-radius: var(--radius-sm); color: var(--muted); font-size: var(--text-md); font-weight: 500; cursor: pointer; }
+.views label:hover { color: var(--ink); }
+.views input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.views label:has(input:checked) { background: var(--raised); color: var(--bright); box-shadow: var(--shadow-1); }
+.views label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
