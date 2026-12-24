@@ -83,6 +83,11 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/runs/{id}/steps/{idx}/artifact/delete",
+        Audit("artifact.deleted"),
+    ),
+    (
+        "POST",
         "/api/v1/ai/settings",
         Elsewhere("ai.settings_changed"),
     ),
@@ -363,6 +368,11 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/runner/runs/{id}/steps/{idx}/artifact",
+        Exempt("the files a step of a held run leaves: output of the run, as its log is"),
+    ),
+    (
+        "POST",
         "/api/v1/runner/runs/{id}/finish",
         Exempt(
             "how a run ended is the event run.succeeded, run.failed and the like, written by the queue",
@@ -527,6 +537,19 @@ async fn every_audited_route_writes_the_entry_it_declares() -> anyhow::Result<()
         "POST /api/v1/runs/{id}/cancel",
         "run.cancel_requested",
         post("/api/v1/runs/1/cancel", &admin, &json!({}))
+    );
+    // Kept files of the run's checkout, as if a runner had left them.
+    sqlx::query(
+        "INSERT INTO artifacts (run_id, step_index, name, sha256, size, created_at) \
+         VALUES (1, 0, 'checkout', ?, 1, 0)",
+    )
+    .bind("0".repeat(64))
+    .execute(&app.db)
+    .await?;
+    prove!(
+        "POST /api/v1/runs/{id}/steps/{idx}/artifact/delete",
+        "artifact.deleted",
+        post("/api/v1/runs/1/steps/0/artifact/delete", &admin, &json!({}))
     );
     prove!(
         "POST /api/v1/users/{id}",

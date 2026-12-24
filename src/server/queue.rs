@@ -259,6 +259,7 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             uses: s.uses,
             with: s.with,
             headers: s.headers,
+            artifacts: s.artifacts,
             secrets: resolved.given,
             refused: resolved.refused,
         });
@@ -305,6 +306,7 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             cache: if limited { Vec::new() } else { pipeline.cache },
             env: env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
             steps,
+            artifact_max: app.artifacts.max,
         },
     }))
 }

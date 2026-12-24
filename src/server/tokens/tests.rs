@@ -960,6 +960,16 @@ async fn an_admins_write_token_is_refused_on_every_route_that_is_not_declared() 
 #[tokio::test]
 async fn the_role_matrix_holds_for_token_principals() -> anyhow::Result<()> {
     let (app, dir) = world().await?;
+    // Something to download for step 1 of run 1.
+    sqlx::query(
+        "INSERT INTO artifacts (id, run_id, step_index, name, sha256, size, created_at) \
+         VALUES (1, 1, 1, 'a', ?, 1, 0)",
+    )
+    .bind("0".repeat(64))
+    .execute(&app.db)
+    .await?;
+    std::fs::create_dir_all(dir.join("artifacts"))?;
+    std::fs::write(dir.join("artifacts/1.tar.gz"), "x")?;
     let (op_id, op) = user(&app, "operator", false).await?;
     let (vw_id, viewer) = user(&app, "viewer", false).await?;
     for project in [1, 2] {

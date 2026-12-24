@@ -15,6 +15,7 @@
 
 pub mod access;
 pub mod ai;
+pub mod artifacts;
 pub mod audit;
 pub mod bitbucket;
 mod entity;

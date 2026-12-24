@@ -6,6 +6,9 @@ mod ai;
 #[cfg(test)]
 mod ai_tests;
 mod api;
+mod artifacts;
+#[cfg(test)]
+mod artifacts_tests;
 pub mod audit;
 mod auth;
 mod bitbucket_ui;
@@ -55,6 +58,8 @@ mod runs_list;
 mod runs_list_tests;
 #[cfg(test)]
 mod schema_tests;
+#[cfg(test)]
+mod seam_tests;
 #[cfg(test)]
 mod security_tests;
 mod sessions_list;
@@ -162,6 +167,20 @@ pub struct Options {
     /// sign-on does not work. Take it away again once you are in
     #[arg(long, env = "FLOWGRID_FORCE_PASSWORD_LOGIN")]
     force_password_login: bool,
+    /// The most the files of one step (`artifacts:`) may take, in MiB
+    #[arg(long, env = "FLOWGRID_ARTIFACT_MAX_MB", default_value_t = 100,
+          value_parser = clap::value_parser!(u32).range(1..=4096))]
+    artifact_max_mb: u32,
+    /// The most one project's kept files may take, in MiB: past it, its oldest are removed
+    #[arg(long, env = "FLOWGRID_ARTIFACT_PROJECT_MB", default_value_t = 2048)]
+    artifact_project_mb: u32,
+    /// The most all kept files may take together, in MiB
+    #[arg(long, env = "FLOWGRID_ARTIFACT_STORE_MB", default_value_t = 5120)]
+    artifact_store_mb: u32,
+    /// Days kept files stay before they are removed. 0: until someone deletes them
+    #[arg(long, env = "FLOWGRID_ARTIFACT_DAYS", default_value_t = 30,
+          value_parser = clap::value_parser!(u32).range(0..=3650))]
+    artifact_days: u32,
 }
 
 pub struct Inner {
@@ -207,6 +226,8 @@ pub struct Inner {
     sso: sso::State,
     /// `--force-password-login`. See `sso::password_login`.
     force_password_login: bool,
+    /// The limits of the kept files, and the uploads in progress.
+    artifacts: artifacts::Store,
     shipping: shipper::Shipping,
     /// What is hidden in the log of each run that is running.
     maskers: step_secrets::Maskers,
@@ -549,6 +570,16 @@ fn routes() -> Vec<Route> {
         ),
         p("/api/v1/runs/{id}/cancel", run(Operator), post(api::cancel)),
         g("/api/v1/runs/{id}/timing", run(Viewer), get(timing::get)),
+        g(
+            "/api/v1/runs/{id}/steps/{idx}/artifact",
+            run(Viewer),
+            get(artifacts::download),
+        ),
+        p(
+            "/api/v1/runs/{id}/steps/{idx}/artifact/delete",
+            run(Maintainer),
+            post(artifacts::delete),
+        ),
         g("/api/v1/ai/settings", Admin, get(ai::settings)),
         p("/api/v1/ai/settings", Admin, post(ai::save)),
         p("/api/v1/ai/test", Admin, post(ai::test)),
@@ -714,6 +745,11 @@ fn routes() -> Vec<Route> {
             post(runner_api::step),
         ),
         p(
+            "/api/v1/runner/runs/{id}/steps/{idx}/artifact",
+            Runner,
+            post(artifacts::upload),
+        ),
+        p(
             "/api/v1/runner/runs/{id}/finish",
             Runner,
             post(runner_api::finish),
@@ -794,8 +830,15 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
             return next.run(request).instrument(span).await;
         };
         if !safe {
-            // The body arrives at the client's pace. All of it, on every route, has a deadline.
-            request = request.map(|body| edge::bounded(body, app.limits.body));
+            // The body arrives at the client's pace. All of it, on every route, has a deadline,
+            // a longer one for a runner's upload of files.
+            let upload = path.starts_with("/api/v1/runner/runs/") && path.ends_with("/artifact");
+            let within = if upload {
+                app.limits.upload
+            } else {
+                app.limits.body
+            };
+            request = request.map(|body| edge::bounded(body, within));
         }
         // `/mcp` takes a token and never a cookie, so there is nothing to forge: what it refuses
         // is a browser page of another origin, whatever it holds, as its protocol asks.
@@ -897,6 +940,16 @@ fn check_transport(listen: SocketAddr, tls: bool, insecure_http: bool) -> anyhow
     Ok(())
 }
 
+/// A step allowed more than its project may keep would have every large archive refused.
+fn check_artifact_limits(max_mb: u32, project_mb: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        max_mb <= project_mb,
+        "--artifact-max-mb ({max_mb}) is more than --artifact-project-mb ({project_mb}), all \
+         that one project may keep: lower the first or raise the second"
+    );
+    Ok(())
+}
+
 pub async fn run(options: Options) -> anyhow::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     // Before anything is created, and without the value in the error.
@@ -915,6 +968,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         options.tls_cert.is_some(),
         options.insecure_http,
     )?;
+    check_artifact_limits(options.artifact_max_mb, options.artifact_project_mb)?;
     let hsts = wants_hsts(options.tls_cert.is_some(), external_url.as_deref());
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -962,6 +1016,12 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         notify: notify::Notifier::new()?,
         sso: sso::State::new()?,
         force_password_login: options.force_password_login,
+        artifacts: artifacts::Store::new(
+            options.artifact_max_mb,
+            options.artifact_project_mb,
+            options.artifact_store_mb,
+            options.artifact_days,
+        ),
         jenkins_scans: Mutex::default(),
         shipping: Default::default(),
         maskers: Default::default(),
@@ -995,6 +1055,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     poll::start(app.clone(), Duration::from_secs(options.poll_secs));
     notify::start(app.clone());
     shipper::start(app.clone());
+    artifacts::start(app.clone());
     audit::events::start(app.clone());
     audit::events::emit(
         &app,
@@ -1206,6 +1267,7 @@ mod tests {
             notify: notify::Notifier::new()?,
             sso: sso::State::new()?,
             force_password_login: false,
+            artifacts: Default::default(),
             jenkins_scans: Mutex::default(),
             shipping: Default::default(),
             maskers: Default::default(),
@@ -1332,6 +1394,13 @@ mod tests {
         assert!(check_transport(open, true, false).is_ok());
         assert!(check_transport(open, false, true).is_ok());
         Ok(())
+    }
+
+    #[test]
+    fn a_step_may_not_keep_more_than_its_project_may() {
+        assert!(check_artifact_limits(100, 2048).is_ok());
+        assert!(check_artifact_limits(2048, 2048).is_ok());
+        assert!(check_artifact_limits(2049, 2048).is_err());
     }
 
     pub fn form(

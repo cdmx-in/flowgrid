@@ -174,6 +174,9 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("GET", "/api/v1/runs/{id}/events", No),
     ("POST", "/api/v1/runs/{id}/cancel", Write),
     ("GET", "/api/v1/runs/{id}/timing", Read),
+    // The files a step kept. Removing them stays in the UI.
+    ("GET", "/api/v1/runs/{id}/steps/{idx}/artifact", Read),
+    ("POST", "/api/v1/runs/{id}/steps/{idx}/artifact/delete", No),
     // The AI assistant: its connection is admin work.
     ("GET", "/api/v1/ai/settings", No),
     ("POST", "/api/v1/ai/settings", No),
@@ -203,6 +206,7 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/runner/heartbeat", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/log", No),
     ("POST", "/api/v1/runner/runs/{id}/steps/{idx}", No),
+    ("POST", "/api/v1/runner/runs/{id}/steps/{idx}/artifact", No),
     ("POST", "/api/v1/runner/runs/{id}/finish", No),
 ];
 

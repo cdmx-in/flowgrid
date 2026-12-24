@@ -317,7 +317,7 @@ const Outline = ({ steps }: { steps: ServerStep[] }) => (
         <StepMark name={s.name} uses={s.uses ?? ""} />
         <span className="pw-what">
           <strong>{s.name || "Unnamed step"}</strong>
-          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}{s.when && ` · Only ${whenText(whenFields(s.when))}`}</span>
+          <span>{s.stage && `${s.stage} · `}<code>{s.uses || s.image}</code>{s.timeout_secs ? ` · ${secondsText(s.timeout_secs)} timeout` : ""}{failureChip(s.on_failure) && ` · ${failureChip(s.on_failure)}`}{s.when && ` · Only ${whenText(whenFields(s.when))}`}{!!s.artifacts?.length && " · keeps files"}</span>
         </span>
       </li>
     ))}

@@ -39,6 +39,7 @@ pub struct Step {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub when_odd: bool,
     pub secrets: Vec<String>,
+    pub artifacts: Vec<String>,
     /// First and last line of the step's list item, counted from 1.
     pub line: u64,
     pub end_line: u64,
@@ -396,6 +397,7 @@ fn outline(source: &str) -> Vec<Found> {
             when: pipeline::When::default(),
             when_odd: false,
             secrets: Vec::new(),
+            artifacts: Vec::new(),
             line: line as u64,
             end_line: end_line as u64,
         };
@@ -455,6 +457,12 @@ fn outline(source: &str) -> Vec<Found> {
                             step.secrets = items.iter().map(|n| scalar(n).to_owned()).collect();
                         }
                         "secrets"
+                    }
+                    "artifacts" => {
+                        if let Body::Seq { items, .. } = &value.body {
+                            step.artifacts = items.iter().map(|i| scalar(i).to_owned()).collect();
+                        }
+                        "artifacts"
                     }
                     _ => continue,
                 };

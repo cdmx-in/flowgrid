@@ -105,6 +105,7 @@ token into one for everything.
 | `GET /api/v1/runs` | read | viewer, per project |
 | `GET /api/v1/runs/{id}` | read | viewer |
 | `GET /api/v1/runs/{id}/steps/{idx}/log` | read | viewer |
+| `GET /api/v1/runs/{id}/steps/{idx}/artifact` | read | viewer |
 | `POST /api/v1/runs/{id}/cancel` | write | operator |
 | `GET /api/v1/runs/{id}/timing` | read | viewer |
 | `POST /mcp` | read (write for the tools that start and cancel) | viewer, or operator for those |
@@ -113,7 +114,7 @@ token into one for everything.
 Every other route is closed to tokens, and a token on one gets **403 `token_not_allowed`**
 whoever its user is: making, listing and revoking tokens, passwords, users, roles and
 memberships, settings, project secrets, runners and registration tokens, GitHub connections, the
-audit log, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
+audit log, removing a run's kept files, and the live log stream. Read a run's log with `GET /runs/{id}`, passing `offsets` to get only what is new.
 That answer holds at most the newest 256 KiB of each step's log, and the steps of a run share 2 MiB
 (so a run of 33 steps gets about 62 KiB each): a step with `skipped` above 0 left that many bytes out.
 The whole log of one step, up to the 10 MiB the server keeps, is `GET /runs/{id}/steps/{idx}/log`: plain text, read in chunks by the server.
@@ -330,6 +331,15 @@ run=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/projects/$PROJECT/runs?limit=1" | j
 curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r '.steps[] | "=== \(.name): \(.state)\n\(.log)"'
 # All of step 1:
 curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run/steps/1/log"
+```
+
+The files a step kept (`artifacts:`), a `.tar.gz`. In `GET /runs/{id}`, `steps[].artifacts` is what
+the step was asked to keep and `steps[].artifact` is `null` or its `size`, `sha256` and `expires_at`:
+
+```sh
+want=$(curl -fsS -H "$AUTH" "$FLOWGRID/api/v1/runs/$run" | jq -r '.steps[1].artifact.sha256')
+curl -fsS -H "$AUTH" -o files.tar.gz "$FLOWGRID/api/v1/runs/$run/steps/1/artifact"
+echo "$want  files.tar.gz" | sha256sum -c
 ```
 
 From GitHub Actions, with the token in a repository secret (never in the workflow file):

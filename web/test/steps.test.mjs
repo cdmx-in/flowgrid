@@ -340,3 +340,59 @@ test("secrets written in a way the form cannot keep lock the step", () => {
     ["    secrets: [A]\n", undefined],
   ]) assert.equal(step(written, read), "secrets", written);
 });
+
+test("artifacts: written as a list, read back, and never dropped by a rewrite", () => {
+  const source = `steps:
+  - name: build
+    image: alpine
+    run: make
+    artifacts: [dist, "*.log"]
+`;
+  const read = [{ name: "build", image: "alpine", run: "make", timeout_secs: null, line: 2, end_line: 5, artifacts: ["dist", "*.log"] }];
+  const form = fromServer(source, read);
+  assert.deepEqual(form.blocks[0].artifacts, ["dist", "*.log"]);
+  assert.equal(form.blocks[0].locked, undefined);
+  // The box's empty lines are not paths.
+  const out = setStep(form, 0, { artifacts: ["dist", "", "my reports", ""] });
+  assert.ok(out.source.includes('    artifacts:\n      - "dist"\n      - "my reports"'), out.source);
+  assert.equal(differs(out, [{ ...read[0], artifacts: ["dist", "my reports"] }]), false);
+  assert.equal(differs(out, [{ ...read[0], artifacts: ["dist"] }]), true);
+  assert.equal(differs(out, [{ ...read[0], artifacts: undefined }]), true);
+  assert.ok(!setStep(form, 0, { artifacts: [""] }).source.includes("artifacts"));
+  // Something there that the server did not read as a list: the form leaves the step alone.
+  const word = fromServer(source.replace('[dist, "*.log"]', "dist"), [{ ...read[0], artifacts: [] }]);
+  assert.equal(word.blocks[0].locked, "artifacts");
+});
+
+// One step with all a step can say: the three are written by one rewrite and none drops another.
+test("conditions, secrets and artifacts of one step live together", () => {
+  const source = `steps:
+  - name: ship
+    image: a
+    run: x
+    when:
+      branch: main
+    secrets: [TOKEN]
+    artifacts:
+      - dist
+`;
+  const read = [{ name: "ship", image: "a", run: "x", timeout_secs: null, line: 2, end_line: 9, when: { branch: ["main"] }, secrets: ["TOKEN"], artifacts: ["dist"] }];
+  const form = fromServer(source, read);
+  assert.equal(form.blocks[0].locked, undefined);
+  assert.equal(differs(form, read), false);
+  const out = setStep(form, 0, { name: "publish" });
+  assert.ok(out.source.includes('    when:\n      branch: ["main"]\n    image: "a"'), out.source);
+  assert.ok(out.source.includes('    secrets: [TOKEN]\n    artifacts:\n      - "dist"\n'), out.source);
+  const written = [{ ...read[0], name: "publish" }];
+  assert.equal(differs(out, written), false);
+  for (const lost of [{ when: undefined }, { secrets: undefined }, { artifacts: undefined }]) {
+    assert.equal(differs(out, [{ ...written[0], ...lost }]), true, Object.keys(lost)[0]);
+  }
+  // Each on its own change leaves the other two.
+  for (const change of [{ when: {} }, { secrets: [] }, { artifacts: [] }]) {
+    const kept = setStep(form, 0, change).source;
+    for (const key of ["when", "secrets", "artifacts"]) {
+      assert.equal(kept.includes(`${key}:`), !(key in change), `${key} after ${Object.keys(change)[0]}`);
+    }
+  }
+});

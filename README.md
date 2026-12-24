@@ -25,11 +25,12 @@
 
 > [!WARNING]
 > **Early development, no release yet.** What is described here is built and covered by automated tests, but almost all of it against **local fakes** of GitHub, Bitbucket Cloud, an OpenID Connect provider, Google Chat, a mail server and Jenkins. Log shipping was also run against real OpenSearch 2.19.9 and 3.10.1 containers, and the Jenkins importer once, read-only, against a real Jenkins.
-> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, a real Chat space, or a real model behind the AI assistant. **Does not work yet:** Kata Containers. **Not built:** fork approval, artifacts, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
+> **Not yet tried:** a real GitHub App, Bitbucket Cloud, a completed Google or AuthBridge sign-in, a real Chat space, or a real model behind the AI assistant. **Does not work yet:** Kata Containers. **Not built:** fork approval, deploy jobs. See [docs/STATUS.md](docs/STATUS.md) for exactly what was checked and how.
 
 ## Why Flowgrid
 
 - **One static binary.** `flowgrid server` and `flowgrid runner` are subcommands of the same Rust binary. The server image is distroless, non-root and carries its own web UI.
+- **Keep what a build makes.** A step lists `artifacts:`; download them from the run page or the API, with their SHA-256.
 - **Runners that dial out**, like GitHub Actions or GitLab Runner. Nothing ever connects in to a build host. The server hands out the runner as a `.deb`, an `.rpm` or an archive, with checksums and a one-line install script that the Runners page fills in for you.
 - **One SQLite file, access you can reason about.** Users get a role per project (viewer, operator, maintainer). Every change lands in a hash-chained audit log with the before and after of each field, and the log can check itself.
 - **Forges without plugins, and webhooks that are never trusted.** GitHub App, Bitbucket Cloud or any public `https` repository. A signed webhook only makes the server fetch the refs itself, so a forged or replayed delivery cannot start a run. Pull requests from forks are recorded as skipped and not run.
