@@ -58,6 +58,8 @@
   .utab-log .al-row td, .utab-log .al-row td:first-child { display: block; width: auto; padding: 0; }
   .utab-log .al-row td::before { display: none; }
   .utab-log .al-row td.c-action { order: -1; width: 100%; }
+  /* The address is this list's point: the log's own phone card drops it. */
+  .utab-log .al-row td.c-from { display: block; }
   .utab-log .al-row td.c-from:has(> .muted) { display: none; }
   .utab-log .al-when { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); font-size: var(--text-sm); }
 }
