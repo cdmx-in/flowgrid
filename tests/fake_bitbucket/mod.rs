@@ -59,6 +59,8 @@ pub struct Data {
     pub diffs: BTreeMap<String, Vec<String>>,
     /// The commit every pull request is to be merged into. Empty: none is said.
     pub pull_base: String,
+    /// The branch it is the head of. Empty: `main`, the default one.
+    pub pull_into: String,
 }
 
 #[derive(Clone)]
@@ -189,7 +191,11 @@ async fn answer(
             return response;
         }
         ("GET", ["repositories", WORKSPACE, id]) => match data.repos.get(*id) {
-            Some(name) => repo_json(id, name),
+            Some(name) => {
+                let mut repo = repo_json(id, name);
+                repo["mainbranch"] = json!({"type": "branch", "name": "main"});
+                repo
+            }
             None => return StatusCode::NOT_FOUND.into_response(),
         },
         ("GET", ["repositories", WORKSPACE, _, "refs", "branches"]) => {
@@ -212,6 +218,7 @@ async fn answer(
                         },
                         "destination": {
                             "repository": {"uuid": id},
+                            "branch": {"name": if data.pull_into.is_empty() { "main" } else { &data.pull_into }},
                             "commit": data.pull_base.get(..12).map(|hash| json!({"hash": hash})),
                         },
                     })

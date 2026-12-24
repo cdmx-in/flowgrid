@@ -24,6 +24,10 @@ pub struct Pull {
     pub fork: bool,
     /// The commit of the branch it is to be merged into. Empty: the forge did not say.
     pub base: String,
+    /// The name of that branch. Empty: the forge did not say.
+    pub into: String,
+    /// The repository's default branch, where the list says it (GitHub). Empty otherwise.
+    pub default_branch: String,
 }
 
 pub struct Commit {
@@ -136,8 +140,16 @@ struct RawHead {
 
 #[derive(Deserialize)]
 struct RawBase {
-    repo: RawId,
+    repo: RawBaseRepo,
     sha: Option<String>,
+    #[serde(rename = "ref")]
+    branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawBaseRepo {
+    id: i64,
+    default_branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -156,6 +168,8 @@ pub fn pulls(body: &[u8]) -> Result<Vec<Pull>, String> {
                 fork: p.head.repo.is_none_or(|r| r.id != p.base.repo.id),
                 // It goes into a URL. One that is not a hash is as good as none.
                 base: p.base.sha.and_then(|s| sha(s).ok()).unwrap_or_default(),
+                into: text(&p.base.branch.unwrap_or_default(), 255),
+                default_branch: text(&p.base.repo.default_branch.unwrap_or_default(), 255),
                 branch: text(&p.head.branch, 255),
                 title: text(&p.title, 200),
                 author: text(&p.user.map(|u| u.login).unwrap_or_default(), 100),
@@ -457,6 +471,7 @@ pub mod bitbucket {
     struct RawDestination {
         repository: RawUuid,
         commit: Option<RawTarget>,
+        branch: Option<RawBranch>,
     }
 
     #[derive(Deserialize)]
@@ -483,6 +498,12 @@ pub mod bitbucket {
                     .commit
                     .and_then(|c| head(c.hash).ok())
                     .unwrap_or_default(),
+                into: p
+                    .destination
+                    .branch
+                    .map(|b| text(&b.name, 255))
+                    .unwrap_or_default(),
+                default_branch: String::new(),
                 branch: text(&branch.name, 255),
                 title: text(&p.title, 200),
                 author: text(&p.author.map(|u| u.display_name).unwrap_or_default(), 100),
@@ -511,6 +532,17 @@ pub mod bitbucket {
     /// `GET /repositories/{workspace}/{repository}`.
     pub fn repo(body: &[u8]) -> Result<Repo, String> {
         repo_of(json(body)?).ok_or_else(|| "unexpected repository".into())
+    }
+
+    #[derive(Deserialize)]
+    struct RawMain {
+        mainbranch: Option<RawBranch>,
+    }
+
+    /// The default branch, from the same answer. Empty: there is none.
+    pub fn main_branch(body: &[u8]) -> Result<String, String> {
+        let r: RawMain = json(body)?;
+        Ok(r.mainbranch.map(|b| text(&b.name, 255)).unwrap_or_default())
     }
 
     #[derive(Deserialize)]

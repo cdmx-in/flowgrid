@@ -627,16 +627,27 @@ steps:
 - Each takes one value or a list of at most 16. There is no `!` and there are no expressions.
 - In `branch` and `tag` only `*` is special, and it stands for any text, `/` included.
 - In `paths`, `*` stays within one directory, `**` crosses them and `?` is one character. A name
-  without any of these is that file, or that directory with everything below it.
+  without any of these is that file, or that directory with everything below it. `dir/**` also
+  matches `dir` itself, which is how a submodule bump is listed. A pattern that could never match
+  is refused: an empty, `.` or `..` part, or a trailing `/` after `*` or `?`.
 
 A step left out is shown on the run as skipped, with the reason, and no runner is told of it. A
 run that leaves out every step runs the checkout and **passes**, and says so to the forge.
+
+A forge keeps **one status per kind and commit** (`flowgrid/branch`, `flowgrid/tag`,
+`flowgrid/pr`), and two branches, two tags or two pull requests can hold one commit, with
+different steps left out. So a run that passed is reported as passed only once every other run of
+its kind and commit has: until then the commit shows theirs. A failed or cancelled one keeps the
+commit that way, also after its branch is deleted or its pull request closed, and a run of a forge
+project cannot be started again: push a new commit.
 
 **What changed** is known for:
 
 - a push to a branch: the difference from the last commit of that branch that was built and
   passed, so that what failed or was not built since then still counts;
-- a pull request: what its head changed since it left the base.
+- a pull request **into the repository's default branch**: what its head changed since it left
+  the base. One into any other branch is not filtered by path: that branch may hold changes of its
+  own that have not reached the default one, and retargeting a pull request makes no new run.
 
 In every other case `paths` leaves nothing out: the first build of a branch, a tag, a run started
 by hand, a rewritten (force-pushed) branch on GitHub, a list the forge cuts (300 files on GitHub,
@@ -652,6 +663,10 @@ does not limit anything. So only `trigger` and `tag` leave a step out; the edito
 A commit whose message holds `[skip ci]` or `[ci skip]`, anywhere and in any case, is not built:
 a push, a tag or the head of a pull request. The run is listed as skipped and **no status** is
 sent to the forge, so a required check stays unmet.
+
+Two that catch people out: a release tool that makes a `[skip ci]` commit and tags it gets nothing
+built for the tag either, and a squash merge whose body quotes `[skip ci]` from one of its commits
+builds nothing.
 
 ## What it will not be
 

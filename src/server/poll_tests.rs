@@ -246,6 +246,87 @@ async fn paths_are_compared_with_the_last_run_that_passed() -> anyhow::Result<()
     });
     cycle(&app).await?;
     assert_eq!(left_out(&app).await?, docs_left_out());
+    // Only into the default branch. Another may hold a change of its own that has not reached
+    // it, and retargeting makes no new run.
+    let asked = compared();
+    answer('3', '9', "diverged", "src/a.rs");
+    edit(&fake, |d| {
+        d.pull_into = "release-1".into();
+        d.pulls
+            .insert(1, (sha('9'), "topic".into(), "newer".into(), false));
+    });
+    cycle(&app).await?;
+    assert_eq!(left_out(&app).await?, all_run());
+    assert_eq!(compared(), asked);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// A forge keeps one status per kind and commit, and two refs can hold one commit: a run that
+/// passed must not turn the commit green while the other has not.
+#[tokio::test]
+async fn one_ref_cannot_turn_a_commit_green_for_another() -> anyhow::Result<()> {
+    let (app, dir, fake) = connected(1).await?;
+    cycle(&app).await?;
+    // Two branches, one commit: two runs.
+    let push = async |c: char| {
+        edit(&fake, |d| {
+            for name in ["main", "release-1"] {
+                d.branches.insert(name.into(), sha(c));
+            }
+        });
+        cycle(&app).await
+    };
+    let end = async |name: &str, c: char, state: &str| {
+        sqlx::query("UPDATE runs SET state = ? WHERE ref_name = ? AND sha = ?")
+            .bind(state)
+            .bind(name)
+            .bind(sha(c))
+            .execute(&app.db)
+            .await?;
+        cycle(&app).await
+    };
+    let shown = |c: char| {
+        let data = fake.data.lock().unwrap();
+        let last = data.statuses.iter().rfind(|s| s.0 == sha(c));
+        last.map(|s| s.1.clone()).unwrap_or_default()
+    };
+
+    // The other is still running, then fails.
+    push('3').await?;
+    end("release-1", '3', "success").await?;
+    assert_eq!(shown('3'), "pending");
+    end("main", '3', "failure").await?;
+    assert_eq!(shown('3'), "failure");
+
+    // It failed first.
+    push('4').await?;
+    end("main", '4', "failure").await?;
+    end("release-1", '4', "success").await?;
+    assert_eq!(shown('4'), "failure");
+    // What is recorded is the run's own status, so nothing is sent over and over.
+    let sent: String =
+        sqlx::query_scalar("SELECT status_sent FROM runs WHERE ref_name = ? AND sha = ?")
+            .bind("release-1")
+            .bind(sha('4'))
+            .fetch_one(&app.db)
+            .await?;
+    assert_eq!(sent, "success");
+    let before = fake.data.lock().unwrap().statuses.len();
+    cycle(&app).await?;
+    assert_eq!(fake.data.lock().unwrap().statuses.len(), before);
+
+    // Both pass, whichever is first: the green goes out once nothing holds it back.
+    push('5').await?;
+    end("release-1", '5', "success").await?;
+    assert_eq!(shown('5'), "pending");
+    end("main", '5', "success").await?;
+    assert_eq!(shown('5'), "success");
+    push('6').await?;
+    end("main", '6', "success").await?;
+    assert_eq!(shown('6'), "pending");
+    end("release-1", '6', "success").await?;
+    assert_eq!(shown('6'), "success");
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }

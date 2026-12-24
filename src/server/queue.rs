@@ -29,8 +29,9 @@ pub struct NewRun {
     pub sha: String,
     pub author: String,
     pub message: String,
-    /// The paths that changed, for steps with `when: {paths}`. `None`: not all of them are known.
-    pub files: Option<Vec<String>>,
+    /// `Pipeline::skips`, worked out before the transaction that makes the run: matching paths
+    /// is work, and the database is held while it runs. A step it does not reach is in the job.
+    pub skips: Vec<String>,
 }
 
 pub enum Plan {
@@ -83,23 +84,16 @@ async fn insert_as(
     let finished = (state != "queued").then_some(time);
     // Steps only for a run that will run: under a run that ended at once they would stay
     // `queued` for ever, and nothing would ever move them.
-    let change = pipeline::Change {
-        kind: run.kind,
-        ref_name: &run.ref_name,
-        files: run.files.as_deref(),
-    };
-    let skips: Vec<(&str, String)> = match plan {
-        Plan::Run(pipeline) if state == "queued" => std::iter::once(("checkout", String::new()))
-            .chain(
-                pipeline
-                    .steps
-                    .iter()
-                    .map(|s| (s.name.as_str(), s.when.skips(change).unwrap_or_default())),
-            )
-            .collect(),
+    let left_out = run.skips.iter().map(String::as_str);
+    let steps: Vec<(&str, &str)> = match plan {
+        Plan::Run(pipeline) if state == "queued" => {
+            let names = pipeline.steps.iter().map(|s| s.name.as_str());
+            std::iter::once(("checkout", ""))
+                .chain(names.zip(left_out.chain(std::iter::repeat(""))))
+                .collect()
+        }
         _ => Vec::new(),
     };
-    let steps: Vec<(&str, &str)> = skips.iter().map(|(n, why)| (*n, why.as_str())).collect();
     let new = runs::NewRun {
         project_id: run.project_id,
         state,
@@ -161,14 +155,22 @@ pub async fn create_as(
     if full(&tx).await? {
         return Ok(None);
     }
-    let run = NewRun {
+    let mut run = NewRun {
         project_id,
         kind: "manual",
         ..NewRun::default()
     };
     // Saved text was valid when saved. The server's limits may be lower by now.
     let plan = match pipeline::parse(text.as_bytes(), app.max_step_timeout) {
-        Ok(pipeline) => Plan::Run(pipeline),
+        // No path is matched here: nothing says what changed in a run started by hand.
+        Ok(pipeline) => {
+            run.skips = pipeline.skips(pipeline::Change {
+                kind: run.kind,
+                ref_name: &run.ref_name,
+                files: None,
+            });
+            Plan::Run(pipeline)
+        }
         Err(e) => Plan::Invalid(format!("pipeline line {}: {}", e.line, e.message)),
     };
     let made_run = insert_as(&tx, access, &run, &plan).await?;
@@ -566,6 +568,33 @@ mod tests {
             // The next case starts without the runs of this one.
             sqlx::query("DELETE FROM runs").execute(&app.db).await?;
         }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// The conditions are worked out before the transaction: making the run takes what was
+    /// worked out, and matches nothing itself.
+    #[tokio::test]
+    async fn making_a_run_takes_the_reasons_it_is_given() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let project = fixtures::project(&app.db, "p", "https://h/r", "", STEPS).await?;
+        let file = b"steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]";
+        let pipeline = pipeline::parse(file, 3600).ok().context("pipeline")?;
+        let run = NewRun {
+            project_id: project,
+            kind: "manual",
+            // None for `b`: a step the reasons do not reach is in the job.
+            skips: vec!["as told".into()],
+            ..NewRun::default()
+        };
+        let tx = app.store.begin().await?;
+        insert(&tx, &run, &Plan::Run(pipeline)).await?;
+        tx.commit().await?;
+        let reasons: Vec<String> =
+            sqlx::query_scalar("SELECT skip_reason FROM steps ORDER BY step_index")
+                .fetch_all(&app.db)
+                .await?;
+        assert_eq!(reasons, ["", "as told", ""]);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

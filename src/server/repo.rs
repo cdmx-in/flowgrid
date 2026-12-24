@@ -183,16 +183,30 @@ impl Repo {
     }
 
     /// The paths that changed from `base` to `head`; of a pull request, what its head did
-    /// since it left the base. `None` when the forge does not list every one of them.
+    /// since it left the base. `None` when the forge does not list every one of them, and for
+    /// a pull request into any branch but the default one: that branch may hold changes of its
+    /// own that are not in the default one yet, and retargeting it makes no new run.
     pub async fn changed(
         &self,
         app: &App,
         name: &str,
         base: &str,
         head: &str,
-        pull: bool,
+        pull: Option<&answers::Pull>,
         token: &str,
     ) -> Result<Option<Vec<String>>, Error> {
+        if let Some(pull) = pull {
+            let default = match self {
+                Repo::Github { .. } => pull.default_branch.clone(),
+                Repo::Bitbucket { workspace, uuid } => {
+                    app.bitbucket.default_branch(workspace, uuid, token).await?
+                }
+            };
+            if default.is_empty() || pull.into != default {
+                return Ok(None);
+            }
+        }
+        let pull = pull.is_some();
         match self {
             Repo::Github { .. } => {
                 let c = app.github.compare(name, base, head, token).await?;

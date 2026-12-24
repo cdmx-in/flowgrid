@@ -47,6 +47,16 @@ pub struct Pipeline {
     pub steps: Vec<Step>,
 }
 
+impl Pipeline {
+    /// Why each step is left out of a run for this change. Empty: it is part of the job.
+    pub fn skips(&self, change: Change) -> Vec<String> {
+        self.steps
+            .iter()
+            .map(|s| s.when.skips(change).unwrap_or_default())
+            .collect()
+    }
+}
+
 /// A script step has `image` and `run`. A built-in one has `uses` instead, and both are empty.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Default)]
 pub struct Step {
@@ -180,9 +190,13 @@ pub fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bo
 }
 
 /// A path pattern without `*` or `?` names a file, or a directory and everything below it.
+/// `dir/**` is `dir` itself too: that is how a submodule that moved is listed.
 fn path_matches(pattern: &str, path: &str) -> bool {
     if pattern.contains(['*', '?']) {
-        return glob(pattern, path);
+        return glob(pattern, path)
+            || pattern
+                .strip_suffix("/**")
+                .is_some_and(|dir| glob(dir, path));
     }
     let pattern = pattern.trim_end_matches('/');
     path.strip_prefix(pattern)
@@ -365,6 +379,16 @@ fn bad_pattern(key: &str, pattern: &str) -> Option<&'static str> {
         Some("only `*`, `**` and `?` are special: list each name on its own")
     } else if key == "paths" && (pattern.starts_with('/') || pattern.starts_with("./")) {
         Some("paths start at the top of the repository, without a leading `/` or `./`")
+    } else if key == "paths"
+        && pattern
+            .strip_suffix('/')
+            .unwrap_or(pattern)
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        Some("no part may be empty, `.` or `..`: no file is named that way")
+    } else if key == "paths" && pattern.ends_with('/') && pattern.contains(['*', '?']) {
+        Some("with `*` or `?`, a trailing `/` matches no file: end it in `/**`")
     } else {
         None
     }
@@ -925,6 +949,13 @@ mod tests {
             ("{paths: '*.{ts,tsx}'}", "special"),
             ("{paths: /src/**}", "top of the repository"),
             ("{paths: ./src}", "top of the repository"),
+            ("{paths: 'apps/*/'}", "trailing `/`"),
+            ("{paths: 'docs/**/'}", "trailing `/`"),
+            ("{paths: .}", "no part"),
+            ("{paths: src//x}", "no part"),
+            ("{paths: ../x}", "no part"),
+            ("{paths: src/./x}", "no part"),
+            ("{paths: docs//}", "no part"),
             ("{branch: main, trigger: pull_request}", "never"),
             ("{branch: main, trigger: [push, pull_request]}", "never"),
             ("{branch: main, trigger: tag}", "never"),
@@ -942,6 +973,7 @@ mod tests {
             (5, Some(0), Some("when"))
         );
         when("{paths: 'app/[id]/page.tsx'}").unwrap();
+        when("{paths: [docs/, .github/**, '*.md', '**']}").unwrap();
         when("{branch: main, tag: v*, trigger: [push, tag, manual]}").unwrap();
     }
 
@@ -1012,6 +1044,11 @@ mod tests {
             ("docs", "docs-old/a.md", false),
             ("src/main.rs", "src/main.rs", true),
             ("src/main.rs", "src/main.rsx", false),
+            // A submodule that moved is listed as the directory itself.
+            ("vendor/lib/**", "vendor/lib", true),
+            ("vendor/*/**", "vendor/lib", true),
+            ("**/lib/**", "vendor/lib", true),
+            ("vendor/lib/**", "vendor/library", false),
         ] {
             assert_eq!(path_matches(pattern, path), matches, "{pattern} {path}");
         }

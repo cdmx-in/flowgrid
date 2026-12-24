@@ -252,10 +252,9 @@ async fn changed(
     if base.is_empty() || base == head {
         return Ok(None);
     }
-    let pull = seen.pull.is_some();
     match project
         .repo
-        .changed(app, repo, &base, head, pull, token)
+        .changed(app, repo, &base, head, seen.pull.as_ref(), token)
         .await
     {
         Ok(files) => Ok(files),
@@ -331,9 +330,16 @@ async fn plan(
     let plan = match pipeline::parse(&file, app.max_step_timeout) {
         Ok(p) => {
             // Asked only when a step wants to know.
-            if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
-                run.files = changed(app, access, project, repo, seen, &run.sha, token).await?;
-            }
+            let files = if p.steps.iter().any(|s| !s.when.paths.is_empty()) {
+                changed(app, access, project, repo, seen, &run.sha, token).await?
+            } else {
+                None
+            };
+            run.skips = p.skips(pipeline::Change {
+                kind: run.kind,
+                ref_name: &run.ref_name,
+                files: files.as_deref(),
+            });
             queue::Plan::Run(p)
         }
         Err(e) => queue::Plan::Invalid(e.to_string()),
@@ -603,15 +609,22 @@ pub async fn statuses(app: &App) -> anyhow::Result<()> {
         if repo.blocked_until(app).is_some() || app.status_paused(row.project) {
             continue;
         }
+        // What is recorded is the run's own status; what is sent may be that of the run that
+        // holds it back. That run is due whenever it moves, and finds nothing to hold it then,
+        // so the success goes out from there.
         let status = status_of(&row.state);
+        let (run, number, state) = match (row.held_by, row.held_number, &row.held_state) {
+            (Some(run), Some(number), Some(state)) => (run, number, state.as_str()),
+            _ => (row.run, row.number, row.state.as_str()),
+        };
         let update = Status {
-            state: status,
+            state: status_of(state),
             context: format!("flowgrid/{}", row.kind),
-            description: format!("run #{}: {}", row.number, row.state),
+            description: format!("run #{number}: {state}"),
             url: app
                 .external_url
                 .as_ref()
-                .map(|url| format!("{url}/runs/{}", row.run)),
+                .map(|url| format!("{url}/runs/{run}")),
         };
         let sent = async {
             let token = repo.token(app).await?;

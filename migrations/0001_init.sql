@@ -414,6 +414,9 @@ CREATE INDEX runs_project_state ON runs (project_id, state);
 CREATE INDEX runs_finished ON runs (finished_at, state);
 -- One run per change. For a pull request the name is its number.
 CREATE UNIQUE INDEX runs_once ON runs (project_id, kind, ref_name, sha) WHERE kind != 'manual';
+-- The other runs of a commit, asked before a success is reported: all of them share one status.
+-- The hash leads, so that no query by project alone is tempted by it.
+CREATE INDEX runs_sha ON runs (sha, project_id);
 
 -- The steps of a run. Step 0 is the checkout.
 -- ON DELETE CASCADE: a pure child.

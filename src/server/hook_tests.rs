@@ -316,7 +316,23 @@ async fn bitbucket_names_the_newer_commit_first() -> anyhow::Result<()> {
     });
     cycle(&app).await?;
     assert_eq!(left_out(&app).await?, all_run());
-    assert_eq!(runs(&app).await?.len(), 3);
+    // Which branch is the default one is asked of the repository. Into any other, no path
+    // filters, though the same list would leave a step out.
+    for (into, c, expected) in [
+        ("main", '6', docs_left_out()),
+        ("release-1", '7', all_run()),
+    ] {
+        edit_bb(&fake, |d| {
+            d.pull_into = into.into();
+            d.pulls
+                .insert(1, (sha(c), "topic".into(), "new".into(), false));
+            let pull = format!("{}..{}?topic=true", sha(c), &sha('3')[..12]);
+            d.diffs.insert(pull, vec!["src/a.rs".into()]);
+        });
+        cycle(&app).await?;
+        assert_eq!(left_out(&app).await?, expected, "into {into}");
+    }
+    assert_eq!(runs(&app).await?.len(), 5);
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }

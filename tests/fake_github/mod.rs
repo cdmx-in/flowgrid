@@ -63,6 +63,8 @@ pub struct Data {
     pub compares: BTreeMap<String, Value>,
     /// The commit every pull request says it is to be merged into. Empty: none is said.
     pub pull_base: String,
+    /// The branch every pull request is to be merged into. Empty: `main`, the default one.
+    pub pull_into: String,
 }
 
 #[derive(Clone)]
@@ -203,7 +205,10 @@ async fn answer(
                 json!({
                     "number": number, "title": title, "user": {"login": "contributor"},
                     "head": {"sha": sha, "ref": branch, "repo": {"id": if *fork { 2 } else { 1 }}},
-                    "base": {"repo": {"id": 1}, "sha": data.pull_base},
+                    "base": {
+                        "repo": {"id": 1, "default_branch": "main"}, "sha": data.pull_base,
+                        "ref": if data.pull_into.is_empty() { "main" } else { &data.pull_into },
+                    },
                 })
             })
             .collect(),

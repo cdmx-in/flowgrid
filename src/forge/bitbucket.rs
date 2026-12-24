@@ -131,6 +131,19 @@ impl Client {
         Ok(repo.full_name)
     }
 
+    /// The repository's default branch. Empty: it has none.
+    pub async fn default_branch(
+        &self,
+        workspace: &str,
+        uuid: &str,
+        token: &str,
+    ) -> Result<String, Error> {
+        let answer = self
+            .at(Method::GET, &repo_path(workspace, uuid), token, None)
+            .await?;
+        bb::main_branch(&answer.body).map_err(|e| other(anyhow::anyhow!(e)))
+    }
+
     pub async fn branches(
         &self,
         workspace: &str,
