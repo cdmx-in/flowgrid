@@ -155,20 +155,12 @@ export function DataTable<T>(p: DataTableProps<T>) {
   const bulkRows = () => { const ids = new Set(chosen(selection, pickableIds)); return all.filter((r) => ids.has(rowId(r))); };
   const sortLabel = (id: string) => { const s = view.sorts.find((x) => x.id === id); return s ? (s.dir === "asc" ? "ascending" : "descending") : "none"; };
 
-  if (error) {
-    return <Empty title={`Could not load the ${noun[1]}`}><span role="alert">{error}</span>{onRetry && <> <button type="button" onClick={onRetry}>Try again</button></>}</Empty>;
-  }
-  if (rows && rows.length === 0) {
-    return <Empty title={`No ${noun[1]} yet`} action={emptyAction}>{emptyText}</Empty>;
-  }
-
-  const cellClass = (c: DataColumn<T>) => `col-p${c.priority ?? 1} ${c.align ?? ""}${c.grow ?? c === columns[0] ? " grow" : ""}${c === columns[0] ? " card-lead" : c.card ? ` card-${c.card}` : ""}`;
-
   // The least important columns go until the table fits its card, then names are cut shorter, and only then does it
   // scroll. Measured, because the width a table needs depends on what is in it, and the width it has on the sidebar.
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    const box = card.current!;
+    const box = card.current;
+    if (!box) return;
     const table = box.querySelector("table")!;
     let seen = "";
     const size = () => `${box.clientWidth} ${table.offsetWidth}`;
@@ -186,6 +178,15 @@ export function DataTable<T>(p: DataTableProps<T>) {
     watch.observe(table);
     return () => watch.disconnect();
   });
+
+  if (error) {
+    return <Empty title={`Could not load the ${noun[1]}`}><span role="alert">{error}</span>{onRetry && <> <button type="button" onClick={onRetry}>Try again</button></>}</Empty>;
+  }
+  if (rows && rows.length === 0) {
+    return <Empty title={`No ${noun[1]} yet`} action={emptyAction}>{emptyText}</Empty>;
+  }
+
+  const cellClass = (c: DataColumn<T>) => `col-p${c.defaultHidden ? 1 : c.priority ?? 1} ${c.align ?? ""}${c.grow ?? c === columns[0] ? " grow" : ""}${c === columns[0] ? " card-lead" : c.card ? ` card-${c.card}` : ""}`;
 
   return (
     <section ref={card} className="dt-wrap" aria-label={noun[1]}>

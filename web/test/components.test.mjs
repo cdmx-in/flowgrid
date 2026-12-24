@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { components, draw, React, shim } from "./render.mjs";
 
 const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs, ProjectPipeline, labelClass } = components;
@@ -193,4 +194,13 @@ test("SessionList: the device in words and the whole user agent, how it was sign
   assert.match(html, />Okta<\/td>/);
   assert.match(html, /aria-label="Revoke this device"/);
   assert.match(html, /aria-label="Revoke Unknown browser, unknown address"/);
+});
+
+// A server render draws each state once, so it cannot see a hook that only some renders reach.
+test("DataTable: every hook runs before it can return early", () => {
+  const src = readFileSync(new URL("../src/datatable.tsx", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("export function DataTable"));
+  const early = body.indexOf("  if (error) {");
+  assert.ok(early > 0);
+  assert.doesNotMatch(body.slice(early, body.indexOf("\n}\n")), /\buse[A-Z]\w*[(<]/);
 });
