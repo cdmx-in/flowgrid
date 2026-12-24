@@ -97,7 +97,7 @@ const LogBlock = memo(({ text, start, lines }: Block) => {
 function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; blocks: Block[]; cut: number; live: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(() => globalThis.matchMedia?.("(max-width: 40rem)").matches ?? false);
   const [copied, setCopied] = useState(false);
   useLayoutEffect(() => {
     const el = box.current;

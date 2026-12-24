@@ -205,6 +205,7 @@ export function Home({ me }: { me: Me }) {
                 {data.projects_total > data.projects.length && (
                   <p className="muted">Showing the first {data.projects.length} of {data.projects_total}, by name. <Link to="/projects">See them all</Link>.</p>
                 )}
+                {data.projects.length > 8 && <p className="muted u-phone">Showing 8 of {data.projects_total}. <Link to="/projects">See them all</Link>.</p>}
               </Section>
             </>
           )}

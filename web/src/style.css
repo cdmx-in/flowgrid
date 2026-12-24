@@ -747,6 +747,11 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .dialog-foot > button { flex: 1 1 auto; }
 }
 
+/* A phone has no room for who you are in words: the avatar, whose button says them to a screen reader. */
+@media (max-width: 40rem) {
+  .user-btn .user-name, .user-btn .badge { display: none; }
+}
+
 /* Project wizard */
 /* The steps of a wizard: one flat row, no boxes. A number in a soft disc and the name beside it; the current step is
    bright with an accent rule under it, a step not reached yet is dimmed. On a narrow screen only the current step keeps its name. */
@@ -792,9 +797,12 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .urow { display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-2) var(--space-4); align-items: center; padding: var(--space-3) var(--space-4); }
 .urow-end { text-align: right; }
 .tick { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
+/* The badge and the time on one line, what happened under them across the whole card. */
 @media (max-width: 40rem) {
-  .urow { grid-template-columns: auto 1fr; }
-  .urow-end { grid-column: 1 / -1; text-align: left; }
+  .urow { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); }
+  .urow > :first-child { grid-area: 1 / 1; justify-self: start; }
+  .urow > .urow-end { grid-area: 1 / 2; justify-self: end; }
+  .urow > .wrap { grid-area: 2 / 1 / 3 / 3; }
 }
 
 /* Week tiles */
@@ -822,6 +830,20 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 }
 .mark svg { width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .strip-none { font-size: var(--text-md); }
+.u-phone { display: none; }
+/* On a phone a project's card is three or four short lines, with Run now beside them, and there are only so many:
+   the list page has them all. */
+@media (max-width: 40rem) {
+  .pcard { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); padding: var(--space-3); }
+  .pcard > * { grid-column: 1 / -1; }
+  .pcard > .pcard-last { grid-column: 1; grid-row: 3; }
+  .pcard > .strip { grid-column: 1; grid-row: 4; }
+  .pcard > .pcard-foot { grid-column: 2; grid-row: 3 / 5; align-self: center; margin: 0; }
+  .pcard > .strip-none { display: none; }
+  .cards { gap: var(--space-2); }
+  .cards > :nth-child(n + 9) { display: none; }
+  .u-phone { display: block; }
+}
 
 /* Skeletons */
 .skel { display: block; min-height: 0.9rem; margin-bottom: var(--space-2); border-radius: var(--radius-sm); background: linear-gradient(90deg, var(--raised), var(--line), var(--raised)); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; }
@@ -882,6 +904,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .tabs.utabs { flex-wrap: wrap; gap: var(--space-2); border-bottom: 0; }
   .tabs.utabs > a { flex: none; flex-direction: row; min-height: var(--tap); padding-inline: var(--space-3); background: color-mix(in srgb, var(--ink) 7%, transparent); }
   .tabs.utabs > a::after { display: none; }
+  .tabs.utabs > a[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
 }
 kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--space-1); background: var(--raised); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--radius-sm); }
 
