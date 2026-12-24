@@ -200,8 +200,8 @@ export function SsoSettings() {
       render: (p) => <span className="inline"><span className="sso-mark"><Mark kind={p.kind} /></span><strong className="wrap">{p.name}</strong></span> },
     { id: "kind", header: "Kind", accessor: (p) => kindLabel(p.kind), sortable: true, priority: 2 },
     { id: "status", header: "Status", accessor: (p) => (p.enabled ? "Enabled" : "Disabled"), sortable: true,
-      filter: { type: "select", label: "Status", options: [{ value: "Enabled", label: "Enabled" }, { value: "Disabled", label: "Disabled" }] },
-      render: (p) => <span className={p.enabled ? "badge" : "badge off"}>{p.enabled ? "Enabled" : "Disabled"}</span> },
+      filter: { type: "select", label: "Status", options: [{ value: "Enabled", label: "Enabled", dot: "ok" }, { value: "Disabled", label: "Disabled", dot: "bad" }] },
+      render: (p) => <span className={p.enabled ? "badge on" : "badge off"}>{p.enabled ? "Enabled" : "Disabled"}</span> },
     { id: "linked", header: "Linked sign-ins", accessor: (p) => p.identities, sortable: true, priority: 2 },
   ], []);
   if (!data) return <Loading error={error} />;

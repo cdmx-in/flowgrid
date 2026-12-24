@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { components, draw, React, shim } from "./render.mjs";
 
-const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs, ProjectPipeline } = components;
+const { Select, FilterSelect, Dialog, ConfirmDialog, DataTable, Empty, Tabs, ProjectPipeline, labelClass } = components;
 const h = React.createElement;
 
 test("Select: a field, a filter, a multiple choice, the form, and its states", () => {
@@ -171,4 +171,11 @@ test("Avatar: initials from the name, else the address, with the picture over th
   assert.match(named, /class="avatar av[0-5] large" aria-hidden="true">GH<img src="\/api\/v1\/users\/3\/avatar\?v=ab12" alt=""\/><\/span>$/);
   // The colour follows the address, not the name.
   assert.equal(bare.match(/av[0-5]"/)[0], draw(h(Avatar, { user: { email: "ada.lovelace@example.com", name: "Someone Else" } })).match(/av[0-5]"/)[0]);
+});
+
+test("a label keeps one colour, one of eight", () => {
+  const names = ["linux", "gpu", "docker", "arm64", "macos", "high-memory", "ssd", "release", "x86_64", "région-ouest"];
+  for (const n of names) assert.match(labelClass(n), /^lbl lbl-[0-7]$/);
+  assert.equal(labelClass("linux"), labelClass("linux"));
+  assert.ok(new Set(names.map(labelClass)).size > 3, "names spread over the colours");
 });

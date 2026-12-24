@@ -1,13 +1,13 @@
 // The Projects list: one row for each project the person may see, in the shared table (search, filters, sorting, pages).
-import { type Me, type ProjectRow } from "./api";
+import { type Me, type ProjectRow, type State } from "./api";
 import { Pill, sentence } from "./art";
 import { type DataColumn, DataTable } from "./datatable";
-import { Chip, ROLE_ICON, ROLE_TONE } from "./entity-ui";
+import { Chip, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
 import { shortSource } from "./format";
 import { Icon } from "./icons";
 import { asRole, roleName } from "./roles";
 import { Time } from "./timeview";
-import { Alert, Link, Loading, Title, useData } from "./ui";
+import { Alert, labelClass, Link, Loading, Title, useData } from "./ui";
 
 /** A row of `/projects`. The last three are optional: a server may not send them. */
 export type Row = ProjectRow & { last_number?: number | null; last_at?: number | null; steps?: number | null };
@@ -23,13 +23,13 @@ export function projectColumns(labels: string[]): DataColumn<Row>[] {
     { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true,
       render: (p) => (p.repo_url ? <span className="one-line" title={p.repo_url}>{shortSource(p.repo_url)}</span> : <span className="muted">No repository</span>) },
     { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true,
-      filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s) })) },
+      filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s), dot: stateTone(s as State) })) },
       render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>) },
     { id: "when", header: "When", accessor: (p) => p.last_at ?? 0, sortable: true, priority: 2,
       render: (p) => (p.last_at != null ? <span className="muted">Run {p.last_number} · <Time at={p.last_at} relative /></span> : null) },
     { id: "labels", header: "Runner labels", accessor: labelsOf, searchable: true, priority: 2,
-      filter: { type: "multi", label: "Label", options: labels.map((l) => ({ value: l, label: l })) },
-      render: (p) => (p.labels ? <span className="chips">{labelsOf(p).map((l) => <span key={l} className="tag">{l}</span>)}</span> : <span className="muted">Any</span>) },
+      filter: { type: "multi", label: "Label", options: labels.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
+      render: (p) => (p.labels ? <span className="chips">{labelsOf(p).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span>) },
     { id: "steps", header: "Steps", accessor: (p) => p.steps ?? 0, sortable: true, align: "end", priority: 3, render: (p) => p.steps },
     { id: "role", header: "Your role", accessor: (p) => roleName[asRole(p.role)], sortable: true, priority: 3,
       render: (p) => { const role = asRole(p.role); return <Chip tone={ROLE_TONE[role]} icon={ROLE_ICON[role]}>{roleName[role]}</Chip>; } },

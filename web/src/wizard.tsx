@@ -8,7 +8,7 @@ import { Chip } from "./entity-ui";
 import { Icon } from "./icons";
 import { fileMarks, noBubble, Problems, RepoSource, StepMark, StepsEditor, type Target, ViewSwitch, Wrong } from "./pipeline-ui";
 import { type Checked, differs, type Form, fromServer, type Issue, issuesOf, secondsText, type ServerStep } from "./steps";
-import { Alert, Empty, go, guardLeaving, labelList, Link, Loading, Title, useAction, useData, useQuery } from "./ui";
+import { Alert, Empty, go, guardLeaving, labelClass, labelList, Link, Loading, Title, useAction, useData, useQuery } from "./ui";
 
 interface Fields { name: string; repo_url: string; labels: string; pipeline: string }
 
@@ -248,7 +248,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
               <Summary title="Runners" onChange={canAdmin ? () => setAt(1) : undefined}>
                 <dl className="review">
                   <dt>Runner labels</dt>
-                  <dd>{now.labels ? <span className="pw-tags">{labelList(now.labels).split(", ").filter(Boolean).map((l, i) => <Chip key={i} icon="tag">{l}</Chip>)}</span> : "Any runner"}</dd>
+                  <dd>{now.labels ? <span className="pw-tags">{labelList(now.labels).split(", ").filter(Boolean).map((l, i) => <Chip key={i} icon="tag" className={labelClass(l)}>{l}</Chip>)}</span> : "Any runner"}</dd>
                 </dl>
               </Summary>
               <Summary title="Pipeline" onChange={canScript ? () => setAt(2) : undefined}>

@@ -482,10 +482,10 @@ export function Users({ me }: { me: Me }) {
         </span>
       ) },
     { id: "role", header: "Role", accessor: (u) => (u.admin ? "admin" : "member"), sortable: true,
-      filter: { type: "select", label: "Role", options: [{ value: "admin", label: "Admin" }, { value: "member", label: "Member" }] },
+      filter: { type: "select", label: "Role", options: [{ value: "admin", label: "Admin", dot: "violet" }, { value: "member", label: "Member", dot: "muted" }] },
       render: (u) => <Tag tone={u.admin ? "violet" : "muted"}>{u.admin ? "Admin" : "Member"}</Tag> },
     { id: "status", header: "Status", accessor: (u) => (u.disabled ? "disabled" : "active"), sortable: true,
-      filter: { type: "select", label: "Status", options: [{ value: "active", label: "Active" }, { value: "disabled", label: "Disabled" }] },
+      filter: { type: "select", label: "Status", options: [{ value: "active", label: "Active", dot: "ok" }, { value: "disabled", label: "Disabled", dot: "bad" }] },
       render: (u) => <Tag tone={u.disabled ? "bad" : "ok"}>{u.disabled ? "Disabled" : "Active"}</Tag> },
     { id: "signin", header: "Sign-in", accessor: signIns, priority: 2,
       filter: { type: "multi", label: "Sign-in", options: [{ value: "Password", label: "Password" }, ...providerNames.map((n) => ({ value: n, label: n }))] },

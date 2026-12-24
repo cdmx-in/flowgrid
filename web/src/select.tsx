@@ -12,7 +12,7 @@ export interface Option {
   description?: string;
   icon?: ReactNode;
   /** A coloured dot before the label: a state. */
-  dot?: "ok" | "bad" | "warn" | "muted" | "violet";
+  dot?: "ok" | "bad" | "warn" | "muted" | "violet" | (string & {});
   /** Before the label: an avatar. */
   avatar?: ReactNode;
   /** How many things have this value, at the end of the row. */
@@ -125,7 +125,7 @@ export function Select(props: SelectProps) {
       p.style.setProperty("--pop-top", `${r.bottom + 4}px`);
       p.style.setProperty("--pop-bottom", `${vh - r.top + 4}px`);
       p.style.setProperty("--pop-width", `${width}px`);
-      p.style.setProperty("--pop-max", `${Math.max(160, Math.min(360, up ? above : below))}px`);
+      p.style.setProperty("--pop-max", `${Math.max(160, Math.min(480, up ? above : below))}px`);
     };
     place();
     addEventListener("resize", place);
@@ -181,6 +181,7 @@ export function Select(props: SelectProps) {
         aria-controls={open ? `${id}-list` : undefined} aria-label={props["aria-label"]} aria-invalid={invalid ? true : undefined} onClick={() => (open ? close(false) : setOpen(true))} onKeyDown={onTrigger}>
         {/* In a toolbar a filter that is not set is only its name: "Category". Screen readers still hear its value. */}
         {label && <span className="select-label">{label}{toolbar && empty ? "" : ": "}</span>}
+        {!multiple && real[0]?.dot && <span className={`select-dot ${real[0].dot}`} aria-hidden="true" />}
         {!multiple && real[0]?.icon}
         <span className={`select-value${empty && variant === "field" && !blank ? " placeholder" : ""}${toolbar && empty ? " sr" : ""}`}>{text}</span>
         <svg className="select-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>

@@ -267,10 +267,10 @@ export function Notifications() {
   const columns = useMemo<DataColumn<Channel>[]>(() => [
     { id: "name", header: "Channel", accessor: (c) => c.name, sortable: true, searchable: true, hideable: false, render: (c) => <strong className="wrap">{c.name}</strong> },
     { id: "kind", header: "Kind", accessor: (c) => kinds[c.kind], sortable: true, render: (c) => <span className="inline"><Icon name={kindIcons[c.kind]} />{kinds[c.kind]}</span>, filter: { type: "select", label: "Kind", options: kindOptions.map(({ label }) => ({ value: label, label })) } },
-    { id: "status", header: "Status", accessor: state, sortable: true, filter: { type: "select", label: "Status", options: [{ value: "Enabled", label: "Enabled" }, { value: "Disabled", label: "Disabled" }] },
+    { id: "status", header: "Status", accessor: state, sortable: true, filter: { type: "select", label: "Status", options: [{ value: "Enabled", label: "Enabled", dot: "ok" }, { value: "Disabled", label: "Disabled", dot: "bad" }] },
       render: (c) => (
         <span className="inline">
-          <span className={c.enabled ? "badge" : "badge off"}>{state(c)}</span>
+          <span className={c.enabled ? "badge on" : "badge off"}>{state(c)}</span>
           {c.failed > 0 && <span className="badge off">{c.failed} not delivered</span>}
           {c.dropped > 0 && <span className="badge off">{c.dropped} dropped</span>}
           {c.pending > 0 && <span className="muted">{c.pending} waiting</span>}

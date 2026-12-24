@@ -2,7 +2,7 @@
 export { Select, FilterSelect } from "../src/select";
 export { Dialog, ConfirmDialog } from "../src/dialog";
 export { DataTable } from "../src/datatable";
-export { Empty } from "../src/ui";
+export { Empty, labelClass } from "../src/ui";
 export { Avatar } from "../src/shell";
 export { Tabs } from "../src/tabs";
 export { Chip, EntityHeader, Fact, FactCard, FactList, Usage } from "../src/entity-ui";

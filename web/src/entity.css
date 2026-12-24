@@ -51,6 +51,7 @@
 
 /* ---- Chips: the tags of the tables, with an icon and a soft fill */
 .tag.ent-chip { --state: var(--tone, var(--muted)); gap: var(--space-1); min-height: 1.5rem; padding: var(--space-0) var(--space-3) var(--space-0) var(--space-2); border-color: transparent; background: color-mix(in srgb, var(--state) 16%, transparent); font-weight: 600; }
+.tag.ent-chip.lbl { --state: var(--lbl); }
 .tag.ent-chip .ico { width: 0.9rem; height: 0.9rem; stroke-width: 2.1; }
 
 /* ---- Tabs: shared by the Tabs of tabs.tsx (buttons) and the links of a project's tabs (activity.tsx) */
