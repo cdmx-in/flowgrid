@@ -223,9 +223,29 @@ pub struct Source {
     source: String,
 }
 
-/// The parser and the warnings. Nothing is stored, run or fetched.
-pub async fn validate(State(app): State<App>, Json(form): Json<Source>) -> Json<Checked> {
-    Json(checks::check(&form.source, app.max_step_timeout))
+/// The parser and the warnings. Nothing is stored, run or fetched. On a project's own route the
+/// warnings are those of that project: one on a forge is not run by hand.
+pub async fn validate(
+    State(app): State<App>,
+    Extension(user): Extension<Caller>,
+    of: Option<Extension<ProjectAccess>>,
+    Json(form): Json<Source>,
+) -> Result<Json<Checked>, Fail> {
+    let forge = match of {
+        Some(Extension(access)) => {
+            db::projects::pipeline(&app.store, &Access::of(&user), access.project_id)
+                .await?
+                .is_some_and(|p| p.forge)
+        }
+        // A new project, or a draft of an import: added by URL.
+        None => false,
+    };
+    let check = if forge {
+        checks::check
+    } else {
+        checks::check_url
+    };
+    Ok(Json(check(&form.source, app.max_step_timeout)))
 }
 
 #[derive(Deserialize)]

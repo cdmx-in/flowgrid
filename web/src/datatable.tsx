@@ -307,7 +307,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
           <div className="dt-pager">
             <button type="button" disabled={page.page <= 1} onClick={() => setView({ ...view, page: 1 })}>First</button>
             <button type="button" disabled={page.page <= 1} onClick={() => setView({ ...view, page: page.page - 1 })}>Previous</button>
-            <span aria-current="page">Page {page.page} of {page.pages}</span>
+            <span aria-current="page"><span className="dt-word">Page </span>{page.page} of {page.pages}</span>
             <button type="button" disabled={page.page >= page.pages} onClick={() => setView({ ...view, page: page.page + 1 })}>Next</button>
             <button type="button" disabled={page.page >= page.pages} onClick={() => setView({ ...view, page: page.pages })}>Last</button>
           </div>

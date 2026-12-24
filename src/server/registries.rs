@@ -9,7 +9,7 @@ use super::audit::{self, Actor, Changes, Entry, Subject};
 use super::auth::Caller;
 use super::db::registries::{self, Listed, Sealed};
 use super::db::{self, Access, Tx};
-use super::step_secrets::{For, glob};
+use super::step_secrets::For;
 use super::{App, Fail, now};
 use crate::pipeline;
 use crate::protocol::Login;
@@ -40,7 +40,9 @@ pub fn signed(app: &App, held: &[Sealed], image: &str) -> Result<Option<(String,
     let Some(found) = pipeline::image_ref(image) else {
         return Ok(None);
     };
-    let covers = |l: &&Sealed| l.registry == found.registry && glob(&l.pull, &found.repository);
+    let covers = |l: &&Sealed| {
+        l.registry == found.registry && pipeline::wildcard(&l.pull, &found.repository)
+    };
     let Some(login) = held.iter().find(covers) else {
         return Ok(None);
     };

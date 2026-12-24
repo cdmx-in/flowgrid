@@ -50,6 +50,9 @@
 }
 @container (max-width: 34rem) {
   .ent-id { padding: var(--space-4); gap: var(--space-3) var(--space-4); }
+  /* The name is beside the tile; what is said about it has the width under both. */
+  .ent-main { display: contents; }
+  .ent-meta { grid-column: 1 / -1; }
   .ent-tile { width: 3.5rem; height: 3.5rem; }
   .ent-tile > .ico { width: 1.75rem; height: 1.75rem; }
   .ent-tile > .avatar { font-size: var(--text-xl); }

@@ -84,7 +84,8 @@ test("DataTable: the table, the pages, the sort, the filters and the selection",
   assert.match(html, /<th scope="col" class="col-p1  grow card-lead"/);
   assert.match(html, /<th scope="col"[^>]*aria-sort="none"/);
   assert.match(html, /Showing 1 to 10 of 25/);
-  assert.match(html, /Page 1 of 3/);
+  // "Page" is a span of its own: a phone leaves it to a screen reader.
+  assert.match(html, /Page <\/span>1 of 3</);
   assert.equal((html.match(/<tr id="row-t-/g) ?? []).length, 10);
   assert.match(html, /aria-label="Select person01"/);
   assert.match(html, /aria-label="Select this page"/);
@@ -111,7 +112,7 @@ test("DataTable: the table, the pages, the sort, the filters and the selection",
   assert.match(html, /Clear filters/);
   // A page past the end is the last page.
   shim("?size=10&page=99");
-  assert.match(draw(table()), /Page 3 of 3/);
+  assert.match(draw(table()), /Page <\/span>3 of 3</);
   // Garbage in the address is ignored.
   shim("?size=7&sort=-nope&f.role=root&page=x");
   assert.match(draw(table()), /Showing 1 to 25 of 25/);

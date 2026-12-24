@@ -259,21 +259,21 @@ function AccessDialog({ user, projects, onClose, onChanged }: { user: User | nul
         <div className="stack">
           {user.admin ? <p className="muted">Administrators can reach every project.</p> : (
             <>
+              <form className="access-row access-add" onSubmit={(e) => { e.preventDefault(); if (pick.project) { grant(Number(pick.project), pick.role); setPick({ ...pick, project: "" }); } }}>
+                <Select block searchable aria-label="Project" placeholder="Add a project…" value={pick.project} options={free.map((p) => ({ value: String(p.id), label: p.name }))} onChange={(project) => setPick({ ...pick, project })} />
+                <Select aria-label="Role" value={pick.role} options={ROLE_OPTIONS} onChange={(role) => setPick({ ...pick, role })} />
+                <button type="submit" disabled={!pick.project || action.busy}>Grant</button>
+              </form>
               {user.access.length === 0 && <p className="muted">No projects yet.</p>}
               <ul className="plain">
                 {user.access.map((a) => (
-                  <li key={a.project_id} className="inline">
-                    <span className="grow"><EntityLink type="project" id={a.project_id}>{a.project}</EntityLink></span>
+                  <li key={a.project_id} className="access-row">
+                    <span className="wrap"><EntityLink type="project" id={a.project_id}>{a.project}</EntityLink></span>
                     <Select size="sm" aria-label={`Role on ${a.project}`} value={a.role} disabled={action.busy} options={ROLE_OPTIONS} onChange={(role) => grant(a.project_id, role)} />
                     <button type="button" className="danger" disabled={action.busy} onClick={() => setRemove(a)}>Remove</button>
                   </li>
                 ))}
               </ul>
-              <form className="inline" onSubmit={(e) => { e.preventDefault(); if (pick.project) { grant(Number(pick.project), pick.role); setPick({ ...pick, project: "" }); } }}>
-                <span className="grow"><Select block searchable aria-label="Project" placeholder="Add a project…" value={pick.project} options={free.map((p) => ({ value: String(p.id), label: p.name }))} onChange={(project) => setPick({ ...pick, project })} /></span>
-                <Select aria-label="Role" value={pick.role} options={ROLE_OPTIONS} onChange={(role) => setPick({ ...pick, role })} />
-                <button type="submit" disabled={!pick.project || action.busy}>Grant</button>
-              </form>
             </>
           )}
           <ConfirmDialog open={!!remove} onClose={() => setRemove(null)} title="Remove access" tone="danger" confirm="Remove" busy={action.busy}

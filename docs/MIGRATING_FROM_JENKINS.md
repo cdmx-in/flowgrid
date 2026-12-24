@@ -154,7 +154,7 @@ Every case has a code:
 | `parallel_stages` | warn | Parallel stages | That is correct but slower. Parallel steps are planned for v0.3. |
 | `input_step` | blocker | Waits for a person | Put the guarded work in a deploy job with an approving environment (Phase 4). |
 | `when_condition` | blocker | Stage conditions | Do not import before checking: a deploy stage would run on every build. Conditions for branch, tag and event are planned. |
-| `artifacts_not_supported_yet` | warn | Archived artifacts | Planned for Phase 4: a list of paths, with a checksum. |
+| `artifacts_not_supported_yet` | warn | Archived artifacts | Add `artifacts:` with those paths to the step that makes them. A directory is kept with everything in it. |
 | `test_reports_not_supported` | warn | Test reports | Print the results in the log, or wait for test reports (later). |
 | `notification_step` | warn | Notifications | Notifications are planned for v0.2. Meanwhile a step can call a webhook with curl. |
 | `retry_not_supported_yet` | warn | Retry | Retry is planned for v0.2. |
@@ -207,7 +207,7 @@ A code with an argument is written `code:argument`, for example `node_label:linu
 | `post { always, failure }`, freestyle publishers | `when: { status }` (v0.2) | Rewrite | `post_actions`, a blocker unless a `post` only notifies, reports, archives or tidies. Never carried over |
 | `when` | Stage conditions (planned) | Rewrite | `when_condition`, a blocker: the draft runs the stage every time |
 | `input` | Approval on an environment | Configure on the server | `input_step` |
-| `archiveArtifacts`, `junit` | `artifacts:` (Phase 4), logs | Wait | `artifacts_not_supported_yet`, `test_reports_not_supported` |
+| `archiveArtifacts`, `junit` | `artifacts:` on the step that makes the files; test results stay in the log | Add by hand | `artifacts_not_supported_yet`, `test_reports_not_supported` |
 | `timeout` | `timeout:` on each step | Copy | Carried over, with a warning (`timeout_mapped`): Jenkins limited the whole job |
 | `BUILD_NUMBER`, `GIT_COMMIT`, `BRANCH_NAME` and the other built-in variables | `FLOWGRID_RUN_NUMBER`, `FLOWGRID_COMMIT`, `FLOWGRID_BRANCH`, ... | Edit the scripts | Flagged with the closest Flowgrid name (`jenkins_variable`). Not rewritten |
 | Build history | None | Keep Jenkins read-only | Not read |

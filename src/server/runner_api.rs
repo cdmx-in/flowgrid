@@ -135,12 +135,29 @@ pub async fn heartbeat(
 }
 
 /// A runner may write only to a run it holds right now.
-async fn holds(app: &App, runner: &Runner, run_id: i64) -> Result<(), Fail> {
+pub(super) async fn holds(app: &App, runner: &Runner, run_id: i64) -> Result<(), Fail> {
     let state = runs::held_state(&app.store, &Access::runner(runner.id), run_id, runner.id).await?;
     match state {
         Some(state) if state == "running" => Ok(()),
         _ => Err(Fail::Status(StatusCode::CONFLICT, "not your running run")),
     }
+}
+
+/// The step of the run that the runner calls `nth`: it counts the steps of the job it was given,
+/// which is without those `when` left out.
+pub(super) async fn step_of(
+    app: &App,
+    access: &Access,
+    run_id: i64,
+    nth: i64,
+) -> Result<i64, Fail> {
+    let rows = runs::steps(&app.store, access, run_id).await?;
+    let mut job = rows.iter().filter(|r| r.skip_reason.is_empty());
+    usize::try_from(nth)
+        .ok()
+        .and_then(|n| job.nth(n))
+        .map(|r| r.idx)
+        .ok_or(Fail::Status(StatusCode::NOT_FOUND, "no such step"))
 }
 
 #[derive(serde::Deserialize)]
@@ -157,9 +174,7 @@ pub async fn log(
 ) -> Result<Json<LogReply>, Fail> {
     holds(&app, &runner, run_id).await?;
     let access = Access::runner(runner.id);
-    if !runs::step_exists(&app.store, &access, run_id, step_index).await? {
-        return Err(Fail::Status(StatusCode::NOT_FOUND, "no such step"));
-    }
+    let step_index = step_of(&app, &access, run_id, step_index).await?;
     let masker = step_secrets::masker(&app, &access, run_id).await?;
     let next = logs::append(&app, run_id, step_index, query.offset, &body, &masker).await?;
     Ok(Json(LogReply { next }))
@@ -174,6 +189,7 @@ pub async fn step(
     holds(&app, &runner, run_id).await?;
     let state = body.state.as_str();
     let access = Access::runner(runner.id);
+    let step_index = step_of(&app, &access, run_id, step_index).await?;
     let done = runs::finish_step(
         &app.store,
         &access,
@@ -190,10 +206,38 @@ pub async fn step(
     Ok(())
 }
 
+/// What the run page says of a run whose files an old runner could not keep.
+const NOT_KEPT: &str = "The files this run was to keep were not: its runner is older than the \
+                        server. Upgrade the runner.";
+
+/// Whether the run was to keep files and the runner that ran it does not know of them: it
+/// ignores what it does not know in a job, so the run can look complete.
+async fn left_behind(
+    app: &App,
+    runner: &Runner,
+    run_id: i64,
+    headers: &HeaderMap,
+) -> Result<bool, Fail> {
+    let knows = headers
+        .get(protocol::FEATURES_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|f| f.trim() == protocol::ARTIFACTS));
+    if knows {
+        return Ok(false);
+    }
+    let access = Access::runner(runner.id);
+    let Some(run) = runs::detail(&app.store, &access, run_id).await? else {
+        return Ok(false);
+    };
+    let job = queue::job_pipeline(&app.store, &access, run_id, &run.job).await;
+    Ok(job.is_ok_and(|p| p.steps.iter().any(|s| !s.artifacts.is_empty())))
+}
+
 pub async fn finish(
     Extension(runner): Extension<Runner>,
     State(app): State<App>,
     Path(run_id): Path<i64>,
+    headers: HeaderMap,
     Json(body): Json<Finish>,
 ) -> Result<(), Fail> {
     holds(&app, &runner, run_id).await?;
@@ -202,7 +246,10 @@ pub async fn finish(
     }
     let masker = step_secrets::masker(&app, &Access::runner(runner.id), run_id).await?;
     // Before it is cut, so that no part of a value is left at the end.
-    let error: String = masker.text(&body.error).chars().take(1000).collect();
+    let mut error: String = masker.text(&body.error).chars().take(1000).collect();
+    if left_behind(&app, &runner, run_id, &headers).await? {
+        error = [NOT_KEPT, &error].join(" ").trim_end().to_owned();
+    }
     queue::finish(&app, run_id, body.state, &error).await?;
     Ok(())
 }

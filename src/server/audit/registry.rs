@@ -517,6 +517,16 @@ pub static DEFS: &[Def] = &[
     .fields(F_GRANT),
     d(
         Audit,
+        "artifact.deleted",
+        "Removed kept files",
+        Runs,
+        Warning,
+        I::Trash,
+        Some(T::Run),
+        "{actor} removed kept files of run {target} of {project}",
+    ),
+    d(
+        Audit,
         "runner.registered",
         "Registered a runner",
         Runners,
@@ -997,6 +1007,16 @@ pub static DEFS: &[Def] = &[
         I::Scissors,
         None,
         "{count} old events were removed",
+    ),
+    d(
+        Event,
+        "system.artifacts_expired",
+        "Old kept files removed",
+        System,
+        Neutral,
+        I::Scissors,
+        None,
+        "{count} old sets of kept files were removed",
     ),
     d(
         Event,

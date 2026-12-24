@@ -471,6 +471,9 @@ CREATE INDEX runs_project_state ON runs (project_id, state);
 CREATE INDEX runs_finished ON runs (finished_at, state);
 -- One run per change. For a pull request the name is its number.
 CREATE UNIQUE INDEX runs_once ON runs (project_id, kind, ref_name, sha) WHERE kind != 'manual';
+-- The other runs of a commit, asked before a success is reported: all of them share one status.
+-- The hash leads, so that no query by project alone is tempted by it.
+CREATE INDEX runs_sha ON runs (sha, project_id);
 
 -- The steps of a run. Step 0 is the checkout.
 -- ON DELETE CASCADE: a pure child.
@@ -484,8 +487,27 @@ CREATE TABLE steps (
   -- By the server's clock, when the runner said the step began and ended. NULL: not measured.
   started_at INTEGER,
   finished_at INTEGER,
+  -- Why the step's `when` left it out of this run; such a step is made `skipped` and no runner is
+  -- told of it. Empty: the step is part of the job.
+  skip_reason TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (run_id, step_index)
 ) STRICT;
+
+-- The files a step kept (`artifacts:` in the pipeline): one archive a step. The bytes are in the
+-- data directory, in artifacts/<id>.tar.gz; an id is never used twice. `name` is the step's.
+-- ON DELETE CASCADE: a pure child of its step.
+CREATE TABLE artifacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  step_index INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+  size INTEGER NOT NULL CHECK (size > 0),
+  created_at INTEGER NOT NULL,
+  UNIQUE (run_id, step_index, name),
+  FOREIGN KEY (run_id, step_index) REFERENCES steps (run_id, step_index) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX artifacts_stored ON artifacts (created_at);
 
 -- What happened to a run (created, started, ended) is not kept here: it is in `events` (section 10)
 -- as `run.created`, `run.started`, `run.succeeded` ..., and the log shipper reads it from there.

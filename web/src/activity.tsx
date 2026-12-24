@@ -8,6 +8,7 @@ import { type LogRoute } from "./auditlib";
 import { useRemember } from "./entities";
 import { Chip, EntityHeader, Meta, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
 import { Icon } from "./icons";
+import { breakable } from "./logbits";
 import { LogTable } from "./logtable";
 import { TabLabel } from "./tabs";
 import { Empty, labelClass, Link, Loading, Title, go, useData } from "./ui";
@@ -54,7 +55,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
         {p.forge && <Chip icon={p.forge === "github" ? "github" : "link"}>{sentence(p.forge)}</Chip>}
       </>}
       summary={<>
-        <Meta icon="link"><span className="wrap">{p.repo_url}</span></Meta>
+        <Meta icon="link"><span className="wrap">{breakable(p.repo_url)}</span></Meta>
         <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
         {p.github && <Meta icon="file_code">Steps from <code>.flowgrid.yml</code></Meta>}
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}

@@ -532,10 +532,50 @@ steps:                     # in order, each in its own container, stopping at th
     image: rust:1-slim     # pin by digest in real use. Needs /bin/sh
     run: CARGO_HOME=$PWD/.cargo-home cargo test --locked
     timeout: 30m           # optional: s, m or h, at most the server's --max-step-timeout (1h)
+    artifacts: [target/nextest, "*.log"]   # optional: files to download from the run
 ```
 
 Unknown keys, anchors, aliases, tags and files over 64 KiB are refused with file and line.
 `flowgrid lint` says the same before you push.
+
+### Keeping files
+
+`artifacts:` on a step names what to keep when it ends, whether it succeeded or failed (not after
+a timeout or a cancel):
+
+```yaml
+  - name: build
+    image: rust:1-slim
+    run: cargo build --release --locked
+    artifacts: [target/release/app, "reports/*.xml", dist]
+```
+
+- A path is inside the checkout: relative, no `.`, `..` or `.git` part, at most 16 of them.
+  `*` and `?` work, and a directory is kept with everything in it. Cache directories count too.
+- Each step's files become one `.tar.gz`, on the run page under **Files** and at
+  `GET /api/v1/runs/{id}/steps/{idx}/artifact`, with its SHA-256. Whoever may read the run may
+  download it; a maintainer may remove it.
+- Symbolic links and special files are left out, and the step's log says what was left out. A
+  path that matches nothing is noted and is not a failure. Files that are too large or too many
+  fail the step. When the server has no room for them (its limits, or its disk), the step passes,
+  and the step's log and the run say they were not kept. A file the runner may not read (mode
+  600, written by another user) is left out and named in the log.
+- A cache that is inside another cache, or whose path is a link, is not looked into.
+- Steps of one run already share the checkout: `artifacts:` is for people and for other
+  systems, not for passing files to the next step.
+
+The server's limits:
+
+| Option (variable) | Default | What it sets |
+|---|---|---|
+| `--artifact-max-mb` (`FLOWGRID_ARTIFACT_MAX_MB`) | 100 | the most one step may keep, at most 4096 and no more than `--artifact-project-mb`: the server does not start otherwise |
+| `--artifact-project-mb` (`FLOWGRID_ARTIFACT_PROJECT_MB`) | 2048 | one project's archives: past it, its oldest are removed |
+| `--artifact-store-mb` (`FLOWGRID_ARTIFACT_STORE_MB`) | 5120 | all stored archives together |
+| `--artifact-days` (`FLOWGRID_ARTIFACT_DAYS`) | 30 | how long one is kept. 0: until someone removes it |
+
+A reverse proxy in front of the server must let a body of `--artifact-max-mb` through and give
+it time (nginx: `client_max_body_size`, 1 MiB unless set). Upgrade the runners with the server:
+an older one is refused.
 
 ### Stages, failures and built-in steps
 
@@ -601,6 +641,74 @@ Every step sees `CI=true`, `FLOWGRID_COMMIT`, `FLOWGRID_RUN_NUMBER`, `FLOWGRID_R
 by trigger `FLOWGRID_BRANCH` (branch and pull request), `FLOWGRID_TAG` or
 `FLOWGRID_PR_NUMBER`. They are values: branch names are never pasted into a script.
 
+### Run conditions
+
+A step is run for every change unless its `when` says otherwise. In the editor it is each step's
+**Run conditions**.
+
+```yaml
+steps:
+  - name: publish docs
+    image: node:26
+    run: ./publish.sh
+    when:
+      branch: main                     # pushes to these branches, never pull requests
+      paths: [docs/**, "*.md"]         # only if one of these changed
+  - name: release
+    image: rust:1-slim
+    run: ./release.sh
+    when: { tag: "v*" }
+  - name: lint
+    image: alpine:3
+    run: ./lint.sh
+    when: { trigger: [push, pull_request] }   # any of push, tag, pull_request, manual
+```
+
+- Everything given must hold. `branch` and `tag` together mean either one.
+- Each takes one value or a list of at most 16. There is no `!` and there are no expressions.
+- In `branch` and `tag` only `*` is special, and it stands for any text, `/` included.
+- In `paths`, `*` stays within one directory, `**` crosses them and `?` is one character. A name
+  without any of these is that file, or that directory with everything below it. `dir/**` also
+  matches `dir` itself, which is how a submodule bump is listed. A pattern that could never match
+  is refused: an empty, `.` or `..` part, or a trailing `/` after `*` or `?`.
+
+A step left out is shown on the run as skipped, with the reason, and no runner is told of it. A
+run that leaves out every step runs the checkout and **passes**, and says so to the forge.
+
+A forge keeps **one status per kind and commit** (`flowgrid/branch`, `flowgrid/tag`,
+`flowgrid/pr`), and two branches, two tags or two pull requests can hold one commit, with
+different steps left out. So a run that passed is reported as passed only once every other run of
+its kind and commit has: until then the commit shows theirs. A failed or cancelled one keeps the
+commit that way, also after its branch is deleted or its pull request closed, and a run of a forge
+project cannot be started again: push a new commit.
+
+**What changed** is known for:
+
+- a push to a branch: the difference from the last commit of that branch that was built and
+  passed, so that what failed or was not built since then still counts;
+- a pull request **into the repository's default branch**: what its head changed since it left
+  the base. One into any other branch is not filtered by path: that branch may hold changes of its
+  own that have not reached the default one, and retargeting a pull request makes no new run.
+
+In every other case `paths` leaves nothing out: the first build of a branch, a tag, a run started
+by hand, a rewritten (force-pushed) branch on GitHub, a list the forge cuts (300 files on GitHub,
+1,000 paths on Bitbucket), or an error while asking. A change to `.flowgrid.yml` counts for every
+`paths`.
+
+A project added by a web address is only built by hand. That builds the default branch, whose
+name Flowgrid does not know there: `branch` counts as met, `tag` on its own does not, and `paths`
+does not limit anything. So only `trigger` and `tag` leave a step out; the editor warns.
+
+### Building nothing
+
+A commit whose message holds `[skip ci]` or `[ci skip]`, anywhere and in any case, is not built:
+a push, a tag or the head of a pull request. The run is listed as skipped and **no status** is
+sent to the forge, so a required check stays unmet.
+
+Two that catch people out: a release tool that makes a `[skip ci]` commit and tags it gets nothing
+built for the tag either, and a squash merge whose body quotes `[skip ci]` from one of its commits
+builds nothing.
+
 ### Secrets
 
 ```yaml
@@ -626,7 +734,9 @@ Maintainers and admins manage them on the project's **Secrets** tab:
   again, only replaced or deleted.
 - You must choose who a secret reaches: every branch, tag and pull request of the repository,
   or only the branches and tags you list (`*` matches any text, at most 20). Pull requests and
-  runs started by hand never match a list. A project added by URL has no branches or tags to
+  runs started by hand never match a list. A run started by hand does meet a step's
+  `when: {branch: …}` (above), so such a step that lists a limited secret fails there. A project
+  added by URL has no branches or tags to
   list. To change the choice, type the value again. A limited secret of a project since
   disconnected from its forge cannot be replaced: delete it and add it again.
 - A run that is given a limited secret gets no build cache, in any of its steps, because any
@@ -685,6 +795,7 @@ create the first admin. Change anything with the shell or a `.env` file next to 
 | `FLOWGRID_TRUSTED_PROXY` | unset | the address or network of your reverse proxy, **as the server sees it**, comma separated. Without it every session and audit entry records the proxy's address. A proxy on the same host that reaches the published port is usually seen as the Docker bridge's gateway, not `127.0.0.1`: sign in once and use the address shown. See [Run it](#run-it) |
 | `FLOWGRID_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
 | `FLOWGRID_FORCE_PASSWORD_LOGIN` | unset | `true` offers password sign-in although an admin turned it off: [the way back in](#turning-password-sign-in-off) |
+| `FLOWGRID_ARTIFACT_MAX_MB`, `FLOWGRID_ARTIFACT_PROJECT_MB`, `FLOWGRID_ARTIFACT_STORE_MB`, `FLOWGRID_ARTIFACT_DAYS` | `100`, `2048`, `5120`, `30` | [kept files](#keeping-files) |
 | `FLOWGRID_IMAGE` | `flowgrid:local` | the image to run |
 
 What the file does and why:
@@ -694,7 +805,7 @@ What the file does and why:
 - **Hardening:** read-only root file system, a 16 MiB `noexec` tmpfs for `/tmp`, every capability
   dropped, `no-new-privileges`, and a distroless image that runs as an unprivileged user and writes only to
   `/data`. The image has a health check (`flowgrid healthcheck`).
-- **Data:** one named volume, `/data`: the database, the logs and `master.key`. Back up the whole
+- **Data:** one named volume, `/data`: the database, the logs, the kept files and `master.key`. Back up the whole
   volume; without `master.key` the stored secrets cannot be read. Changing the migration in a build
   from source needs a fresh volume (the database remembers a checksum of it).
 - **No Docker socket.** The server runs no jobs. A runner on a build host does, and it
@@ -714,7 +825,8 @@ steps:
   - name: build
     image: rust:1-slim
     run: cargo build --release --locked
-    artifacts: [target/release/app, deploy/]   # Phase 4
+    secrets: [REGISTRY_TOKEN]     # explicit, per step
+    artifacts: [target/release/app, deploy/]
 
 deploy:                           # Phase 4
   - environment: staging          # which hosts, branches and approvals: set on the server

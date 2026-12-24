@@ -38,7 +38,6 @@ flowgrid/
 │   │   ├── picture.rs       ★  ✓ fetching a person's picture: public addresses only, size cap, type by magic bytes
 │   │   └── token.rs         ★  ✓ a JWT read as data (fuzzed). `fixtures/` hold real discovery and key documents
 │   ├── mask.rs              ★  ✓ log masking, used by runner and server (fuzzed)
-│   ├── archive.rs           ★  pack and safely unpack an artifact, SHA-256
 │   ├── forge/
 │   │   ├── mod.rs           ★  ✓ what both forges share: one request at a time, rate-limit pause, answer cap
 │   │   ├── answers.rs       ★  ✓ what GitHub and Bitbucket answer, into checked types
@@ -115,7 +114,7 @@ flowgrid/
 │   │   ├── step_secrets.rs  ★  ✓ project secrets: the routes, and which a step gets when its run is claimed
 │   │   ├── registries.rs    ★  ✓ registry logins: the routes, what is refused, and which login a step's image is pulled with
 │   │   ├── deploy.rs        ★  environments, allowed branches, approvals, deployment records
-│   │   ├── artifacts.rs        artifact files and digests
+│   │   ├── artifacts.rs     ★  ✓ kept files: the runner's upload, download, removal, expiry
 │   │   ├── logs.rs             ✓ log files and their cap, and what one page or one stream tick may read of them
 │   │   ├── timing.rs           ✓ where a run's time went and what is usual for it, in plain code
 │   │   ├── ai.rs            ★  ✓ the AI assistant's one endpoint: settings, the address rule, the client, the limits
@@ -136,13 +135,14 @@ flowgrid/
 │   │   │   ├── mod.rs          ✓ `Db` (the one pooled connection, SeaORM on the sqlx pool), `Tx`, `Conn`, `Error`; opens and migrates
 │   │   │   ├── access.rs    ★  ✓ `Access` (Admin, Member, Token, Runner, System) and the visibility rule: `condition` for the query builder, `Sql::within` / `within_role` for raw statements
 │   │   │   ├── sql.rs       ★  ✓ `Sql`: fixed `&'static str` fragments and bound values, the one raw-statement type
-│   │   │   ├── entity/         ✓ 61 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
+│   │   │   ├── entity/         ✓ 62 generated entities, one per table, private to `db/` (`UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` writes them)
 │   │   │   ├── projects.rs, forge.rs, github.rs, bitbucket.rs  ✓ projects, sources, polls, hooks, refs, members; the forge settings; the role of a caller in a project or run
 │   │   │   ├── runs.rs, runs_list.rs, runs_home.rs, runners.rs  ✓ the queue, a run and its steps, the Jobs list (asserted plans), the home page, runners
 │   │   │   ├── users.rs, sessions.rs, sso.rs, tokens.rs  ✓ people, sign-ins, providers, API tokens
 │   │   │   ├── ai.rs           ✓ the AI assistant's settings and the per-project switch
 │   │   │   ├── secrets.rs      ✓ a project's step secrets: sealed values and their branch and tag limits
 │   │   │   ├── registries.rs   ✓ registry logins and their grants
+│   │   │   ├── artifacts.rs    ✓ the archives steps kept
 │   │   │   ├── notify.rs, jenkins.rs, shipping.rs, health.rs  ✓ channels and the outbox, the importer, log shipping, whole-server counts
 │   │   │   ├── audit/          ✓ both logs: `write.rs`, `read.rs`, `maintain.rs`, `names.rs` (the facts an entry names)
 │   │   │   ├── entity_tests.rs ✓ the entity files and the compiled entities against the schema
@@ -163,6 +163,8 @@ flowgrid/
 │   └── runner/
 │       ├── mod.rs              ✓ register, claim loop, heartbeat, drain
 │       ├── docker.rs        ★  ✓ container executor: network, workspace volume, limits, cleanup
+│       ├── keep.rs          ★  ✓ a step's `artifacts:`: the packing script, the file it lands in, the upload
+│       ├── archive.rs       ★  ✓ reading a kept `.tar.gz` as hostile input: the check and the unpack
 │       ├── shell.rs         ★  shell executor: job user, clean environment, process cleanup
 │       ├── native.rs        ★  ✓ the built-in steps (`uses:`): a pinned image and a fixed command for each
 │       ├── trigger.js       ★  ✓ the `zscan` and `qa-sephire` steps: start a run, wait for its verdict

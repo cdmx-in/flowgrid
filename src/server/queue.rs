@@ -29,6 +29,9 @@ pub struct NewRun {
     pub sha: String,
     pub author: String,
     pub message: String,
+    /// `Pipeline::skips`, worked out before the transaction that makes the run: matching paths
+    /// is work, and the database is held while it runs. A step it does not reach is in the job.
+    pub skips: Vec<String>,
     /// A pull request from a fork: it is never given a secret.
     pub fork: bool,
 }
@@ -83,10 +86,14 @@ async fn insert_as(
     let finished = (state != "queued").then_some(time);
     // Steps only for a run that will run: under a run that ended at once they would stay
     // `queued` for ever, and nothing would ever move them.
-    let steps: Vec<&str> = match plan {
-        Plan::Run(pipeline) if state == "queued" => std::iter::once("checkout")
-            .chain(pipeline.steps.iter().map(|s| s.name.as_str()))
-            .collect(),
+    let left_out = run.skips.iter().map(String::as_str);
+    let steps: Vec<(&str, &str)> = match plan {
+        Plan::Run(pipeline) if state == "queued" => {
+            let names = pipeline.steps.iter().map(|s| s.name.as_str());
+            std::iter::once(("checkout", ""))
+                .chain(names.zip(left_out.chain(std::iter::repeat(""))))
+                .collect()
+        }
         _ => Vec::new(),
     };
     let new = runs::NewRun {
@@ -151,14 +158,22 @@ pub async fn create_as(
     if full(&tx).await? {
         return Ok(None);
     }
-    let run = NewRun {
+    let mut run = NewRun {
         project_id,
         kind: "manual",
         ..NewRun::default()
     };
     // Saved text was valid when saved. The server's limits may be lower by now.
     let plan = match pipeline::parse(text.as_bytes(), app.max_step_timeout) {
-        Ok(pipeline) => Plan::Run(pipeline),
+        // No path is matched here: nothing says what changed in a run started by hand.
+        Ok(pipeline) => {
+            run.skips = pipeline.skips(pipeline::Change {
+                kind: run.kind,
+                ref_name: &run.ref_name,
+                files: None,
+            });
+            Plan::Run(pipeline)
+        }
         Err(e) => Plan::Invalid(format!("pipeline line {}: {}", e.line, e.message)),
     };
     let made_run = insert_as(&tx, access, &run, &plan).await?;
@@ -193,6 +208,22 @@ pub struct Claimed {
 }
 
 /// Gives the oldest run this runner may take to it, if it has room.
+/// The pipeline of a run as its job has it: without the steps `when` left out. What a step asks
+/// the server for is asked for these only, when the job is made and every time after.
+pub async fn job_pipeline(
+    c: &impl db::Conn,
+    access: &Access,
+    run_id: i64,
+    job: &str,
+) -> anyhow::Result<Pipeline> {
+    let mut pipeline: Pipeline = serde_json::from_str(job)?;
+    // The first row is the checkout.
+    let rows = runs::steps(c, access, run_id).await?;
+    let mut left_out = rows.iter().skip(1).map(|row| !row.skip_reason.is_empty());
+    pipeline.steps.retain(|_| !left_out.next().unwrap_or(false));
+    Ok(pipeline)
+}
+
 pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>> {
     let time = now();
     let access = Access::runner(runner_id);
@@ -201,7 +232,9 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     let Some(run) = runs::next_claimable(&app.store, &access, runner_id, time).await? else {
         return Ok(None);
     };
-    let pipeline: Pipeline = serde_json::from_str(&run.job)?;
+    // The job is made of the steps `when` did not leave out, and of nothing else: what a step
+    // asks the server for (an image, secrets, kept files) is asked for these only.
+    let pipeline = job_pipeline(&app.store, &access, run.id, &run.job).await?;
     // Secrets are read now, so that a queued run gets today's values, and before the run is
     // taken, so that a failure here leaves no run stuck.
     let asking = step_secrets::For {
@@ -236,6 +269,7 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             uses: s.uses,
             with: s.with,
             headers: s.headers,
+            artifacts: s.artifacts,
             // A step that will not start is sent none.
             secrets: if refused.is_empty() {
                 resolved.given
@@ -288,6 +322,7 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
             cache: if limited { Vec::new() } else { pipeline.cache },
             env: env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
             steps,
+            artifact_max: app.artifacts.max,
         },
     }))
 }
@@ -586,6 +621,105 @@ mod tests {
             // The next case starts without the runs of this one.
             sqlx::query("DELETE FROM runs").execute(&app.db).await?;
         }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// The conditions are worked out before the transaction: making the run takes what was
+    /// worked out, and matches nothing itself.
+    #[tokio::test]
+    async fn making_a_run_takes_the_reasons_it_is_given() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let project = fixtures::project(&app.db, "p", "https://h/r", "", STEPS).await?;
+        let file = b"steps: [{name: a, image: alpine, run: a}, {name: b, image: alpine, run: b}]";
+        let pipeline = pipeline::parse(file, 3600).ok().context("pipeline")?;
+        let run = NewRun {
+            project_id: project,
+            kind: "manual",
+            // None for `b`: a step the reasons do not reach is in the job.
+            skips: vec!["as told".into()],
+            ..NewRun::default()
+        };
+        let tx = app.store.begin().await?;
+        insert(&tx, &run, &Plan::Run(pipeline)).await?;
+        tx.commit().await?;
+        let reasons: Vec<String> =
+            sqlx::query_scalar("SELECT skip_reason FROM steps ORDER BY step_index")
+                .fetch_all(&app.db)
+                .await?;
+        assert_eq!(reasons, ["", "as told", ""]);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// A step `when` leaves out is in no job, and the runner numbers the steps of the job.
+    #[tokio::test]
+    async fn a_step_left_out_is_in_no_job_and_takes_no_report() -> anyhow::Result<()> {
+        let (app, dir) = test_app().await?;
+        let file = "steps:\n\
+            - {name: a, image: alpine, run: a, when: {trigger: push}}\n\
+            - {name: b, image: alpine, run: b}\n\
+            - {name: c, image: alpine, run: c, when: {tag: 'v*'}}\n\
+            - {name: d, image: alpine, run: d, when: {branch: main, paths: docs/**}}\n";
+        let project = fixtures::project(&app.db, "p", "https://h/r", "", file).await?;
+        let hash = crate::server::auth::hash_token("fgr_t");
+        let runner = fixtures::runner(&app.db, "r", "", 1, &hash).await?;
+        let run = queued(&app, project).await?;
+        let job = claim(&app, runner).await?.context("no job")?.job;
+        let scripts: Vec<_> = job.steps.iter().map(|s| s.script.as_str()).collect();
+        assert_eq!(scripts, ["b", "d"]);
+
+        let send = |path: String, body: &'static str| {
+            let app = app.clone();
+            async move {
+                let request =
+                    axum::http::Request::post(format!("/api/v1/runner/runs/{run}/{path}"))
+                        .header("flowgrid-protocol", crate::protocol::VERSION.to_string())
+                        .header("authorization", "Bearer fgr_t")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(body))?;
+                anyhow::Ok(router(app).oneshot(request).await?.status())
+            }
+        };
+        let done = r#"{"state":"success","exit_code":0}"#;
+        // The runner's 1 is the job's first step, `b`; its 2 is `d`.
+        assert_eq!(send("steps/1".into(), done).await?, StatusCode::OK);
+        let running = r#"{"state":"running","exit_code":null}"#;
+        assert_eq!(send("steps/2".into(), running).await?, StatusCode::OK);
+        let log = "steps/2/log?offset=0".to_owned();
+        assert_eq!(send(log, "hello").await?, StatusCode::OK);
+        for gone in ["steps/3", "steps/-1"] {
+            assert_eq!(send(gone.into(), done).await?, StatusCode::NOT_FOUND);
+        }
+        let steps: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT name, state, skip_reason FROM steps WHERE run_id = ? ORDER BY step_index",
+        )
+        .bind(run)
+        .fetch_all(&app.db)
+        .await?;
+        let row = |name: &str, state: &str, why: &str| (name.into(), state.into(), why.into());
+        assert_eq!(
+            steps,
+            [
+                row("checkout", "queued", ""),
+                row("a", "skipped", "only on push"),
+                row("b", "success", ""),
+                row("c", "skipped", "only for tag v*"),
+                row("d", "running", ""),
+            ]
+        );
+        assert!(dir.join(format!("logs/{run}-4.log")).exists());
+
+        // The page says why, and the run of what is left ends like any other.
+        let (_, admin) = user(&app, "admin", true).await?;
+        let response = router(app.clone())
+            .oneshot(page(&format!("/api/v1/runs/{run}"), &admin)?)
+            .await?;
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        let json: serde_json::Value = serde_json::from_slice(&body)?;
+        assert_eq!(json["steps"][1]["skip_reason"], "only on push");
+        assert_eq!(json["steps"][4]["log"], "hello");
+        end(&app, run, "success", "").await?;
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

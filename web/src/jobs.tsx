@@ -167,6 +167,8 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
       </div>
       <div className="jb-run">
         <Link to={`/projects/${job.project_id}`} className="jb-project"><span title={job.project}>{job.project}</span></Link>
+        {/* A word joiner: the number never starts a line without the word before it. */}
+        {"\u2060"}
         <Link to={`/runs/${job.id}`} className="jb-num"><span aria-hidden="true">#{job.number}</span><span className="sr">Run {job.number} of {job.project}</span></Link>
       </div>
       <div className="jb-what">

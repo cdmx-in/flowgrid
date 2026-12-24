@@ -190,6 +190,27 @@ pub async fn open(
     }
 }
 
+/// A file as a response body, 64 KiB at a time, so that it is never in memory whole. `None`
+/// is empty.
+pub fn stream(file: Option<tokio::fs::File>) -> axum::body::Body {
+    axum::body::Body::from_stream(futures_util::stream::unfold(file, |file| async {
+        let mut file = file?;
+        let mut buf = vec![0u8; 64 * 1024];
+        match file.read(&mut buf).await {
+            Ok(n) if n > 0 => {
+                buf.truncate(n);
+                Some((
+                    Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)),
+                    Some(file),
+                ))
+            }
+            Ok(_) => None,
+            // Said, so that the response breaks off instead of looking complete.
+            Err(error) => Some((Err(error), None)),
+        }
+    }))
+}
+
 /// Length of `bytes` without a trailing, not yet complete character.
 fn complete_utf8(bytes: &[u8]) -> usize {
     // A character is at most four bytes, so only the tail can be incomplete.

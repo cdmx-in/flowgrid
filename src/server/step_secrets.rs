@@ -9,9 +9,9 @@ use super::auth::Caller;
 use super::db::runs;
 use super::db::secrets::{self, Listed, Only, Sealed};
 use super::db::{self, Access, Tx};
-use super::{App, Fail, now, registries};
+use super::{App, Fail, now, queue, registries};
 use crate::mask::Masker;
-use crate::pipeline::{self, Pipeline};
+use crate::pipeline;
 use crate::protocol::{Job, Secret};
 use axum::Json;
 use axum::extract::{Extension, Path, State};
@@ -139,7 +139,7 @@ fn one(app: &App, run: &For<'_>, held: &[Sealed], name: &str) -> Result<(String,
         || secret
             .only
             .iter()
-            .any(|o| ref_matches(&o.kind, &o.pattern, run.kind, run.ref_name));
+            .any(|o| pipeline::ref_matches(&o.kind, &o.pattern, run.kind, run.ref_name));
     if !allowed {
         let only: Vec<String> = secret
             .only
@@ -157,33 +157,6 @@ fn one(app: &App, run: &For<'_>, held: &[Sealed], name: &str) -> Result<(String,
         .ok_or_else(|| {
             format!("secret {name} cannot be read with this server's master key: set it again")
         })
-}
-
-/// Whether a ref is one that the limit `(limit, pattern)` names: `limit` is `branch` or `tag`,
-/// `*` in the pattern is any text (`/` too), the rest is itself. `kind` and `ref_name` are a
-/// run's. A pull request and a run started by hand are neither, so no limit names them.
-// ponytail: the same as `pipeline::ref_matches` of the run conditions; keep the one when both are in.
-fn ref_matches(limit: &str, pattern: &str, kind: &str, ref_name: &str) -> bool {
-    matches!(limit, "branch" | "tag") && limit == kind && glob(pattern, ref_name)
-}
-
-/// Whether `text` is the pattern, where `*` is any text (`/` too) and the rest is itself.
-pub fn glob(pattern: &str, text: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = text.strip_prefix(first) else {
-        return false;
-    };
-    let Some(last) = parts.next_back() else {
-        return rest.is_empty(); // no `*` at all
-    };
-    for part in parts {
-        let Some(found) = rest.find(part) else {
-            return false;
-        };
-        rest = &rest[found + part.len()..];
-    }
-    rest.ends_with(last)
 }
 
 /// After a claim is answered for: records which secrets and registry logins went to the runner.
@@ -250,7 +223,8 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
     };
     let mut values = Vec::new();
     if !run.job.is_empty() {
-        let pipeline: Pipeline = serde_json::from_str(&run.job)?;
+        // The steps of the job and no others, so that the two count alike.
+        let pipeline = queue::job_pipeline(&app.store, access, run_id, &run.job).await?;
         let asking = For {
             project_id: run.project_id,
             kind: &run.kind,
@@ -265,12 +239,12 @@ pub async fn masker(app: &App, access: &Access, run_id: i64) -> anyhow::Result<A
         let logins = registries::held(app, access, &asking).await?;
         for step in &pipeline.steps {
             let resolved = resolve(app, access, &asking, &step.secrets, &mut taken).await?;
-            values.extend(resolved.given.into_iter().map(|secret| secret.value));
             if step.uses.is_empty()
                 && let Ok(Some((_, login))) = registries::signed(app, &logins, &step.image)
             {
                 values.push(login.password);
             }
+            values.extend(resolved.given.into_iter().map(|secret| secret.value));
         }
     }
     // ponytail: the clone token of before the restart is not known here. The runner masks it.

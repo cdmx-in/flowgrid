@@ -95,8 +95,9 @@ Nothing else asks. The token store, the limits and the OpenAPI document are in
    A step also gets the secrets it lists.
 6. Output is masked in the runner, sent in small batches, masked again and appended to a log
    file by the server, and pushed to open browsers over SSE.
-7. Paths listed under `artifacts:` are packed into one archive. The runner computes its
-   SHA-256 and uploads it. The server checks the digest and stores the file.
+7. After a step that lists `artifacts:`, the runner packs those paths into one archive (a
+   `.tar.gz` for that step), in a container that only reads the workspace. It computes the
+   SHA-256 and uploads it. The server checks the digest, reads through the archive and stores it.
 8. The runner reports the result and removes what it created. The server sets the commit status.
 
 If the pipeline has `deploy:` entries and the build succeeded, then for each entry, in order:
@@ -327,7 +328,7 @@ One directory on the server holds everything:
 |---|---|
 | `/data/flowgrid.db` | SQLite: users, sessions, tokens, projects (and where each one's code comes from), members, forge connections and last-seen refs, secrets and registry logins (encrypted), runners, runs, steps, notification channels, the Jenkins importer's findings, the audit log (`audit_entries`, `audit_changes`, `audit_chain`) and the event log (`events`). One migration, `migrations/0001_init.sql`; every table, key and rule is in [DATABASE.md](DATABASE.md) |
 | `/data/logs/` | One append-only file per step. Log shipping reads them and never changes them |
-| `/data/artifacts/` | One opaque archive per upload, never unpacked on the server |
+| `/data/artifacts/` | One `.tar.gz` for each step that kept files, named by its row. Read through on arrival, never unpacked on the server |
 | `/data/master.key` | Only if no key was supplied from outside |
 
 On a runner host: its credential file, cache volumes or directories (safe to delete), and
@@ -337,8 +338,10 @@ Backup is a consistent SQLite snapshot plus the directories. The key is left out
 
 Retention: runs older than the configured age are pruned with their logs and artifacts,
 **except** the artifacts of the last five successful deploys of each environment. One global
-setting in v0.1, per-project settings and pinned runs in v0.2. Each log line is stored with
-its timestamp from the start, so the format does not have to change later.
+setting in v0.1, per-project settings and pinned runs in v0.2. Kept files have their own age
+(`--artifact-days`, 30) and are removed by the hour, and a project past `--artifact-project-mb`
+loses its oldest. Each log line is stored with its timestamp from the start, so the format does not
+have to change later.
 ## Log shipping
 
 An optional task inside the server sends three kinds of document to OpenSearch: step logs, audit
