@@ -1686,8 +1686,10 @@ mod tests {
         assert_ne!(name("branch main"), name("tag main"));
         assert_eq!(name("branch main"), name("branch main"));
 
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/test-data/caches-{}", std::process::id()));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "target/test-data/cache-volumes-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(dir.join("caches"))?;
         // One of an earlier version, never noted, then `old-0` the longest unused. One of
         // project 71, which is not project 7.
