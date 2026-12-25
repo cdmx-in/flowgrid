@@ -211,7 +211,9 @@ the disk size cannot be read (the series is absent).
 **The Health page** (admins, in the menu between Runners and Settings) shows the verdict
 (healthy, degraded with reasons, not ready), the queue, runs of the last 24 hours and 7 days
 with success rate and median and 95th-percentile duration, runners, polling, the server and its
-disk, and the counters for failed logins. Each thing that is wrong has a "what to do" line. It
+disk, and the counters for failed logins. Each thing that is wrong has a "what to do" line.
+A server on which no runner can take a build is degraded: none registered or online, or those
+online only run security checks, are paused or serve no project. It
 refreshes every 10 seconds while the tab is visible, and keeps the last numbers with a "Stale"
 mark if a refresh fails. Run counts are read from the `runs_finished` index alone, which holds
 every run of the week; durations come from the 5,000 newest finished runs of it, and

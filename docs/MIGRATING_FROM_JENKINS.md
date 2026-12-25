@@ -451,10 +451,13 @@ $ echo $?
    values.
 4. Run the first build of each project.
 5. Compare the result with the last Jenkins build of the same job.
-6. Switch the SCM trigger: connect the repository under Admin > Integrations > GitHub so that Flowgrid polls
-   it, and stop the Jenkins hook.
-7. Disable the Jenkins job. Keep Jenkins read-only for as long as its build history matters:
-   history is not migrated.
+6. Keep the Jenkins trigger on: an imported project builds only when someone presses Run now, never
+   on a push. For builds on push, commit the pipeline to the repository as `.flowgrid.yml` and connect
+   the repository under Admin > Integrations, GitHub or Bitbucket. That makes a new project, which
+   reads the pipeline from the repository and needs its secrets too. Stop the Jenkins hook once a push
+   has built there.
+7. Disable the Jenkins job once Flowgrid does what it did. Keep Jenkins read-only for as long as its
+   build history matters: history is not migrated.
 
 ## Limits
 

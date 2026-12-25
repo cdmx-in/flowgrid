@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  BAR_WIDTH, SLOT, change, count, dayLabel, deriveStatus, diskFree, formatBytes, formatDuration,
+  BAR_WIDTH, SLOT, change, count, dayLabel, canBuild, deriveStatus, diskFree, formatBytes, formatDuration,
   hourLabel, niceMax, percent, relativeTime, stackBars, staleAfter, staleness, successRate, untilTime,
 } from "../src/stats.ts";
 
@@ -140,13 +140,13 @@ test("a healthy server has no reasons", () => {
   assert.deepEqual(deriveStatus(healthy()), { level: "ok", reasons: [] });
 });
 
-test("a new installation is fine, and says what to do next", () => {
+test("a new installation warns that nothing can build, and says where to go", () => {
   const s = healthy();
   s.runners.online = 0;
   s.forges = [{ ...s.forges[0], connected: false }];
-  const status = deriveStatus(s);
-  assert.equal(status.level, "ok");
-  assert.deepEqual(status.reasons.map((r) => [r.id, r.severity]), [["no-runner", "info"]]);
+  const status = deriveStatus(s, []);
+  assert.equal(status.level, "degraded");
+  assert.deepEqual(status.reasons.map((r) => [r.id, r.severity, r.to]), [["no-runner", "warn", "/mgmt/runners"]]);
   // But with runs waiting, it is not.
   s.queue.queued = 3;
   assert.deepEqual(deriveStatus(s).reasons.map((r) => [r.id, r.severity]), [["no-runner", "bad"]]);
@@ -175,6 +175,27 @@ test("no runner online", () => {
   s.queue.queued = 1;
   assert.equal(deriveStatus(s).reasons[0].severity, "bad");
   assert.equal(deriveStatus(s).reasons[0].to, "/mgmt/runners");
+});
+
+test("runners online that cannot build", () => {
+  const builder = { status: "online", pool: "build", restricted: false, projects: [] };
+  for (const [other, can] of [
+    [{}, true],
+    [{ restricted: true, projects: [1] }, true],
+    [{ pool: "security" }, false],
+    [{ status: "online, paused" }, false],
+    [{ status: "offline" }, false],
+    [{ restricted: true }, false],
+  ]) assert.equal(canBuild([{ ...builder, ...other }]), can, JSON.stringify(other));
+  // Only security checks: the numbers look well, and nothing can build.
+  const gate = [{ ...builder, pool: "security" }];
+  const status = deriveStatus(healthy(), gate);
+  assert.equal(status.level, "degraded");
+  assert.deepEqual(status.reasons.map((r) => [r.id, r.severity, r.to]), [["no-builder", "warn", "/mgmt/runners"]]);
+  const s = healthy();
+  s.queue.queued = 1;
+  assert.equal(deriveStatus(s, gate).reasons[0].severity, "bad");
+  assert.deepEqual(deriveStatus(healthy(), [...gate, builder]).reasons, []);
 });
 
 test("some runners gone, some outdated", () => {

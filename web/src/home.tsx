@@ -8,7 +8,7 @@ import { asRole, ROLES, roleName, summary } from "./roles";
 import { Empty, go, Link, Title, useAction, useData } from "./ui";
 import { formatDuration } from "./time";
 import { Time, useTimePrefs } from "./timeview";
-import { ADMIN_PORTAL, Failed, Mark, Section, Skel, useTick } from "./userui";
+import { ADMIN_PORTAL, BuilderCheck, Failed, Mark, Section, Skel, useTick } from "./userui";
 
 type Card = HomeData["projects"][number];
 
@@ -67,13 +67,13 @@ function Tiles({ data }: { data: HomeData }) {
   );
 }
 
-function Attention({ data, now }: { data: HomeData; now: number }) {
+function Attention({ data, now, admin }: { data: HomeData; now: number; admin: boolean }) {
   const items = data.attention;
+  const clear = items.length === 0 && <p className="u-ok"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.500" /></svg>Nothing needs your attention.</p>;
   return (
     <Section id="attention" title="Needs attention" aside={data.attention_total > 0 && <span className="badge bad" aria-label={`${data.attention_total} in all`}>{data.attention_total}</span>}>
-      {items.length === 0 ? (
-        <p className="u-ok"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.500" /></svg>Nothing needs your attention.</p>
-      ) : (
+      {admin ? <BuilderCheck clear={clear} /> : clear}
+      {items.length > 0 && (
         <ul className="ulist">
           {items.map((a) => (
             <li key={`${a.kind}-${a.run_id}`} className="ucard urow">
@@ -197,7 +197,7 @@ export function Home({ me }: { me: Me }) {
           ) : (
             <>
               <Tiles data={data} />
-              <Attention data={data} now={now} />
+              <Attention data={data} now={now} admin={me.admin} />
               <Active data={data} now={now} />
               <Section id="projects" title={me.admin ? "All projects" : "My projects"}
                 aside={<Link to="/projects">All projects as a list</Link>}>
