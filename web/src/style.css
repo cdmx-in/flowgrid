@@ -340,10 +340,17 @@ summary::-webkit-details-marker { display: none; }
 .step summary::before, .card summary::before { content: ""; flex: none; border: solid var(--muted); border-width: 0 2px 2px 0; width: 0.5rem; height: 0.5rem; transform: rotate(-45deg); transition: transform var(--ease); }
 .step[open] summary::before, .card[open] summary::before { transform: rotate(45deg); }
 .step h2 { margin: 0; flex: 1 1 8rem; min-width: 0; font-size: var(--text-lg); overflow-wrap: anywhere; }
+/* Closed steps read as one list. */
+.step:not([open]) { margin-bottom: var(--space-2); }
+/* The log's buttons are part of the log, not a second heading. */
+.step .tools { background: var(--log-bg); border-top: 1px solid var(--line); padding: var(--space-1) var(--space-2) 0; font-size: var(--text-sm); }
+.step .tools ~ .log { border-top: 0; padding-top: var(--space-1); }
+.step .took { min-width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
 /* On a phone the name, the state and the exit code are one row, and the log's buttons the next. */
 @media (max-width: 40rem) {
   .step summary { gap: var(--space-2); padding-inline: var(--space-3); }
   .step h2 { flex-basis: 5rem; }
+  .step .took { min-width: 0; }
 }
 .tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: end; padding: 0 var(--space-3) var(--space-2); }
 .log { margin: 0; background: var(--log-bg); border-top: 1px solid var(--line); padding: var(--space-3) 0; max-height: 65vh; overflow: auto; line-height: 1.55; tab-size: 4; }
@@ -679,8 +686,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dates { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .dates input { width: auto; }
 .dt { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); }
-.dt th, .dt td { padding: var(--space-1) var(--space-3); text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: break-word; }
-.dt td { height: 2.25rem; }
+.dt th, .dt td { padding: var(--space-2) var(--space-3); text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: break-word; }
+.dt td { height: 2.75rem; }
 /* A column is as wide as what is in it; the growing ones share what is left. */
 .dt :is(th, td):not(.grow, .sel, .act) { width: 1%; white-space: nowrap; }
 /* Labels in a narrow column wrap between one another, never inside a name. */
@@ -689,7 +696,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt .one-line { display: block; flex: 1; contain: inline-size; width: 100%; min-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A person is two short lines beside an avatar, in the height of one row. */
 .dt .who-text { line-height: 1.2; }
-.dt td:has(.who) { padding-block: var(--space-0); }
+.dt td:has(.who) { padding-block: var(--space-1); }
 .dt td .inline { flex-wrap: nowrap; }
 .dt thead th { position: sticky; top: 3.5rem; z-index: 1; }
 .dt th { height: 2.25rem; background: var(--raised); color: var(--muted); font-weight: 500; font-size: var(--text-sm); white-space: nowrap; }

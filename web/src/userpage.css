@@ -45,7 +45,6 @@
 .utab-log .c-from { width: 16rem; }
 .utab-log .al-table thead th { padding: var(--space-1) var(--space-3); }
 .utab-log .al .al-sort { min-height: 1.75rem; }
-.utab-log .al-day th { padding: var(--space-1) var(--space-3); }
 .utab-log .al-badge { width: 1.5rem; height: 1.5rem; }
 .utab-log .al-action { align-items: center; gap: var(--space-2); }
 @container al (min-width: 52.01rem) {

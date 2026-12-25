@@ -3,8 +3,9 @@ import type { Run, Spread, Timing } from "./api";
 import { Chip, Usage } from "./entity-ui";
 import { Explain } from "./explain";
 import { Icon } from "./icons";
+import { reveal } from "./run";
 import { formatDuration } from "./time";
-import { Alert, useData } from "./ui";
+import { Alert } from "./ui";
 
 export const took = (seconds: number | null) => (seconds === null ? "not measured" : formatDuration(seconds));
 
@@ -24,9 +25,9 @@ function Fact({ label, of, note }: { label: string; of: Spread; note?: string })
   );
 }
 
-export function TimingPanel({ run }: { run: Run }) {
-  const { data, error } = useData<Timing>(`/runs/${run.id}/timing`, run.live ? 5000 : 0);
+export function TimingPanel({ run, data, error }: { run: Run; data?: Timing; error: string }) {
   if (!data) return <Alert>{error}</Alert>;
+  const named = (idx: number, stored: string) => run.steps.find((s) => s.idx === idx)?.name ?? stored;
   const runs = data.baseline_runs;
   const slow = data.total.slower || data.queue.slower || data.steps.some((s) => s.slower);
   return (
@@ -45,9 +46,9 @@ export function TimingPanel({ run }: { run: Run }) {
           <ul className="timing-steps" aria-label="Time of each step">
             {data.steps.map((s) => (
               <li key={s.idx}>
-                <span className="timing-name"><a href={`#step-${s.idx}`}>{s.name}</a><Slower of={s} /></span>
+                <span className="timing-name"><a href={`#step-${s.idx}`} onClick={() => reveal(s.idx)}>{named(s.idx, s.name)}</a><Slower of={s} /></span>
                 <strong>{took(s.seconds)}</strong>
-                <Usage used={s.share ?? 0} of={100} label={`${s.name}: ${s.share === null ? "share not measured" : `${s.share}% of the run`}`} />
+                <Usage used={s.share ?? 0} of={100} label={`${named(s.idx, s.name)}: ${s.share === null ? "share not measured" : `${s.share}% of the run`}`} />
                 <span className="muted">{s.share === null ? "" : `${s.share}% of the run. `}</span>
                 <Usual of={s} />
               </li>

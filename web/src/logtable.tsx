@@ -9,7 +9,7 @@ import {
   EMPTY, SIZES, anyFilter, isNumbered, pageCount, pageItems, parseFilters, showing, toApiQuery, toSearch, words,
   type Filters, type LogRow, type Paged,
 } from "./auditlib";
-import { dayLabel, presetRange } from "./auditTime";
+import { presetRange } from "./auditTime";
 import { Badge, Menu, Pill, Sentence, When, Who, Avatar, breakable, moveTo, useNow, useSearch } from "./logbits";
 import { Toolbar, actorKey, type Facets, type Features } from "./logfilters";
 import { EntryDialog, type Chain } from "./entrydialog";
@@ -159,15 +159,6 @@ export function LogTable(props: LogTableProps) {
   };
 
   const pick = (key: "actor" | "target" | "project", value: string) => set({ ...f, [key]: value, page: 1, cursor: "", dir: "next" });
-  const groups = useMemo(() => {
-    const out: { key: string; label: string; rows: LogRow[] }[] = [];
-    for (const r of rows) {
-      const label = dayLabel(r.at, now);
-      const last = out[out.length - 1];
-      if (last && last.label === label) last.rows.push(r); else out.push({ key: `${label}-${r.id}`, label, rows: [r] });
-    }
-    return out;
-  }, [rows, now]);
 
   const empty = !loading && !error && rows.length === 0;
   const filtered = !embed && anyFilter(f);
@@ -233,15 +224,12 @@ export function LogTable(props: LogTableProps) {
               {Array.from({ length: Math.min(f.size, 8) }, (_, i) => <tr key={i}><td colSpan={columns.length}><span className="al-bar" /></td></tr>)}
             </tbody>
           )}
-          {groups.map((g) => (
-            <tbody key={g.key}>
-              <tr className="al-day"><th scope="rowgroup" colSpan={columns.length}>{g.label}</th></tr>
-              {g.rows.map((r) => (
-                <Row key={r.id} row={r} cols={columns} labels={labels} me={me.id} now={now} selected={r.id === openId}
-                  onOpen={() => open(r.id)} onPick={features.views && !embed ? pick : undefined} noun={noun} />
-              ))}
-            </tbody>
-          ))}
+          <tbody>
+            {rows.map((r) => (
+              <Row key={r.id} row={r} cols={columns} labels={labels} me={me.id} now={now} selected={r.id === openId}
+                onOpen={() => open(r.id)} onPick={features.views && !embed ? pick : undefined} noun={noun} />
+            ))}
+          </tbody>
         </table>
       )}
 

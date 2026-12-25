@@ -156,19 +156,18 @@
 .al .al-sort:hover:enabled { background: none; color: var(--ink); }
 .al-sort .ico { width: 0.85rem; height: 0.85rem; }
 .al-when-abs { white-space: nowrap; }
-.al-table td { padding: var(--space-1) var(--space-3); vertical-align: middle; border-bottom: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere; }
+.al-table td { padding: var(--space-2) var(--space-3); vertical-align: middle; border-bottom: 1px solid var(--line); min-width: 0; overflow-wrap: anywhere; }
 .al-compact .al-badge { width: 1.5rem; height: 1.5rem; }
 .al-compact :is(.al-avatar, .avatar) { width: 1.5rem; height: 1.5rem; font-size: var(--text-xs); }
 .al-compact .al-when-rel, .al-compact .al-hint, .al-compact .al-who-sub { display: none; }
 .al-table tbody:last-child tr:last-child td { border-bottom: 0; }
-.al-day th { text-align: left; padding: var(--space-2) var(--space-4); background: color-mix(in srgb, var(--bg) 70%, var(--surface)); color: var(--muted); font-size: var(--text-sm); font-weight: 600; border-bottom: 1px solid var(--line); font-family: var(--sans); }
 .al-row { cursor: pointer; }
 .al-row td:first-child { border-left: 3px solid var(--tone, var(--line)); }
 .al-row:hover td, .al-row.is-open td { background: var(--raised); }
 .al-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .al-row:focus-visible td { background: var(--raised); }
 .al-table { table-layout: fixed; }
-.c-time { width: 11.2rem; } .c-actor { width: 11rem; } .c-target { width: 11rem; } .c-outcome { width: 7.2rem; } .c-project { width: 8.5rem; } .c-from { width: 7.6rem; }
+.c-time { width: 11.2rem; } .c-actor { width: 11rem; } .c-target { width: 11rem; } .c-outcome { width: 7.2rem; } .c-project { width: 8.5rem; } .c-from { width: 9.5rem; }
 .al-when { display: grid; gap: var(--space-0); }
 .al-when-abs { color: var(--ink); font-variant-numeric: tabular-nums; }
 .al-when-rel { font-size: var(--text-sm); }
@@ -308,10 +307,9 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
 
 /* The table needs room: where its page is narrower than that, whatever the screen, a row is a card. */
 @container al (max-width: 52rem) {
-  .al-table, .al-table tbody, .al-table tr, .al-table td, .al-table .al-day th { display: block; }
+  .al-table, .al-table tbody, .al-table tr, .al-table td { display: block; }
   .al-table { border: 0; background: none; }
   .al-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .al-day th { border: 0; background: none; padding: var(--space-3) var(--space-1) var(--space-1); }
   .al-row { margin: 0 0 var(--space-2); padding: var(--space-3) var(--space-3); border: 1px solid var(--line); border-left: 4px solid var(--tone, var(--line)); border-radius: var(--radius-md); background: var(--surface); }
   .al-row td, .al-row td:first-child { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr); gap: var(--space-2); padding: var(--space-1) 0; border: 0; width: auto; }
   .al-row td::before { content: attr(data-label); color: var(--muted); font-size: var(--text-xs); padding-top: var(--space-0); }

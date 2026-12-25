@@ -14,3 +14,4 @@ export { GrantsDialog, LoginDialog, registryName } from "../src/registries";
 export { ScopeDialog, widens } from "../src/runners";
 export { ProjectTabs } from "../src/activity";
 export { SessionList } from "../src/sessions";
+export { titled } from "../src/run";
