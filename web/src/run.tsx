@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, ApiError, type Run, type State, type Step } from "./api";
-import { Pill } from "./art";
+import { api, ApiError, type Run, type State, type Step, type Timing } from "./api";
+import { Pill, sentence } from "./art";
 import { failureChip } from "./catalog";
 import { ConfirmDialog } from "./dialog";
 import { CancelButton } from "./jobs";
@@ -11,9 +11,24 @@ import { useRemember } from "./entities";
 import { bytes } from "./format";
 import { Icon } from "./icons";
 import { stageHeadings } from "./steps";
+import { formatDuration } from "./time";
 import { RunAgain, RunFindings } from "./security";
 import { TimingPanel } from "./timing";
-import { Alert, EntityLink, Loading, nth, Title, useAction } from "./ui";
+import { Alert, EntityLink, Loading, nth, Title, useAction, useData } from "./ui";
+
+/** The built-in steps are stored in lower case: every run's checkout and all of a security check's. A repository's own names stay as written. */
+export const titled = (run: Run): Run => ({
+  ...run,
+  steps: run.steps.map((s) => (run.gate || (s.idx === 0 && s.name === "checkout") ? { ...s, name: sentence(s.name) } : s)),
+});
+
+const FAILED: State[] = ["failure", "timed_out", "lost"];
+
+/** Opens a step's log, for a link that leads to it. */
+export const reveal = (idx: number) => {
+  const step = document.getElementById(`step-${idx}`);
+  if (step instanceof HTMLDetailsElement) step.open = true;
+};
 
 /** The run and its logs, kept live over the event stream while the run is. */
 function useRun(id: string) {
@@ -47,7 +62,7 @@ function useRun(id: string) {
         const got = await api<Run>(`/runs/${id}` + (offsets ? `?offsets=${offsets}` : ""));
         if (stopped) return;
         offsets = got.offsets;
-        setRun(got);
+        setRun(titled(got));
         setError("");
         got.steps.forEach((s, i) => {
           add(i, s.log);
@@ -97,7 +112,9 @@ const LogBlock = memo(({ text, start, lines }: Block) => {
   );
 });
 
-function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; blocks: Block[]; cut: number; live: boolean }) {
+interface LogProps { runId: string; step: Step; blocks: Block[]; cut: number; live: boolean; gate: boolean; seconds: number | null }
+
+function Log({ runId, step, blocks, cut, live, gate, seconds }: LogProps) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const [wrap, setWrap] = useState(() => globalThis.matchMedia?.("(max-width: 40rem)").matches ?? false);
@@ -107,13 +124,20 @@ function Log({ runId, step, blocks, cut, live }: { runId: string; step: Step; bl
     if (el && live && follow.current) el.scrollTop = el.scrollHeight;
   }, [blocks, live]);
   const running = step.state === "running";
+  // Closed unless there is something to watch or to mend. It never closes under someone reading it.
+  const wanted = running || FAILED.includes(step.state);
+  const [open, setOpen] = useState(() => wanted || globalThis.location?.hash === `#step-${step.idx}`);
+  useEffect(() => { if (wanted) setOpen(true); }, [wanted]);
+  // Every security check step continues on failure: saying so on each tells nothing.
+  const chip = gate ? "" : failureChip(step.on_failure);
   return (
-    <details className={"step s-" + step.state} id={`step-${step.idx}`} open>
+    <details className={"step s-" + step.state} id={`step-${step.idx}`} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
         <h2>{step.name}</h2>
         <Pill state={step.state} />
-        {failureChip(step.on_failure) && <Chip icon="skip">{failureChip(step.on_failure)}</Chip>}
-        {step.exit_code !== null && <span className="muted">Exit {step.exit_code}</span>}
+        {chip && <Chip icon="skip">{chip}</Chip>}
+        {!!step.exit_code && <span className="muted">Exit {step.exit_code}</span>}
+        {seconds !== null && <span className="muted took">{formatDuration(seconds)}</span>}
       </summary>
       {blocks.length > 0 && (
         <div className="tools">
@@ -212,6 +236,7 @@ export function RunPage({ id }: { id: string }) {
   // The title and the breadcrumbs say "Run #7 of api-server", not 3.
   useRemember("project", run?.project_id, run?.project);
   useRemember("run", id, run && `Run #${run.number}`, run && { type: "project", id: run.project_id });
+  const timing = useData<Timing>(`/runs/${id}/timing`, run?.live ? 5000 : 0);
   if (!run) return <Loading error={error} status={status} />;
   const headings = stageHeadings(run.steps.map((s) => s.stage));
   return (
@@ -234,7 +259,7 @@ export function RunPage({ id }: { id: string }) {
         <ol className="race" aria-label="Steps">
           {run.steps.map((s, i) => (
             <li key={s.idx} style={nth(i)} className={"s-" + s.state}>
-              <a href={`#step-${s.idx}`}>
+              <a href={`#step-${s.idx}`} onClick={() => reveal(s.idx)}>
                 <strong>{s.name}</strong>
                 <Pill state={s.state} />
               </a>
@@ -243,15 +268,16 @@ export function RunPage({ id }: { id: string }) {
         </ol>
       )}
       {run.gate && <RunFindings key={run.id} run={run} />}
-      {run.ai && !run.gate && ["failure", "timed_out", "lost"].includes(run.state) && (
+      {run.ai && !run.gate && FAILED.includes(run.state) && (
         <Explain key={run.id} runId={run.id} about="failure" label="Why did it fail?" />
       )}
       <Files run={run} done={refresh} />
-      <TimingPanel run={run} />
+      <TimingPanel run={run} data={timing.data} error={timing.error} />
       {run.steps.map((s, i) => (
         <Fragment key={s.idx}>
           {headings[i] && <h2>{headings[i]}</h2>}
-          <Log runId={id} step={s} blocks={logs[i] ?? []} cut={cut[i] ?? 0} live={run.live} />
+          <Log runId={id} step={s} blocks={logs[i] ?? []} cut={cut[i] ?? 0} live={run.live} gate={!!run.gate}
+            seconds={timing.data?.steps.find((t) => t.idx === s.idx)?.seconds ?? null} />
         </Fragment>
       ))}
     </>

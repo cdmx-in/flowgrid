@@ -129,14 +129,3 @@ test("what the presets mean, and the checks of a custom range", () => {
   assert.match(validateRange(NaN, 5), /not a time/);
 });
 
-test("the day a row belongs to", async () => {
-  const { dayLabel } = await import("../src/auditTime.ts");
-  const now = utc(2026, 12, 22, 20, 0);
-  assert.equal(dayLabel(utc(2026, 12, 22, 1, 0), now, "UTC"), "Today");
-  assert.equal(dayLabel(utc(2026, 12, 21, 23, 59), now, "UTC"), "Yesterday");
-  assert.equal(dayLabel(utc(2026, 12, 20, 12, 0), now, "UTC"), "Sun, 20 Dec 2026");
-  // The same instant is another day for someone else.
-  assert.equal(dayLabel(utc(2026, 12, 22, 20, 0), utc(2026, 12, 22, 20, 0), "Asia/Kolkata"), "Today");
-  assert.equal(dayLabel(utc(2026, 12, 22, 20, 0), utc(2026, 12, 22, 20, 0) + 31 * 3600, "Asia/Kolkata"), "Yesterday");
-  assert.equal(dayLabel(NaN, now), "Unknown time");
-});

@@ -24,7 +24,6 @@ export interface TimeOpts {
   locale?: string;
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const UNKNOWN = "Unknown time";
 
 const clocks = new Map<string, Intl.DateTimeFormat>();
@@ -58,7 +57,6 @@ export function wall(secs: number, zone?: string): Wall | null {
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
-const dateText = (w: Wall) => `${w.day} ${MONTHS[w.month - 1]} ${w.year}`;
 
 /** 0 is "12 AM" and 12 is "12 PM". */
 export function twelve(hour: number): { hour: number; ampm: "AM" | "PM" } {
@@ -209,14 +207,3 @@ export function validateRange(from: number | undefined, to: number | undefined):
   return null;
 }
 
-/** "Today", "Yesterday", or "Mon, 21 Dec 2026": the day of `secs` as the reader names it. */
-export function dayLabel(secs: number, now: number, zone?: string): string {
-  const w = wall(secs, zone), n = wall(now, zone);
-  if (!w || !n) return UNKNOWN;
-  const key = (x: Wall) => x.year * 10000 + x.month * 100 + x.day;
-  if (key(w) === key(n)) return "Today";
-  const y = wall(now - 86400, zone);
-  if (y && key(w) === key(y)) return "Yesterday";
-  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay()];
-  return `${day}, ${dateText(w)}`;
-}
