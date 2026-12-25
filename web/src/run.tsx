@@ -251,7 +251,7 @@ export function RunPage({ id }: { id: string }) {
         {run.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>}
         {run.cancelling && <span>Cancelling…</span>}
         <span>{sentence(run.trigger)}</span>
-        <span>{run.started_at === null ? "Created" : "Started"} <When at={began(run)} /></span>
+        <span>{run.started_at === null && "Created "}<When at={began(run)} /></span>
         {run.commit && <span>Commit <code title={run.commit}>{run.commit.slice(0, 10)}</code></span>}
         {run.author && <span>By {run.author}</span>}
       </p>

@@ -64,7 +64,6 @@ function Profile({ me }: { me: Me }) {
             <dt>Email</dt><dd>{me.email}</dd>
             <dt>Role</dt><dd>{me.admin ? "Instance administrator" : "Member"}
               <small className="muted"> {me.admin ? "Admin in every project." : "Your role in each project is under Your access."}</small></dd>
-            <dt>Instance admin</dt><dd>{me.admin ? "Yes" : "No"}</dd>
             <dt>How you sign in</dt><dd>{signInLabel(me)}</dd>
           </dl>
         </div>

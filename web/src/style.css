@@ -280,6 +280,9 @@ main { display: block; min-width: 0; max-width: 92rem; margin-inline: auto; padd
   color: var(--ink); text-decoration: none; position: relative; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-md); line-height: 1.45;
 }
 .row > * { min-width: 0; }
+/* "Run 12" is short: no room for a name's column beside it. */
+.row.run { grid-template-columns: 5.5rem minmax(0, 1fr) auto; }
+.row.run .ent-chip { vertical-align: middle; margin-right: var(--space-1); }
 .row strong { font-weight: 600; color: var(--bright); }
 a.row { transition: border-color var(--ease), background-color var(--ease), box-shadow var(--ease); }
 a.row:hover, a.row:focus-visible { border-color: var(--line-strong); background: var(--raised); box-shadow: var(--shadow-2); }
@@ -459,7 +462,7 @@ summary::-webkit-details-marker { display: none; }
   .crumbs li:nth-last-child(-n + 2) { display: flex; }
   .crumbs li:nth-last-child(2)::before { display: none; }
   .crumbs li > * { max-width: 100%; }
-  .row, .runner, .repo { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
+  .row, .row.run, .runner, .repo { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
   .row > .sub, .row > .clip { grid-column: 1 / -1; grid-row: 2; }
   .runner .actions { grid-column: 1 / -1; justify-content: start; }
   .repo input { grid-column: 1 / -1; grid-row: 2; }

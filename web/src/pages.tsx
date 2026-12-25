@@ -109,7 +109,7 @@ export function ProjectPage({ me, id, activity }: { me: Me; id: string; activity
         <ul className="rows">
           {p.runs.map((r, i) => (
             <li key={r.id} style={nth(i)}>
-              <Link to={`/runs/${r.id}`} className="row">
+              <Link to={`/runs/${r.id}`} className="row run">
                 <strong>Run {r.number}</strong>
                 <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || sentence(r.trigger)}<span className="muted">
                   {r.message && ` · ${r.trigger}`} · <Time at={began(r)} relative />

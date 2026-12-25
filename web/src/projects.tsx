@@ -61,7 +61,7 @@ export function Projects({ me }: { me: Me }) {
       <Title aside={data.length > 0 && me.admin && <div className="actions">{add(" primary")}</div>}>Projects</Title>
       <Alert>{error}</Alert>
       <DataTable tableKey="my-projects" rows={data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} rowHref={(p) => `/projects/${p.id}`}
-        columns={projectColumns(labels, me.admin)} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]} noExport
+        columns={projectColumns(labels, me.admin).filter((c) => c.id !== "when" || data.some((p) => p.last_at != null))} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]} noExport
         emptyText={me.admin ? "Create one, or bring your jobs over from Jenkins." : "Ask an administrator to add you to one."}
         emptyAction={add("")} />
     </>
