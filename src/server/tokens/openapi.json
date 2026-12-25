@@ -266,7 +266,10 @@
                       "state": "success",
                       "trigger": "started by hand",
                       "message": "",
-                      "gate": ""
+                      "gate": "",
+                      "created_at": 1766400000,
+                      "started_at": 1766400005,
+                      "finished_at": 1766400065
                     }
                   ],
                   "role": "operator",
@@ -335,7 +338,10 @@
                     "state": "success",
                     "trigger": "started by hand",
                     "message": "",
-                    "gate": ""
+                    "gate": "",
+                    "created_at": 1766400000,
+                    "started_at": 1766400005,
+                    "finished_at": 1766400065
                   }
                 ]
               }
@@ -611,7 +617,9 @@
                   "offsets": "27,0",
                   "role": "operator",
                   "ai": false,
-                  "gate": ""
+                  "gate": "",
+                  "created_at": 1766400000,
+                  "started_at": 1766400005
                 }
               }
             }
@@ -1609,6 +1617,23 @@
               "security"
             ],
             "description": "Empty for a build; security for the server's own check"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix seconds"
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Null until a runner takes the run"
+          },
+          "finished_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1617,7 +1642,10 @@
           "state",
           "trigger",
           "message",
-          "gate"
+          "gate",
+          "created_at",
+          "started_at",
+          "finished_at"
         ],
         "additionalProperties": false
       },
@@ -2059,6 +2087,17 @@
               "security"
             ],
             "description": "Empty for a build; security for the server's own check"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix seconds"
+          },
+          "started_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Null until a runner takes the run"
           }
         },
         "required": [
@@ -2079,7 +2118,9 @@
           "offsets",
           "role",
           "ai",
-          "gate"
+          "gate",
+          "created_at",
+          "started_at"
         ],
         "additionalProperties": false
       },

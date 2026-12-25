@@ -367,6 +367,10 @@ pub struct RunRow {
     message: String,
     /// `''` for a build, `security` for the server's own check.
     gate: String,
+    /// Unix seconds, as are the two below.
+    created_at: i64,
+    started_at: Option<i64>,
+    finished_at: Option<i64>,
 }
 
 /// What started a run, in words.
@@ -448,6 +452,9 @@ pub async fn project(
             trigger: trigger(&r.kind, &r.ref_name),
             message: r.message,
             gate: r.gate,
+            created_at: r.created_at,
+            started_at: r.started_at,
+            finished_at: r.finished_at,
         })
         .collect();
     Ok(Json(Project {
@@ -515,6 +522,9 @@ pub async fn runs(
             trigger: trigger(&r.kind, &r.ref_name),
             message: r.message,
             gate: r.gate,
+            created_at: r.created_at,
+            started_at: r.started_at,
+            finished_at: r.finished_at,
         };
         (r.id, run)
     })
@@ -606,6 +616,9 @@ pub struct Run {
     ai: bool,
     /// `''` for a build, `security` for the server's own check.
     gate: String,
+    /// Unix seconds. `started_at` is `null` until a runner takes the run.
+    created_at: i64,
+    started_at: Option<i64>,
 }
 
 /// Changes when anything but log text changes, which tells the open page to reload.
@@ -709,6 +722,8 @@ pub async fn run(
     Ok(Json(Run {
         ai,
         gate: run.gate,
+        created_at: run.created_at,
+        started_at: run.started_at,
         id,
         number: run.number,
         trigger: trigger(&run.kind, &run.ref_name),
