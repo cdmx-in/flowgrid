@@ -56,6 +56,9 @@ export const actionTitle = (action: string) => { const [first = "", ...rest] = a
 
 // ---- Who, in words.
 
+/** How someone signed in, as it reads inside a line: "session", "SSO", "API token". */
+export const viaName = (via: string) => (via === "sso" ? "SSO" : via === "api_token" ? "API token" : via.replaceAll("_", " "));
+
 /** "You" for the reader, a name for another, "System" and "Runner build-01". */
 export function actorLabel(a: Pick<Actor, "kind" | "id" | "name">, me?: number | null): string {
   if (a.kind === "user" && a.id !== null && a.id === me) return "You";

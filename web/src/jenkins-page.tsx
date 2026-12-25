@@ -133,9 +133,9 @@ function JobsTable({ jobs, filters, setFilters, open, pick }: TableProps) {
   return (
     <section aria-label="Jobs">
       <div className="toolbar">
-        <label className="search">Search
-          <input type="search" value={filters.search} onChange={(e) => on("search")(e.target.value)} maxLength={100}
-            placeholder="Path, label, plugin, repository" />
+        <label className="search">
+          <input type="search" aria-label="Search" value={filters.search} onChange={(e) => on("search")(e.target.value)} maxLength={100}
+            placeholder="Search path, label, plugin, repository" />
         </label>
         <MigrateSelect multiple label="Conversion" value={filters.cls} onChange={on("cls")} options={options.cls} />
         <MigrateSelect multiple label="Type" value={filters.kind} onChange={on("kind")} options={options.kind} />
@@ -253,7 +253,7 @@ export function JenkinsPage({ me }: { me: Me }) {
   const remove = useAction();
   return (
     <div className="jenkins">
-      <Title>Migrate from Jenkins</Title>
+      <Title>Jenkins import</Title>
       {!list.data ? <Loading error={list.error} /> : open ? (
         <Wizard start={open} connections={list.data} reload={list.reload}
           leave={() => { setOpen(null); list.reload(); }} />

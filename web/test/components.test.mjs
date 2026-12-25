@@ -59,7 +59,8 @@ test("ConfirmDialog: a danger button, and a name to type", () => {
   assert.match(html, /Cancel/);
   assert.doesNotMatch(html, /<input/);
   html = draw(h(ConfirmDialog, { open: true, onClose() {}, onConfirm() {}, title: "Revoke", requireText: "builder-1", confirm: "Revoke", tone: "danger" }, "x"));
-  assert.match(html, /Type <strong>builder-1<\/strong> to confirm/);
+  // One span: a label is a grid, so loose words and the name would each get a line.
+  assert.match(html, /<span>Type <strong>builder-1<\/strong> to confirm<\/span>/);
   assert.match(html, /<input data-autofocus/);
   // Nothing typed yet: the button waits.
   assert.match(html, /class="danger solid" disabled=""/);

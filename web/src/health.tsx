@@ -282,7 +282,7 @@ export function Health() {
           </pattern>
         </defs>
       </svg>
-      <Title aside={<Updated fetched={fetched} stale={stale} />}>Health</Title>
+      <Title aside={<Updated fetched={fetched} stale={stale} />}>Overview</Title>
       {stale && <StaleNotice fetched={fetched} error={error} reload={reload} />}
       <Banner level={status.level} reasons={status.reasons} stale={stale} />
 
@@ -327,10 +327,7 @@ export function Health() {
       <div className="h-cards three">
         <Card title="Server">
           <dl className="h-facts">
-            <div><dt>Version</dt><dd>{server.version}</dd></div>
             <div><dt>Started</dt><dd><Time at={server.started_at} /></dd></div>
-            <div><dt>Uptime</dt><dd>{formatDuration(server.uptime_secs)}</dd></div>
-            <div><dt>Database file</dt><dd>{formatBytes(server.db_bytes)}<span className="muted">, log {formatBytes(server.wal_bytes)}</span></dd></div>
             <div><dt>Logs on disk</dt><dd>{server.log_bytes == null ? "Measuring" : formatBytes(server.log_bytes)}</dd></div>
             <div><dt>Data directory</dt><dd className="h-path"><code>{server.data_dir}</code></dd></div>
           </dl>

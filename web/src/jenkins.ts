@@ -87,11 +87,14 @@ export const flagLabel: Record<Flag, string> = {
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Words of a finding code that are not spelled like other words. */
+const spelled: Record<string, string> = { scm: "SCM", https: "HTTPS", github: "GitHub", dockerfile: "Dockerfile" };
+
 /** `unsupported_plugin:foo` is "Unsupported plugin: foo". */
 export function findingLabel(code: string): string {
   const [group, ...rest] = code.split(":");
   const arg = rest.join(":");
-  const words = sentence((group ?? "").replaceAll("_", " "));
+  const words = sentence((group ?? "").split("_").map((w) => spelled[w] ?? w).join(" "));
   return arg ? `${words}: ${arg}` : words;
 }
 

@@ -4,10 +4,14 @@ import { test } from "node:test";
 import {
   EMPTY, ICON_NAMES, actorLabel, auditNav, browserOf, chainState, chips, diffWithWords, fold,
   humanBytes, humanDuration, iconOf, isNumbered, lineDiff, listDiff, logRoute, outcomeTone, pageCount,
-  pageItems, parseFilters, resultCount, rowsOf, showing, toApiQuery, toSearch, toneOf, typedValue, without, wordDiff,
+  pageItems, parseFilters, resultCount, rowsOf, showing, toApiQuery, toSearch, toneOf, typedValue, viaName, without, wordDiff,
 } from "../src/auditlib.ts";
 
 const text = (spans) => spans.map((s) => s.text).join("");
+
+test("ways of signing in keep their own capitals", () => {
+  assert.deepEqual(["session", "sso", "api_token"].map(viaName), ["session", "SSO", "API token"]);
+});
 
 test("values are shown by their type", () => {
   assert.deepEqual(typedValue("bool", "true"), { kind: "bool", text: "On" });
