@@ -50,14 +50,14 @@ export const OUTCOME_TONE: Record<string, Tone> = { success: "success", denied: 
 export const OUTCOME_ICON: Record<string, string> = { success: "check_circle", denied: "ban", failed: "x_circle" };
 export const outcomeTone = (o: string): Tone => OUTCOME_TONE[o] ?? "neutral";
 export const sentenceCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const words = (s: string) => sentenceCase(s.replaceAll("_", " "));
+const CAPITALS: Record<string, string> = { api: "API", sso: "SSO" };
+/** A name from the server as it reads inside a line: "session", "SSO", "API token". */
+export const spelled = (s: string) => s.split("_").map((w) => CAPITALS[w] ?? w).join(" ");
+export const words = (s: string) => sentenceCase(spelled(s));
 /** An action's name as words, without its category: "auth.signed_in" is "Signed in", "jenkins.scan.started" is "Scan started". */
 export const actionTitle = (action: string) => { const [first = "", ...rest] = action.split("."); return words((rest.length ? rest.join(" ") : first).trim()); };
 
 // ---- Who, in words.
-
-/** How someone signed in, as it reads inside a line: "session", "SSO", "API token". */
-export const viaName = (via: string) => (via === "sso" ? "SSO" : via === "api_token" ? "API token" : via.replaceAll("_", " "));
 
 /** "You" for the reader, a name for another, "System" and "Runner build-01". */
 export function actorLabel(a: Pick<Actor, "kind" | "id" | "name">, me?: number | null): string {

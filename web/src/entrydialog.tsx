@@ -5,7 +5,7 @@ import { api } from "./api";
 import { Dialog, Drawer } from "./dialog";
 import { Icon } from "./icons";
 import {
-  actionTitle, browserOf, chainState, listDiff, parseStoredDiff, sentenceCase, typedValue, viaName, words,
+  actionTitle, browserOf, chainState, listDiff, parseStoredDiff, sentenceCase, typedValue, words,
   type Change, type LogRow,
 } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
@@ -170,7 +170,7 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
             <Fact label="Account now">{a.exists ? <>called {a.current}</> : <span className="al-deleted">deleted</span>}</Fact>
           )}
           {kind === "audit" && a.kind === "user" && <Fact label="Role at the time">{a.role ? <span className="al-role">{sentenceCase(a.role)}</span> : <span className="muted">Not recorded</span>}{a.is_admin ? <span className="muted"> · instance admin</span> : null}</Fact>}
-          {kind === "audit" && <Fact label="Signed in by">{a.via && a.via !== "none" ? sentenceCase(viaName(a.via)) : <span className="muted">Not signed in</span>}{a.credential_id !== null ? <span className="muted"> · credential {a.credential_id}</span> : null}</Fact>}
+          {kind === "audit" && <Fact label="Signed in by">{a.via && a.via !== "none" ? words(a.via) : <span className="muted">Not signed in</span>}{a.credential_id !== null ? <span className="muted"> · credential {a.credential_id}</span> : null}</Fact>}
           <Fact label="Address">{row.client_address ? <code>{row.client_address}</code> : <span className="muted">Kept only for sign-ins and refusals</span>}</Fact>
           {kind === "audit" && row.client_address && <Fact label="Browser">{agent ? <span className="al-moment"><strong>{agent}</strong><span className="muted wrap">{row.user_agent}</span></span> : <span className="muted">Not sent</span>}</Fact>}
           {a.kind === "user" && a.id !== null && see(`actor=user:${a.id}`) && <Fact label="Everything they did">{see(`actor=user:${a.id}`)}</Fact>}

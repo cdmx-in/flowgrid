@@ -3,7 +3,7 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { usePlaced } from "./menu";
-import { actorLabel, outcomeTone, sentenceCase, toneOf, viaName, type LogRow, type MessagePart } from "./auditlib";
+import { actorLabel, outcomeTone, sentenceCase, spelled, toneOf, type LogRow, type MessagePart } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
 import { Avatar as UserAvatar } from "./shell";
 
@@ -83,7 +83,7 @@ export function breakable(name: string): ReactNode {
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
   const a = row.actor;
   const label = actorLabel(a, me);
-  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${viaName(a.via)}` : "";
+  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${spelled(a.via)}` : "";
   // That a token did it, not the person at a keyboard, is never folded away: the compact table hides the rest.
   const token = a.via === "api_token";
   const detail = sentenceCase([a.kind === "user" ? a.role : "", token ? "" : via].filter(Boolean).join(" · "));
