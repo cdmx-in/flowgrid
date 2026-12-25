@@ -3,7 +3,7 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { usePlaced } from "./menu";
-import { actorLabel, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
+import { actorLabel, outcomeTone, sentenceCase, spelled, toneOf, type LogRow, type MessagePart } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
 import { Avatar as UserAvatar } from "./shell";
 
@@ -83,17 +83,17 @@ export function breakable(name: string): ReactNode {
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
   const a = row.actor;
   const label = actorLabel(a, me);
-  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : "";
+  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${spelled(a.via)}` : "";
   // That a token did it, not the person at a keyboard, is never folded away: the compact table hides the rest.
   const token = a.via === "api_token";
-  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", token ? "" : via].filter(Boolean).join(" · ");
+  const detail = sentenceCase([a.kind === "user" ? a.role : "", token ? "" : via].filter(Boolean).join(" · "));
   return (
     <span className="al-who">
       <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
       <span className="al-who-text">
         <span className="wrap al-who-name" title={label}>{breakable(label)}</span>
         {detail && <span className="muted al-who-sub">{detail}</span>}
-        {token && <span className="muted al-who-token">{via}</span>}
+        {token && <span className="muted al-who-token">{sentenceCase(via)}</span>}
       </span>
     </span>
   );
@@ -134,7 +134,7 @@ export function Sentence({ row, me, onPick, plain }: SentenceProps) {
 function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; row: LogRow; me: number | null; isActor: boolean; onPick?: SentenceProps["onPick"]; plain?: boolean }) {
   if (part.type === "text") return <>{part.text}</>;
   if (part.type === "value") {
-    if (part.kind === "role") return <span className="al-role">{part.text}</span>;
+    if (part.kind === "role") return <span className="al-role">{sentenceCase(part.text)}</span>;
     return <span className={`al-val al-val-${part.kind}`}>{part.text}</span>;
   }
   const you = isActor && row.actor.kind === "user" && row.actor.id === me && me !== null;

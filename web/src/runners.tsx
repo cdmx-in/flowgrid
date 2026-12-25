@@ -5,7 +5,7 @@ import { sentence } from "./art";
 import { type DataColumn, DataTable } from "./datatable";
 import { ConfirmDialog, Dialog } from "./dialog";
 import { useRemember } from "./entities";
-import { Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, Meta, type Tone, Usage, When } from "./entity-ui";
+import { Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, Meta, type Tone, Usage } from "./entity-ui";
 import { runnerStates } from "./format";
 import { Icon } from "./icons";
 import type { MenuEntry } from "./menu";
@@ -183,7 +183,6 @@ export function RunnerPage({ id }: { id: string }) {
         </>}
         summary={<>
           <Meta icon="clock">{runner.last_seen ? <>Last seen <Time at={runner.last_seen} relative /></> : "Never seen"}</Meta>
-          <Meta icon="gauge">{runner.in_use} of {runner.capacity} {runner.capacity === 1 ? "slot" : "slots"} in use</Meta>
           <Meta icon="hash" title="The protocol it speaks">Protocol {runner.protocol}</Meta>
         </>}
         actions={runner.revoked ? undefined : <>
@@ -193,14 +192,7 @@ export function RunnerPage({ id }: { id: string }) {
         </>} />
       {!revoke && action.error && <Alert>{action.error}</Alert>}
       <FactGrid fill>
-        <FactCard icon="wifi" tone={headTone(runner)} title="Status">
-          <FactList>
-            <Fact label="State"><StateChips runner={runner} /></Fact>
-            <Fact label="Last seen" none="Never connected">{runner.last_seen ? <When at={runner.last_seen} /> : null}</Fact>
-            <Fact label="Protocol">{runner.protocol}</Fact>
-          </FactList>
-        </FactCard>
-        <FactCard icon="gauge" tone="warn" title="Capacity">
+        {!runner.revoked && <FactCard icon="gauge" tone="warn" title="Capacity">
           <div className="ent-bar-row">
             <Usage used={runner.in_use} of={runner.capacity} label="Slots in use" tone="warn" />
             <div className="ent-bar-text"><span>In use</span><span>{runner.in_use} of {runner.capacity}</span></div>
@@ -209,7 +201,7 @@ export function RunnerPage({ id }: { id: string }) {
             <Fact label="Capacity">{`${runner.capacity} ${runner.capacity === 1 ? "slot" : "slots"}`}</Fact>
             <Fact label="Free" none="All slots are in use">{runner.capacity > runner.in_use ? `${runner.capacity - runner.in_use} ${runner.capacity - runner.in_use === 1 ? "slot" : "slots"}` : null}</Fact>
           </FactList>
-        </FactCard>
+        </FactCard>}
         <FactCard icon="folder" tone="accent" title="Scope">
           <FactList>
             <Fact label="Takes">{POOL[runner.pool]}</Fact>

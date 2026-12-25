@@ -19,6 +19,8 @@ test("finding codes read as sentences", () => {
   assert.equal(findingLabel("unsupported_plugin:foo"), "Unsupported plugin: foo");
   assert.equal(findingLabel("groovy_scripted"), "Groovy scripted");
   assert.equal(findingLabel("node_label:a:b"), "Node label: a:b");
+  assert.equal(findingLabel("scm_not_https"), "SCM not HTTPS");
+  assert.equal(findingLabel("github_webhook_trigger"), "GitHub webhook trigger");
   assert.equal(findingGroup("credentials_binding:string"), "credentials_binding");
   assert.equal(findingGroup("windows_batch"), "windows_batch");
 });

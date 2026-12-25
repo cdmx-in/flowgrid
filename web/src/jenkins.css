@@ -81,7 +81,7 @@
 .jenkins .stats.cols { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: var(--space-1) var(--space-5); }
 .jenkins .stats.compact { max-height: 14rem; overflow: auto; }
 .jenkins .bars { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-2); }
-.jenkins .bars li { display: grid; grid-template-columns: 1fr 3ch; gap: var(--space-1) var(--space-2); align-items: center; }
+.jenkins .bars li { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-2); align-items: center; }
 .jenkins .bars li progress { grid-column: 1 / -1; grid-row: 2; }
 .jenkins .bars b { text-align: right; font-variant-numeric: tabular-nums; }
 .jenkins .nodes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); max-height: 14rem; overflow: auto; }

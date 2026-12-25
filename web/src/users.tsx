@@ -348,9 +348,6 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
         </>}
         summary={<>
           {user.name && <Meta icon="mail" title="Email"><span className="wrap">{user.email}</span></Meta>}
-          <Meta icon="key" title="How they sign in">Signs in with {methods.join(", ")}</Meta>
-          <Meta icon="clock">{user.last_login_at ? <>Last sign-in <Time at={user.last_login_at} relative /></> : "Never signed in"}</Meta>
-          <Meta icon="calendar">{user.created_at ? <>Created <Time at={user.created_at} /></> : "Creation date not recorded"}</Meta>
         </>}
         actions={<>
           {user.disabled
@@ -368,31 +365,20 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
           <FactGrid fill>
             <FactCard icon="user" tone="accent" title="Account">
               <FactList>
-                <Fact label="Name" none="No name given">{user.name}</Fact>
-                <Fact label="Email">{user.email}</Fact>
                 <Fact label="Sign-in">{methods.map((m) => <Chip key={m} icon={m === "Password" ? "lock" : "plug"}>{m}</Chip>)}</Fact>
-                <Fact label="Status">
-                  <Chip tone={user.disabled ? "bad" : "ok"} icon={user.disabled ? "ban" : "check_circle"}>{user.disabled ? "Disabled" : "Active"}</Chip>
-                  {user.disabled && <span className="ent-sub">Cannot log in</span>}
-                </Fact>
+                <Fact label="Created" none="Not recorded">{user.created_at ? <When at={user.created_at} /> : null}</Fact>
+                <Fact label="Last sign-in" none="Never signed in">{user.last_login_at ? <When at={user.last_login_at} /> : null}</Fact>
+                <Fact label="Sessions" none="No open sessions">{user.sessions ? `${user.sessions} open` : ""}</Fact>
               </FactList>
             </FactCard>
             <FactCard icon="shield" tone="violet" title="Access">
               <FactList>
-                <Fact label="Role"><Chip tone={user.admin ? "violet" : "muted"} icon={user.admin ? "shield_check" : "user"}>{user.admin ? "Admin" : "Member"}</Chip></Fact>
                 <Fact label="Projects" none="Not added to any project yet">{projectsText}</Fact>
               </FactList>
               <p className="ent-note">{user.admin ? "Can do everything, on every project." : "Reaches the projects they are added to, with the role given in each."}</p>
               {!user.admin && user.access.length > 0 && (
                 <ul className="ent-list">{user.access.map((a) => <li key={a.project_id}><EntityLink type="project" id={a.project_id}>{a.project}</EntityLink></li>)}</ul>
               )}
-            </FactCard>
-            <FactCard icon="activity" tone="teal" title="Activity">
-              <FactList>
-                <Fact label="Created" none="Not recorded">{user.created_at ? <When at={user.created_at} /> : null}</Fact>
-                <Fact label="Last sign-in" none="Never signed in">{user.last_login_at ? <When at={user.last_login_at} /> : null}</Fact>
-                <Fact label="Sessions" none="No open sessions">{user.sessions ? `${user.sessions} open` : ""}</Fact>
-              </FactList>
             </FactCard>
           </FactGrid>
         </div>

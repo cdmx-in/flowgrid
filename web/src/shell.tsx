@@ -250,7 +250,6 @@ export function Shell({ me, path, portal, version, onLogout, children }: {
       <div ref={side} id="sidebar" className={"side" + (admin ? " admin" : "")} data-open={open || undefined}>
         <div className="side-head">
           <Link to="/" className="brand"><Logo /><span>Flowgrid<small>CI / CD</small></span></Link>
-          {admin && <span className="portal-chip">Admin</span>}
           <button type="button" className="ghost menu-close" aria-label="Close menu" onClick={() => close(true)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>

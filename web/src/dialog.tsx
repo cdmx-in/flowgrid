@@ -101,7 +101,7 @@ export function ConfirmDialog({ open, title, children, confirm = "Confirm", keep
       <div className="stack">
         {children}
         {requireText && (
-          <label>Type <strong>{requireText}</strong> to confirm
+          <label><span>Type <strong>{requireText}</strong> to confirm</span>
             <input data-autofocus value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
           </label>
         )}
