@@ -6,7 +6,7 @@ import { api, type Me } from "./api";
 import { AuditSelect } from "./auditselect";
 import { Icon } from "./icons";
 import {
-  EMPTY, SIZES, anyFilter, isNumbered, pageCount, pageItems, parseFilters, showing, toApiQuery, toSearch, words,
+  EMPTY, SIZES, anyFilter, isNumbered, pageCount, pageItems, parseFilters, selfTarget, showing, toApiQuery, toSearch, words,
   type Filters, type LogRow, type Paged,
 } from "./auditlib";
 import { presetRange } from "./auditTime";
@@ -276,7 +276,7 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
           </span>
         </span>
       );
-      case "target": return row.target ? (
+      case "target": return selfTarget(row) ? <span className="al-quiet" title={row.target!.name}>Own account</span> : row.target ? (
         <span className="al-target">
           {onPick && row.target.id !== null
             ? <button type="button" className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={row.target.name} onClick={(e) => { e.stopPropagation(); onPick("target", `${row.target!.kind}:${row.target!.id}`); }}><span className="al-name">{breakable(row.target.name || `#${row.target.id}`)}</span></button>
@@ -284,7 +284,9 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
           <span className="muted al-hint">{words(row.target.kind)}{row.target.exists ? "" : ", deleted"}</span>
         </span>
       ) : <span className="muted">—</span>;
-      case "outcome": return row.outcome ? <Pill outcome={row.outcome} /> : <span className="muted">—</span>;
+      // Nearly every entry succeeded: it is said quietly, so that the chips are what did not.
+      case "outcome": return !row.outcome ? <span className="muted">—</span>
+        : row.outcome === "success" ? <span className="al-quiet">Success</span> : <Pill outcome={row.outcome} />;
       case "project": return row.project ? (
         onPick && row.project.id !== null
           ? <button type="button" className="al-chipbtn" title={row.project.name} onClick={(e) => { e.stopPropagation(); onPick("project", String(row.project!.id)); }}><Icon name="folder" /><span className="al-chip-name">{row.project.name}</span></button>

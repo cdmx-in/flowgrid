@@ -75,9 +75,9 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
   return <UserAvatar user={{ email: name }} />;
 }
 
-/** An address too long for its column breaks after an "@" or a "/", not in the middle of a word. */
+/** An address or a name too long for its space breaks after an "@", a "/" or a "_", not in the middle of a word. */
 export function breakable(name: string): ReactNode {
-  return name.split(/(?<=[@/])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
+  return name.split(/(?<=[@/_])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
 }
 
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
@@ -151,13 +151,13 @@ function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; ro
     return (
       <button type="button" className={`al-ent${gone ? " al-gone" : ""}`} title={title}
         onClick={(e) => { e.stopPropagation(); onPick(key!, value); }}>
-        {label}
+        {breakable(label)}
       </button>
     );
   }
   return part.link && !plain
-    ? <a className="al-ent" href={part.link} title={title} onClick={(e) => e.stopPropagation()}>{label}</a>
-    : <span className={`al-ent${gone ? " al-gone" : ""}`} title={title}>{label}</span>;
+    ? <a className="al-ent" href={part.link} title={title} onClick={(e) => e.stopPropagation()}>{breakable(label)}</a>
+    : <span className={`al-ent${gone ? " al-gone" : ""}`} title={title}>{breakable(label)}</span>;
 }
 
 /** A button with a small panel under it, closed by a click outside or Escape. */
@@ -176,7 +176,7 @@ export function Menu({ icon, label, children }: { icon: string; label: string; c
   }, []);
   return (
     <details className={`al-menu al-${label.toLowerCase()}`} ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary ref={button}><Icon name={icon} />{label}</summary>
+      <summary ref={button} title={label}><Icon name={icon} /><span className="al-menu-label">{label}</span></summary>
       <div ref={panel} className="al-menu-pop menu-drop">{children}</div>
     </details>
   );

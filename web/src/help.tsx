@@ -85,7 +85,7 @@ export function Help() {
         <dl className="kv ucard">
           <dt>Project</dt><dd>A repository Flowgrid builds. It has a name, the runner labels it needs, and a pipeline. You see only the projects you were added to.</dd>
           <dt>Pipeline</dt><dd>The list of steps to run, in a short file named <code>.flowgrid.yml</code>. A project connected through GitHub keeps it in the repository. A project added by a web address keeps it in Flowgrid, where a maintainer edits it.</dd>
-          <dt>Run</dt><dd>One execution of the pipeline for one commit. It is <b>queued</b> until a runner takes it, <b>running</b> while its steps run, and ends as passed, failed, timed out, cancelled or lost. A run of a pull request from a fork is <b>skipped</b>: nothing is executed.</dd>
+          <dt>Run</dt><dd>One execution of the pipeline for one commit. It is <b>queued</b> until a runner takes it, <b>running</b> while its steps run, and ends as succeeded, failed, timed out, cancelled or lost. A run of a pull request from a fork is <b>skipped</b>: nothing is executed.</dd>
           <dt>Runner</dt><dd>A machine, set up by an administrator, that fetches queued runs from the server and runs them. It needs the labels the project asks for.</dd>
           <dt>Step</dt><dd>One container with an image and a script. Steps run in order and stop at the first failure. Every run begins with a <code>checkout</code> step that fetches the code.</dd>
         </dl>

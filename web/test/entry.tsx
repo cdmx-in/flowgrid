@@ -15,3 +15,5 @@ export { ScopeDialog, widens } from "../src/runners";
 export { ProjectTabs } from "../src/activity";
 export { SessionList } from "../src/sessions";
 export { Log, titled } from "../src/run";
+export { Toolbar } from "../src/logfilters";
+export { EMPTY } from "../src/auditlib";

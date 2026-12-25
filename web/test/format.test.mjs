@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bytes, clockFrom, runnerStates, describeAgent, elapsed, inWeek, parseAgent, percent, serverNow, shortSource,
-  stateWord, stripMarks, stripSummary, weekLabel, weekWindow, WEEK_SECS,
+  stateWord, stripMarks, stripSummary, successLine, weekLabel, weekWindow, WEEK_SECS,
 } from "../src/format.ts";
 
 const agents = {
@@ -159,4 +159,10 @@ test("the states of a runner are the words of its status, without the space afte
   assert.deepEqual(runnerStates("online"), ["online"]);
   assert.deepEqual(runnerStates("offline,paused"), ["offline", "paused"]);
   assert.deepEqual(runnerStates(""), []);
+});
+
+test("the success rate says that it counts builds", () => {
+  assert.equal(successLine(0, 0), "No build has finished");
+  assert.equal(successLine(1, 1), "1 of 1 build succeeded");
+  assert.equal(successLine(0, 2), "0 of 2 builds succeeded");
 });

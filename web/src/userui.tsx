@@ -58,15 +58,18 @@ export function Section({ id, title, aside, children }: { id: string; title: Rea
 }
 
 /**
- * For an admin, in the place of the all-clear: a warning when no runner can build, which nothing
- * else on the page would say. `clear` is what to show when one can.
+ * Whether any runner can build, given to what is inside: `undefined` until the server has said.
+ * Only an admin may ask about runners, so this is drawn for one.
  */
-export function BuilderCheck({ clear }: { clear: ReactNode }) {
+export function Builders({ children }: { children: (builds: boolean | undefined) => ReactNode }) {
   const runners = useData<Runner[]>("/runners", 5000);
-  if (!runners.data) return null;
-  if (canBuild(runners.data)) return clear;
-  return <p className="notice warn" role="status">No runner can build, so no build will start. <Link to={`${ADMIN_PORTAL}/runners`}>Add a runner</Link></p>;
+  return children(runners.data && canBuild(runners.data));
 }
+
+/** For an admin, in the place of the all-clear: nothing else on the page would say that no build can start. */
+export const NoBuilderWarning = () => (
+  <p id="no-builder" className="notice warn" role="status">No runner can build, so no build will start. <Link to={`${ADMIN_PORTAL}/runners`}>Add a runner</Link></p>
+);
 
 /** A button that asks before it acts, in a dialog (never `window.confirm`). */
 export function ConfirmAction({ label, question, confirm, busy, onConfirm }: {

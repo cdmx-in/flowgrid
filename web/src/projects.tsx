@@ -23,9 +23,9 @@ export const checkColumn: DataColumn<ProjectRow> = {
   render: (p) => (p.check_state ? <Pill state={p.check_state} /> : <span className="muted">None</span>),
 };
 
-/** `labels`: every runner label in use, for its filter. */
-export function projectColumns(labels: string[]): DataColumn<Row>[] {
-  return [
+/** `labels`: every runner label in use, for its filter. An instance admin is an admin in every project: no role column for one. */
+export function projectColumns(labels: string[], admin = false): DataColumn<Row>[] {
+  const columns: DataColumn<Row>[] = [
     { id: "name", header: "Project", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line lead-name" title={p.name}>{p.name}</strong> },
     { id: "repository", header: "Repository", accessor: (p) => p.repo_url, sortable: true, searchable: true, grow: true, card: "line",
       render: (p) => (p.repo_url ? <RepoAddress url={p.repo_url} /> : <span className="muted">No repository</span>) },
@@ -42,6 +42,7 @@ export function projectColumns(labels: string[]): DataColumn<Row>[] {
     { id: "role", header: "Your role", accessor: (p) => roleName[asRole(p.role)], sortable: true, priority: 3,
       render: (p) => { const role = asRole(p.role); return <Chip tone={ROLE_TONE[role]} icon={ROLE_ICON[role]}>{roleName[role]}</Chip>; } },
   ];
+  return admin ? columns.filter((c) => c.id !== "role") : columns;
 }
 
 export function Projects({ me }: { me: Me }) {
@@ -60,7 +61,7 @@ export function Projects({ me }: { me: Me }) {
       <Title aside={data.length > 0 && me.admin && <div className="actions">{add(" primary")}</div>}>Projects</Title>
       <Alert>{error}</Alert>
       <DataTable tableKey="my-projects" rows={data} rowId={(p) => String(p.id)} rowLabel={(p) => p.name} rowHref={(p) => `/projects/${p.id}`}
-        columns={projectColumns(labels)} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]} noExport
+        columns={projectColumns(labels, me.admin)} noun={["project", "projects"]} defaultSort={[{ id: "name", dir: "asc" }]} noExport
         emptyText={me.admin ? "Create one, or bring your jobs over from Jenkins." : "Ask an administrator to add you to one."}
         emptyAction={add("")} />
     </>

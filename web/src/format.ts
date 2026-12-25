@@ -100,6 +100,10 @@ export function percent(rate: number | null | undefined): string {
   return rate == null || !Number.isFinite(rate) ? "–" : `${Math.round(rate * 100)}%`;
 }
 
+/** Under the home page's success rate, which counts builds only. */
+export const successLine = (succeeded: number, finished: number) =>
+  finished === 0 ? "No build has finished" : `${succeeded} of ${finished} build${finished === 1 ? "" : "s"} succeeded`;
+
 // ---- Run history strips ----
 
 export interface RunMark { run_id: number; number: number; state: string; at: number }
