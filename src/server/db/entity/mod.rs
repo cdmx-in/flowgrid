@@ -41,6 +41,7 @@ pub mod notify_outbox;
 pub mod notify_outbox_deliveries;
 pub mod notify_subscriptions;
 pub mod project_bitbucket_sources;
+pub mod project_former_url_sources;
 pub mod project_github_sources;
 pub mod project_hooks;
 pub mod project_labels;
@@ -111,6 +112,7 @@ pub(in crate::server::db) fn described() -> Vec<super::entity_tests::Described> 
         describe::<notify_outbox_deliveries::Entity>(),
         describe::<notify_subscriptions::Entity>(),
         describe::<project_bitbucket_sources::Entity>(),
+        describe::<project_former_url_sources::Entity>(),
         describe::<project_github_sources::Entity>(),
         describe::<project_hooks::Entity>(),
         describe::<project_labels::Entity>(),

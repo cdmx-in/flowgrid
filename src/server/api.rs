@@ -296,6 +296,8 @@ pub struct ProjectRow {
     /// How many steps the pipeline has. `None` when it is read from the repository, or does
     /// not parse.
     steps: Option<usize>,
+    /// `github`, `bitbucket`, or empty for a project added by URL.
+    forge: String,
 }
 
 /// The projects the caller may see: all of them for an admin, else those with a membership. An
@@ -320,6 +322,7 @@ pub async fn projects(
             last_at: p.last_at,
             role: p.role.unwrap_or_default(),
             labels: p.labels,
+            forge: p.forge,
             // ponytail: parsed on every list; keep the count with the pipeline if a server
             // holds thousands.
             steps: super::projects::parse(&app, &p.pipeline)
@@ -416,6 +419,9 @@ pub struct Project {
     ai_allowed: bool,
     /// An admin's switch: whether every new commit gets a security run.
     security_gate: bool,
+    /// The steps the project had before it was connected in place, which it no longer runs.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    former_pipeline: String,
 }
 
 pub async fn project(
@@ -443,6 +449,7 @@ pub async fn project(
     Ok(Json(Project {
         ai_allowed: p.ai_allowed,
         security_gate: p.security_gate,
+        former_pipeline: p.former_pipeline,
         id,
         name: p.name,
         repo_url: p.repo_url,

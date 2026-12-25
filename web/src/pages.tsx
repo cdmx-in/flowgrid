@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Bitbucket, type Github, type Me, type Project } from "./api";
 import { Logo, Pill, Scene } from "./art";
+import { ConnectDialog } from "./connect-dialog";
 import { ConfirmDialog } from "./dialog";
 import { useRemember } from "./entities";
 import { Chip, Section } from "./entity-ui";
@@ -82,9 +83,10 @@ export function Setup({ done }: { done: () => void }) {
 }
 
 export function ProjectPage({ id }: { id: string }) {
-  const { data: p, error, status } = useData<Project>(`/projects/${id}`, 3000);
+  const { data: p, error, status, reload } = useData<Project>(`/projects/${id}`, 3000);
   const action = useAction();
   const [disconnecting, setDisconnecting] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [said, setSaid] = useState("");
   const [tab] = useQueryState("tab");
   useRemember("project", id, p?.name);
@@ -124,6 +126,9 @@ export function ProjectPage({ id }: { id: string }) {
         {p.forge && p.role === "admin" && (
           <button type="button" disabled={action.busy} onClick={() => setDisconnecting(true)}><Icon name="plug" />Disconnect</button>
         )}
+        {!p.forge && p.role === "admin" && (
+          <button type="button" disabled={action.busy} onClick={() => { setSaid(""); setConnecting(true); }}><Icon name="plug" />Connect repository</button>
+        )}
       </>} />
       <Alert>{(!disconnecting && action.error) || error}</Alert>
       {said && <p className="notice" role="status">{said}</p>}
@@ -133,8 +138,9 @@ export function ProjectPage({ id }: { id: string }) {
           setSaid(note);
           setDisconnecting(false);
         })}>
-        <p>Its runs stay, and its webhook is removed.</p>
+        <p>Its runs stay, and its webhook is removed.{p.former_pipeline && " The steps it had before it was connected come back."}</p>
       </ConfirmDialog>
+      <ConnectDialog projects={connecting ? [{ id: p.id, name: p.name, repo_url: p.repo_url, steps: p.check?.steps.length }] : null} onClose={() => setConnecting(false)} onDone={reload} />
       {p.github && !p.baselined && <p className="notice">Waiting for the first poll. What exists now will not be built.</p>}
       {p.paused && <p className="notice">{p.paused}</p>}
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}

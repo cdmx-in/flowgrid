@@ -312,6 +312,7 @@ async fn the_role_matrix_holds_for_every_route() -> anyhow::Result<()> {
         ("POST", "/api/v1/bitbucket/projects", Admin),
         ("POST", "/api/v1/bitbucket/clone-token", Admin),
         ("POST", "/api/v1/bitbucket/clone-fallback", Admin),
+        ("POST", "/api/v1/projects/{id}/connect", Admin),
         ("POST", "/api/v1/projects/{id}/disconnect", Admin),
         // Anyone may call it. What it does needs a signature the forge makes (hook_tests).
         ("POST", "/api/v1/hooks/{key}", Public),

@@ -12,7 +12,7 @@ commented by section. This page is what the file promises, and how to change it.
 | Names are snake_case, `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`: tables, columns, indexes, triggers | One spelling, no quoting anywhere |
 | Every table is `STRICT` (SQLite refuses a text in an integer column) | Types are real |
 | Tables are plural nouns. A table with exactly one row is named for the thing (`github_app`, `bitbucket_workspace`, `audit_chain`) or is `*_settings`, and its `id` is 1 by `CHECK` | Reads like the data |
-| The primary key is `id INTEGER PRIMARY KEY`. Exceptions: a join or list table (the key is its columns), a table keyed by a hash that is looked up (`sessions`, `registration_tokens`), `event_states` (its key), and the one-to-one extensions of a project (`project_polls`, `project_hooks`: the key is the project's) or of a user (`user_avatars`) | |
+| The primary key is `id INTEGER PRIMARY KEY`. Exceptions: a join or list table (the key is its columns), a table keyed by a hash that is looked up (`sessions`, `registration_tokens`), `event_states` (its key), and the one-to-one extensions of a project (`project_polls`, `project_hooks`, `project_former_url_sources`: the key is the project's) or of a user (`user_avatars`) | |
 | A foreign key is `<singular of the table it points at>_id` (`runner_id`, `sso_provider_id`), with a role in front where the role matters (`created_by_user_id`, `started_by_user_id`) | A name says what it points at; a test checks it |
 | Every foreign key has an index that starts with its columns, and an explicit `ON DELETE` (`CASCADE`, `SET NULL` or `RESTRICT`, never SQLite's default) | Deletes are decisions; joins are fast |
 | Every point in time is `<what>_at`, `INTEGER`, seconds since the epoch, UTC. NULL until it happens; where the code has no time to give, a documented `0` says "never" (`runners.last_seen_at`, `runs.lease_expires_at`, `runs.available_at`, `project_hooks.last_delivery_at`, `bitbucket_workspace.clone_fallback_at`, `notify_outbox.next_attempt_at`) | One clock, one format; APIs turn it into RFC 3339 |
@@ -52,6 +52,7 @@ erDiagram
   projects ||--o| project_url_sources : "by url"
   projects ||--o| project_github_sources : "on github"
   projects ||--o| project_bitbucket_sources : "on bitbucket"
+  projects ||--o| project_former_url_sources : "was by url"
   projects ||--o| project_polls : "is polled"
   projects ||--o| project_hooks : "has a webhook"
   projects ||--o{ project_refs : "last seen"
@@ -123,8 +124,9 @@ changes one column. The view `project_repo_urls (project_id, repo_url)` is the o
 knows how to make it, for any kind.
 
 What the database guarantees: a `url` project always has its row (a trigger makes it, empty), a
-forge project gets its `project_polls` row from a trigger, a project can never become a forge
-project by `UPDATE` (a trigger), and a forge source row cannot sit under a project of another kind.
+forge project gets its `project_polls` row from a trigger, a project of one forge never becomes
+one of another by `UPDATE` (a trigger), and a forge source row cannot sit under a project of
+another kind.
 What it cannot (SQLite has no deferred cross-table check): that a *new* forge project has its
 source row. The code inserts the project and its row in one transaction, and
 `a_project_has_exactly_the_source_of_its_kind` runs the check query on a realistic database.
@@ -132,6 +134,13 @@ source row. The code inserts the project and its row in one transaction, and
 Disconnecting a forge project is one transaction: delete its `project_polls`, `project_hooks`,
 `project_refs` and source row, set `source_kind` back to `url` (the trigger makes the url row),
 and write the old clone address into it. The project and its runs stay.
+
+Connecting a `url` project is the mirror of it, also one transaction (`db/connect.rs`): keep its
+pipeline in `project_former_url_sources`, delete the url row and anything left of an earlier
+repository, set `source_kind`, switch the security check off, clear `runs.on_default_at` and
+insert the source row (the trigger makes the poll row, so the first poll builds nothing).
+Disconnecting puts the kept pipeline back. The kept row stays for as long as the project does:
+it is also what gives a connected-in-place project build caches of its own for each repository.
 
 ## Tables
 
@@ -160,6 +169,7 @@ Sections follow the file. "Delete" is the policy of the foreign keys in the tabl
 | `projects` | What is built (see above). `ai_allowed` (default yes) is an admin's switch for the AI assistant, `security_gate` (default no) for the security check. `default_branch` is the forge's, as the poller last saw it (`''`: not known) | RESTRICT while it has runs |
 | `project_labels` | The labels a runner must all have to take its runs; none means any runner | CASCADE |
 | `project_url_sources`, `project_github_sources`, `project_bitbucket_sources` | Where the code comes from, one table per kind | CASCADE |
+| `project_former_url_sources` | A project that was connected after it was added by URL: the `pipeline` it had then | CASCADE |
 | `project_polls` | `baselined`, the last poll error and the last webhook error of a forge project | CASCADE |
 | `project_hooks` | The webhook: key (in its URL), sealed secret, the forge's id for it, time of the last signed delivery. No row, no hook | CASCADE |
 | `project_refs` | The last state seen of each branch, tag and pull request (`branch`, `tag`, `pr`) | CASCADE |

@@ -240,6 +240,7 @@ async fn keys_are_id_and_foreign_keys_are_named_for_what_they_point_at() -> anyh
         "event_states",
         "project_polls",
         "project_hooks",
+        "project_former_url_sources",
         "user_avatars",
     ]
     .into();
@@ -593,8 +594,9 @@ async fn a_project_has_exactly_the_source_of_its_kind() -> anyhow::Result<()> {
             (3, "https://bitbucket.org/acme/on-bitbucket".to_owned()),
         ]
     );
-    // A source row of another kind than its project's cannot exist, nor a second one, and a
-    // project cannot become a forge project.
+    // A source row of another kind than its project's cannot exist, nor a second one. A project
+    // does not become a forge project while its url row is there, and one forge never becomes
+    // another.
     for refused in [
         "INSERT INTO project_github_sources (project_id, github_repo_id, github_installation_id, full_name) VALUES (1, 5, 1, 'x/y')",
         "INSERT INTO project_bitbucket_sources (project_id, bitbucket_repo_uuid, full_name) VALUES (2, '{x}', 'x/y')",
@@ -602,6 +604,7 @@ async fn a_project_has_exactly_the_source_of_its_kind() -> anyhow::Result<()> {
         "INSERT INTO project_github_sources (project_id, source_kind, github_repo_id, github_installation_id, full_name) VALUES (2, 'url', 5, 1, 'x/y')",
         "UPDATE projects SET source_kind = 'github' WHERE id = 1",
         "UPDATE projects SET source_kind = 'url' WHERE id = 2",
+        "UPDATE projects SET source_kind = 'bitbucket' WHERE id = 2",
         "UPDATE projects SET source_kind = 'other' WHERE id = 1",
     ] {
         assert!(
@@ -693,6 +696,7 @@ async fn deleting_follows_the_policy_of_each_foreign_key() -> anyhow::Result<()>
         ("project_polls", "project_id = 2"),
         ("project_hooks", "project_id = 2"),
         ("project_refs", "project_id = 2"),
+        ("project_former_url_sources", "project_id = 2"),
         ("notify_outbox", "run_id = 2"),
         ("log_shipping_step_offsets", "run_id = 2"),
     ] {

@@ -12,6 +12,9 @@ mod artifacts_tests;
 pub mod audit;
 mod auth;
 mod bitbucket_ui;
+mod connect;
+#[cfg(test)]
+mod connect_tests;
 mod db;
 mod edge;
 #[cfg(test)]
@@ -774,6 +777,11 @@ fn routes() -> Vec<Route> {
             "/api/v1/bitbucket/clone-fallback",
             Admin,
             post(bitbucket_ui::clone_fallback),
+        ),
+        p(
+            "/api/v1/projects/{id}/connect",
+            Admin,
+            post(connect::connect),
         ),
         p(
             "/api/v1/projects/{id}/disconnect",

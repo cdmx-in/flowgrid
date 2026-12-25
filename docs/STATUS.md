@@ -61,6 +61,7 @@ An MCP client other than the inspector. No security audit of these parts.
 | Web UI | React app in [web/](../web), embedded in the binary, over `/api/v1`: dark and light themes, mobile layout, the run drawn as a millrace, live logs, a Jobs page listing every run across the caller's projects |
 | GitHub | App manifest flow, pick a repository, polling of branches, tags and pull requests with conditional requests and rate-limit back-off, one run per change, commit status, fork pull requests recorded as `skipped` |
 | Bitbucket Cloud | Paste an access token and a read-only clone token (both sealed; runners get only the clone token), pick repositories, polling of branches, tags and open pull requests, one run per change, build status (in progress, successful, failed), fork pull requests `skipped`, the clone token as the clone credential. Same polling code as GitHub (`server/poll.rs`), one `Repo` type in `server/repo.rs` for what differs. Polling is no faster than 700 requests an hour allow. Branches, tags and pull requests are three requests per round: the git `info/refs` design in PLAN.md is **not** built |
+| Connect in place | An admin connects a project added by URL to a GitHub or Bitbucket repository, one or many at once, keeping its runs, members and secrets ([how](GETTING_STARTED.md#connect-a-project-added-by-url)). Tried against fakes and a stand-in only, **not** against GitHub or Bitbucket |
 | Webhooks | `POST /api/v1/hooks/<key>` for both forges: per-repository secret, signature checked in constant time before anything is parsed, 1 MiB cap, and then only an immediate fetch of that repository through the poller's code path. Registered through the forge's API when a repository is connected (and retried hourly for those without), removed by *Disconnect*. Only with an `https` `--external-url`. A repository whose hook has delivered is polled every 15 minutes (GitHub) or hour (Bitbucket) instead of every `--poll-secs`, and goes back to the fast rate when the hook is removed or misses a change |
 | Pipeline file | `.flowgrid.yml`: `steps` (`name`, `image`, `run`, `timeout`), `clone.depth`, `cache`. Strict parser, `flowgrid lint`, `when` run conditions and `[skip ci]` ([what was verified](#run-conditions-what-was-verified)) |
 | Public repo by URL | A four-step wizard (source, runners, pipeline, review) creates and edits it. The pipeline is the `.flowgrid.yml` format, checked by the same parser; admins set source and labels, maintainers the pipeline. Upgrading turns the old two steps into a pipeline and keeps the originals in `projects_legacy_steps` |
@@ -984,7 +985,8 @@ has not passed.
 - A server that crashes between asking the forge for a hook and writing down its number leaves
   one at the forge that nothing calls. Delete it in the repository's settings.
 - A renamed Bitbucket repository keeps its old name in Flowgrid's list. Builds follow its UUID.
-- Disconnecting turns the project into one added by URL, with an empty pipeline and its old runs.
+- Disconnecting turns the project into one added by URL, with its old runs. Its pipeline is empty,
+  unless it was added by URL first: then it has the steps it had when it was connected.
 - A rate-limit pause is for the whole forge, not per installation or workspace.
 - The next round starts one interval after the last one ends, so a long round adds to the delay.
 - ETags may not survive the hourly token change. That would cost 150 requests an hour at 50

@@ -409,8 +409,11 @@ pub async fn claim(app: &App, runner_id: i64) -> anyhow::Result<Option<Claimed>>
     {
         return Ok(None);
     }
-    // Kinds have no space in them, so no two refs make one scope.
-    let cache_scope = format!("{} {}", run.kind, run.ref_name);
+    // Neither a kind nor a ref's name has a space in it, so no two make one scope.
+    let mut cache_scope = format!("{} {}", run.kind, run.ref_name);
+    if !run.cache_of.is_empty() {
+        cache_scope = format!("{cache_scope} {}", run.cache_of);
+    }
     let mut env = vec![("FLOWGRID_RUN_NUMBER", run.number.to_string())];
     if let Some(url) = &app.external_url {
         env.push(("FLOWGRID_RUN_URL", format!("{url}/runs/{}", run.id)));

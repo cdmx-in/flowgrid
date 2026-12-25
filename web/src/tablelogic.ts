@@ -147,7 +147,6 @@ export function paginate(total: number, page: number, size: number): Page {
 /** The rows picked: these ids, or everything that matches the filters ("select all 83"). */
 export interface Selection { ids: string[]; all: boolean }
 export const noSelection: Selection = { ids: [], all: false };
-export const countSelected = (s: Selection, matching: number) => (s.all ? matching : s.ids.length);
 export const isSelected = (s: Selection, id: string) => s.all || s.ids.includes(id);
 export function toggleRow(s: Selection, id: string, matching: string[]): Selection {
   // One row taken out of "everything" is everything else, by id.

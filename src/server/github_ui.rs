@@ -211,6 +211,27 @@ pub struct NewRepo {
     labels: String,
 }
 
+/// The repository as GitHub has it: a project's name and address come from GitHub, not from a
+/// form.
+pub(super) async fn repository(
+    app: &App,
+    installation: i64,
+    id: i64,
+) -> Result<crate::forge::answers::Repo, Fail> {
+    let jwt = poll::jwt(app).await?;
+    let metadata = json!({"metadata": "read"});
+    let token = app
+        .github
+        .mint(&jwt, installation, Some(id), metadata)
+        .await?;
+    app.github
+        .repositories(&token)
+        .await?
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or_else(|| bad("the app cannot see that repository"))
+}
+
 pub async fn add_project(
     State(app): State<App>,
     Extension(user): Extension<Caller>,
@@ -219,20 +240,7 @@ pub async fn add_project(
     let labels = protocol::labels(&[form.labels])
         .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
         .join(",");
-    // The name comes from GitHub, not from the form.
-    let jwt = poll::jwt(&app).await?;
-    let metadata = json!({"metadata": "read"});
-    let token = app
-        .github
-        .mint(&jwt, form.installation, Some(form.repo), metadata)
-        .await?;
-    let repo = app
-        .github
-        .repositories(&token)
-        .await?
-        .into_iter()
-        .find(|r| r.id == form.repo)
-        .ok_or_else(|| bad("the app cannot see that repository"))?;
+    let repo = repository(&app, form.installation, form.repo).await?;
     let url = format!("https://github.com/{}", repo.full_name);
     let access = Access::of(&user);
     let tx = app.store.begin().await?;

@@ -300,6 +300,11 @@ const TABLE: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/api/v1/projects/{id}/connect",
+        Elsewhere("project.connected"),
+    ),
+    (
+        "POST",
         "/api/v1/projects/{id}/disconnect",
         Elsewhere("project.disconnected"),
     ),

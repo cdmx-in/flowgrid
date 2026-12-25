@@ -36,6 +36,9 @@ INSERT INTO projects (id, name, source_kind) VALUES (3, 'acme/on-bitbucket', 'bi
 INSERT INTO project_bitbucket_sources (project_id, bitbucket_repo_uuid, full_name)
   VALUES (3, '{00000000-0000-0000-0000-000000000001}', 'acme/on-bitbucket');
 UPDATE project_polls SET baselined = 1, poll_error = 'GitHub answered 502' WHERE project_id = 2;
+-- Connected in place: it was added by URL, with steps of its own.
+INSERT INTO project_former_url_sources (project_id, pipeline)
+  VALUES (2, 'steps: [{name: build, image: alpine, run: "true"}]');
 INSERT INTO project_labels (project_id, label) VALUES (1, 'linux'), (1, 'arm64'), (2, 'linux');
 INSERT INTO project_hooks (project_id, hook_key, hook_secret, forge_hook_id, last_delivery_at)
   VALUES (2, 'hook-key-placeholder', x'00', '77', 1700000500);

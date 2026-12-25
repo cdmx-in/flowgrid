@@ -139,6 +139,15 @@ const F_SETTINGS: &[Field] = &[
     f("ai_allowed", "AI assistant allowed", V::Bool),
     f("security_gate", "Security check", V::Bool),
 ];
+const F_CONNECTED: &[Field] = &[
+    f("repo_url", "Repository", V::Text),
+    // The names only. A field with "secret" in its name would have its value left out.
+    f(
+        "limited_to_default_branch",
+        "Now only for the default branch",
+        V::List,
+    ),
+];
 const F_PIPELINE: &[Field] = &[
     f("pipeline", "Pipeline", V::Diff),
     f("pipeline_sha256", "Pipeline version (SHA-256)", V::Text),
@@ -1372,6 +1381,18 @@ pub static DEFS: &[Def] = &[
         Some(T::Integration),
         "{actor} stopped giving runners the Bitbucket access token",
     ),
+    d(
+        Audit,
+        "project.connected",
+        "Connected a project to a repository",
+        Projects,
+        Warning,
+        I::Plug,
+        Some(T::Project),
+        "{actor} connected {target} to a repository",
+    )
+    .fields(F_CONNECTED)
+    .needs_changes(),
     d(
         Audit,
         "project.disconnected",
