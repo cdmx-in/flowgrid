@@ -36,7 +36,7 @@ security, correctness, data, UI. Say what breaks and why.
 
 - Schema names are snake_case. Tables are `STRICT`, with `CHECK` on enums and booleans, an index
   on every foreign key, and an explicit `ON DELETE`. SQL is parameterised: never built from input.
-- One init migration, edited in place until the first release; forward-only after that.
+- `migrations/0001_init.sql` is frozen (the first release is out); changes are new, forward-only files.
 - Never hold the one database connection across network I/O or slow work. Read in pages.
 
 ## UI (`web/`)

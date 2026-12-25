@@ -169,7 +169,8 @@ function App() {
   if (!session) return error ? <main><Alert>{error}</Alert></main> : <Spinner />;
   if (gate === "/setup") return <Setup done={check} />;
   if (gate === "/login") return <Login signedIn={check} providers={session.sso ?? []} password={session.password !== false} />;
-  if (!me || to) return <Spinner />;
+  // Signed in on a sign-in page: the effect above is moving on, and there is no page here to draw.
+  if (!me || to || path === "/login" || path === "/setup") return <Spinner />;
 
   return (
     <Shell me={me} path={path} portal={portalOf(path)} version={session.version} onLogout={() => logout.run(async () => {

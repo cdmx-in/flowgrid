@@ -876,7 +876,9 @@ section:has(> .tiles) { container-type: inline-size; }
 .pcard h3 { margin: 0; min-width: 0; }
 .pcard h3 a { color: var(--bright); text-decoration-color: var(--line-strong); }
 .pcard-top { display: flex; justify-content: space-between; align-items: start; gap: var(--space-2); }
+.pcard-state { display: grid; gap: var(--space-2); }
 .pcard-last { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.urow .ent-chip { vertical-align: middle; }
 .pcard-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
 .pcard-foot .alert { margin: 0; }
 .strip { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-0) 0 0; padding: 0; }
@@ -893,7 +895,7 @@ section:has(> .tiles) { container-type: inline-size; }
 @media (max-width: 40rem) {
   .pcard { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); padding: var(--space-3); }
   .pcard > * { grid-column: 1 / -1; }
-  .pcard > .pcard-last { grid-column: 1; grid-row: 3; }
+  .pcard > .pcard-state { grid-column: 1; grid-row: 3; }
   .pcard > .strip { grid-column: 1; grid-row: 4; }
   .pcard > .pcard-foot { grid-column: 2; grid-row: 3 / 5; align-self: center; margin: 0; }
   .pcard > .strip-none { display: none; }
@@ -1016,7 +1018,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-row[data-state="success"] { --tone: var(--ok); }
 .jb-row[data-state="failure"], .jb-row[data-state="timed_out"], .jb-row[data-state="lost"] { --tone: var(--bad); }
 .jb-row[data-state="cancelled"], .jb-row[data-state="skipped"] { --tone: var(--muted); }
-.jb-state { grid-area: state; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+.jb-state { grid-area: state; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 /* The name and its number are running text: a name over two lines is followed by the number, not faced by it. */
 .jb-run { grid-area: run; }
 .jb-what { grid-area: what; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); }
@@ -1077,7 +1079,9 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-bar .select-trigger { padding-inline: var(--space-3); gap: var(--space-2); }
   .jb-sel-pop { right: auto; min-width: 100%; width: max-content; max-width: min(24rem, calc(100cqw - 1rem)); }
   .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0; padding-block: var(--space-1); min-height: 3.25rem;
-    grid-template-areas: "state run when dur" ". what runner act" ". note note note"; }
+    grid-template-areas: "state run when dur" "state what runner act" ". note note note"; }
+  /* The state has its own column here: what it says about the run stacks under it. */
+  .jb-state { flex-direction: column; align-items: flex-start; }
   .jb-when, .jb-dur { justify-self: start; }
   .jb-run { line-height: 1.25rem; }
   .jb-runner { overflow: hidden; }

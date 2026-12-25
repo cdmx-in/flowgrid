@@ -140,7 +140,7 @@ entities (generated, private) and Sql (fixed fragments, bound values)  ->  one S
   with what that caller may see.
 - **A transaction is a `Tx`** and the audit entry of a change is written in it (`audit::change(&tx, ..)`).
   Nothing holds a `Tx` across network I/O.
-- **Entities are generated** from `migrations/0001_init.sql` (53, one per table); a test fails when
+- **Entities are generated** from the migrated schema (53, one per table); a test fails when
   one drifts. They never leave `db/`: repositories speak plain structs.
 - **`Sql`** is for joins, aggregates, keyset paging and the logs; its text is `&'static str` and its
   values are bound. Plans that matter (the Jobs list, the audit log) have tests.
@@ -204,7 +204,7 @@ Every signed-in user, not only admins, has three pages beside the project and ru
 
 | Page | Reads | Notes |
 |---|---|---|
-| Home `/` | `GET /api/v1/home`, every 5 s while visible | One scoped read: needs attention (the latest run of a project failed, or a run has waited over two minutes, with the reason a runner is not taking it), running and queued runs, project cards with their last ten runs and a Run now flag, and the last seven days' tiles. Queries start from the caller's projects in SQL. Lists are capped (48 projects, 30 active, 20 failed and 20 waiting for attention). `src/server/home.rs` |
+| Home `/` | `GET /api/v1/home`, every 5 s while visible | One scoped read: needs attention (the latest build of a project or its security check failed, or a run has waited over two minutes, with the reason a runner is not taking it), running and queued runs, project cards with their last ten builds, the security check (of the default branch, else the newest; also a column of the Projects list) and a Run now flag, and the last seven days' tiles. Queries start from the caller's projects in SQL. Lists are capped (48 projects, 30 active, 20 failed and 20 waiting for attention). `src/server/home.rs` |
 | Account `/account` | `GET /api/v1/projects`, `/account/sessions` | Profile, password (reusing `POST /api/v1/password`), active sessions, what the role allows per project, and preferences kept in the browser only. `src/server/sessions_list.rs` |
 | Help `/help` | none | Static: the words, the roles, the pipeline file, common problems. |
 

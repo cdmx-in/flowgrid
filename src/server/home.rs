@@ -42,8 +42,11 @@ pub struct Home {
 
 #[derive(Serialize)]
 struct Attention {
-    /// `failed`: the project's latest run failed. `stuck`: a run has waited too long.
+    /// `failed`: the project's latest build, or its security check, failed. `stuck`: a run has
+    /// waited too long.
     kind: &'static str,
+    /// The run is a security check, not a build.
+    check: bool,
     project_id: i64,
     project: String,
     run_id: i64,
@@ -56,6 +59,8 @@ struct Attention {
 
 #[derive(Serialize)]
 struct Active {
+    /// The run is a security check, not a build.
+    check: bool,
     run_id: i64,
     number: i64,
     project_id: i64,
@@ -86,9 +91,11 @@ struct Card {
     /// Whether the run route would accept this caller: operator or above, and a project that
     /// is not built from a forge.
     can_run: bool,
-    /// The newest run that was not skipped.
+    /// The newest build that was not skipped.
     last: Option<Mark>,
-    /// Up to ten newest runs, oldest first.
+    /// The security check of the default branch, else the newest one.
+    check: Option<Mark>,
+    /// Up to ten newest builds, oldest first.
     strip: Vec<Mark>,
 }
 
@@ -188,6 +195,7 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
         .iter()
         .map(|r| Attention {
             kind: "stuck",
+            check: r.security,
             project_id: r.project_id,
             project: r.name.clone(),
             run_id: r.id,
@@ -199,6 +207,7 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
         .collect();
     attention.extend(failed.into_iter().map(|r| Attention {
         kind: "failed",
+        check: r.security,
         project_id: r.project_id,
         project: r.name,
         run_id: r.run_id,
@@ -217,6 +226,7 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
             } else {
                 String::new()
             },
+            check: r.security,
             run_id: r.id,
             number: r.number,
             project_id: r.project_id,
@@ -241,6 +251,14 @@ pub async fn build(app: &App, user: &Caller, time: i64) -> Result<Home, Fail> {
                     number,
                     state,
                     at: p.last_at.unwrap_or_default(),
+                },
+            ),
+            check: p.check_id.zip(p.check_number).zip(p.check_state).map(
+                |((run_id, number), state)| Mark {
+                    run_id,
+                    number,
+                    state,
+                    at: p.check_at.unwrap_or_default(),
                 },
             ),
             strip: strips.remove(&p.id).unwrap_or_default(),

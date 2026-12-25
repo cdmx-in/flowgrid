@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## One line
 
@@ -14,6 +14,25 @@ The work of thirteen branches built side by side is merged in one tree: the new 
 theme), the user pages, personal API tokens, the Jobs list, health and metrics, notifications, Bitbucket and
 webhooks, single sign-on, the runner packages, the Jenkins importer, log shipping, the background, and the hash-chained
 audit log with its event log. What was checked after the merge is under [The merge](#the-merge-what-was-verified). The fifteen migrations were then replaced by one, normalized schema: [The schema](#the-schema-what-was-verified).
+
+## The schema is frozen, and the first review of the security check
+
+2026-12-25. **`migrations/0001_init.sql` is never edited again**: the owner declared the first release,
+and every later change is a numbered file. **An install older than that (`v0.1.0-alpha.1` included)
+cannot be upgraded automatically**: the server refuses to start on its database and says so. Where
+sections below say the init migration was edited in place or a database thrown away, that was the
+rule until then. Tests pin the file's checksum, upgrade a first-release database with a row in every
+table through every migration, and run the table rebuild of [DATABASE.md](DATABASE.md#rebuilding-a-table)
+on every table that others refer to.
+
+Also fixed, each with a test: Trivy passed over a repository's top-level `dev/`, `sys/` and `proc/`
+(a test with the pinned image, in CI too); "Run again" could fill the queue of checks of every
+project; the daily re-check turned a passed commit `pending` or `error`; an older check that ended
+later overwrote a newer one's status; Home and the Projects lists did not show security checks.
+
+**After this upgrade:** upgrade the security runners too, or those folders are still passed over. A
+re-check of a commit that had passed marks nothing as new, so what is already in them on a default
+branch joins the baseline without blocking: read the Security tab.
 
 ## Real systems, 2026-12-24
 
@@ -784,7 +803,7 @@ older one does not know the steps, and the check fails). Then: register a runner
 *Security checks* pool, switch the check on per project, and make `flowgrid/security` a required
 status on the forge.
 
-**The database** is the init migration edited in place. Columns, tables and indexes are only added,
+**The database** was the init migration edited in place, for the last time (it is frozen now). Columns, tables and indexes are only added,
 each new column nullable or with a default, and no rows are seeded. One thing is not a plain addition: the
 index `runs_once` now has `WHERE ... AND gate = ''`, so it has to be dropped and made again, or the
 check's run is refused as a duplicate of the build.

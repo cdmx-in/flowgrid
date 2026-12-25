@@ -53,6 +53,7 @@ pub use sql::Sql;
 
 use sea_orm::{DatabaseConnection, DatabaseTransaction, SqlxSqliteConnector, TransactionTrait};
 use sqlx::SqlitePool;
+use sqlx::migrate::MigrateError;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 /// What a repository function can fail with.
@@ -142,7 +143,17 @@ impl Db {
             .max_connections(1)
             .connect_with(options)
             .await?;
-        sqlx::migrate!().run(&pool).await?;
+        sqlx::migrate!()
+            .run(&pool)
+            .await
+            .map_err(|error| match error {
+                // `0001_init.sql` was edited in place until the first release.
+                MigrateError::VersionMismatch(1) => anyhow::Error::new(error).context(
+                    "this database was made by a build from before the first release and cannot be \
+                     upgraded automatically (docs/GETTING_STARTED.md, \"Upgrading\")",
+                ),
+                error => error.into(),
+            })?;
         Ok(Db::from_pool(pool))
     }
 

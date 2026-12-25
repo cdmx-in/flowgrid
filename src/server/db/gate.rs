@@ -36,6 +36,36 @@ pub async fn set_enabled(
         > 0)
 }
 
+// ---- What a commit's checks say ----------------------------------------------------------------
+
+/// Whether the check `n` says something of its commit. The server's own second check of one
+/// (`manual`, not by hand) does not while it has no verdict and the commit has one from before:
+/// so the daily check of the default branch's head neither turns a passed commit `pending` nor,
+/// dropped or broken, `error`. An SQL condition on a `runs n`.
+macro_rules! has_a_say {
+    () => {
+        "(n.kind != 'manual' OR n.by_hand = 1 OR n.judged_at IS NOT NULL OR NOT EXISTS (\
+           SELECT 1 FROM runs j WHERE j.gate != '' AND j.gate = n.gate \
+             AND j.project_id = n.project_id AND j.sha = n.sha AND j.judged_at IS NOT NULL))"
+    };
+}
+pub const HAS_A_SAY: &str = has_a_say!();
+
+/// The id of the check that stands for the project `p` on a list of projects: the newest of its
+/// default branch that has a say, else the newest of all. `NULL` where the check is off. A
+/// cancelled one (its ref moved on) is no result.
+pub const CHECK_OF_P: &str = concat!(
+    "CASE WHEN p.security_gate THEN COALESCE(\
+       (SELECT n.id FROM runs n WHERE n.project_id = p.id AND n.on_default_at IS NOT NULL \
+          AND n.gate = 'security' AND n.state != 'cancelled' AND ",
+    has_a_say!(),
+    " ORDER BY n.on_default_at DESC, n.id DESC LIMIT 1), \
+       (SELECT n.id FROM runs n WHERE n.project_id = p.id AND n.gate != '' \
+          AND n.gate = 'security' AND n.state != 'cancelled' AND ",
+    has_a_say!(),
+    " ORDER BY n.id DESC LIMIT 1)) END"
+);
+
 // ---- The default branch ------------------------------------------------------------------------
 
 /// Whether the commit has a check already. The first is never a manual one, and saying so here

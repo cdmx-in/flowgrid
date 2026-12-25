@@ -23,7 +23,7 @@ flowgrid/
 │   ├── runner.env  runner-README.txt  ✓ the settings file and the readme the packages install
 │   ├── flowgrid-server.service ✓ systemd unit for the server
 │   └── flowgrid-runner.service ✓ systemd unit for a native runner (/usr/bin/flowgrid)
-├── migrations/                 ✓ `0001_init.sql`: the whole schema, one file, commented by section, edited in place until the first release and forward-only after it. See [DATABASE.md](DATABASE.md)
+├── migrations/                 ✓ `0001_init.sql`: the schema of the first release, commented by section and frozen; later changes are numbered files, forward-only. See [DATABASE.md](DATABASE.md)
 ├── src/
 │   ├── main.rs                 ✓ subcommands: server, runner (register, run), healthcheck, lint, migrate jenkins; backup (not implemented)
 │   ├── healthcheck.rs          ✓ `flowgrid healthcheck`: asks this host's /readyz, for a container HEALTHCHECK
@@ -265,7 +265,7 @@ a fuzz target. It also triggers the
 | A third forge | `forge/<name>.rs` for its API, a variant of `Repo` in `server/repo.rs`. Do not widen `Repo` for one forge |
 | Another executor | `runner/<name>.rs`. Ask first whether it is needed |
 | A notification channel | One file under `server/notify/`, like `chat.rs`, `mail.rs` and `whatsapp.rs`, with its kind in `Config`, `routes::build`, the `kind` CHECK of `notify_channels`, the dropdown of `web/src/notify.tsx` (Slack and a generic webhook are not built) |
-| A database change | Before the first release, `migrations/0001_init.sql` in place; after it, a new numbered file that only adds. Either way: `docs/DATABASE.md`, `schema_seed.sql` for a new table, `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`, `cargo test schema_tests`, and the repository functions that read the new columns (with their leak-matrix entries) |
+| A database change | A new numbered file in `migrations/` that only adds (`0001_init.sql` is frozen; rebuilding a table has its own rules). Then: `docs/DATABASE.md`, `schema_seed.sql` for a new table, `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests`, `cargo test schema_tests`, and the repository functions that read the new columns (with their leak-matrix entries) |
 | A new MCP tool | `tools()` and `run_tool` in `server/mcp.rs`, with the access check the REST route for the same thing uses, and a line in the MCP tests that someone without access is told "not found" |
 | A new query | A repository function in `src/server/db/<area>.rs` that takes an `&Access`, and its `Entry` in `db/leak_tests/<area>.rs`. See "How to add a query" in [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 | A new subcommand | `main.rs`, and ask first whether it is needed |

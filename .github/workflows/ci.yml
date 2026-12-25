@@ -49,6 +49,8 @@ jobs:
       - run: cargo test --locked # includes tests against the Docker daemon of the runner
       # 600,000 rows seeded: alone, so that it does not starve the tests that depend on the clock
       - run: cargo test --locked --bin flowgrid -- --ignored a_log_of_this_size
+      # The security check's Trivy scans with the pinned image: no folder of a repository is passed over
+      - run: cargo test --locked --bin flowgrid -- --ignored trivy_reads_every_folder
       - name: Mail through a real Postfix
         run: tests/mail/run.sh
 

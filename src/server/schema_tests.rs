@@ -90,8 +90,12 @@ async fn every_name_the_migrations_make_is_snake_case() -> anyhow::Result<()> {
 
 // ---- The conventions of docs/DATABASE.md ----------------------------------------------------
 
+use super::db::Db;
+use anyhow::Context;
 use sqlx::SqlitePool;
+use sqlx::sqlite::SqliteConnectOptions;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// A migrated database with nothing in it but what the migration puts there.
 async fn fresh() -> anyhow::Result<SqlitePool> {
@@ -809,4 +813,241 @@ async fn the_next_run_number_and_a_runners_load_are_read_from_an_index() -> anyh
     let load = plan("SELECT COUNT(*) FROM runs WHERE runner_id = 1 AND state = 'running'").await?;
     assert!(load.contains("COVERING INDEX runs_runner_state"), "{load}");
     Ok(())
+}
+
+// ---- Upgrades ---------------------------------------------------------------------------------
+
+/// SHA-384 of `migrations/0001_init.sql`: what sqlx wrote into every database of the first release.
+const INIT_CHECKSUM: &str = "7239745d52474784995ece6511640aae5d36afc7bb4119a9fe326bd6dacce32399e99c4d1b01a4c60fc5c03f6532b3bd";
+
+#[test]
+fn the_init_migration_is_never_edited_again() {
+    let first = sqlx::migrate!().iter().next().map(|m| {
+        let hex: String = m.checksum.iter().map(|b| format!("{b:02x}")).collect();
+        (m.version, hex)
+    });
+    assert_eq!(
+        first,
+        Some((1, INIT_CHECKSUM.to_owned())),
+        "migrations/0001_init.sql is frozen, a comment included: a database will not start on \
+         another one. Put the change in the next numbered file (docs/DATABASE.md)"
+    );
+}
+
+/// A new data directory with the database as the first release left it.
+async fn first_release() -> anyhow::Result<PathBuf> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-data")
+        .join(super::auth::random_token("upgrade")?);
+    std::fs::create_dir_all(&dir)?;
+    let options = SqliteConnectOptions::new()
+        .filename(dir.join("flowgrid.db"))
+        .create_if_missing(true);
+    let db = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    sqlx::migrate!().run_to(1, &db).await?;
+    sqlx::raw_sql(include_str!("testdata/first_release_seed.sql"))
+        .execute(&db)
+        .await?;
+    db.close().await;
+    Ok(dir)
+}
+
+/// Each table, and the ids `AUTOINCREMENT` has given out, with its columns as one expression.
+/// Every one of them has a row: an empty table would show no loss.
+async fn shape(db: &SqlitePool) -> anyhow::Result<Vec<(String, String)>> {
+    let mut all = tables(db).await?;
+    all.push("sqlite_sequence".to_owned());
+    let mut shape = Vec::new();
+    for table in all {
+        let count = format!("SELECT COUNT(*) FROM {table}");
+        let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count))
+            .fetch_one(db)
+            .await?;
+        assert!(found > 0, "the seed leaves {table} empty");
+        let columns = columns(db, &table).await?;
+        let quoted = columns.iter().map(|c| format!("quote(\"{}\")", c.name));
+        shape.push((table, quoted.collect::<Vec<_>>().join(" || ',' || ")));
+    }
+    Ok(shape)
+}
+
+/// Every row of those tables and columns.
+async fn rows(db: &SqlitePool, shape: &[(String, String)]) -> anyhow::Result<Vec<String>> {
+    let mut all = Vec::new();
+    for (table, row) in shape {
+        let sql = format!("SELECT '{table}: ' || {row} FROM {table} ORDER BY 1");
+        let found: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .fetch_all(db)
+            .await?;
+        all.extend(found);
+    }
+    Ok(all)
+}
+
+/// What a database must still be after any migration.
+async fn assert_sound(db: &SqlitePool) -> anyhow::Result<()> {
+    let broken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pragma_foreign_key_check")
+        .fetch_one(db)
+        .await?;
+    assert_eq!(broken, 0, "broken references");
+    let keys: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+        .fetch_one(db)
+        .await?;
+    assert_eq!(keys, 1, "a migration left foreign keys off");
+    let integrity: Vec<String> = sqlx::query_scalar("SELECT * FROM pragma_integrity_check")
+        .fetch_all(db)
+        .await?;
+    assert_eq!(integrity, ["ok"]);
+    Ok(())
+}
+
+/// The upgrade an installed server makes: the database of the first release, opened as
+/// `flowgrid server` opens it, keeps every row and value. A migration that means to change one
+/// says so here.
+#[tokio::test]
+async fn a_database_of_the_first_release_upgrades_and_loses_no_row() -> anyhow::Result<()> {
+    let dir = first_release().await?;
+    let options = SqliteConnectOptions::new().filename(dir.join("flowgrid.db"));
+    let old = SqlitePoolOptions::new().connect_with(options).await?;
+    let shape = shape(&old).await?;
+    let before = rows(&old, &shape).await?;
+    old.close().await;
+
+    let db = Db::open(&dir).await?;
+    assert_eq!(rows(db.pool(), &shape).await?, before);
+    assert_sound(db.pool()).await?;
+
+    // A database from before the freeze records another file, and the start says what that means.
+    sqlx::query("UPDATE _sqlx_migrations SET checksum = x'00' WHERE version = 1")
+        .execute(db.pool())
+        .await?;
+    db.pool().close().await;
+    let refused = Db::open(&dir).await.err().map(|e| format!("{e:#}"));
+    let refused = refused.unwrap_or_default();
+    assert!(refused.contains("cannot be upgraded"), "{refused}");
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// The table rebuild docs/DATABASE.md gives, run by sqlx as the next migrations would be, on
+/// every table that others refer to: no row or value is lost.
+#[tokio::test]
+async fn the_documented_table_rebuild_loses_no_row() -> anyhow::Result<()> {
+    let page = include_str!("../../docs/DATABASE.md");
+    let recipe = page
+        .split_once("```sql\n-- no-transaction")
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(recipe, _)| format!("-- no-transaction{recipe}"))
+        .context("the recipe is not on the page")?;
+    let dir = first_release().await?;
+    let db = Db::open(&dir).await?;
+    let pool = db.pool();
+
+    let shape = shape(pool).await?;
+    let before = rows(pool, &shape).await?;
+    let parents: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT f.\"table\" FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+         WHERE m.type = 'table' ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await?;
+    assert!(parents.len() > 5, "{parents:?}");
+    let views: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, sql FROM sqlite_master WHERE type IN ('view', 'trigger')
+         ORDER BY type = 'trigger', name",
+    )
+    .fetch_all(pool)
+    .await?;
+    let dropped: String = views
+        .iter()
+        .rev()
+        .map(|(kind, name, _)| format!("DROP {kind} {name};\n"))
+        .collect();
+    let again: String = views.iter().map(|(.., sql)| format!("{sql};\n")).collect();
+
+    // The real migrations, and after them one rebuild for each of those tables.
+    let files = dir.join("migrations");
+    std::fs::create_dir_all(&files)?;
+    for entry in std::fs::read_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"))? {
+        let entry = entry?;
+        std::fs::copy(entry.path(), files.join(entry.file_name()))?;
+    }
+    for (i, table) in parents.iter().enumerate() {
+        let create: String = sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name = ?")
+            .bind(table)
+            .fetch_one(pool)
+            .await?;
+        let new = create.replacen(
+            &format!("CREATE TABLE {table} "),
+            &format!("CREATE TABLE {table}_new "),
+            1,
+        );
+        assert_ne!(new, create, "{create}");
+        let indexes: Vec<String> = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+        )
+        .bind(table)
+        .fetch_all(pool)
+        .await?;
+        let indexes: String = indexes.iter().map(|sql| format!("{sql};\n")).collect();
+        let names: Vec<String> = columns(pool, table)
+            .await?
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        let script = recipe
+            .replace("runs", table)
+            .replace("<columns>", &names.join(", "))
+            .lines()
+            .map(|line| match line.get(..4) {
+                Some("-- 1") => dropped.clone(),
+                Some("-- 2") => format!("{new};"),
+                Some("-- 3") => format!("{indexes}{again}"),
+                _ => line.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(
+            files.join(format!("{}_rebuild_{table}.sql", 9000 + i)),
+            script,
+        )?;
+    }
+    let objects = "SELECT type || ' ' || name FROM sqlite_master ORDER BY 1";
+    let had: Vec<String> = sqlx::query_scalar(objects).fetch_all(pool).await?;
+    let migrator = sqlx::migrate::Migrator::new(files.as_path()).await?;
+    migrator.run(pool).await?;
+
+    assert_eq!(rows(pool, &shape).await?, before);
+    let has: Vec<String> = sqlx::query_scalar(objects).fetch_all(pool).await?;
+    assert_eq!(has, had, "an index, trigger or view is gone");
+    assert_sound(pool).await?;
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+/// sqlx runs a migration in a transaction, where foreign keys cannot be switched off, and
+/// dropping a table then deletes what refers to its rows. So one that drops a table is written
+/// as docs/DATABASE.md says.
+#[test]
+fn a_migration_that_drops_a_table_keeps_the_rows_that_refer_to_it() {
+    for migration in sqlx::migrate!().iter() {
+        let sql = migration.sql.as_str();
+        if !sql.to_ascii_uppercase().contains("DROP TABLE") {
+            continue;
+        }
+        for needed in [
+            "PRAGMA foreign_keys = OFF;",
+            "pragma_foreign_key_check",
+            "PRAGMA foreign_keys = ON;",
+        ] {
+            assert!(
+                migration.no_tx && sql.contains(needed),
+                "migration {}: see \"Rebuilding a table\" in docs/DATABASE.md ({needed})",
+                migration.version
+            );
+        }
+    }
 }

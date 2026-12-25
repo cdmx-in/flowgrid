@@ -6,6 +6,7 @@ import {
   deriveStatus, diskFree, formatBytes, formatDuration, hourLabel, niceMax, percent, relativeTime, stackBars,
   staleAfter, staleness, successRate, total, untilTime,
 } from "./stats";
+import type { Runner } from "./api";
 import { sentence } from "./art";
 import { Time } from "./timeview";
 import { labelClass, Link, Loading, Title, useData } from "./ui";
@@ -103,7 +104,8 @@ function Banner({ level, reasons, stale }: { level: "ok" | "degraded" | "not_rea
         {issues.length > 0 && (
           <ul>
             {issues.map((r) => (
-              <li key={r.id} className={"sev-" + r.severity}><strong>{r.severity === "bad" ? "Serious" : "Warning"}</strong> {r.title}</li>
+              <li key={r.id} className={"sev-" + r.severity}><strong>{r.severity === "bad" ? "Serious" : "Warning"}</strong> {r.title}
+                {r.action && r.to && <> · <Link to={r.to}>{r.action}</Link></>}</li>
             ))}
           </ul>
         )}
@@ -244,6 +246,7 @@ function ForgeCard({ forge, now, reasons }: { forge: Forge; now: number; reasons
 
 export function Health() {
   const { data, error, reload } = useData<Stats>("/health/stats", 10_000);
+  const fleet = useData<Runner[]>("/runners", 10_000);
   const [fetched, setFetched] = useState(Date.now);
   useEffect(() => { if (data) setFetched(Date.now()); }, [data]);
   // Coming back to the tab is a reason to look again at once, not in up to ten seconds.
@@ -253,10 +256,11 @@ export function Health() {
     return () => document.removeEventListener("visibilitychange", back);
   }, [reload]);
   const late = useLate(fetched);
-  if (!data) return <Loading error={error} />;
+  // Both, so that the page never says "healthy" before it knows what the runners take.
+  if (!data || !(fleet.data || fleet.error)) return <Loading error={error} />;
 
   const stale = staleness(late ? Infinity : 0, Boolean(error)) === "stale";
-  const status = deriveStatus(data);
+  const status = deriveStatus(data, fleet.data);
   const about = (area: Reason["area"]) => status.reasons.filter((r) => r.area === area);
   const { server, queue, runs, runners, security } = data;
   const day = runs.day;
