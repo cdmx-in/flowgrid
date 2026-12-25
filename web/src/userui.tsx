@@ -2,6 +2,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { stateView } from "./jobs-logic";
 import { ConfirmDialog } from "./dialog";
+import type { Runner } from "./api";
+import { canBuild } from "./stats";
+import { Link, useData } from "./ui";
 
 /** Where the admin portal lives. */
 export const ADMIN_PORTAL = "/mgmt";
@@ -52,6 +55,17 @@ export function Section({ id, title, aside, children }: { id: string; title: Rea
       {children}
     </section>
   );
+}
+
+/**
+ * For an admin, in the place of the all-clear: a warning when no runner can build, which nothing
+ * else on the page would say. `clear` is what to show when one can.
+ */
+export function BuilderCheck({ clear }: { clear: ReactNode }) {
+  const runners = useData<Runner[]>("/runners", 5000);
+  if (!runners.data) return null;
+  if (canBuild(runners.data)) return clear;
+  return <p className="notice warn" role="status">No runner can build, so no build will start. <Link to={`${ADMIN_PORTAL}/runners`}>Add a runner</Link></p>;
 }
 
 /** A button that asks before it acts, in a dialog (never `window.confirm`). */

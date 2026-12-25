@@ -163,6 +163,8 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
       <div className="jb-state">
         <span className="sr">Status: </span>
         <StatePill job={job} />
+        {/* Beside the state, where nothing is cut: without it a failed check reads as a failed build. */}
+        {job.gate && <span className="tag">Security check</span>}
         {job.cancelling && <span className="jb-cancelling">Cancelling…</span>}
       </div>
       <div className="jb-run">
@@ -175,7 +177,6 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
         <span className="sr">Commit: </span>
         <span className="jb-trigger" title={t.title}><Glyph d={ICONS[t.icon]} /><span className="wrap">{t.text}</span></span>
         {job.sha && <code className="jb-sha" title={job.sha}>{shortSha(job.sha)}</code>}
-        {job.gate && <span className="tag">Security check</span>}
         {job.message && <span className="jb-msg" title={job.message}>{job.message}</span>}
         {job.author && <span className="jb-author">{job.author}</span>}
       </div>
