@@ -1,8 +1,9 @@
 # Database
 
 SQLite in WAL mode through `sqlx` and SeaORM (on the same pooled connection), foreign keys on, one
-connection (so nothing holds a transaction across slow work). The whole schema is one file, [`migrations/0001_init.sql`](../migrations/0001_init.sql),
-commented by section. This page is what the file promises, and how to change it.
+connection (so nothing holds a transaction across slow work). The schema begins as
+[`migrations/0001_init.sql`](../migrations/0001_init.sql), commented by section and frozen; every later change is a numbered
+file beside it. This page is what the schema promises, and how to change it.
 `src/server/schema_tests.rs` turns every rule below into a test.
 
 ## Conventions
@@ -264,14 +265,12 @@ The tables' own `CHECK` allows only what `protocol::labels` allows: `a-z 0-9 - _
 
 ## Changing the schema
 
-1. **Before the first release**, edit `migrations/0001_init.sql` in place: change the `CREATE
-   TABLE`, keep the section and its comments in order, and update this page (a table, its delete
-   policy, the diagram). There is no legacy to upgrade: a database made by an older copy of the
-   file is thrown away. Never add upgrade steps for data no deployment has.
-2. **After the first release**, `0001_init.sql` is never edited again. Every change is the next
-   numbered file (`0002_<what>.sql`), forward-only: it only adds, and a column or table that must go
-   is first unused for a release. A migration that rewrites data says what it does to existing rows
-   and is tested on a database that has rows in it. `/readyz` reports the newest migration.
+1. **`migrations/0001_init.sql` is never edited again**, not even a comment. sqlx records its
+   checksum in every database and will not start on one that recorded another file; a test pins it.
+2. Every change is the next numbered file (`0002_<what>.sql`), forward-only: it only adds, and a
+   column or table that must go is first unused for a release. A migration that rewrites data says
+   what it does to existing rows. A merged one is never edited either. The server applies what is
+   new when it starts; `/readyz` is not ready while the database is behind the build.
 3. Run `cargo test schema_tests`. It fails with the name of what broke a convention. A new column
    that is a state, kind or flag gets its `CHECK`; a new foreign key gets its index and `ON DELETE`;
    a new boolean goes in the list of flags in `schema_tests.rs`; `schema_seed.sql` gets a row for a
@@ -285,6 +284,54 @@ The tables' own `CHECK` allows only what `protocol::labels` allows: `a-z 0-9 - _
    tests that run it are.
 5. A column that is renamed in the database keeps its name in the JSON API: alias it in the query
    (`last_seen_at AS last_seen`) or with serde. The API is a contract, the schema is not.
+
+`cargo test schema_tests` also upgrades a database of the first release, with a row in every table
+(`src/server/testdata/first_release_seed.sql`, frozen), through every migration and compares each
+row and value. A migration that means to change one says so in that test.
+
+### Rebuilding a table
+
+SQLite cannot change a `CHECK`, a column's type or a foreign key in place, so a new state or kind
+means making the table again. **Do it exactly so.** Foreign keys are on and sqlx runs a migration
+in a transaction, where they cannot be switched off: dropping a table there deletes, or empties,
+every row that refers to it, without an error. The first line is what tells sqlx to open no
+transaction; nothing may stand before it. Here for `runs`:
+
+```sql
+-- no-transaction
+PRAGMA foreign_keys = OFF;
+BEGIN;
+-- 1. DROP VIEW and DROP TRIGGER for every view and trigger that names runs, its own included.
+-- 2. CREATE TABLE runs_new (...) STRICT;
+-- Columns by name: the script then also bears a second run (see below).
+INSERT INTO runs_new (<columns>) SELECT <columns> FROM runs;
+-- An id that AUTOINCREMENT has given is not given again, though its row is gone.
+CREATE TEMP TABLE given AS SELECT seq FROM sqlite_sequence WHERE name = 'runs';
+DROP TABLE runs;
+ALTER TABLE runs_new RENAME TO runs;
+DELETE FROM sqlite_sequence WHERE name = 'runs' AND EXISTS (SELECT 1 FROM given);
+INSERT INTO sqlite_sequence (name, seq) SELECT 'runs', seq FROM given;
+DROP TABLE given;
+-- 3. CREATE INDEX for each index of runs, then the views and triggers of step 1.
+-- A broken reference stops the migration here, with nothing committed.
+CREATE TEMP TABLE broken (n INTEGER CHECK (n = 0));
+INSERT INTO broken SELECT COUNT(*) FROM pragma_foreign_key_check;
+DROP TABLE broken;
+COMMIT;
+PRAGMA foreign_keys = ON;
+```
+
+sqlx records such a migration after it ran, not with it: a server killed in between runs the
+script again at its next start.
+
+### Upgrading and going back
+
+A database of the first release (2026-12-25) or later is upgraded by starting the newer build.
+**A database made before it, by `v0.1.0-alpha.1` or any build up to then whose `0001_init.sql`
+differs, cannot be upgraded automatically**: the server refuses to start on it and says so. Start
+such an install with an empty data directory. There is no downgrade: an older build refuses a
+database that has a newer migration, so going back means restoring the backup taken before the
+upgrade.
 
 ## The data layer
 

@@ -819,8 +819,12 @@ What the file does and why:
   dropped, `no-new-privileges`, and a distroless image that runs as an unprivileged user and writes only to
   `/data`. The image has a health check (`flowgrid healthcheck`).
 - **Data:** one named volume, `/data`: the database, the logs, the kept files and `master.key`. Back up the whole
-  volume; without `master.key` the stored secrets cannot be read. Changing the migration in a build
-  from source needs a fresh volume (the database remembers a checksum of it).
+  volume, with the server stopped; without `master.key` the stored secrets cannot be read.
+- **Upgrading:** stop, back up, start the newer build: it upgrades the database by itself. There is no
+  downgrade, so going back means restoring that backup. **An install older than the first release
+  (2026-12-25; `v0.1.0-alpha.1` is older) cannot be upgraded automatically**: the server refuses to
+  start on its database, and it needs a fresh volume, which loses its projects, users and audit log.
+  [DATABASE.md](DATABASE.md#upgrading-and-going-back)
 - **No Docker socket.** The server runs no jobs. A runner on a build host does, and it
   is outbound-only: see [Install a runner](#install-a-runner). Mounting the socket into the server
   container would give a server bug root on the host.

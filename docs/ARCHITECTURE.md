@@ -140,7 +140,7 @@ entities (generated, private) and Sql (fixed fragments, bound values)  ->  one S
   with what that caller may see.
 - **A transaction is a `Tx`** and the audit entry of a change is written in it (`audit::change(&tx, ..)`).
   Nothing holds a `Tx` across network I/O.
-- **Entities are generated** from `migrations/0001_init.sql` (53, one per table); a test fails when
+- **Entities are generated** from the migrated schema (53, one per table); a test fails when
   one drifts. They never leave `db/`: repositories speak plain structs.
 - **`Sql`** is for joins, aggregates, keyset paging and the logs; its text is `&'static str` and its
   values are bound. Plans that matter (the Jobs list, the audit log) have tests.
