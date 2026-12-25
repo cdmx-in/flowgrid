@@ -7,6 +7,7 @@
 //! project, anyone else by the role. A project or run the access may not touch is as missing as
 //! one that is not there.
 
+use super::gate::CHECK_OF_P;
 use super::{Access, Conn, Result, Sql};
 use crate::server::auth::Role;
 use sea_orm::FromQueryResult;
@@ -762,6 +763,8 @@ pub struct ProjectRow {
     pub last_state: Option<String>,
     pub last_number: Option<i64>,
     pub last_at: Option<i64>,
+    /// State of the security check that stands for the project: see [`CHECK_OF_P`].
+    pub check_state: Option<String>,
     /// `None` for an access that has no role (a runner).
     pub role: Option<String>,
     /// The labels a runner needs to take its runs, comma separated.
@@ -777,8 +780,8 @@ pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>>
     Sql::new(
         "SELECT p.id AS id, p.name AS name, u.repo_url AS repo_url, \
                 lr.state AS last_state, lr.number AS last_number, lr.created_at AS last_at, \
-                COALESCE(s.pipeline, '') AS pipeline, \
-                CASE p.source_kind WHEN 'url' THEN '' ELSE p.source_kind END AS forge, \
+                 c.state AS check_state, COALESCE(s.pipeline, '') AS pipeline, \
+                 CASE p.source_kind WHEN 'url' THEN '' ELSE p.source_kind END AS forge, \
                 CASE WHEN ",
     )
     .bind(access.is_admin())
@@ -791,8 +794,10 @@ pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>>
            LEFT JOIN project_url_sources s ON s.project_id = p.id \
            LEFT JOIN runs lr ON lr.id = (SELECT MAX(id) FROM runs \
                                          WHERE project_id = p.id AND pool = 'build') \
-           LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ",
+           LEFT JOIN runs c ON c.id = ",
     )
+    .text(CHECK_OF_P)
+    .text(" LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ")
     .bind(access.user().unwrap_or(0))
     .text(" WHERE 1 = 1")
     .within(access, "p.id")

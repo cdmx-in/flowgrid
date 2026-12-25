@@ -6,6 +6,7 @@
 //! reaches `followed`, `add_*` and `disconnect` with the admin's access. Writes want `Role::Admin`:
 //! an admin or the system, nobody else.
 
+use super::gate::HAS_A_SAY;
 use super::{Access, Conn, Result, Sql, Tx, projects};
 use crate::server::auth::Role;
 use sea_orm::{DbErr, FromQueryResult};
@@ -491,7 +492,7 @@ pub struct StatusDue {
     pub judged: bool,
     /// Set for a build that passed while another build of the same kind and commit has not: a
     /// forge keeps one status per kind and commit, so that other run's status is the one to send.
-    /// Never for a check: the newest one's verdict is the commit's.
+    /// Never for a check: of a commit's checks only the newest that has a say is here at all.
     pub held_by: Option<i64>,
     pub held_number: Option<i64>,
     pub held_state: Option<String>,
@@ -499,6 +500,9 @@ pub struct StatusDue {
 
 /// The runs of the projects the access sees whose status differs from what was sent, by run.
 /// A deploy says nothing about its commit, so it has none.
+///
+/// A commit's check status is that of its newest check that has a say ([`HAS_A_SAY`]), so that
+/// an older one that ends later does not overwrite it.
 pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDue>> {
     Sql::new(
         "SELECT r.id AS run, r.state, r.number, r.kind, r.sha, r.gate, r.error,
@@ -523,6 +527,14 @@ pub async fn statuses_due(c: &impl Conn, access: &Access) -> Result<Vec<StatusDu
              LIMIT 1) END
          WHERE p.source_kind != 'url' AND r.sha != '' AND r.state != 'skipped'
            AND r.pool != 'deploy'
+           AND (r.gate = '' OR r.id = (
+             SELECT n.id FROM runs n
+             WHERE n.gate != '' AND n.gate = r.gate AND n.project_id = r.project_id
+               AND n.sha = r.sha AND ",
+    )
+    .text(HAS_A_SAY)
+    .text(
+        " ORDER BY n.id DESC LIMIT 1))
            AND r.status_sent != CASE
              WHEN r.state IN ('queued', 'running') THEN 'pending'
              WHEN r.state = 'success' THEN 'success'

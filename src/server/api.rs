@@ -290,6 +290,9 @@ pub struct ProjectRow {
     last_state: Option<String>,
     last_number: Option<i64>,
     last_at: Option<i64>,
+    /// State of the security check of the default branch (else the newest one). `None` when the
+    /// check is off or has not run.
+    check_state: Option<String>,
     role: String,
     /// The labels a runner needs to take its runs, comma separated.
     labels: String,
@@ -320,6 +323,7 @@ pub async fn projects(
             last_state: p.last_state,
             last_number: p.last_number,
             last_at: p.last_at,
+            check_state: p.check_state,
             role: p.role.unwrap_or_default(),
             labels: p.labels,
             forge: p.forge,

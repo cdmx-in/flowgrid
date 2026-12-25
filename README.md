@@ -80,7 +80,7 @@ So far the assistant has only talked to fake model servers, and MCP to the offic
 
 <img src="docs/assets/demos/tour.gif" alt="Recording: sign in, open a project, press Run now, and watch the steps turn green as the log streams" width="800">
 
-<sub>Sign in, open a project, **Run now**, watch the log stream. No container runtime was available where this was recorded, so a script played the runner by writing into the database; everything else is the real UI and API.</sub>
+<sub>Sign in, open a project, **Run now**, watch the log stream. No container runtime was available where this was recorded, so a script played the runner over the runner API; everything else is the real UI and server.</sub>
 
 <img src="docs/assets/demos/audit-log.gif" alt="Recording: filtering the audit log by category and search, then opening an entry that shows the before and after of a pipeline change" width="800">
 

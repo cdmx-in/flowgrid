@@ -162,6 +162,7 @@
                     "last_state": "success",
                     "last_number": 7,
                     "last_at": 1798000000,
+                    "check_state": "success",
                     "role": "operator",
                     "labels": "linux",
                     "steps": 1,
@@ -910,7 +911,7 @@
             }
           },
           "409": {
-            "description": "Not a security run, not ended yet, or the queue is full",
+            "description": "Not a security run, not ended yet, or too many checks are waiting",
             "content": {
               "application/json": {
                 "schema": {
@@ -1515,6 +1516,13 @@
             ],
             "description": "When the newest run was made, in unix seconds, or null"
           },
+          "check_state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "State of the security check of the default branch, else of the newest one. Null when the check is off or has not run"
+          },
           "role": {
             "type": "string",
             "enum": [
@@ -1553,6 +1561,7 @@
           "last_state",
           "last_number",
           "last_at",
+          "check_state",
           "role",
           "labels",
           "steps",

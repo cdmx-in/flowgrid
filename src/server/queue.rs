@@ -241,7 +241,10 @@ pub async fn again(
     if matches!(first.state.as_str(), "queued" | "running") {
         return Ok(Again::Unfinished);
     }
-    if full(&tx, super::gate::SECURITY).await? {
+    // The queue of all, and this project's share of it: see `PROJECT_CHECKS_CAP`.
+    if full(&tx, super::gate::SECURITY).await?
+        || db::gate::queued(&tx, access, first.project_id).await?.len() >= PROJECT_CHECKS_CAP
+    {
         return Ok(Again::Full);
     }
     let run = NewRun {

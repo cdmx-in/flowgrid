@@ -462,8 +462,12 @@ async fn judged(w: &World, c: char) -> anyhow::Result<i64> {
 }
 
 async fn findings(w: &World, cookie: &str, run: i64) -> anyhow::Result<Value> {
+    get(w, cookie, &format!("/api/v1/runs/{run}/findings")).await
+}
+
+async fn get(w: &World, cookie: &str, uri: &str) -> anyhow::Result<Value> {
     let request = Request::builder()
-        .uri(format!("/api/v1/runs/{run}/findings"))
+        .uri(uri)
         .header("cookie", cookie)
         .body(Body::empty())?;
     let response = router(w.app.clone()).oneshot(request).await?;
@@ -764,6 +768,70 @@ async fn the_default_branchs_head_is_checked_again_when_that_is_due() -> anyhow:
     sql(&w, A_DAY_ON).await?;
     cycle(&w.app).await?;
     assert_eq!(checks_of(&w, '4').await?, 4);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_daily_check_says_nothing_of_a_commit_until_it_has_a_verdict() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    assert_eq!(status(&w, '1').await?.as_deref(), Some("success"));
+    let told = || {
+        let data = w.fake.data.lock().unwrap();
+        let of_check =
+            |s: &&(String, String, String)| s.0 == sha('1') && s.2 == "flowgrid/security";
+        data.statuses.iter().filter(of_check).count()
+    };
+    let before = told();
+    // Nothing but `main` holds the commit.
+    edit(&w.fake, |d| d.tags.clear());
+
+    // Queued, and then broken: the earlier verdict stands.
+    sql(&w, A_DAY_ON).await?;
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '1').await?, 2);
+    assert_eq!(status(&w, '1').await?.as_deref(), Some("success"));
+    scan(&w, clean(), Some(2)).await?;
+    assert_eq!(status(&w, '1').await?.as_deref(), Some("success"));
+    // Queued again, and dropped as the branch moved on.
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '1').await?, 3);
+    push(&w, "main", '3');
+    cycle(&w.app).await?;
+    let dropped = "SELECT COUNT(*) FROM runs WHERE state = 'cancelled' AND gate != ''";
+    assert_eq!(count(&w, dropped).await?, 1);
+    assert_eq!(status(&w, '1').await?.as_deref(), Some("success"));
+    assert_eq!(told(), before, "nothing was sent of the two");
+
+    // One with a verdict is the commit's new word.
+    scan(&w, clean(), None).await?;
+    push(&w, "main", '1');
+    sql(&w, A_DAY_ON).await?;
+    cycle(&w.app).await?;
+    scan(&w, clean(), None).await?;
+    status(&w, '1').await?;
+    assert_eq!(told(), before + 1);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_check_that_ends_later_does_not_overwrite_the_newer_one() -> anyhow::Result<()> {
+    let w = world().await?;
+    scan(&w, clean(), None).await?;
+    // A branch's check still waits when the default branch is moved to the commit: two checks,
+    // and the default branch's, the newer one, is taken first.
+    push(&w, "topic", '3');
+    cycle(&w.app).await?;
+    push(&w, "main", '3');
+    cycle(&w.app).await?;
+    assert_eq!(checks_of(&w, '3').await?, 2);
+    let leak = with(clean(), 0, leaked(&[3]));
+    assert_eq!(scan(&w, leak, None).await?, ended('3', "failure", BLOCKED));
+    assert_eq!(status(&w, '3').await?.as_deref(), Some("failure"));
+    assert_eq!(scan(&w, clean(), None).await?, ended('3', "success", ""));
+    assert_eq!(status(&w, '3').await?.as_deref(), Some("failure"));
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }
@@ -1080,6 +1148,24 @@ async fn one_repository_cannot_fill_the_queue_of_checks() -> anyhow::Result<()> 
 }
 
 #[tokio::test]
+async fn running_a_check_again_cannot_fill_the_queue_of_checks() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    scan(&w, clean(), None).await?;
+    let run = count(&w, "SELECT MAX(id) FROM runs WHERE gate != ''").await?;
+    let uri = format!("/api/v1/runs/{run}/rerun");
+    for _ in 0..queue::PROJECT_CHECKS_CAP {
+        assert_eq!(post(&w, &cookie, &uri, json!({})).await?, StatusCode::OK);
+    }
+    let refused = post(&w, &cookie, &uri, json!({})).await?;
+    assert_eq!(refused, StatusCode::CONFLICT);
+    let cap = i64::try_from(queue::PROJECT_CHECKS_CAP)?;
+    assert_eq!(count(&w, WAITING).await?, cap);
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn checks_are_taken_from_each_project_in_turn() -> anyhow::Result<()> {
     let w = world().await?;
     let other = fixtures::project(&w.app.db, "other", "https://example.com/r", "", "steps: []");
@@ -1258,6 +1344,60 @@ async fn another_branch_does_not_rename_a_finding_of_the_default_branch() -> any
     pushed(&w, "topic", '5', &with(clean(), 2, titled("fourth"))).await?;
     pushed(&w, "topic", '6', &with(clean(), 2, titled("fifth"))).await?;
     assert_eq!(title().await?, "fifth");
+    std::fs::remove_dir_all(w.dir)?;
+    Ok(())
+}
+
+/// Home and the list of projects say what the default branch's security check says, beside the
+/// builds, and mark it as that.
+#[tokio::test]
+async fn home_and_the_projects_list_show_the_default_branchs_check() -> anyhow::Result<()> {
+    let w = world().await?;
+    let cookie = super::tests::log_in(&w.app, "").await?;
+    // No build and no check yet: nothing is made up.
+    let home = get(&w, &cookie, "/api/v1/home").await?;
+    assert_eq!(home["projects"][0]["check"]["state"], "queued");
+    assert!(home["projects"][0]["last"].is_null());
+    assert_eq!(home["active"][0]["check"], true);
+    scan(&w, clean(), None).await?;
+
+    // The default branch is blocked, and a branch checked after it passes.
+    let leak = with(clean(), 0, leaked(&[3]));
+    pushed(&w, "main", '3', &leak).await?;
+    pushed(&w, "topic", '4', &clean()).await?;
+    sql(&w, "UPDATE runs SET state = 'success' WHERE gate = ''").await?;
+    let shown = |home: &Value| {
+        let failed: Vec<bool> = home["attention"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["kind"] == "failed")
+            .map(|a| a["check"] == true)
+            .collect();
+        (
+            home["projects"][0]["last"]["state"].clone(),
+            home["projects"][0]["check"]["state"].clone(),
+            failed,
+        )
+    };
+    let home = get(&w, &cookie, "/api/v1/home").await?;
+    let blocked = (json!("success"), json!("failure"), vec![true]);
+    assert_eq!(shown(&home), blocked);
+    let list = get(&w, &cookie, "/api/v1/projects").await?;
+    assert_eq!(list[0]["last_state"], "success");
+    assert_eq!(list[0]["check_state"], "failure");
+
+    // The server's check of a commit that has a verdict changes nothing until it has its own.
+    sql(&w, A_DAY_ON).await?;
+    cycle(&w.app).await?;
+    assert_eq!(shown(&get(&w, &cookie, "/api/v1/home").await?), blocked);
+
+    // Switched off, an old verdict is not shown as if it still held.
+    sql(&w, "UPDATE projects SET security_gate = 0").await?;
+    let off = get(&w, &cookie, "/api/v1/home").await?;
+    assert_eq!(shown(&off), (json!("success"), Value::Null, vec![]));
+    let list = get(&w, &cookie, "/api/v1/projects").await?;
+    assert!(list[0]["check_state"].is_null());
     std::fs::remove_dir_all(w.dir)?;
     Ok(())
 }

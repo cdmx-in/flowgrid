@@ -7,6 +7,7 @@ import { stateView } from "./jobs-logic";
 import type { MenuEntry } from "./menu";
 import type { ProjectRow, State, User } from "./api";
 import { RepoAddress, stateTone } from "./entity-ui";
+import { checkColumn } from "./projects";
 import { labelClass, Link, Loading, navigate, Title, useData } from "./ui";
 
 // What a project is connected to, as the server says: an address on github.com alone connects nothing.
@@ -31,7 +32,8 @@ export function ProjectsAdmin() {
       render: (p) => <span className="source" title={p.repo_url}><span className="tag">{SOURCE[source(p)]}</span> {p.repo_url ? <RepoAddress url={p.repo_url} className="muted" /> : <span className="muted">No address</span>}</span> },
     { id: "state", header: "Last run", card: "badge", accessor: (p) => p.last_state ?? "none", sortable: true,
       filter: { type: "select", label: "State", options: ["success", "failure", "running", "queued", "timed_out", "cancelled", "lost", "skipped", "none"].map((v) => ({ value: v, dot: stateTone(v as State), label: v === "none" ? "No runs" : stateView(v).label })) },
-      render: (p) => p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span> },
+      render: (p) => p.last_state ? <Pill state={p.last_state} /> : <span className="muted">{p.check_state ? "No builds yet" : "No runs yet"}</span> },
+    checkColumn,
     { id: "labels", header: "Runner labels", accessor: (p) => p.labels.split(",").filter(Boolean), searchable: true, priority: 2,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
       render: (p) => (p.labels ? <span className="chips">{p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span>) },

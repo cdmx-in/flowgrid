@@ -333,8 +333,8 @@ export function nextSteps(labels: string[]): { id: string; text: string }[] {
     { id: "image", text: "Choose the image of every step that still has the placeholder, and give projects without a repository their source." },
     { id: "run", text: "Run the first build of each project." },
     { id: "compare", text: "Compare the result with the last Jenkins build of the same job." },
-    { id: "trigger", text: "Switch the SCM trigger: let Flowgrid poll the repository, and stop the Jenkins hook." },
-    { id: "disable", text: "Disable the Jenkins job. Keep it read-only for as long as its build history matters." },
+    { id: "trigger", text: "Keep the Jenkins trigger on: an imported project builds only when someone presses Run now, never on a push. For builds on push, commit the pipeline to the repository as .flowgrid.yml, then connect the project to that repository: Connect repository on its page, or several at once under Admin > Projects. Stop the Jenkins hook once a push has built there." },
+    { id: "disable", text: "Disable the Jenkins job once Flowgrid does what it did. Keep it read-only for as long as its build history matters." },
   ];
 }
 

@@ -23,9 +23,8 @@ SQLite in WAL mode, foreign keys on, one pooled connection. Detail: `docs/DATABA
 
 ## Migrations
 
-- Until the first release there is one init migration, edited in place. After it, migrations only
-  go forward and a merged one is never edited. Never add legacy upgrade steps for data that no
-  deployment has.
+- `migrations/0001_init.sql` is frozen (the first release is out). Migrations only go forward and a
+  merged one is never edited. A table rebuild follows docs/DATABASE.md, "Rebuilding a table".
 - A migration that rewrites data says what it does to existing rows and is tested on a database
   with rows in it.
 

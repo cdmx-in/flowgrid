@@ -16,6 +16,13 @@ const STATES = ["running", "queued", "pending", "success", "failure", "timed_out
 const stateName = (s: string) => (s === "none" ? "No runs yet" : stateView(s).label);
 const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
 
+/** The server's security check, in a column of its own so that it is not read as a build. */
+export const checkColumn: DataColumn<ProjectRow> = {
+  id: "check", header: "Security check", accessor: (p) => p.check_state ?? "none", sortable: true,
+  filter: { type: "select", label: "Security check", options: ["running", "queued", "success", "failure", "timed_out", "lost", "none"].map((s) => ({ value: s, label: s === "none" ? "None" : stateName(s), dot: stateTone(s as State) })) },
+  render: (p) => (p.check_state ? <Pill state={p.check_state} /> : <span className="muted">None</span>),
+};
+
 /** `labels`: every runner label in use, for its filter. */
 export function projectColumns(labels: string[]): DataColumn<Row>[] {
   return [
@@ -24,7 +31,8 @@ export function projectColumns(labels: string[]): DataColumn<Row>[] {
       render: (p) => (p.repo_url ? <RepoAddress url={p.repo_url} /> : <span className="muted">No repository</span>) },
     { id: "state", header: "Last run", accessor: (p) => p.last_state ?? "none", sortable: true, card: "badge",
       filter: { type: "select", label: "State", options: STATES.map((s) => ({ value: s, label: stateName(s), dot: stateTone(s as State) })) },
-      render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">No runs yet</span>) },
+      render: (p) => (p.last_state ? <Pill state={p.last_state} /> : <span className="muted">{p.check_state ? "No builds yet" : "No runs yet"}</span>) },
+    checkColumn,
     { id: "when", header: "When", accessor: (p) => p.last_at ?? 0, sortable: true, priority: 2, card: "bare",
       render: (p) => (p.last_at != null ? <span className="muted">Run {p.last_number} · <Time at={p.last_at} relative /></span> : null) },
     { id: "labels", header: "Runner labels", accessor: labelsOf, searchable: true, priority: 2,

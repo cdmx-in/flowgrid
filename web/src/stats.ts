@@ -1,6 +1,7 @@
 // The logic of the health page, free of React so that `node --test` can run it: what the
 // server's numbers say, how to write them, and where the chart bars go.
 import { formatDuration as duration, formatTime } from "./time.ts"; // .ts: node runs this file in its tests
+import type { Runner } from "./api.ts";
 
 export interface Bucket { t: number; success: number; failure: number; other: number }
 interface Window { success: number; failure: number; other: number; p50_secs: number | null; p95_secs: number | null }
@@ -141,7 +142,7 @@ export function dayLabel(t: number): string {
 export type Level = "ok" | "degraded" | "not_ready";
 export type Severity = "bad" | "warn" | "info";
 export type Area = "server" | "queue" | "runners" | "forges" | "security";
-export interface Reason { id: string; area: Area; severity: Severity; title: string; hint: string; to?: string }
+export interface Reason { id: string; area: Area; severity: Severity; title: string; hint: string; to?: string; action?: string }
 export interface Status { level: Level; reasons: Reason[] }
 
 /** Free space under which the disk is a problem, in share and in bytes. */
@@ -163,8 +164,19 @@ export function diskFree(s: Stats["server"]): number | null {
   return s.disk_total_bytes && s.disk_free_bytes != null ? s.disk_free_bytes / s.disk_total_bytes : null;
 }
 
-/** Turns the numbers into a verdict, and for everything that is wrong, what to do about it. */
-export function deriveStatus(s: Stats): Status {
+/**
+ * Whether any runner can take a build. One for security checks cannot, nor can one that is not
+ * online, is paused, or is dedicated to no project.
+ */
+// ponytail: not per project or label. A run that no runner matches says so on its own page.
+export const canBuild = (runners: Pick<Runner, "status" | "pool" | "restricted" | "projects">[]) =>
+  runners.some((r) => r.status === "online" && r.pool === "build" && (!r.restricted || r.projects.length > 0));
+
+/**
+ * Turns the numbers into a verdict, and for everything that is wrong, what to do about it.
+ * `runners` is the list of them, once it has arrived: the numbers do not say what each takes.
+ */
+export function deriveStatus(s: Stats, runners?: Parameters<typeof canBuild>[0]): Status {
   const reasons: Reason[] = [];
   const add = (r: Reason) => reasons.push(r);
   const r = s.runners;
@@ -178,14 +190,14 @@ export function deriveStatus(s: Stats): Status {
   if (registered === 0) {
     const waiting = s.queue.queued > 0;
     add({
-      id: "no-runner", area: "runners", severity: waiting ? "bad" : "info", to: "/mgmt/runners",
+      id: "no-runner", area: "runners", severity: waiting ? "bad" : "warn", to: "/mgmt/runners", action: "Add a runner",
       title: waiting ? "Runs are waiting and no runner is registered" : "No runner is registered yet",
       hint: "Create a registration token on the Runners page and register a runner. Nothing can run before that.",
     });
   } else if (r.online === 0) {
     const why = r.paused > 0 ? "Resume a paused runner on the Runners page." : "Check that the runner service is running and can reach this server.";
     add({
-      id: "no-runner-online", area: "runners", severity: s.queue.queued > 0 ? "bad" : "warn", to: "/mgmt/runners",
+      id: "no-runner-online", area: "runners", severity: s.queue.queued > 0 ? "bad" : "warn", to: "/mgmt/runners", action: "See the runners",
       title: "No runner is online", hint: why,
     });
   } else if (r.offline > 0) {
@@ -193,6 +205,13 @@ export function deriveStatus(s: Stats): Status {
       id: "runner-offline", area: "runners", severity: "warn", to: "/mgmt/runners",
       title: `${r.offline} ${r.offline === 1 ? "runner is" : "runners are"} not responding`,
       hint: "Check the runner service on that host. Revoke a runner that is gone for good.",
+    });
+  }
+  if (r.online > 0 && runners && !canBuild(runners)) {
+    add({
+      id: "no-builder", area: "runners", severity: s.queue.queued > 0 ? "bad" : "warn", to: "/mgmt/runners", action: "Add a runner",
+      title: "No runner can build",
+      hint: "Those online only run security checks, are paused or serve no project. Add a runner for builds, or change one, on the Runners page.",
     });
   }
   if (r.outdated > 0) {

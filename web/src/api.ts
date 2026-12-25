@@ -22,6 +22,8 @@ export interface Me {
 export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null; /** Providers to offer on the sign-in page. */ sso?: Button[]; /** Whether the sign-in page takes a password; absent is yes. */ password?: boolean; /** The version of the server. */ version?: string }
 export interface ProjectRow {
   id: number; name: string; repo_url: string; last_state: State | null; role: Role; labels: string;
+  /** The security check of the default branch, else the newest one. */
+  check_state: State | null;
   /** What it is connected to; "" for a project added by URL. */
   forge: "" | "github" | "bitbucket";
   /** Steps of its own; null where they are read from the repository. */
@@ -41,17 +43,17 @@ export interface HomeData {
   /** How many there are, which is more than `attention` holds once that list is capped. */
   attention_total: number;
   attention: {
-    kind: "failed" | "stuck"; project_id: number; project: string; run_id: number; number: number;
+    kind: "failed" | "stuck"; check: boolean; project_id: number; project: string; run_id: number; number: number;
     state: State; at: number; reason: string;
   }[];
   active: {
-    run_id: number; number: number; project_id: number; project: string; state: State;
+    check: boolean; run_id: number; number: number; project_id: number; project: string; state: State;
     created_at: number; started_at: number | null; reason: string;
   }[];
   active_total: number;
   projects: {
     id: number; name: string; source: string; forge: "" | "github" | "bitbucket"; role: Role; can_run: boolean;
-    last: HomeMark | null; strip: HomeMark[];
+    last: HomeMark | null; check: HomeMark | null; strip: HomeMark[];
   }[];
   projects_total: number;
   tiles: {
