@@ -8,6 +8,7 @@
 
 use super::clone;
 use anyhow::{Context, bail};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const GITLEAKS: &str =
@@ -187,6 +188,47 @@ fn trivy(scanner: &str, more: &[&str]) -> Vec<String> {
     command.extend(words(more));
     command.push(".".to_owned());
     command
+}
+
+/// Trivy leaves out `dev`, `sys` and `proc` at the top of what it scans, has no switch for that
+/// and says nothing. So the two Trivy scans of a check have the workspace one folder down, at
+/// [`UNDER`], and scan [`ABOVE`]: no folder of the repository is a top one. The runner then takes
+/// the `w/` out of the report again ([`without_folder`]).
+pub const ABOVE: &str = "/scan";
+pub const UNDER: &str = "/scan/w";
+
+pub fn from_above(uses: &str) -> bool {
+    matches!(uses, "gate-trivy" | "gate-trivy-config")
+}
+
+/// A report of a scan of [`ABOVE`], with each path as the repository has it: `w/` is taken from
+/// the start of every `uri` and `text`. `text` too, because Trivy names the file in what tells two
+/// findings apart (a CloudFormation resource is `path:lines`), and a finding must stay what it
+/// was. What is no JSON is returned as it is, for the server to refuse.
+pub fn without_folder(report: Vec<u8>) -> Vec<u8> {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            Value::Object(fields) => {
+                for (key, value) in fields {
+                    match value {
+                        Value::String(text) if key == "uri" || key == "text" => {
+                            if let Some(rest) = text.strip_prefix("w/") {
+                                *text = rest.to_owned();
+                            }
+                        }
+                        value => strip(value),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let Ok(mut parsed) = serde_json::from_slice(&report) else {
+        return report;
+    };
+    strip(&mut parsed);
+    serde_json::to_vec(&parsed).unwrap_or(report)
 }
 
 fn words(words: &[&str]) -> Vec<String> {
@@ -425,6 +467,15 @@ mod tests {
             assert!(action.report, "{uses}");
             assert_eq!(action.command.last().map(String::as_str), Some("."));
         }
+        assert!(from_above("gate-trivy") && from_above("gate-trivy-config"));
+        for uses in [
+            "gate-prepare",
+            "gate-gitleaks",
+            "gate-semgrep",
+            "dependency-scan",
+        ] {
+            assert!(!from_above(uses), "{uses}");
+        }
         // What the repository names is not fetched.
         assert!(offline("gate-gitleaks") && offline("gate-trivy-config"));
         for uses in ["gate-prepare", "gate-trivy", "gate-semgrep", "secret-scan"] {
@@ -436,6 +487,85 @@ mod tests {
         for flag in ["--offline-scan", "--include-dev-deps"] {
             assert!(dependencies.iter().any(|w| w == flag), "{flag}");
         }
+        Ok(())
+    }
+
+    /// Only the folder the scan adds goes, from the path and from what tells findings apart.
+    #[test]
+    fn a_report_of_a_scan_from_above_names_the_repositorys_paths() -> anyhow::Result<()> {
+        assert_eq!(UNDER, format!("{ABOVE}/w"));
+        let report = json!({"runs": [{"results": [{"ruleId": "w/r", "locations": [{
+            "message": {"text": "w/w/a.yaml: p@1"},
+            "physicalLocation": {"artifactLocation": {"uri": "w/w/a.yaml"},
+                "region": {"startLine": 3, "snippet": {"text": "w/w/a.yaml:3-6\n  B:"}}}}]}]}]});
+        let report: Value = serde_json::from_slice(&without_folder(report.to_string().into()))?;
+        let result = &report["runs"][0]["results"][0];
+        let place = &result["locations"][0]["physicalLocation"];
+        assert_eq!(place["artifactLocation"]["uri"], "w/a.yaml");
+        assert_eq!(place["region"]["snippet"]["text"], "w/a.yaml:3-6\n  B:");
+        assert_eq!(result["locations"][0]["message"]["text"], "w/a.yaml: p@1");
+        assert_eq!(result["ruleId"], "w/r");
+        assert_eq!(without_folder(b"cut off {".to_vec()), b"cut off {");
+        Ok(())
+    }
+
+    /// The two Trivy scans of a check, run with the pinned image and mounted as the runner mounts
+    /// them: no folder of the repository is passed over for its name, and what was found with the
+    /// workspace at its own place is found as the same finding. CI runs it.
+    #[test]
+    #[ignore = "needs Docker and the network: cargo test --bin flowgrid -- --ignored trivy_reads"]
+    fn trivy_reads_every_folder_of_a_repository() -> anyhow::Result<()> {
+        let dir = scratch("trivy")?;
+        let write = |file: &str, text: &str| {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap_or(&dir))?;
+            std::fs::write(path, text)
+        };
+        let folders = ["app/", "dev/", "sys/", "proc/", "svc/dev/", "w/"];
+        for folder in folders {
+            let image = "FROM alpine:latest\nADD . /srv\nUSER root\n";
+            write(&format!("{folder}Dockerfile"), image)?;
+            write(&format!("{folder}requirements.txt"), "django==2.2.0\n")?;
+        }
+        // Its resource is `path:lines`: the path is part of what tells its findings apart.
+        let bucket =
+            "AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  B:\n    Type: AWS::S3::Bucket\n";
+        write("cf/stack.yaml", bucket)?;
+        let tag = |data: &[u8]| String::from_utf8_lossy(data).into_owned();
+        for uses in ["gate-trivy", "gate-trivy-config"] {
+            let action = action(uses, &map(&[]), &map(&[]), |_| None)?;
+            let scan = |at: &str, start: &str| -> anyhow::Result<Vec<u8>> {
+                let mut docker = std::process::Command::new("docker");
+                docker.args(["run", "--rm", "--cap-drop", "ALL", "-w", start]);
+                if offline(uses) {
+                    docker.args(["--network", "none"]);
+                }
+                docker.arg("-v").arg(format!("{}:{at}:ro", dir.display()));
+                for env in &action.env {
+                    docker.args(["-e", env]);
+                }
+                docker.args(["--entrypoint", &action.command[0], &action.image]);
+                let done = docker.args(&action.command[1..]).output()?;
+                let said = String::from_utf8_lossy(&done.stderr);
+                anyhow::ensure!(done.status.success(), "{uses}: {said}");
+                Ok(done.stdout)
+            };
+            let findings = |report: &[u8]| -> anyhow::Result<BTreeMap<String, String>> {
+                let (found, _) = crate::server::sarif::parse("trivy", report, tag)
+                    .map_err(anyhow::Error::msg)?;
+                Ok(found.into_iter().map(|f| (f.fingerprint, f.path)).collect())
+            };
+            let now = findings(&without_folder(scan(UNDER, ABOVE)?))?;
+            for folder in folders {
+                let under = now.values().any(|path| path.starts_with(folder));
+                assert!(under, "{uses}: nothing under {folder}: {now:?}");
+            }
+            let before = findings(&scan("/workspace", "/workspace")?)?;
+            assert!(before.values().any(|path| path.starts_with("app/")));
+            let changed: Vec<_> = before.keys().filter(|f| !now.contains_key(*f)).collect();
+            assert!(changed.is_empty(), "{uses}: {changed:?}");
+        }
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 

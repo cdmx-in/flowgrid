@@ -2,6 +2,7 @@
 //! see, so nothing outside them can be counted or named; the order and the limits are the ones
 //! the page has always had.
 
+use super::gate::CHECK_OF_P;
 use super::{Access, Conn, Result, Sql};
 use sea_orm::FromQueryResult;
 
@@ -26,9 +27,15 @@ pub struct Card {
     pub last_number: Option<i64>,
     pub last_state: Option<String>,
     pub last_at: Option<i64>,
+    /// The security check that stands for the project: see [`CHECK_OF_P`].
+    pub check_id: Option<i64>,
+    pub check_number: Option<i64>,
+    pub check_state: Option<String>,
+    pub check_at: Option<i64>,
 }
 
-/// The first `limit` projects by name, each with its newest run that was not skipped.
+/// The first `limit` projects by name, each with its newest build that was not skipped, and its
+/// security check.
 pub async fn cards(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Card>> {
     let (admin, user) = who(access);
     Sql::new(
@@ -41,7 +48,9 @@ pub async fn cards(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Car
         " THEN 'admin' ELSE m.role END AS role, \
           COUNT(*) OVER () AS total, \
           lr.id AS last_id, lr.number AS last_number, lr.state AS last_state, \
-          COALESCE(lr.finished_at, lr.started_at, lr.created_at) AS last_at \
+          COALESCE(lr.finished_at, lr.started_at, lr.created_at) AS last_at, \
+          c.id AS check_id, c.number AS check_number, c.state AS check_state, \
+          COALESCE(c.finished_at, c.started_at, c.created_at) AS check_at \
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN members m ON m.project_id = p.id AND m.user_id = ",
@@ -51,8 +60,10 @@ pub async fn cards(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Car
         " LEFT JOIN runs lr ON lr.id = (SELECT id FROM runs WHERE project_id = p.id \
                                         AND pool = 'build' AND state != 'skipped' \
                                         ORDER BY id DESC LIMIT 1) \
-         WHERE 1 = 1",
+           LEFT JOIN runs c ON c.id = ",
     )
+    .text(CHECK_OF_P)
+    .text(" WHERE 1 = 1")
     .within(access, "p.id")
     .text(" ORDER BY p.name, p.id LIMIT ")
     .bind(limit)
@@ -97,21 +108,25 @@ pub struct Failed {
     pub number: i64,
     pub state: String,
     pub error: String,
+    /// The run is a security check, not a build.
+    pub security: bool,
     pub at: i64,
     pub total: i64,
 }
 
-/// Projects whose latest run (not skipped) did not succeed, newest first.
+/// Projects whose latest build (not skipped) or security check did not succeed, newest first.
 pub async fn failed(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Failed>> {
     Sql::new(
         "SELECT p.id AS project_id, p.name AS name, r.id AS run_id, r.number AS number, \
-                r.state AS state, r.error AS error, \
+                r.state AS state, r.error AS error, r.gate != '' AS security, \
                 COALESCE(r.finished_at, r.created_at) AS at, COUNT(*) OVER () AS total \
          FROM projects p \
-           JOIN runs r ON r.id = (SELECT id FROM runs WHERE project_id = p.id \
-                                  AND pool = 'build' AND state != 'skipped' ORDER BY id DESC LIMIT 1) \
-         WHERE r.state IN ('failure', 'timed_out', 'lost')",
+           JOIN runs r ON r.id IN ((SELECT id FROM runs WHERE project_id = p.id \
+                                    AND pool = 'build' AND state != 'skipped' \
+                                    ORDER BY id DESC LIMIT 1), ",
     )
+    .text(CHECK_OF_P)
+    .text(") WHERE r.state IN ('failure', 'timed_out', 'lost')")
     .within(access, "p.id")
     .text(" ORDER BY r.id DESC LIMIT ")
     .bind(limit)
@@ -131,6 +146,7 @@ pub struct Active {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub error: String,
+    pub security: bool,
     pub total: i64,
 }
 
@@ -141,7 +157,8 @@ pub async fn active(c: &impl Conn, access: &Access, limit: i64) -> Result<Vec<Ac
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels, \
                 r.state AS state, r.created_at AS created_at, r.started_at AS started_at, \
-                r.error AS error, r.pool AS pool, COUNT(*) OVER () AS total \
+                r.error AS error, r.pool AS pool, r.gate != '' AS security, \
+                COUNT(*) OVER () AS total \
          FROM runs r JOIN projects p ON p.id = r.project_id \
          WHERE r.state IN ('queued', 'running')",
     )
@@ -162,6 +179,7 @@ pub struct Stuck {
     pub pool: String,
     pub created_at: i64,
     pub error: String,
+    pub security: bool,
     pub total: i64,
 }
 
@@ -172,7 +190,7 @@ pub async fn stuck(c: &impl Conn, access: &Access, before: i64, limit: i64) -> R
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels, \
                 r.created_at AS created_at, r.error AS error, r.pool AS pool, \
-                COUNT(*) OVER () AS total \
+                r.gate != '' AS security, COUNT(*) OVER () AS total \
          FROM runs r JOIN projects p ON p.id = r.project_id \
          WHERE r.state = 'queued' AND r.created_at <= ",
     )

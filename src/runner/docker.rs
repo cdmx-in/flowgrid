@@ -167,6 +167,8 @@ struct Container<'a> {
     report: bool,
     /// It runs with no network, and not the run's.
     offline: bool,
+    /// It scans the folder above the workspace: see [`native::from_above`].
+    from_above: bool,
 }
 
 /// What a step's end does to the run: `Some` ends it here. A failure that the run goes on
@@ -457,6 +459,7 @@ impl Executor {
             timeout: self.step_timeout,
             report: false,
             offline: false,
+            from_above: false,
         })];
         for step in &job.steps {
             let mut env: Vec<String> = [
@@ -514,6 +517,7 @@ impl Executor {
                     }),
                     report: built.report,
                     offline: native::offline(&step.uses),
+                    from_above: native::from_above(&step.uses),
                 }
             }));
             on_failures.push(step.on_failure.clone());
@@ -741,11 +745,16 @@ impl Executor {
         }
         let mut command = container.command.into_iter();
         let read_only = container.report;
-        let mounts = std::iter::once((scope.name.clone(), WORKSPACE.to_owned()))
+        let (workspace, start) = if container.from_above {
+            (native::UNDER, native::ABOVE)
+        } else {
+            (WORKSPACE, WORKSPACE)
+        };
+        let mounts = std::iter::once((scope.name.clone(), workspace.to_owned()))
             .chain(container.caches)
             .map(|(source, target)| Mount {
                 typ: Some(MountType::VOLUME),
-                read_only: Some(read_only && target == WORKSPACE),
+                read_only: Some(read_only && target == workspace),
                 source: Some(source),
                 target: Some(target),
                 ..Default::default()
@@ -756,7 +765,7 @@ impl Executor {
             entrypoint: Some(command.by_ref().take(1).collect()),
             cmd: Some(command.collect()),
             env: Some(container.env),
-            working_dir: Some(WORKSPACE.to_owned()),
+            working_dir: Some(start.to_owned()),
             labels: Some(scope.labels.clone()),
             // Nothing here comes from the repository or the project. No step can ask for more.
             host_config: Some(HostConfig {
@@ -796,6 +805,9 @@ impl Executor {
         // workspace under the steps after it, and under the check before their files are packed.
         let result = self.watch(server, name, deadline, log, cancel).await;
         self.remove_container(name).await;
+        if container.from_above {
+            log.report = log.report.take().map(native::without_folder);
+        }
         result
     }
 
@@ -1294,6 +1306,7 @@ mod tests {
                 timeout: Duration::from_secs(60),
                 report: false,
                 offline: false,
+                from_above: false,
             };
             let masker = Masker::default();
             let mut log = Log {

@@ -307,7 +307,7 @@ pub async fn rerun(
             queue::Again::Made { id } => return Ok(Json(Id { id })),
             queue::Again::Missing => "only a security check can be run again",
             queue::Again::Unfinished => "this check has not ended yet",
-            queue::Again::Full => "the queue is full",
+            queue::Again::Full => "too many checks are waiting",
         };
         Err(Fail::Status(StatusCode::CONFLICT, why))
     })

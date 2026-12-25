@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { api, type HomeData, type Me } from "./api";
 import { Pill, sentence } from "./art";
+import { Chip } from "./entity-ui";
 import { clockFrom, elapsed, percent, serverNow, shortSource, stripMarks, stripSummary, weekLabel } from "./format";
 import { asRole, ROLES, roleName, summary } from "./roles";
 import { Empty, go, Link, Title, useAction, useData } from "./ui";
@@ -11,6 +12,9 @@ import { Time, useTimePrefs } from "./timeview";
 import { ADMIN_PORTAL, Failed, Mark, Section, Skel, useTick } from "./userui";
 
 type Card = HomeData["projects"][number];
+
+/** Says that a row is the server's security check, not a build. */
+const CheckChip = () => <Chip tone="teal" icon="shield_check">Security check</Chip>;
 
 const FORGES = { github: "GitHub", bitbucket: "Bitbucket" };
 
@@ -24,18 +28,28 @@ function ProjectCard({ p, now }: { p: Card; now: number }) {
         <span className="badge">{roleName[asRole(p.role)]}</span>
       </div>
       <p className="muted clip" title={p.source}>{p.forge ? `${FORGES[p.forge]} · ` : ""}{shortSource(p.source)}</p>
-      <p className="pcard-last">
-        {p.last ? (
-          <>
-            <Pill state={p.last.state} />
-            <Link to={`/runs/${p.last.run_id}`}>Run {p.last.number}</Link>
-            <span className="muted"><Time at={p.last.at} relative /></span>
-          </>
-        ) : <span className="muted">No runs yet</span>}
-      </p>
+      <div className="pcard-state">
+        <p className="pcard-last">
+          {p.last ? (
+            <>
+              <Pill state={p.last.state} />
+              <Link to={`/runs/${p.last.run_id}`}>Run {p.last.number}</Link>
+              <span className="muted"><Time at={p.last.at} relative /></span>
+            </>
+          ) : <span className="muted">{p.check ? "No builds yet" : "No runs yet"}</span>}
+        </p>
+        {p.check && (
+          <p className="pcard-last">
+            <CheckChip />
+            <Pill state={p.check.state} />
+            <Link to={`/runs/${p.check.run_id}`}>Run {p.check.number}</Link>
+            <span className="muted"><Time at={p.check.at} relative /></span>
+          </p>
+        )}
+      </div>
       {marks.length > 0
         ? <ol className="strip" aria-label={stripSummary(p.strip) + ", oldest first"}>{marks.map((m) => <Mark key={m.key} state={m.state} label={m.label} />)}</ol>
-        : <p className="muted strip-none">History appears after the first run.</p>}
+        : <p className="muted strip-none">History appears after the first build.</p>}
       <div className="pcard-foot">
         {p.can_run && (
           <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () =>
@@ -80,7 +94,8 @@ function Attention({ data, now }: { data: HomeData; now: number }) {
               <Pill state={a.state} />
               <span className="wrap">
                 <strong><Link to={`/projects/${a.project_id}`}>{a.project}</Link></strong>{" "}
-                {a.kind === "failed" ? "latest run failed" : "has a run that is not starting"}
+                {a.check && <><CheckChip />{" "}</>}
+                {a.kind === "failed" ? (a.check ? "failed" : "latest build failed") : "has a run that is not starting"}
                 {a.reason && <span className="muted"> · {a.kind === "stuck" ? sentence(a.reason) : a.reason}</span>}
               </span>
               <span className="muted urow-end"><Link to={`/runs/${a.run_id}`}>Run {a.number}</Link> · <Time at={a.at} relative /></span>
@@ -108,6 +123,7 @@ function Active({ data, now }: { data: HomeData; now: number }) {
                 <span className="wrap">
                   <strong><Link to={`/projects/${r.project_id}`}>{r.project}</Link></strong>{" "}
                   <Link to={`/runs/${r.run_id}`}>Run {r.number}</Link>
+                  {r.check && <>{" "}<CheckChip /></>}
                   {r.reason && <span className="muted"> · Waiting: {r.reason}</span>}
                 </span>
                 <span className="muted urow-end">{running ? "Running for " : "Waiting "}<b className="tick">{formatDuration(secs)}</b></span>

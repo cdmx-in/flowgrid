@@ -204,7 +204,7 @@ Every signed-in user, not only admins, has three pages beside the project and ru
 
 | Page | Reads | Notes |
 |---|---|---|
-| Home `/` | `GET /api/v1/home`, every 5 s while visible | One scoped read: needs attention (the latest run of a project failed, or a run has waited over two minutes, with the reason a runner is not taking it), running and queued runs, project cards with their last ten runs and a Run now flag, and the last seven days' tiles. Queries start from the caller's projects in SQL. Lists are capped (48 projects, 30 active, 20 failed and 20 waiting for attention). `src/server/home.rs` |
+| Home `/` | `GET /api/v1/home`, every 5 s while visible | One scoped read: needs attention (the latest build of a project or its security check failed, or a run has waited over two minutes, with the reason a runner is not taking it), running and queued runs, project cards with their last ten builds, the security check (of the default branch, else the newest; also a column of the Projects list) and a Run now flag, and the last seven days' tiles. Queries start from the caller's projects in SQL. Lists are capped (48 projects, 30 active, 20 failed and 20 waiting for attention). `src/server/home.rs` |
 | Account `/account` | `GET /api/v1/projects`, `/account/sessions` | Profile, password (reusing `POST /api/v1/password`), active sessions, what the role allows per project, and preferences kept in the browser only. `src/server/sessions_list.rs` |
 | Help `/help` | none | Static: the words, the roles, the pipeline file, common problems. |
 
