@@ -33,6 +33,10 @@ export interface Paged {
   total_capped: boolean; page: number; size: number; new_count: number | null;
 }
 
+/** The actor acted on their own account (signed in, signed out): a target column would only repeat the actor. */
+export const selfTarget = ({ actor, target }: Pick<LogRow, "actor" | "target">) =>
+  actor.kind === "user" && target?.kind === "user" && target.exists && actor.id !== null && target.id === actor.id;
+
 // ---- Tones and icons.
 
 export const ICON_NAMES = [

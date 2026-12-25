@@ -93,7 +93,7 @@
 /* Admin */
 .tk-filters { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: end; margin-bottom: var(--space-4); }
 .tk-filters label { margin: 0; }
-.tk-filters input { min-width: 12rem; }
+.tk-filters input { width: auto; flex: 0 1 20rem; min-width: 12rem; }
 .tk-setting { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .tk-setting p { margin: 0; max-width: 68ch; }
 

@@ -119,6 +119,11 @@ export function DataTable<T>(p: DataTableProps<T>) {
   const shown = columns.filter((c) => !prefs.hidden.includes(c.id));
   const filtersOn = activeFilterCount(view);
 
+  // On a phone everything but the search is behind "Filters".
+  const [showFilters, setShowFilters] = useState(false);
+  const filterable = columns.some((c) => c.filter);
+  const filtersPicked = Object.values(view.filters).filter(Boolean).length;
+
   const [selection, setSelection] = useState<Selection>(noSelection);
   const filterKey = view.q + JSON.stringify(view.filters);
   useEffect(() => setSelection(noSelection), [filterKey]);
@@ -193,7 +198,12 @@ export function DataTable<T>(p: DataTableProps<T>) {
     <section ref={card} className="dt-wrap" aria-label={noun[1]}>
       <div className="dt-bar">
         <input type="search" className="dt-search" aria-label={`Search ${noun[1]}`} placeholder={`Search ${noun[1]}`} value={typed} onChange={(e) => setTyped(e.target.value)} />
-        <div className="dt-controls">
+        {filterable && (
+          <button type="button" className="dt-toggle" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
+            <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 8v6l-4-2v-4z" /></svg>Filters{filtersPicked ? ` (${filtersPicked})` : ""}
+          </button>
+        )}
+        <div className={filterable && !showFilters ? "dt-controls shut" : "dt-controls"}>
           <div className="dt-filters" role="group" aria-label="Filters">
             {columns.filter((c) => c.filter).map((c) => (
               <FilterControl key={c.id} column={c} value={view.filters[c.id] ?? ""} onChange={(v) => setFilter(c.id, v)} />

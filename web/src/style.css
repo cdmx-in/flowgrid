@@ -667,7 +667,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt-none, .dt-wrap > .skeleton { padding: var(--space-3); }
 .dt-search { border-color: transparent; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .dt-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.dt-tools button, .dt-pager button { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; }
+.dt-tools button, .dt-pager button, .dt-toggle { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; }
 .dt-tools button[aria-pressed="true"] { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
 .dt-pages .select[data-active] .select-trigger, .dt-pages .select .select-trigger { --fg: var(--ink); }
 .dt-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
@@ -679,6 +679,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt-tools { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; align-items: center; }
 .dt-sortbar { display: none; align-items: center; gap: var(--space-2); width: 100%; }
 .dt-controls { display: contents; }
+.dt-toggle { display: none; }
+.dt-toggle[aria-expanded="true"] { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
 .dt-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 1.5rem; }
 .dt-meta p { margin: 0; }
 .dt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius-md); }
@@ -756,6 +758,11 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 @media (max-width: 45rem) {
   /* The search, then everything else, wrapping: nothing is off the side of a phone. */
   .dt-search { flex-basis: 100%; max-width: none; }
+  /* The search and "Filters" on one line; the filters, sorting and the rest when asked for. */
+  .dt-search:has(+ .dt-toggle) { flex: 1 1 0; min-width: 0; }
+  .dt-toggle { display: inline-flex; }
+  .dt-controls.shut { display: none; }
+  .dt-filters { flex-basis: 100%; }
   .dt-sortbar { display: flex; width: auto; }
   .dt-tools { margin-left: 0; }
   .dt, .dt tbody, .dt tr, .dt td { display: block; }
@@ -776,6 +783,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .dt td.card-line { order: 2; flex-basis: 100%; flex-wrap: nowrap; }
   /* Contained, so that a long address is cut at the card's edge instead of widening the card. */
   .dt td.card-line .one-line { contain: inline-size; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* A tag and an address: the pair takes the line, or the contained address is left with no width at all. */
+  .dt td.card-line .source { flex: 1; }
   .dt td.card-lead::before, .dt td.card-badge::before, .dt td.card-line::before, .dt td.card-bare::before { display: none; }
   .dt td.end, .dt td.center { margin-left: 0; text-align: left; }
   /* What is first to go from a narrow table is not on a card (the row's own page has it), unless it has a line there. */
@@ -880,7 +889,7 @@ section:has(> .tiles) { container-type: inline-size; }
 .tile-bad dd { color: var(--bad); }
 
 /* A project's card and its history strip */
-.pcard { display: grid; gap: var(--space-2); align-content: start; }
+.pcard { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); align-content: start; }
 .pcard p { margin: 0; }
 .pcard h3 { margin: 0; min-width: 0; }
 .pcard h3 a { color: var(--bright); text-decoration-color: var(--line-strong); }
@@ -890,6 +899,8 @@ section:has(> .tiles) { container-type: inline-size; }
 .urow .ent-chip { vertical-align: middle; }
 .pcard-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
 .pcard-foot .alert { margin: 0; }
+/* Never run: "No runs yet" at the start of the line, Run now at its end. */
+.pcard-idle { justify-content: space-between; }
 .strip { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-0) 0 0; padding: 0; }
 .mark {
   display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: var(--radius-sm);
@@ -897,7 +908,6 @@ section:has(> .tiles) { container-type: inline-size; }
   border: 1px solid color-mix(in srgb, var(--state, var(--muted)) 55%, transparent);
 }
 .mark svg { width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.strip-none { font-size: var(--text-md); }
 .u-phone { display: none; }
 /* On a phone a project's card is three or four short lines, with Run now beside them, and there are only so many:
    the list page has them all. */
@@ -907,7 +917,7 @@ section:has(> .tiles) { container-type: inline-size; }
   .pcard > .pcard-state { grid-column: 1; grid-row: 3; }
   .pcard > .strip { grid-column: 1; grid-row: 4; }
   .pcard > .pcard-foot { grid-column: 2; grid-row: 3 / 5; align-self: center; margin: 0; }
-  .pcard > .strip-none { display: none; }
+  .pcard > .pcard-idle { grid-column: 1 / -1; grid-row: auto; }
   .cards { gap: var(--space-2); }
   .cards > :nth-child(n + 9) { display: none; }
   .u-phone { display: block; }

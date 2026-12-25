@@ -67,15 +67,16 @@
 
 /* ---- The toolbar */
 /* The toolbar fills its width: search, time and the buttons on the first line, the filters on the next with the count and the set filters at the far end of the same line. */
-.al-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+.al-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 /* The first line's parts are items of the toolbar itself, so the filters can sit beside the search when there is room, and wrap below it when there is not. */
 .al-toolbar-main { display: contents; }
 .al-toolbar .al-search { order: 1; }
 .al-toolbar-main > .select, .al-toolbar-main > .al-link { order: 2; }
 .al-toolbar-selects { display: contents; }
 .al-toolbar-selects > * { order: 3; }
-.al-toolbar-extra { order: 4; }
+.al-toolbar-extra { order: 4; margin-left: auto; }
 .al-chips { order: 5; }
+.al-toolbar .al-chips > * { order: 5; }
 .al-toolbar > .al-custom { order: 6; flex: 1 1 100%; }
 
 /* Every control of the toolbar is as tall as a button, so the rows line up. */
@@ -86,13 +87,19 @@
 .al-field > span { font-size: var(--text-xs); color: var(--muted); font-weight: 500; }
 .al-field select, .al-field input { width: 100%; min-width: 0; text-overflow: ellipsis; }
 .al-field .is-set { border-color: var(--accent); }
-.al-search { position: relative; flex: 1 1 16rem; min-width: 12rem; display: flex; align-items: center; margin: 0; }
+.al-search { position: relative; flex: 1 1 10rem; min-width: 10rem; display: flex; align-items: center; margin: 0; }
 .al-search .ico { position: absolute; left: 0.6rem; color: var(--muted); pointer-events: none; }
 .al-search input { width: 100%; height: var(--tap); padding-block: 0; padding-left: var(--space-6); border-color: transparent; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .al-search input:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .al-toolbar-main > .al-field { flex: 0 1 12rem; }
 .al-chips { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; flex: 1 1 auto; gap: var(--space-2); }
 .al-count { font-size: var(--text-md); color: var(--muted); margin-right: var(--space-1); font-weight: 500; }
+/* Nothing set: no line of its own for the count, which the pager says. A screen reader still hears it. */
+.al-toolbar .al-chips.al-none { display: contents; }
+.al-toolbar .al-none .al-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.al .al-more { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; }
+.al .al-more[aria-expanded="true"] { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
+.al .al-more .al-narrow, .al .al-more.al-narrow-only { display: none; }
 .al .al-chip { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --bd: transparent; --bd-hover: transparent; --fg: var(--accent); padding: var(--space-0) var(--space-1) var(--space-0) var(--space-2); border-radius: var(--radius-pill); font-size: var(--text-sm); gap: var(--space-1); }
 .al .al-chip .ico { width: 0.85rem; height: 0.85rem; }
 .al-custom { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px dashed var(--line-strong); border-radius: var(--radius-md); }
@@ -167,7 +174,8 @@
 .al-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .al-row:focus-visible td { background: var(--raised); }
 .al-table { table-layout: fixed; }
-.c-time { width: 11.2rem; } .c-actor { width: 11rem; } .c-target { width: 11rem; } .c-outcome { width: 7.2rem; } .c-project { width: 8.5rem; } .c-from { width: 9.5rem; }
+.c-time { width: 11.2rem; } .c-actor { width: 11rem; } .c-target { width: 11rem; } .c-outcome { width: 7.2rem; } .c-project { width: 14rem; } .c-from { width: 9.5rem; }
+.al-quiet { color: var(--muted); font-size: var(--text-sm); }
 .al-when { display: grid; gap: var(--space-0); }
 .al-when-abs { color: var(--ink); font-variant-numeric: tabular-nums; }
 .al-when-rel { font-size: var(--text-sm); }
@@ -197,13 +205,16 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
 .al-table .al-who-name, .al-table .al-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .al-table .al-target { grid-template-columns: minmax(0, 1fr); justify-items: start; }
 /* In the table an actor is one line: an address is cut, never broken at its "@"; the title and keyboard focus show it whole.
-   The column takes what the others and a readable sentence leave, so it is wide from a laptop up. */
+   What the fixed columns leave goes to the sentence. */
 @container al (min-width: 52.01rem) {
-  .c-actor { width: clamp(11rem, 100cqi - 47.5rem, 18rem); }
-  .al-table:has(th.c-project, th.c-from) .c-actor { width: clamp(11rem, 100cqi - 62rem, 18rem); }
   .al-table .al-who-name { display: block; white-space: nowrap; text-overflow: ellipsis; }
   .al-table .al-who-name wbr { display: none; } /* Chrome breaks at a wbr even under nowrap */
   .al-row:focus-visible .al-who-name { white-space: normal; }
+}
+
+/* A laptop: Export and Columns are their icons, so that the toolbar stays one line. The words are still read out. */
+@container al (min-width: 52.01rem) and (max-width: 70rem) {
+  .al-toolbar .al-menu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* ---- Pages */
@@ -324,7 +335,7 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   /* A card has the height: names are read whole. */
   .al-table .al-who-name, .al-table .al-name { -webkit-line-clamp: none; }
   .al-chip-name { white-space: normal; }
-  .al-toolbar-extra { margin-left: 0; width: 100%; position: relative; }
+  .al-toolbar-extra { margin-left: 0; flex: 1 1 10rem; position: relative; }
   .al-toolbar-extra .al-menu { position: static; }
   .al-menu-pop { left: 0; right: 0; min-width: 0; }
   .al .al-chips .al-sort-card { display: inline-flex; }
@@ -355,12 +366,16 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   /* The search, then the filters and the order in one wrapping row. The count is left to a screen reader. */
   .al-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .al-toolbar-main, .al-toolbar-selects, .al-chips { display: contents; }
-  .al-toolbar .al-search { order: -1; flex: 1 1 100%; }
-  .al-toolbar-extra { width: auto; }
+  /* The search and "Filters" on one line; the rest when asked for. What is set stays in sight as chips. */
+  .al-toolbar .al-search { order: -2; flex: 1 1 calc(100% - 9rem); min-width: 0; }
+  .al .al-toolbar .al-more { order: -1; display: inline-flex; }
+  .al .al-more .al-wide { display: none; }
+  .al .al-more .al-narrow { display: inline; }
+  .al-toolbar:not(.is-open) :is(.al-toolbar-main > .select, .al-toolbar-main > .al-link, .al-toolbar-selects > .select, .al-toolbar-extra, .al-chips > .al-sort-card) { display: none; }
+  .al-toolbar-extra { width: auto; margin-left: 0; }
   /* With Columns hidden the slot holds nothing but the audit log's Export, where there is one. */
   .al-toolbar-extra:not(:has(.al-export)) { display: none; }
   .al-toolbar .al-sort-card { margin-left: 0; }
-  .al-toolbar .al-chips > * { order: 5; }
   .al-toolbar .al-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 

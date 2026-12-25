@@ -90,6 +90,8 @@ export function Toolbar({ f, set, facets, features, total, capped, extra }: Tool
   const patch = (p: Partial<Filters>) => set({ ...f, ...p, page: 1, cursor: "", dir: "next" });
   const [draft, setDraft] = useState(f.q);
   const [custom, setCustom] = useState(false);
+  // Open: every filter is drawn. Shut: the two rarely needed are behind "More filters", and on a phone all of them are behind "Filters".
+  const [open, setOpen] = useState(false);
   useEffect(() => setDraft(f.q), [f.q]);
   useEffect(() => {
     if (draft.trim() === f.q) return;
@@ -99,6 +101,9 @@ export function Toolbar({ f, set, facets, features, total, capped, extra }: Tool
   }, [draft]);
   const say = sayFilter(facets, f);
   const active = chips(f, say);
+  const picked = active.filter((c) => c.key !== "q").length;
+  // Something for "More filters" to show on a wide screen. One that is set is drawn anyway.
+  const rare = (features.via && !f.via) || (features.errorKind && !f.error_kind);
   // What each dropdown offers: the empty choice first, then what the server says there is, and the
   // value of a link that names something the server did not list.
   const options = useMemo(() => {
@@ -117,12 +122,12 @@ export function Toolbar({ f, set, facets, features, total, capped, extra }: Tool
   }, [facets, f.action, f.actor, f.project]);
 
   return (
-    <div className="al-toolbar" role="search" aria-label="Filter the log">
+    <div className={open ? "al-toolbar is-open" : "al-toolbar"} role="search" aria-label="Filter the log">
       <div className="al-toolbar-main">
         <label className="al-search">
           <span className="sr">Search the log</span>
           <Icon name="search" />
-          <input type="search" value={draft} placeholder="Search names, actions, addresses" maxLength={200}
+          <input type="search" value={draft} placeholder="Search the log" maxLength={200}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") patch({ q: draft.trim() }); }} />
         </label>
@@ -143,10 +148,13 @@ export function Toolbar({ f, set, facets, features, total, capped, extra }: Tool
         {features.outcome && <AuditSelect label="Outcome" value={f.outcome} options={options.outcome} onChange={(v) => patch({ outcome: v })} />}
         {features.actor && <AuditSelect searchable label="Actor" value={f.actor} options={options.actor} onChange={(v) => patch({ actor: v })} />}
         {features.project && <AuditSelect searchable label="Project" value={f.project} options={options.project} onChange={(v) => patch({ project: v })} />}
-        {features.via && <AuditSelect label="Signed in by" value={f.via} options={options.via} onChange={(v) => patch({ via: v })} />}
-        {features.errorKind && <AuditSelect label="Error" value={f.error_kind} options={options.error} onChange={(v) => patch({ error_kind: v })} />}
+        <button type="button" className={rare ? "al-more" : "al-more al-narrow-only"} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="filter" /><span className="al-wide">{open ? "Less" : "More"}</span><span className="al-narrow">Filters{picked ? ` (${picked})` : ""}</span>
+        </button>
+        {features.via && (open || f.via) && <AuditSelect label="Signed in by" value={f.via} options={options.via} onChange={(v) => patch({ via: v })} />}
+        {features.errorKind && (open || f.error_kind) && <AuditSelect label="Error" value={f.error_kind} options={options.error} onChange={(v) => patch({ error_kind: v })} />}
       </div>
-      <div className="al-chips" aria-label="Filters that are set">
+      <div className={active.length ? "al-chips" : "al-chips al-none"} aria-label="Filters that are set">
         <span className="al-count" role="status">{resultCount(total, capped)}</span>
         {active.map((c) => (
           <button type="button" key={c.key} className="al-chip" onClick={() => set(without(f, c.key))} aria-label={`Remove filter ${c.label}`}>

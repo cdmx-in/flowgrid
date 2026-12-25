@@ -11,8 +11,8 @@ import { checkColumn } from "./projects";
 import { labelClass, Link, Loading, navigate, Title, useData } from "./ui";
 
 // What a project is connected to, as the server says: an address on github.com alone connects nothing.
-const source = (p: ProjectRow) => p.forge || "url";
-const SOURCE = { github: "GitHub", bitbucket: "Bitbucket", url: "By URL" };
+const source = (p: ProjectRow) => p.forge || (p.repo_url ? "url" : "none");
+const SOURCE = { github: "GitHub", bitbucket: "Bitbucket", url: "By URL", none: "No repository" };
 
 export function ProjectsAdmin() {
   const projects = useData<ProjectRow[]>("/projects", 5000);
@@ -29,7 +29,8 @@ export function ProjectsAdmin() {
     { id: "name", header: "Name", accessor: (p) => p.name, sortable: true, searchable: true, hideable: false, grow: true, render: (p) => <strong className="one-line lead-name" title={p.name}>{p.name}</strong> },
     { id: "source", header: "Source", card: "line", accessor: source, sortable: true, searchBy: (p) => p.repo_url, grow: true,
       filter: { type: "select", label: "Source", options: Object.entries(SOURCE).map(([value, label]) => ({ value, label })) },
-      render: (p) => <span className="source" title={p.repo_url}><span className="tag">{SOURCE[source(p)]}</span> {p.repo_url ? <RepoAddress url={p.repo_url} className="muted" /> : <span className="muted">No address</span>}</span> },
+      render: (p) => source(p) === "none" ? <span className="muted">No repository</span>
+        : <span className="source" title={p.repo_url}><span className="tag">{SOURCE[source(p)]}</span> <RepoAddress url={p.repo_url} className="muted" /></span> },
     { id: "state", header: "Last run", card: "badge", accessor: (p) => p.last_state ?? "none", sortable: true,
       filter: { type: "select", label: "State", options: ["success", "failure", "running", "queued", "timed_out", "cancelled", "lost", "skipped", "none"].map((v) => ({ value: v, dot: stateTone(v as State), label: v === "none" ? "No runs" : stateView(v).label })) },
       render: (p) => p.last_state ? <Pill state={p.last_state} /> : <span className="muted">{p.check_state ? "No builds yet" : "No runs yet"}</span> },
@@ -37,9 +38,11 @@ export function ProjectsAdmin() {
     { id: "labels", header: "Runner labels", accessor: (p) => p.labels.split(",").filter(Boolean), searchable: true, priority: 2,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
       render: (p) => (p.labels ? <span className="chips">{p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span>) },
-    { id: "members", header: "Members", accessor: (p) => members.get(p.id) ?? 0, sortable: true, align: "end", priority: 2, render: (p) => (users.data ? (members.get(p.id) ?? 0) : "…") },
-  ], [members, users.data, labelSet]);
-  if (!projects.data) return <Loading error={projects.error} status={projects.status} />;
+    // A column of zeros says nothing: it is there once a project has a member.
+    ...(members.size ? [{ id: "members", header: "Members", accessor: (p: ProjectRow) => members.get(p.id) ?? 0, sortable: true, align: "end" as const, priority: 2 as const }] : []),
+  ], [members, labelSet]);
+  // The table reads its saved columns when it is first drawn, so the members are waited for.
+  if (!projects.data || (!users.data && !users.error)) return <Loading error={projects.error} status={projects.status} />;
   const actions = (p: ProjectRow): (MenuEntry | "divider")[] => [
     { id: "open", label: "Open", run: () => navigate(`/projects/${p.id}`) },
     { id: "edit", label: "Edit", run: () => navigate(`/projects/${p.id}/edit`) },

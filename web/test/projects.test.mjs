@@ -25,6 +25,13 @@ test("a security check is in a column of its own, and a project with only checks
   assert.match(text, /No builds yet/);
 });
 
+test("an instance admin, who is admin everywhere, gets no role column", () => {
+  const ids = (admin) => projectColumns([], admin).map((c) => c.id);
+  assert.ok(ids(false).includes("role"));
+  assert.ok(!ids(true).includes("role"));
+  assert.equal(ids(true).length, ids(false).length - 1);
+});
+
 test("a project with a repository, a last run and labels", () => {
   // With no `last_at`: <Time> reads the preferences from the browser, and cannot be drawn in node.
   const html = table([row({ repo_url: "https://github.com/example-co/web.git", last_state: "success", labels: "linux,gpu", last_number: 12, steps: 3 })]);

@@ -147,13 +147,14 @@ function Access({ me }: { me: Me }) {
   const rows = data.slice(0, limit);
   return (
     <Section id="access" title="Your access" aside={<span className="muted">{data.length} project{data.length === 1 ? "" : "s"}</span>}>
-      {me.admin && <p className="notice">You are an instance administrator: you are an admin in every project, which includes everything below.</p>}
-      {data.length === 0 ? <Empty title="You are not a member of any project yet">Ask an administrator to add you.</Empty> : (
-        <ul className="ulist">
-          {rows.map((p) => <AccessRow key={p.id} p={p} />)}
-        </ul>
-      )}
-      {data.length > limit && (
+      {/* The same for every project, so said once and not on a card for each. */}
+      {me.admin ? <p className="notice">You are an instance administrator, so you are an admin in every project. You can {explain("admin").can.join("; ")}. <Link to="/projects">See the projects</Link>.</p>
+        : data.length === 0 ? <Empty title="You are not a member of any project yet">Ask an administrator to add you.</Empty> : (
+          <ul className="ulist">
+            {rows.map((p) => <AccessRow key={p.id} p={p} />)}
+          </ul>
+        )}
+      {!me.admin && data.length > limit && (
         <button type="button" onClick={() => setShown(limit + prefs.rows)}>Show {Math.min(prefs.rows, data.length - limit)} more of {data.length - limit}</button>
       )}
     </Section>
