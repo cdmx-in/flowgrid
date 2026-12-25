@@ -738,6 +738,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   /* Projects are told apart by their names: that column is as wide as the longest, up to a point, before the others share. */
   .dt .lead-name { contain: none; max-width: 20rem; }
   .dt-wrap[data-drop~="tight"] .dt .lead-name { max-width: 15rem; }
+  /* Room for the column of boxes, where rows can be selected. */
+  .dt-wrap[data-drop~="tight"] .dt:has(.sel) .lead-name { max-width: 14rem; }
   /* What the names leave goes to the address beside them, not to blank space after them. */
   .dt:has(.lead-name) .grow:not(.card-lead) { width: 100%; }
   /* Only the table scrolls, so the toolbar and the pager stay put. Its header can then no longer stick to the page. */

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 #[path = "../../tests/fake_bitbucket/mod.rs"]
-mod bb;
+pub(super) mod bb;
 
 const FILE: &str = super::poll_tests::FILE;
 

@@ -275,6 +275,20 @@ Admins only, with a session, **not a token**.
 Each end is audited (`session.revoked`, `session.all_revoked`). Ending your own current session
 this way is logging out.
 
+## Connecting a project added by URL
+
+Admins, with a session, **not a token**. What it does:
+[GETTING_STARTED.md](GETTING_STARTED.md#connect-a-project-added-by-url).
+
+| Route | Does |
+|---|---|
+| `POST /api/v1/projects/{id}/connect` | `{forge: "github", installation, repo, secrets}` (the numbers of the installation and repository in `GET /api/v1/github`) or `{forge: "bitbucket", repo, secrets}` (the repository's `full_name` in `GET /api/v1/bitbucket`). `secrets` is `default_branch` (the default) or `all`. Answers `{limited: [names], branch}` |
+| `POST /api/v1/projects/{id}/disconnect` | Back to a project added by URL, at the repository's address |
+
+`409` if the project follows a repository already, if another project follows that one, or if a
+secret is to be limited and the forge did not name a default branch; nothing changes then. `404`
+for an unknown project. Audited as `project.connected` and `project.disconnected`.
+
 ## Project secrets
 
 Maintainers of the project and admins, with a session, **not a token**. A value goes in and no

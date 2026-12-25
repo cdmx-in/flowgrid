@@ -165,7 +165,8 @@
                     "check_state": "success",
                     "role": "operator",
                     "labels": "linux",
-                    "steps": 1
+                    "steps": 1,
+                    "forge": "github"
                   }
                 ]
               }
@@ -1542,6 +1543,15 @@
               "null"
             ],
             "description": "Steps in the pipeline. Null when it is read from the repository, or does not parse"
+          },
+          "forge": {
+            "type": "string",
+            "enum": [
+              "",
+              "github",
+              "bitbucket"
+            ],
+            "description": "The forge whose repository the project follows. Empty for a project added by URL"
           }
         },
         "required": [
@@ -1554,7 +1564,8 @@
           "check_state",
           "role",
           "labels",
-          "steps"
+          "steps",
+          "forge"
         ],
         "additionalProperties": false
       },
@@ -1824,6 +1835,10 @@
           "security_gate": {
             "type": "boolean",
             "description": "Whether every new commit gets a security run"
+          },
+          "former_pipeline": {
+            "type": "string",
+            "description": "Only for a project that was connected after it was added by URL: the `.flowgrid.yml` text it had then, which no longer runs"
           }
         },
         "required": [

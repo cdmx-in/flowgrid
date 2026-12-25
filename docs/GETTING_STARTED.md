@@ -243,7 +243,8 @@ connect also gets a webhook (see [Webhooks](#webhooks)), and is polled far less 
 
 Delete the test app on GitHub afterwards (Settings, Developer settings, GitHub Apps). A
 project's *Disconnect* button (admin) removes its hook and stops following the repository; the
-app itself cannot be removed from Flowgrid yet.
+app itself cannot be removed from Flowgrid yet. A project added by URL can be
+[connected later](#connect-a-project-added-by-url).
 
 ## Notifications
 
@@ -314,6 +315,32 @@ as a safety net. That makes the server reachable from the forge, a deliberate ex
 | In the hook's request log (repository settings) look at a delivery | Answered `202`. A wrong secret in the hook gives `401` and no run |
 | Idle for an hour with a few repositories | No `429` in the server log. The project page shows the hook "working" after the first delivery |
 | *Disconnect* a project | The hook is gone from Bitbucket. The project stays, as one added by URL |
+
+## Connect a project added by URL
+
+A project added by URL (the Jenkins import makes these) is never polled and cannot use the
+security check. An admin can connect it to a repository of the GitHub App or the Bitbucket
+workspace, **in place**: *Connect repository* on the project's page, or under **Admin >
+Projects** tick several and *Connect to repositories*. Each project's repository is chosen by
+you, from what the connections list. A repository with the same address, or else the same name,
+is offered as a suggestion; nothing is filled in until you ask.
+
+It stays the same project: id, name, runs, members, labels, secrets, registry grants, runner
+limits and audit history. The name is kept, because people know the project by it. What changes:
+
+| | |
+|---|---|
+| Pipeline | `.flowgrid.yml` is read from the repository from now on. **The steps stored with the project no longer run.** Without the file, nothing is built. They are kept, shown on the project's *Pipeline* tab to copy into the file, and in use again after *Disconnect* |
+| Runs | Branches, tags and pull requests that exist at the first poll are recorded and not built. There is no *Run now* for a connected project, so the first run is the next push |
+| Secrets without a limit | Now limited to the default branch, so that a pull request or a new branch is not given them. Choose *every branch, tag and pull request* to leave them as they are. A run given a limited secret gets no build cache |
+| Secrets after *Disconnect* | A limited secret is given to no run started by hand, and its value cannot be replaced: delete it and add it again |
+| Caches | The first build starts with an empty cache, and so does the first after connecting to another repository |
+| Webhook | Registered, with an `https` `--external-url` ([Webhooks](#webhooks)) |
+| Security check | Off until an admin switches it on |
+
+One repository is followed by one project. If several projects build the same repository (a
+build job and a deploy job, say), only one of them can be connected: put their steps in one
+`.flowgrid.yml`, with `when:` to choose what runs where.
 
 ## Webhooks
 

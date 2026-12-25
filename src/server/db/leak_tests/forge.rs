@@ -8,7 +8,7 @@
 
 use super::{Entry, Fixture, MISSING, Who};
 use crate::server::auth::Role;
-use crate::server::db::{bitbucket, forge, github, projects};
+use crate::server::db::{bitbucket, connect, forge, github, projects};
 
 /// What a project that follows a forge has: its refs, its poll row and its hook.
 pub async fn seed(f: &Fixture) -> anyhow::Result<()> {
@@ -192,6 +192,34 @@ pub fn entries() -> Vec<Entry> {
                 let done = forge::github_renamed(&tx, &a, id, "org/old", "org/new").await?;
                 tx.commit().await?;
                 Ok(done)
+            },
+        ),
+        // The three base projects are by URL: one of them is connected.
+        Entry::write(
+            "connect::connect",
+            Role::Admin,
+            false,
+            |f, a, i| async move {
+                let tx = f.db.begin().await?;
+                let source = connect::Source::Github {
+                    installation: 7,
+                    repo_id: 700,
+                };
+                let done = connect::connect(&tx, &a, f.pid(i), source, "org/new").await?;
+                tx.commit().await?;
+                Ok(done)
+            },
+        ),
+        // The secrets leak tests seed one without a limit in each project.
+        Entry::write(
+            "connect::limit_open_secrets",
+            Role::Admin,
+            false,
+            |f, a, i| async move {
+                let tx = f.db.begin().await?;
+                let named = connect::limit_open_secrets(&tx, &a, f.pid(i), "main").await?;
+                tx.commit().await?;
+                Ok(!named.is_empty())
             },
         ),
         Entry::write(

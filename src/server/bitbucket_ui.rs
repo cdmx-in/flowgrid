@@ -307,6 +307,26 @@ pub struct NewRepo {
     labels: String,
 }
 
+/// The workspace, and the repository's UUID and name as Bitbucket has them: not from a form.
+pub(super) async fn repository(
+    app: &App,
+    user: &Caller,
+    repo: &str,
+) -> Result<(String, String, String), Fail> {
+    let repo = uuid(repo).ok_or_else(|| bad("repo: a UUID in braces"))?;
+    let workspace = db::bitbucket::workspace(&app.store, &Access::of(user))
+        .await?
+        .ok_or_else(|| bad("Bitbucket is not connected"))?
+        .slug;
+    let token = bitbucket_token(app).await?;
+    let name = app
+        .bitbucket
+        .name_of(&workspace, &repo, &token)
+        .await
+        .map_err(|_| bad("the token cannot see that repository"))?;
+    Ok((workspace, repo, name))
+}
+
 pub async fn add_project(
     State(app): State<App>,
     Extension(user): Extension<Caller>,
@@ -315,18 +335,7 @@ pub async fn add_project(
     let labels = protocol::labels(&[form.labels])
         .ok_or_else(|| bad("labels: at most 16, of a-z 0-9 - _ ."))?
         .join(",");
-    let repo = uuid(&form.repo).ok_or_else(|| bad("repo: a UUID in braces"))?;
-    let workspace = db::bitbucket::workspace(&app.store, &Access::of(&user))
-        .await?
-        .ok_or_else(|| bad("Bitbucket is not connected"))?
-        .slug;
-    // The name comes from Bitbucket, not from the form.
-    let token = bitbucket_token(&app).await?;
-    let name = app
-        .bitbucket
-        .name_of(&workspace, &repo, &token)
-        .await
-        .map_err(|_| bad("the token cannot see that repository"))?;
+    let (_, repo, name) = repository(&app, &user, &form.repo).await?;
     let access = Access::of(&user);
     let tx = app.store.begin().await?;
     // The project and its source row, or neither. The database makes the poll row.

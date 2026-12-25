@@ -137,10 +137,10 @@ Every case has a code:
 | `unsupported_trigger` | warn | Trigger without an equivalent | Start it by hand or from the repository's pushes. |
 | `windows_batch` | fatal | Windows batch or PowerShell step | Rewrite it as a shell script, or keep this job on Jenkins until Flowgrid has Windows runners (not planned for v0.1). |
 | `credentials_binding` | blocker | Uses Jenkins credentials | Create the secrets in Flowgrid by hand, rotate them while you are at it, and list them in [`secrets:`](GETTING_STARTED.md#secrets) on the steps that need them. |
-| `scm_credentials` | blocker | Repository needs credentials | Connect the repository through the GitHub integration so that Flowgrid gets a read token. |
-| `scm_not_https` | blocker | Repository address is not https | The project is created without a source: add an https address later, or connect the repository through the GitHub integration. |
+| `scm_credentials` | blocker | Repository needs credentials | [Connect the project](GETTING_STARTED.md#connect-a-project-added-by-url) to the repository so that Flowgrid gets a read token. |
+| `scm_not_https` | blocker | Repository address is not https | The project is created without a source: [connect it to a repository](GETTING_STARTED.md#connect-a-project-added-by-url), or make it again with an https address. |
 | `scm_unsupported` | blocker | Source control other than git | Move the code to a git repository, or keep this job on Jenkins. |
-| `scm_missing` | blocker | No repository | The project is created without a source. Add the repository address before the first run. |
+| `scm_missing` | blocker | No repository | The project is created without a source. [Connect it to a repository](GETTING_STARTED.md#connect-a-project-added-by-url) before the first run. |
 | `scm_multiple` | blocker | More than one checkout | Clone the others in a step, or make one project per repository. |
 | `scm_branch` | info for `main`, `master` and `HEAD`, else warn (also for several or patterned branches) | Branch selection | Check that the default branch is the one you want. Connect the repository under Admin > Integrations > GitHub for branch, tag and pull request builds. |
 | `scm_extension` | warn | Git option not carried over | Do what the option does in a step, for example git submodule update. Submodules and LFS are planned for v0.2. |
@@ -196,8 +196,8 @@ A code with an argument is written `code:argument`, for example `node_label:linu
 | Jenkinsfile in the repository, multibranch | One project for the repository | Rewrite the file as `.flowgrid.yml` | A project with the repository and a failing skeleton step |
 | Folders | Project name prefixes | None | Flattened into names |
 | Matrix job | Several projects or steps | By hand | Manual |
-| SCM polling | Built in, but only for repositories connected under Admin > Integrations > GitHub | Connect the repository there | `scm_poll_builtin`, a warning: a project made by URL, as the importer makes it, is never polled and builds by hand only |
-| GitHub push webhook | Polling (webhooks later), for connected repositories | Connect the repository under Admin > Integrations > GitHub | `github_webhook_trigger`, a warning, for the same reason |
+| SCM polling | Built in, but only for connected projects | [Connect the project](GETTING_STARTED.md#connect-a-project-added-by-url) to its repository | `scm_poll_builtin`, a warning: a project made by URL, as the importer makes it, is never polled and builds by hand only |
+| GitHub push webhook | A webhook and polling, for connected projects | [Connect the project](GETTING_STARTED.md#connect-a-project-added-by-url) to its repository | `github_webhook_trigger`, a warning, for the same reason |
 | Cron trigger | Schedules (v0.2) | Wait, or start it from a cron job through the API | `cron_trigger_not_supported_yet`, always a blocker |
 | Upstream or downstream jobs | Nothing yet | Merge the jobs into one pipeline | `upstream_trigger`, `downstream_trigger` |
 | Build parameters | `params:` (v0.2) | Wait, or one project per variant | `parameters_not_supported_yet`, defaults exported as environment variables |
@@ -452,10 +452,10 @@ $ echo $?
 4. Run the first build of each project.
 5. Compare the result with the last Jenkins build of the same job.
 6. Keep the Jenkins trigger on: an imported project builds only when someone presses Run now, never
-   on a push. For builds on push, commit the pipeline to the repository as `.flowgrid.yml` and connect
-   the repository under Admin > Integrations, GitHub or Bitbucket. That makes a new project, which
-   reads the pipeline from the repository and needs its secrets too. Stop the Jenkins hook once a push
-   has built there.
+   on a push. For builds on push, put the project's steps in the repository as `.flowgrid.yml`, since a
+   connected project reads only that file, then under **Admin > Projects** tick the imported
+   projects and [connect them to repositories](GETTING_STARTED.md#connect-a-project-added-by-url).
+   Stop the Jenkins hook once a push has built there.
 7. Disable the Jenkins job once Flowgrid does what it did. Keep Jenkins read-only for as long as its
    build history matters: history is not migrated.
 

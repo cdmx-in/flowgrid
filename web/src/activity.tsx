@@ -56,7 +56,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
         {p.forge && <Chip icon={p.forge === "github" ? "github" : "link"}>{sentence(p.forge)}</Chip>}
       </>}
       summary={<>
-        <Meta icon="link"><span className="wrap">{breakable(p.repo_url)}</span></Meta>
+        <Meta icon="link"><span className="wrap">{p.repo_url ? breakable(p.repo_url) : "No repository"}</span></Meta>
         <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
         {p.github && <Meta icon="file_code">Steps from <code>.flowgrid.yml</code></Meta>}
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}

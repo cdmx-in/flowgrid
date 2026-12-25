@@ -216,6 +216,9 @@ pub struct Claimable {
     pub workspace: Option<String>,
     /// Whether the runner that asks is limited to named projects.
     pub restricted: bool,
+    /// For a project connected in place, the repository it follows now: what one repository's
+    /// builds cached is not another's. Else empty.
+    pub cache_of: String,
 }
 
 /// The next queued run this runner may take, if any: one of the runner's own pool, whose
@@ -238,6 +241,10 @@ pub async fn next_claimable(
                 g.github_repo_id AS github_repo_id, \
                 b.bitbucket_repo_uuid AS bitbucket_repo, \
                 (SELECT slug FROM bitbucket_workspace) AS workspace, \
+                CASE WHEN EXISTS (SELECT 1 FROM project_former_url_sources f \
+                                  WHERE f.project_id = p.id) \
+                     THEN COALESCE(CAST(g.github_repo_id AS TEXT), b.bitbucket_repo_uuid, '') \
+                     ELSE '' END AS cache_of, \
                 (SELECT restricted FROM runners WHERE id = ",
     )
     .bind(runner_id)
@@ -764,6 +771,8 @@ pub struct ProjectRow {
     pub labels: String,
     /// The text a run of a URL project starts from. Empty for a project that follows a forge.
     pub pipeline: String,
+    /// `github`, `bitbucket`, or empty for a project added by URL.
+    pub forge: String,
 }
 
 /// The projects the access sees, by name.
@@ -771,7 +780,8 @@ pub async fn projects(c: &impl Conn, access: &Access) -> Result<Vec<ProjectRow>>
     Sql::new(
         "SELECT p.id AS id, p.name AS name, u.repo_url AS repo_url, \
                 lr.state AS last_state, lr.number AS last_number, lr.created_at AS last_at, \
-                c.state AS check_state, COALESCE(s.pipeline, '') AS pipeline, \
+                 c.state AS check_state, COALESCE(s.pipeline, '') AS pipeline, \
+                 CASE p.source_kind WHEN 'url' THEN '' ELSE p.source_kind END AS forge, \
                 CASE WHEN ",
     )
     .bind(access.is_admin())
@@ -813,6 +823,8 @@ pub struct ProjectDetail {
     pub baselined: bool,
     pub ai_allowed: bool,
     pub security_gate: bool,
+    /// The text a connected project ran from while it was one by URL. Else empty.
+    pub former_pipeline: String,
 }
 
 pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<ProjectDetail>> {
@@ -827,7 +839,10 @@ pub async fn project(c: &impl Conn, access: &Access, id: i64) -> Result<Option<P
                 COALESCE(h.forge_hook_id != '', 0) AS registered, \
                 COALESCE(h.last_delivery_at > 0, 0) AS delivered, \
                 COALESCE(pl.baselined, 0) AS baselined, p.ai_allowed AS ai_allowed, \
-                p.security_gate AS security_gate \
+                p.security_gate AS security_gate, \
+                COALESCE((SELECT f.pipeline FROM project_former_url_sources f \
+                          WHERE f.project_id = p.id AND p.source_kind != 'url'), '') \
+                  AS former_pipeline \
          FROM projects p \
            JOIN project_repo_urls u ON u.project_id = p.id \
            LEFT JOIN project_url_sources s ON s.project_id = p.id \

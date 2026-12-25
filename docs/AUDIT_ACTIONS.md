@@ -84,6 +84,7 @@ Generated from `src/server/audit/registry.rs` by the test `the_table_of_actions_
 | `bitbucket.clone_token_set` | integrations | info | key | Priya set the token that runners clone Bitbucket repositories with |
 | `bitbucket.clone_fallback_accepted` | integrations | warning | shield_alert | Priya let runners clone Bitbucket repositories with the access token |
 | `bitbucket.clone_fallback_withdrawn` | integrations | info | ban | Priya stopped giving runners the Bitbucket access token |
+| `project.connected` | projects | warning | plug | Priya connected api-server to a repository |
 | `project.disconnected` | projects | warning | plug | Priya disconnected api-server from its repository |
 | `ai.settings_changed` | integrations | warning | settings | Priya changed the AI assistant's settings |
 | `ai.tested` | integrations | info | activity | Priya tested the connection to the AI assistant |

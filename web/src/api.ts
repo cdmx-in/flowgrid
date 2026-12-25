@@ -20,7 +20,15 @@ export interface Me {
   sso_provider: string | null;
 }
 export interface Session { authenticated: boolean; needs_setup: boolean; user?: Me | null; /** Providers to offer on the sign-in page. */ sso?: Button[]; /** Whether the sign-in page takes a password; absent is yes. */ password?: boolean; /** The version of the server. */ version?: string }
-export interface ProjectRow { id: number; name: string; repo_url: string; last_state: State | null; /** The security check of the default branch, else the newest one. */ check_state: State | null; role: Role; labels: string }
+export interface ProjectRow {
+  id: number; name: string; repo_url: string; last_state: State | null; role: Role; labels: string;
+  /** The security check of the default branch, else the newest one. */
+  check_state: State | null;
+  /** What it is connected to; "" for a project added by URL. */
+  forge: "" | "github" | "bitbucket";
+  /** Steps of its own; null where they are read from the repository. */
+  steps?: number | null;
+}
 /** A session, as `/account/sessions` lists your own and `/users/{id}/sessions` a user's. `id` is its public id. */
 export interface SessionInfo {
   id: string; current: boolean; user_agent: string; address: string;
@@ -109,6 +117,8 @@ export interface Project {
   security_gate: boolean;
   /** The pipeline, read and checked. Null where the project has none of its own (a forge project). */
   check?: Checked | null;
+  /** The steps a project connected in place ran while it was added by URL. */
+  former_pipeline?: string;
 }
 export interface Step {
   idx: number; name: string; state: State; exit_code: number | null; log: string;

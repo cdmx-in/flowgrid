@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  activeFilterCount, applyView, chosen, countSelected, csvCell, decodeView, emptyView, encodeView, isSelected, joinValues, matchesFilter,
+  activeFilterCount, applyView, chosen, csvCell, decodeView, emptyView, encodeView, isSelected, joinValues, matchesFilter,
   highlightPlan, noSelection, pageState, paginate, sanitizePrefs, selectAllMatching, sortRows, splitValues, toCsv, toggleRow, togglePage, toggleSort,
 } from "../src/tablelogic.ts";
 
@@ -99,11 +99,11 @@ test("selection: pages, all matching, and one row out of all", () => {
   let s = togglePage(noSelection, page1, true);
   assert.equal(pageState(s, page1), "all"); assert.equal(pageState(s, page2), "none");
   s = toggleRow(s, "4", all);
-  assert.equal(pageState(s, page2), "some"); assert.equal(countSelected(s, 6), 4);
+  assert.equal(pageState(s, page2), "some"); assert.equal(chosen(s, all).length, 4);
   s = togglePage(s, page1, false);
   assert.deepEqual(s.ids, ["4"]);
   s = selectAllMatching();
-  assert.equal(countSelected(s, 6), 6); assert.equal(isSelected(s, "6"), true);
+  assert.equal(chosen(s, all).length, 6); assert.equal(isSelected(s, "6"), true);
   s = toggleRow(s, "2", all);
   assert.deepEqual(s, { ids: ["1", "3", "4", "5", "6"], all: false });
   assert.deepEqual(chosen(selectAllMatching(), all), all);

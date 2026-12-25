@@ -196,7 +196,7 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
               <p className="pw-say">
                 <Icon name="info" />
                 <span>
-                  {github ? "Name and repository come from the forge."
+                  {github ? "Name and repository are fixed while the project is connected."
                     : !canAdmin ? "Only an admin changes these."
                     : <>The server does not contact the repository: the first run's checkout does. For private GitHub repositories and builds on push, use <a href="/mgmt/integrations/github">Integrations, GitHub</a>.</>}
                 </span>

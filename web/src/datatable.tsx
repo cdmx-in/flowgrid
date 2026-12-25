@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { MenuButton, type MenuEntry, usePlaced } from "./menu";
 import { FilterSelect, Select } from "./select";
 import {
-  activeFilterCount, applyView, type Cell, type ColumnBase, chosen, countSelected, decodeView, emptyView, encodeView, highlightPlan, isSelected, joinValues,
+  activeFilterCount, applyView, type Cell, type ColumnBase, chosen, decodeView, emptyView, encodeView, highlightPlan, isSelected, joinValues,
   noSelection, PAGE_SIZES, pageState, paginate, type Prefs, sanitizePrefs, type Selection, selectAllMatching, sortRows, splitValues, toCsv,
   toggleRow, toggleSort, togglePage, type View,
 } from "./tablelogic";
@@ -122,7 +122,8 @@ export function DataTable<T>(p: DataTableProps<T>) {
   const [selection, setSelection] = useState<Selection>(noSelection);
   const filterKey = view.q + JSON.stringify(view.filters);
   useEffect(() => setSelection(noSelection), [filterKey]);
-  const picked = countSelected(selection, pickableIds.length);
+  // A row that stopped being pickable (or went) is no longer counted, as a bulk action no longer gets it.
+  const picked = chosen(selection, pickableIds).length;
   const state = pageState(selection, pageIds);
   const head = useRef<HTMLInputElement>(null);
   useEffect(() => { if (head.current) head.current.indeterminate = state === "some"; }, [state]);

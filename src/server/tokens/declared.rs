@@ -126,6 +126,7 @@ pub const DECLARED: &[(&str, &str, TokenUse)] = &[
     ("POST", "/api/v1/bitbucket/projects", No),
     ("POST", "/api/v1/bitbucket/clone-token", No),
     ("POST", "/api/v1/bitbucket/clone-fallback", No),
+    ("POST", "/api/v1/projects/{id}/connect", No),
     ("POST", "/api/v1/projects/{id}/disconnect", No),
     ("POST", "/api/v1/hooks/{key}", No),
     // Where finished runs are reported: admin work, and a project's choice of channels.

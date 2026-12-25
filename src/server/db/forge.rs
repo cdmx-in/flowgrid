@@ -154,9 +154,13 @@ pub async fn disconnect(tx: &Tx, access: &Access, id: i64) -> Result<bool> {
         .bind(id)
         .exec(tx)
         .await?;
+    // The steps it had before it was connected, if it was added by URL first.
     Sql::new("UPDATE project_url_sources SET repo_url = ")
         .bind(url)
-        .text(" WHERE project_id = ")
+        .text(
+            ", pipeline = COALESCE((SELECT f.pipeline FROM project_former_url_sources f
+                WHERE f.project_id = project_url_sources.project_id), '') WHERE project_id = ",
+        )
         .bind(id)
         .exec(tx)
         .await?;

@@ -61,6 +61,14 @@ export const RepoSource = () => (
   </div>
 );
 
+/** What a project connected in place ran while it was added by URL: to copy into the repository. */
+const FormerSteps = ({ text }: { text: string }) => (
+  <section className="pl" aria-label="Stored steps">
+    <p className="muted">The steps this project ran before it was connected. They no longer run: to keep them, add this file to the repository.</p>
+    <CodeBlock name=".flowgrid.yml" lang="yaml" text={text} />
+  </section>
+);
+
 /** The lines of a text with something wrong, for the code to mark. */
 export const fileMarks = (issues: Issue[]): Marks => {
   const marks: Marks = new Map();
@@ -216,7 +224,7 @@ export function ProjectPipeline({ p }: { p: Project }) {
   const issues = useMemo(() => issuesOf(check), [check]);
   const steps = check?.steps.every((s) => s.run !== undefined) ? check.steps : [];
   const may = p.role === "admin" || p.role === "maintainer";
-  if (p.github) return <RepoSource />;
+  if (p.github) return <><RepoSource />{p.former_pipeline && <FormerSteps text={p.former_pipeline} />}</>;
   const steppable = steps.length > 0;
   const headings = stageHeadings(steps.map((s) => s.stage));
   const shown = steppable ? view : "yaml";

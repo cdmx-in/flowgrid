@@ -18,6 +18,7 @@ pub mod ai;
 pub mod artifacts;
 pub mod audit;
 pub mod bitbucket;
+pub mod connect;
 mod entity;
 pub mod forge;
 pub mod gate;
