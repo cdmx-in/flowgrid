@@ -16,7 +16,7 @@ import {
   body, kindIcons, kinds, moved, problem,
 } from "./notifylogic";
 import { Select } from "./select";
-import { Alert, Link, Loading, Title, useAction, useData } from "./ui";
+import { Alert, Loading, Title, useAction, useData } from "./ui";
 
 type Tested = { ok: boolean; note: string; error: string };
 
@@ -320,44 +320,35 @@ export function Notifications() {
 
 type Choice = { id: number; name: string; kind: Kind; enabled: boolean; rule: string | null };
 
-/** On the project page, for a maintainer or an admin. */
-export function ProjectNotifications({ id, admin }: { id: string; admin: boolean }) {
+/** On the project page, for a maintainer or an admin. Nothing while no channel is open to the project. */
+export function ProjectNotifications({ id }: { id: string }) {
   const { data, error, reload } = useData<Choice[]>(`/projects/${id}/notifications`);
   const action = useAction();
   if (!data) return error ? <Alert>{error}</Alert> : null;
+  if (data.length === 0) return null;
   return (
     <>
       <h2>Notifications</h2>
       <Alert>{action.error || error}</Alert>
-      {data.length === 0 ? (
-        <p className="muted">
-          No channel is open to this project. {admin
-            ? <>Add one, or open one to it, in <Link to="/mgmt/integrations/notifications">Integrations, Notifications</Link>.</>
-            : "Ask an admin to add Google Chat, email or WhatsApp, or to open one to this project."}
-        </p>
-      ) : (
-        <>
-          <p className="muted lead">
-            When a run of this project ends, these channels are told.
-            <em> Failures and the first success after one</em> compares runs of the same branch, tag or pull request by their number.
-            If two runs overlap and both pass, only the one that finishes first is reported as the recovery.
-          </p>
-          <ul className="rows">
-            {data.map((c) => (
-              <li key={c.id} className="row notify">
-                <strong>{c.name}</strong>
-                <span className="muted inline"><Icon name={kindIcons[c.kind]} />{kinds[c.kind]}{!c.enabled && ", disabled"}</span>
-                <Select value={c.rule ?? ""} disabled={action.busy} aria-label={`When ${c.name} is told about a run`}
-                  onChange={(rule) => action.run(async () => {
-                    await api(`/projects/${id}/notifications`, { channel_id: c.id, rule: rule || null });
-                    await reload();
-                  })}
-                  options={[{ value: "", label: "Off" }, ...rules.map(([value, label]) => ({ value, label }))]} />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <p className="muted lead">
+        When a run of this project ends, these channels are told.
+        <em> Failures and the first success after one</em> compares runs of the same branch, tag or pull request by their number.
+        If two runs overlap and both pass, only the one that finishes first is reported as the recovery.
+      </p>
+      <ul className="rows">
+        {data.map((c) => (
+          <li key={c.id} className="row notify">
+            <strong>{c.name}</strong>
+            <span className="muted inline"><Icon name={kindIcons[c.kind]} />{kinds[c.kind]}{!c.enabled && ", disabled"}</span>
+            <Select value={c.rule ?? ""} disabled={action.busy} aria-label={`When ${c.name} is told about a run`}
+              onChange={(rule) => action.run(async () => {
+                await api(`/projects/${id}/notifications`, { channel_id: c.id, rule: rule || null });
+                await reload();
+              })}
+              options={[{ value: "", label: "Off" }, ...rules.map(([value, label]) => ({ value, label }))]} />
+          </li>
+        ))}
+      </ul>
     </>
   );
 }

@@ -10,6 +10,7 @@ import { append, type Block } from "./log";
 import { useRemember } from "./entities";
 import { bytes } from "./format";
 import { Icon } from "./icons";
+import { began } from "./jobs-logic";
 import { stageHeadings } from "./steps";
 import { formatDuration } from "./time";
 import { RunAgain, RunFindings } from "./security";
@@ -114,7 +115,7 @@ const LogBlock = memo(({ text, start, lines }: Block) => {
 
 interface LogProps { runId: string; step: Step; blocks: Block[]; cut: number; live: boolean; gate: boolean; seconds: number | null }
 
-function Log({ runId, step, blocks, cut, live, gate, seconds }: LogProps) {
+export function Log({ runId, step, blocks, cut, live, gate, seconds }: LogProps) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   const [wrap, setWrap] = useState(() => globalThis.matchMedia?.("(max-width: 40rem)").matches ?? false);
@@ -125,11 +126,11 @@ function Log({ runId, step, blocks, cut, live, gate, seconds }: LogProps) {
   }, [blocks, live]);
   const running = step.state === "running";
   // Closed unless there is something to watch or to mend. It never closes under someone reading it.
-  const wanted = running || FAILED.includes(step.state);
+  const wanted = running || (FAILED.includes(step.state) && blocks.length > 0);
   const [open, setOpen] = useState(() => wanted || globalThis.location?.hash === `#step-${step.idx}`);
   useEffect(() => { if (wanted) setOpen(true); }, [wanted]);
-  // Every security check step continues on failure: saying so on each tells nothing.
-  const chip = gate ? "" : failureChip(step.on_failure);
+  // What the step does about a failure is news only once it failed. Every security check step continues: saying so tells nothing.
+  const chip = gate || !FAILED.includes(step.state) ? "" : failureChip(step.on_failure);
   return (
     <details className={"step s-" + step.state} id={`step-${step.idx}`} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
@@ -249,12 +250,13 @@ export function RunPage({ id }: { id: string }) {
         <Pill state={run.state} />
         {run.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>}
         {run.cancelling && <span>Cancelling…</span>}
-        <span>{run.trigger}</span>
+        <span>{sentence(run.trigger)}</span>
+        <span>{run.started_at === null ? "Created" : "Started"} <When at={began(run)} /></span>
         {run.commit && <span>Commit <code title={run.commit}>{run.commit.slice(0, 10)}</code></span>}
         {run.author && <span>By {run.author}</span>}
       </p>
       {run.message && <p className="message">{run.message}</p>}
-      {run.note && <p className="notice" role="status">{run.note}</p>}
+      {run.note && <p className={FAILED.includes(run.state) ? "alert" : "notice"} role="status">{sentence(run.note)}</p>}
       {run.steps.length > 0 && (
         <ol className="race" aria-label="Steps">
           {run.steps.map((s, i) => (
@@ -272,7 +274,8 @@ export function RunPage({ id }: { id: string }) {
         <Explain key={run.id} runId={run.id} about="failure" label="Why did it fail?" />
       )}
       <Files run={run} done={refresh} />
-      <TimingPanel run={run} data={timing.data} error={timing.error} />
+      {/* Over with every step skipped: nothing ran, so there is nothing to time. */}
+      {(run.live || run.steps.some((s) => s.state !== "skipped")) && <TimingPanel run={run} data={timing.data} error={timing.error} />}
       {run.steps.map((s, i) => (
         <Fragment key={s.idx}>
           {headings[i] && <h2>{headings[i]}</h2>}

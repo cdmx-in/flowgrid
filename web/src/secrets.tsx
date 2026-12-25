@@ -4,7 +4,6 @@ import { useState } from "react";
 import { api, type Secret, type SecretRef } from "./api";
 import { type DataColumn, DataTable } from "./datatable";
 import { ConfirmDialog, Dialog } from "./dialog";
-import { Section } from "./entity-ui";
 import { Icon } from "./icons";
 import { ProjectRegistries } from "./registries";
 import { Select } from "./select";
@@ -134,26 +133,27 @@ export function ProjectSecrets({ id, url }: { id: string; url: boolean }) {
   const add = () => setEditing("new");
   return (
     <div className="stack">
-      <Section icon="lock" title="Secrets" aside={<button type="button" onClick={add}><Icon name="plus" />Add secret</button>}>
-        <DataTable tableKey="project-secrets" rows={data} rowId={(s) => s.name} columns={COLUMNS} noun={["secret", "secrets"]} error={error} onRetry={reload} noExport
-          defaultSort={[{ id: "name", dir: "asc" }]}
-          rowActions={(s) => [
-            { id: "replace", label: "Replace", run: () => setEditing(s) },
-            "divider",
-            { id: "delete", label: "Delete", tone: "danger", run: () => { action.reset(); setDeleting(s); } },
-          ]}
-          emptyText="A build step that lists a secret gets it as a variable. Its value is stored encrypted and never shown again."
-          emptyAction={<button type="button" onClick={add}>Add the first secret</button>} />
-        <SecretDialog id={id} url={url} open={!!editing} secret={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} onSaved={reload} />
-        <ConfirmDialog open={!!deleting} onClose={() => setDeleting(undefined)} title={`Delete ${deleting?.name ?? ""}?`} tone="danger" confirm="Delete" busy={action.busy} error={action.error}
-          onConfirm={() => action.run(async () => {
-            await api(`/projects/${id}/secrets/${encodeURIComponent(deleting!.name)}/delete`, {});
-            setDeleting(undefined);
-            await reload();
-          })}>
-          <p>A step that lists it fails from then on. This cannot be undone.</p>
-        </ConfirmDialog>
-      </Section>
+      {/* The tab says it to the eye. */}
+      <h2 className="sr">Secrets</h2>
+      <DataTable tableKey="project-secrets" rows={data} rowId={(s) => s.name} columns={COLUMNS} noun={["secret", "secrets"]} error={error} onRetry={reload} noExport
+        toolbarExtra={<button type="button" onClick={add}><Icon name="plus" />Add secret</button>}
+        defaultSort={[{ id: "name", dir: "asc" }]}
+        rowActions={(s) => [
+          { id: "replace", label: "Replace", run: () => setEditing(s) },
+          "divider",
+          { id: "delete", label: "Delete", tone: "danger", run: () => { action.reset(); setDeleting(s); } },
+        ]}
+        emptyText="A build step that lists a secret gets it as a variable. Its value is stored encrypted and never shown again."
+        emptyAction={<button type="button" onClick={add}>Add the first secret</button>} />
+      <SecretDialog id={id} url={url} open={!!editing} secret={editing === "new" ? undefined : editing} onClose={() => setEditing(undefined)} onSaved={reload} />
+      <ConfirmDialog open={!!deleting} onClose={() => setDeleting(undefined)} title={`Delete ${deleting?.name ?? ""}?`} tone="danger" confirm="Delete" busy={action.busy} error={action.error}
+        onConfirm={() => action.run(async () => {
+          await api(`/projects/${id}/secrets/${encodeURIComponent(deleting!.name)}/delete`, {});
+          setDeleting(undefined);
+          await reload();
+        })}>
+        <p>A step that lists it fails from then on. This cannot be undone.</p>
+      </ConfirmDialog>
       <ProjectRegistries id={id} />
     </div>
   );

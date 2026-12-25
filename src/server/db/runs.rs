@@ -867,6 +867,9 @@ pub struct RunBrief {
     pub message: String,
     /// `''` for a build, else the gate the server made it for.
     pub gate: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
 }
 
 /// The id of run number `number` of a project.
@@ -894,7 +897,8 @@ pub async fn project_runs(
     limit: i64,
 ) -> Result<Vec<RunBrief>> {
     Sql::new(
-        "SELECT id, number, state, kind, ref_name, message, gate FROM runs WHERE project_id = ",
+        "SELECT id, number, state, kind, ref_name, message, gate, created_at, started_at, \
+                finished_at FROM runs WHERE project_id = ",
     )
     .bind(project_id)
     .text(" AND id < ")
@@ -969,6 +973,8 @@ pub struct Detail {
     /// `''` for a build, else the gate the server made it for.
     pub gate: String,
     pub pool: String,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
 }
 
 pub async fn detail(c: &impl Conn, access: &Access, run_id: i64) -> Result<Option<Detail>> {
@@ -976,8 +982,8 @@ pub async fn detail(c: &impl Conn, access: &Access, run_id: i64) -> Result<Optio
         "SELECT r.state AS state, r.error AS error, r.cancel_requested AS cancel, \
                 r.number AS number, r.kind AS kind, r.ref_name AS ref_name, r.sha AS sha, \
                 r.author AS author, r.message AS message, r.job AS job, r.gate AS gate, \
-                r.pool AS pool, p.id AS project_id, \
-                p.name AS name, \
+                r.pool AS pool, r.created_at AS created_at, r.started_at AS started_at, \
+                p.id AS project_id, p.name AS name, \
                 COALESCE((SELECT group_concat(label, ',' ORDER BY label) FROM project_labels \
                           WHERE project_id = p.id), '') AS labels \
          FROM runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ",

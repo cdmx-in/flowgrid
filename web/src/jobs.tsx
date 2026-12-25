@@ -3,15 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Me, type ProjectRow } from "./api";
 import {
-  ACTIVE, ENDED, ICONS, KINDS, RANGES, apiQuery, began, chipCount, feedStates, groupByDay,
-  chipTone, isFiltered, unseen, parseFilters, patch, rangeFrom, shortSha, stateView, sumCounts, summary,
+  ACTIVE, ENDED, ICONS, KINDS, RANGES, apiQuery, began, chipCount, feedStates,
+  chipTone, isFiltered, unseen, parseFilters, patch, rangeFrom, shortSha, stateView, sumCounts,
   ticks, timing, toSearch, trigger, visibleChips, NO_FILTERS,
   type Filters, type Job, type JobsReply,
 } from "./jobs-logic";
+import { sentence } from "./art";
 import { ConfirmDialog } from "./dialog";
+import { When } from "./entity-ui";
 import { Select } from "./select";
 import { formatDuration } from "./time";
-import { Time, useTimePrefs } from "./timeview";
 import { Alert, Empty, Link, Title, useAction, useData } from "./ui";
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
@@ -157,7 +158,7 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
   const took = timing(job, now);
   const at = began(job);
   const note = job.waiting !== null ? { tone: "queued", text: `Waiting: ${job.waiting}` }
-    : job.error ? { tone: job.state === "skipped" ? "muted" : "bad", text: job.error } : null;
+    : job.error ? { tone: job.state === "skipped" ? "muted" : "bad", text: sentence(job.error) } : null;
   return (
     <li className="jb-row" data-state={job.state}>
       <div className="jb-state">
@@ -188,7 +189,7 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
           : <span className="muted">No runner yet</span>}
       </div>
       <span className="jb-when">
-        <span className="sr">{job.started_at === null ? "Created: " : "Started: "}</span><Time at={at} relative />
+        <span className="sr">{job.started_at === null ? "Created: " : "Started: "}</span><When at={at} />
       </span>
       <span className="jb-dur" title={took ? took.label : "Not recorded"}>
         <span className="sr">Time: </span>
@@ -199,10 +200,10 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
   );
 }
 
-function Group({ id, title, count, jobs, now, done }: { id: string; title: string; count?: number; jobs: Job[]; now: number; done: () => Promise<unknown> }) {
+function Group({ id, title, count, jobs, now, done }: { id: string; title?: string; count?: number; jobs: Job[]; now: number; done: () => Promise<unknown> }) {
   return (
-    <section aria-labelledby={id} className="jb-group">
-      <h2 id={id} className="jb-h">{title}{count !== undefined && <span className="jb-n">{count}</span>}</h2>
+    <section aria-labelledby={title ? id : undefined} aria-label={title ? undefined : "Runs"} className="jb-group">
+      {title && <h2 id={id} className="jb-h">{title}{count !== undefined && <span className="jb-n">{count}</span>}</h2>}
       <ul className="jb-list">{jobs.map((j) => <Row key={j.id} job={j} now={now} done={done} />)}</ul>
     </section>
   );
@@ -217,24 +218,12 @@ function Skeleton() {
   );
 }
 
-function Summary({ counts }: { counts?: Record<string, number> }) {
-  if (!counts) return <p className="jb-summary muted">&nbsp;</p>;
-  const { running, queued } = summary(counts);
-  return (
-    <p className="jb-summary">
-      <span className={"jb-live" + (running ? " is-live" : "")}><span className="jb-dot t-run" aria-hidden="true" />Running <strong>{running}</strong></span>
-      <span className="jb-live"><span className="jb-dot t-queued" aria-hidden="true" />Queued <strong>{queued}</strong></span>
-    </p>
-  );
-}
-
 export function JobsPage({ me }: { me: Me }) {
   // The view is the filters and the moment they were set: a time range is fixed to it, so
   // that the cursors of a list stay good for as long as the list does.
   const [view, setView] = useState(() => ({ filters: parseFilters(location.search), anchor: nowSecs() }));
   const { filters } = view;
   const projects = useData<ProjectRow[]>("/projects");
-  const zone = useTimePrefs().zone;
 
   const show = (filters: Filters) => {
     history.replaceState(null, "", "/jobs" + toSearch(filters));
@@ -281,7 +270,6 @@ export function JobsPage({ me }: { me: Me }) {
   const shown = feeds.reduce((n, f) => n + f.items.length, 0);
   const total = counts ? sumCounts(counts, []) : 0;
   const stale = feeds.find((f) => f.status === "ready" && f.error);
-  const days = groupByDay(main.items, now, zone === "utc" ? 0 : -new Date().getTimezoneOffset());
   const of = counts ? sumCounts(counts, split ? ENDED : feedStates(filters, "all")) : 0;
   const filtered = isFiltered(filters);
   const noProjects = projects.data?.length === 0;
@@ -292,7 +280,7 @@ export function JobsPage({ me }: { me: Me }) {
 
   return (
     <div className={acts ? "jb has-act" : "jb"}>
-      <Title aside={<Summary counts={figures} />}>Jobs</Title>
+      <Title>Jobs</Title>
 
       <div className="jb-chips" role="group" aria-label="Filter by state">
         {visibleChips(figures ?? {}, filters.state).map((c) => (
@@ -361,7 +349,8 @@ export function JobsPage({ me }: { me: Me }) {
             </div>
             {split && active.items.length > 0 && <Group id="jb-active" title="Active" count={sumCounts(counts ?? {}, ACTIVE)} jobs={active.items} now={now} done={refreshAll} />}
             {split && active.next && <p className="jb-hint">Showing the newest {active.items.length} active runs. Choose Running or Queued to see them all.</p>}
-            {days.map((d) => <Group key={d.key} id={`jb-day-${d.key}`} title={d.label} jobs={d.items} now={now} done={refreshAll} />)}
+            {/* One list, not one per day: each row says its date. Named only where it follows the active runs. */}
+            {main.items.length > 0 && <Group id="jb-done" title={split && active.items.length > 0 ? "Finished" : undefined} jobs={main.items} now={now} done={refreshAll} />}
             <p className="jb-foot muted">
               Showing {main.items.length}{counts ? ` of ${of}` : ""}{split ? " finished" : ""} runs
             </p>

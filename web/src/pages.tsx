@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Bitbucket, type Github, type Me, type Project } from "./api";
-import { Logo, Pill, Scene } from "./art";
+import { Logo, Pill, Scene, sentence } from "./art";
 import { ConnectDialog } from "./connect-dialog";
 import { ConfirmDialog } from "./dialog";
 import { useRemember } from "./entities";
-import { Chip, Section } from "./entity-ui";
+import { Chip } from "./entity-ui";
 import { Icon } from "./icons";
+import { began } from "./jobs-logic";
 import { ProjectNotifications } from "./notify";
 import { nextOf, signInFailure, type Button } from "./sso";
 import { SignInButtons } from "./sso-parts";
@@ -13,6 +14,8 @@ import { type ProjectAt, ProjectHeader } from "./activity";
 import { ProjectPipeline } from "./pipeline-ui";
 import { SecurityTab } from "./security";
 import { ProjectSecrets } from "./secrets";
+import { formatDuration } from "./time";
+import { Time } from "./timeview";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
 import { EMAIL_MAX, emailProblem } from "./userlogic";
 
@@ -82,7 +85,8 @@ export function Setup({ done }: { done: () => void }) {
   );
 }
 
-export function ProjectPage({ id }: { id: string }) {
+/** `activity`: what the Activity tab shows (activity.tsx), under the same header and buttons as the other tabs. */
+export function ProjectPage({ id, activity }: { id: string; activity?: React.ReactNode }) {
   const { data: p, error, status, reload } = useData<Project>(`/projects/${id}`, 3000);
   const action = useAction();
   const [disconnecting, setDisconnecting] = useState(false);
@@ -93,9 +97,11 @@ export function ProjectPage({ id }: { id: string }) {
   if (!p) return <Loading error={error} status={status} />;
   // Who may see the secrets and the notifications of the project.
   const keeps = p.role === "admin" || p.role === "maintainer";
-  const at: ProjectAt = tab === "pipeline" ? "pipeline" : tab === "security" && !!p.forge ? "security" : tab === "secrets" && keeps ? "secrets" : "runs";
+  const at: ProjectAt = activity ? "activity" : tab === "pipeline" ? "pipeline" : tab === "security" && !!p.forge ? "security" : tab === "secrets" && keeps ? "secrets" : "runs";
   const runs = (
-    <Section icon="rocket" tone="accent" title="Runs">
+    <section>
+      {/* The tab says it to the eye. */}
+      <h2 className="sr">Runs</h2>
       {p.runs.length === 0 ? (
         <Empty title="Nothing has run yet">{p.github ? "Push a commit, and a run starts within one poll." : p.role === "viewer" ? "An operator can start one." : "Press Run now to start one."}</Empty>
       ) : (
@@ -104,14 +110,17 @@ export function ProjectPage({ id }: { id: string }) {
             <li key={r.id} style={nth(i)}>
               <Link to={`/runs/${r.id}`} className="row">
                 <strong>Run {r.number}</strong>
-                <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || r.trigger}<span className="muted">{r.message && ` · ${r.trigger}`}</span></span>
+                <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || sentence(r.trigger)}<span className="muted">
+                  {r.message && ` · ${r.trigger}`} · <Time at={began(r)} relative />
+                  {r.started_at !== null && r.finished_at !== null && ` · Took ${formatDuration(r.finished_at - r.started_at)}`}
+                </span></span>
                 <Pill state={r.state} />
               </Link>
             </li>
           ))}
         </ul>
       )}
-    </Section>
+    </section>
   );
   return (
     <>
@@ -146,8 +155,8 @@ export function ProjectPage({ id }: { id: string }) {
       {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
       {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
       {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
-      {at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : at === "security" ? <SecurityTab p={p} /> : runs}
-      {at === "runs" && keeps && <ProjectNotifications id={id} admin={p.role === "admin"} />}
+      {activity ?? (at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : at === "security" ? <SecurityTab p={p} /> : runs)}
+      {at === "runs" && keeps && <ProjectNotifications id={id} />}
     </>
   );
 }

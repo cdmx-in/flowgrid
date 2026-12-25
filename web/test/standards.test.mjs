@@ -16,8 +16,6 @@ const ALLOWED = [
   { rule: "style", file: "pages.tsx", match: /style=\{nth\(/, why: "the same custom property, for the staggered entrance" },
   { rule: "style", file: "run.tsx", match: /style=\{nth\(|style=\{\{ "--lines"/, why: "custom properties (--i, --lines) set through the CSSOM: the entrance, and the height of a log block that is not drawn yet" },
   { rule: "tracking", file: "style.css", match: /h1 \{[^}]*letter-spacing: -0\.01em/, why: "a heading is set a hair tighter; nothing is spaced out and nothing is upper case" },
-  { rule: "uppercase", file: "style.css", match: /\.jb-live \{/, why: "the owner asked for the two live counters of the Jobs page in capitals; the source text stays Running and Queued" },
-  { rule: "tracking", file: "style.css", match: /\.jb-live \{/, why: "a little space between the capitals of those counters" },
   { rule: "uppercase", file: "art.tsx", match: /toUpperCase\(\)/, why: "sentence(): the first letter of a state word is a capital" },
   { rule: "uppercase", file: "jenkins.ts", match: /toUpperCase\(\)/, why: "sentence(): the first letter of a finding is a capital (a pure file: node runs it, so it cannot import art.tsx)" },
   { rule: "uppercase", file: "auditlib.ts", match: /charAt\(0\)\.toUpperCase\(\)/, why: "sentenceCase(): the first letter is a capital" },

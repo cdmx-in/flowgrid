@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ACTIVE, CHIPS, ENDED, ICONS, NO_FILTERS, apiQuery, began, chipCount, chipOf, dayKey, dayLabel,
-  feedStates, groupByDay, isFiltered, unseen, parseFilters, patch,
-  rangeFrom, shortSha, stateView, summary, ticks, timing, toSearch, trigger, visibleChips,
+  ACTIVE, CHIPS, ENDED, ICONS, NO_FILTERS, apiQuery, began, chipCount, chipOf,
+  feedStates, isFiltered, unseen, parseFilters, patch,
+  rangeFrom, shortSha, stateView, ticks, timing, toSearch, trigger, visibleChips,
 } from "../src/jobs-logic.ts";
 
 const job = (over = {}) => ({
@@ -73,8 +73,6 @@ test("chips count what they show", () => {
   assert.equal(chipCount(chipOf("succeeded"), counts), 10);
   assert.equal(chipCount(chipOf("running"), {}), 0);
   assert.equal(chipOf("nope").key, "all");
-  assert.deepEqual(summary(counts), { running: 1, queued: 2 });
-  assert.deepEqual(summary({}), { running: 0, queued: 0 });
   // Skipped has a chip only when there is something to show.
   assert.equal(visibleChips(counts, "all").some((c) => c.key === "skipped"), false);
   assert.equal(visibleChips({ ...counts, skipped: 1 }, "all").some((c) => c.key === "skipped"), true);
@@ -136,37 +134,6 @@ test("what started a run", () => {
   assert.deepEqual(trigger(job({ kind: "manual", ref_name: "" })), { icon: "hand", text: "Manual", title: "Started by hand" });
   assert.equal(shortSha("0123456789abcdef"), "0123456");
   assert.equal(shortSha(""), "");
-});
-
-test("runs are grouped by the day they were made", () => {
-  // 2026-12-22 22:30 UTC, and a clock five and a half hours east, where it is already the 23rd.
-  const now = Date.UTC(2026, 11, 22, 22, 30) / 1000;
-  assert.equal(dayKey(now, 0), "2026-12-22");
-  assert.equal(dayKey(now, 330), "2026-12-23");
-  assert.equal(dayKey(now, -300), "2026-12-22");
-  assert.equal(dayLabel("2026-12-22", "2026-12-22"), "Today");
-  assert.equal(dayLabel("2026-12-21", "2026-12-22"), "Yesterday");
-  assert.equal(dayLabel("2026-12-20", "2026-12-22"), "Sun 20 Dec");
-  assert.equal(dayLabel("2025-12-31", "2026-01-01"), "Yesterday");
-  assert.equal(dayLabel("2025-11-03", "2026-12-22"), "Mon 3 Nov 2025");
-  assert.equal(dayLabel("2026-03-01", "2026-12-22"), "Sun 1 Mar");
-  const at = (d, h) => Date.UTC(2026, 11, d, h) / 1000;
-  const items = [
-    job({ id: 9, created_at: at(22, 20) }), job({ id: 8, created_at: at(22, 1) }),
-    job({ id: 7, created_at: at(21, 23) }), job({ id: 6, created_at: at(19, 5) }),
-  ];
-  const days = groupByDay(items, now, 0);
-  assert.deepEqual(days.map((d) => [d.label, d.items.map((i) => i.id)]), [
-    ["Today", [9, 8]], ["Yesterday", [7]], ["Sat 19 Dec", [6]],
-  ]);
-  // The same runs seen from the east: the late one has moved to the next day.
-  assert.deepEqual(groupByDay(items, now, 330).map((d) => [d.label, d.items.map((i) => i.id)]), [
-    ["Today", [9]], ["Yesterday", [8, 7]], ["Sat 19 Dec", [6]],
-  ]);
-  assert.deepEqual(groupByDay([], now, 0), []);
-  // Order is kept, and a day that comes back later in the list is a new group.
-  const odd = groupByDay([items[0], items[2], items[1]], now, 0);
-  assert.equal(odd.length, 3);
 });
 
 test("a refresh updates the runs on screen without moving them", () => {

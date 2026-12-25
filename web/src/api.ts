@@ -71,7 +71,7 @@ export interface User {
 }
 /** `""`: a build. "security": the server's own check of a commit. */
 export type Gate = "" | "security";
-export interface RunRow { id: number; number: number; state: State; trigger: string; message: string; gate: Gate }
+export interface RunRow { id: number; number: number; state: State; trigger: string; message: string; gate: Gate; created_at: number; started_at: number | null; finished_at: number | null }
 /** One security run, as the findings are shown for it. */
 export interface Check { id: number; number: number; state: State; sha: string; error: string; judged_at: number | null; created_at: number; unscanned: number }
 export interface Finding {
@@ -146,6 +146,7 @@ export interface Run {
   /** The AI assistant may be asked about this run. */
   ai: boolean;
   gate: Gate;
+  created_at: number; started_at: number | null;
 }
 
 /** What the assistant says about a run, or the server itself where it already knows. */
