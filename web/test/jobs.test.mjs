@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   ACTIVE, CHIPS, ENDED, ICONS, NO_FILTERS, apiQuery, began, chipCount, chipOf,
   feedStates, isFiltered, unseen, parseFilters, patch,
-  rangeFrom, shortSha, stateView, ticks, timing, toSearch, trigger, visibleChips,
+  rangeFrom, shortSha, stateView, summary, ticks, timing, toSearch, trigger, visibleChips,
 } from "../src/jobs-logic.ts";
 
 const job = (over = {}) => ({
@@ -73,6 +73,8 @@ test("chips count what they show", () => {
   assert.equal(chipCount(chipOf("succeeded"), counts), 10);
   assert.equal(chipCount(chipOf("running"), {}), 0);
   assert.equal(chipOf("nope").key, "all");
+  assert.deepEqual(summary(counts), { running: 1, queued: 2 });
+  assert.deepEqual(summary({}), { running: 0, queued: 0 });
   // Skipped has a chip only when there is something to show.
   assert.equal(visibleChips(counts, "all").some((c) => c.key === "skipped"), false);
   assert.equal(visibleChips({ ...counts, skipped: 1 }, "all").some((c) => c.key === "skipped"), true);

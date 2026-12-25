@@ -5,7 +5,7 @@ import { api, type Me, type ProjectRow } from "./api";
 import {
   ACTIVE, ENDED, ICONS, KINDS, RANGES, apiQuery, began, chipCount, feedStates,
   chipTone, isFiltered, unseen, parseFilters, patch, rangeFrom, shortSha, stateView, sumCounts,
-  ticks, timing, toSearch, trigger, visibleChips, NO_FILTERS,
+  summary, ticks, timing, toSearch, trigger, visibleChips, NO_FILTERS,
   type Filters, type Job, type JobsReply,
 } from "./jobs-logic";
 import { sentence } from "./art";
@@ -218,6 +218,17 @@ function Skeleton() {
   );
 }
 
+function Summary({ counts }: { counts?: Record<string, number> }) {
+  if (!counts) return <p className="jb-summary muted">&nbsp;</p>;
+  const { running, queued } = summary(counts);
+  return (
+    <p className="jb-summary">
+      <span className={"jb-live" + (running ? " is-live" : "")}><span className="jb-dot t-run" aria-hidden="true" />Running <strong>{running}</strong></span>
+      <span className="jb-live"><span className="jb-dot t-queued" aria-hidden="true" />Queued <strong>{queued}</strong></span>
+    </p>
+  );
+}
+
 export function JobsPage({ me }: { me: Me }) {
   // The view is the filters and the moment they were set: a time range is fixed to it, so
   // that the cursors of a list stay good for as long as the list does.
@@ -280,14 +291,14 @@ export function JobsPage({ me }: { me: Me }) {
 
   return (
     <div className={acts ? "jb has-act" : "jb"}>
-      <Title>Jobs</Title>
+      <Title aside={<Summary counts={figures} />}>Jobs</Title>
 
       <div className="jb-chips" role="group" aria-label="Filter by state">
         {visibleChips(figures ?? {}, filters.state).map((c) => (
           <button key={c.key} type="button" className={`jb-chip t-${chipTone(c)}`} aria-pressed={filters.state === c.key} onClick={() => change({ state: c.key })}>
             {c.states.length > 0 && <span className="jb-dot" aria-hidden="true" />}
             {c.label}
-            {figures && <span className={chipCount(c, figures) ? "jb-count" : "jb-count zero"}>{chipCount(c, figures)}</span>}
+            {figures && c.key !== "running" && c.key !== "queued" && <span className={chipCount(c, figures) ? "jb-count" : "jb-count zero"}>{chipCount(c, figures)}</span>}
           </button>
         ))}
       </div>

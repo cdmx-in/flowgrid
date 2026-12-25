@@ -999,7 +999,13 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb .t-muted { --tone: var(--muted); }
 .jb-ico { width: 1rem; height: 1rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+/* Header: what is going on right now. */
+.jb-summary { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; color: var(--muted); }
+.jb-summary strong { color: var(--bright); font-variant-numeric: tabular-nums; }
+.jb-live { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+.jb-summary strong { font-size: var(--text-md); }
 .jb-dot { width: 0.6rem; height: 0.6rem; border-radius: var(--radius-pill); background: var(--tone); flex: none; }
+.jb-live.is-live .jb-dot { animation: jb-pulse 2s ease-in-out infinite; }
 
 /* Filters. Each state chip has the colour of its runs: a dot, the count, and the edge when it is chosen. */
 .jb-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
@@ -1133,6 +1139,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-runner-link { display: flex; align-items: center; min-height: 2.75rem; }
 }
 @keyframes jb-spin { to { transform: rotate(360deg); } }
+@keyframes jb-pulse { 50% { opacity: 0.35; } }
 @keyframes jb-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .jb *, .jb *::before, .jb *::after { animation: none !important; transition: none !important; }

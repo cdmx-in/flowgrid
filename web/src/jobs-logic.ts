@@ -93,6 +93,11 @@ export const chipCount = (chip: Chip, counts: Record<string, number>): number =>
 export const visibleChips = (counts: Record<string, number>, selected: string): Chip[] =>
   CHIPS.filter((c) => c.key !== "skipped" || selected === "skipped" || (counts.skipped ?? 0) > 0);
 
+/** What the header says: runs going and waiting right now. */
+export function summary(counts: Record<string, number>) {
+  return { running: counts.running ?? 0, queued: counts.queued ?? 0 };
+}
+
 export const KINDS = [
   { key: "", label: "Any trigger" },
   { key: "branch", label: "Push" },

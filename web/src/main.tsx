@@ -70,7 +70,7 @@ function Page({ path, me }: { path: string; me: Me }): ReactNode {
 
     case "projects": return <Projects me={me} />;
 
-    case "project": return <ProjectPage key={params.id} id={params.id!} />;
+    case "project": return <ProjectPage key={params.id} me={me} id={params.id!} />;
 
     case "edit": return <EditProject key={params.id} me={me} id={params.id!} />;
 

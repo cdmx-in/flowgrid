@@ -68,7 +68,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
 
 export function ProjectActivity({ me, id, eventId }: { me: Me; id: string; eventId?: number }) {
   return (
-    <ProjectPage id={id} activity={<>
+    <ProjectPage me={me} id={id} activity={<>
       <p className="meta al-lead">What happened in this project: runs created, started and finished, and polling.</p>
       <LogTable kind="events" noun="Activity" path={`/projects/${id}/events`} base={`/projects/${id}/activity`}
         detail={(n) => `/projects/${id}/events/${n}`} me={me} openId={eventId} features={MEMBER} />

@@ -17,6 +17,7 @@ import { ProjectSecrets } from "./secrets";
 import { formatDuration } from "./time";
 import { Time } from "./timeview";
 import { Alert, Empty, fields, go, Link, Loading, nth, Title, useAction, useData, useQueryState } from "./ui";
+import { Builders } from "./userui";
 import { EMAIL_MAX, emailProblem } from "./userlogic";
 
 function Welcome({ title, lead, wide, children }: { title: string; lead: string; wide?: boolean; children: React.ReactNode }) {
@@ -86,7 +87,7 @@ export function Setup({ done }: { done: () => void }) {
 }
 
 /** `activity`: what the Activity tab shows (activity.tsx), under the same header and buttons as the other tabs. */
-export function ProjectPage({ id, activity }: { id: string; activity?: React.ReactNode }) {
+export function ProjectPage({ me, id, activity }: { me: Me; id: string; activity?: React.ReactNode }) {
   const { data: p, error, status, reload } = useData<Project>(`/projects/${id}`, 3000);
   const action = useAction();
   const [disconnecting, setDisconnecting] = useState(false);
@@ -122,15 +123,20 @@ export function ProjectPage({ id, activity }: { id: string; activity?: React.Rea
       )}
     </section>
   );
+  // `builds` false: no runner would take a run. Only an admin is told, as only an admin may ask about runners.
+  const runNow = (builds?: boolean) => (
+    <>
+      <button type="button" disabled={action.busy || builds === false} aria-describedby={builds === false ? "no-builder" : undefined} onClick={() => action.run(async () =>
+        go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
+        <Icon name="play" />Run now
+      </button>
+      {builds === false && <span id="no-builder" className="muted">No runner can build</span>}
+    </>
+  );
   return (
     <>
       <ProjectHeader p={p} at={at} actions={<>
-        {!p.github && p.role !== "viewer" && (
-          <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () =>
-            go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
-            <Icon name="play" />Run now
-          </button>
-        )}
+        {!p.github && p.role !== "viewer" && (me.admin ? <Builders>{runNow}</Builders> : runNow())}
         {(p.role === "admin" || (p.role === "maintainer" && !p.github)) && <Link to={`/projects/${id}/edit`} className="btn"><Icon name="pencil" />Edit</Link>}
         {p.forge && p.role === "admin" && (
           <button type="button" disabled={action.busy} onClick={() => setDisconnecting(true)}><Icon name="plug" />Disconnect</button>
