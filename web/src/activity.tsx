@@ -10,6 +10,7 @@ import { Icon } from "./icons";
 import { breakable } from "./logbits";
 import { LogTable } from "./logtable";
 import { ProjectPage } from "./pages";
+import { ADMIN_PORTAL } from "./userui";
 import { TabLabel } from "./tabs";
 import { Empty, labelClass, Link, Title, go } from "./ui";
 
@@ -46,7 +47,8 @@ export function ProjectTabs({ id, at, runs, secrets, forge }: { id: string; at: 
 }
 
 /** What a project is, at the head of each of its pages: its name, role, where it comes from, how it runs, and its tabs. */
-export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; actions?: ReactNode }) {
+/** `noBuilder`: no runner would take a run. Said here, on the line of facts, and on every tab. */
+export function ProjectHeader({ p, at, actions, noBuilder }: { p: Project; at: ProjectAt; actions?: ReactNode; noBuilder?: boolean }) {
   const last = p.runs[0]?.state;
   const tone = stateTone(last);
   return (
@@ -58,6 +60,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
       summary={<>
         <Meta icon="link"><span className="wrap">{p.repo_url ? breakable(p.repo_url) : "No repository"}</span></Meta>
         <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
+        {noBuilder && <li id="no-builder" className="ent-warn"><Icon name="alert_triangle" /><Link to={`${ADMIN_PORTAL}/runners`}>No runner can build</Link></li>}
         {p.github && <Meta icon="file_code">Steps from <code>.flowgrid.yml</code></Meta>}
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}
         {p.labels && <Meta icon="tag">Labels {p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</Meta>}

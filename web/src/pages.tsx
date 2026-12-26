@@ -99,72 +99,71 @@ export function ProjectPage({ me, id, activity }: { me: Me; id: string; activity
   // Who may see the secrets and the notifications of the project.
   const keeps = p.role === "admin" || p.role === "maintainer";
   const at: ProjectAt = activity ? "activity" : tab === "pipeline" ? "pipeline" : tab === "security" && !!p.forge ? "security" : tab === "secrets" && keeps ? "secrets" : "runs";
-  const runs = (
-    <section>
-      {/* The tab says it to the eye. */}
-      <h2 className="sr">Runs</h2>
-      {p.runs.length === 0 ? (
-        <Empty title="Nothing has run yet">{p.github ? "Push a commit, and a run starts within one poll." : p.role === "viewer" ? "An operator can start one." : "Press Run now to start one."}</Empty>
-      ) : (
-        <ul className="rows">
-          {p.runs.map((r, i) => (
-            <li key={r.id} style={nth(i)}>
-              <Link to={`/runs/${r.id}`} className="row run">
-                <strong>Run {r.number}</strong>
-                <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || sentence(r.trigger)}<span className="muted">
-                  {r.message && ` · ${r.trigger}`} · <Time at={began(r)} relative />
-                  {r.started_at !== null && r.finished_at !== null && ` · Took ${formatDuration(r.finished_at - r.started_at)}`}
-                </span></span>
-                <Pill state={r.state} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
   // `builds` false: no runner would take a run. Only an admin is told, as only an admin may ask about runners.
-  const runNow = (builds?: boolean) => (
-    <>
-      <button type="button" disabled={action.busy || builds === false} aria-describedby={builds === false ? "no-builder" : undefined} onClick={() => action.run(async () =>
-        go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
-        <Icon name="play" />Run now
-      </button>
-      {builds === false && <span id="no-builder" className="muted">No runner can build</span>}
-    </>
-  );
-  return (
-    <>
-      <ProjectHeader p={p} at={at} actions={<>
-        {!p.github && p.role !== "viewer" && (me.admin ? <Builders>{runNow}</Builders> : runNow())}
-        {(p.role === "admin" || (p.role === "maintainer" && !p.github)) && <Link to={`/projects/${id}/edit`} className="btn"><Icon name="pencil" />Edit</Link>}
-        {p.forge && p.role === "admin" && (
-          <button type="button" disabled={action.busy} onClick={() => setDisconnecting(true)}><Icon name="plug" />Disconnect</button>
+  const page = (builds?: boolean) => {
+    const runs = (
+      <section>
+        {/* The tab says it to the eye. */}
+        <h2 className="sr">Runs</h2>
+        {p.runs.length === 0 ? (
+          <Empty title="Nothing has run yet">{p.github ? "Push a commit, and a run starts within one poll." : p.role === "viewer" ? "An operator can start one." : builds === false ? null : "Press Run now to start one."}</Empty>
+        ) : (
+          <ul className="rows">
+            {p.runs.map((r, i) => (
+              <li key={r.id} style={nth(i)}>
+                <Link to={`/runs/${r.id}`} className="row run">
+                  <strong>Run {r.number}</strong>
+                  <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || sentence(r.trigger)}<span className="muted">
+                    {r.message && ` · ${r.trigger}`} · <Time at={began(r)} relative />
+                    {r.started_at !== null && r.finished_at !== null && ` · Took ${formatDuration(r.finished_at - r.started_at)}`}
+                  </span></span>
+                  <Pill state={r.state} />
+                </Link>
+              </li>
+            ))}
+          </ul>
         )}
-        {!p.forge && p.role === "admin" && (
-          <button type="button" disabled={action.busy} onClick={() => { setSaid(""); setConnecting(true); }}><Icon name="plug" />Connect repository</button>
-        )}
-      </>} />
-      <Alert>{(!disconnecting && action.error) || error}</Alert>
-      {said && <p className="notice" role="status">{said}</p>}
-      <ConfirmDialog open={disconnecting} onClose={() => setDisconnecting(false)} title="Stop following this repository?" tone="danger" confirm="Disconnect" busy={action.busy} error={action.error}
-        onConfirm={() => action.run(async () => {
-          const { note } = await api<{ note: string }>(`/projects/${id}/disconnect`, {});
-          setSaid(note);
-          setDisconnecting(false);
-        })}>
-        <p>Its runs stay, and its webhook is removed.{p.former_pipeline && " The steps it had before it was connected come back."}</p>
-      </ConfirmDialog>
-      <ConnectDialog projects={connecting ? [{ id: p.id, name: p.name, repo_url: p.repo_url, steps: p.check?.steps.length }] : null} onClose={() => setConnecting(false)} onDone={reload} />
-      {p.github && !p.baselined && <p className="notice">Waiting for the first poll. What exists now will not be built.</p>}
-      {p.paused && <p className="notice">{p.paused}</p>}
-      {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
-      {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
-      {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
-      {activity ?? (at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : at === "security" ? <SecurityTab p={p} /> : runs)}
-      {at === "runs" && keeps && <ProjectNotifications id={id} />}
-    </>
-  );
+      </section>
+    );
+    return (
+      <>
+        <ProjectHeader p={p} at={at} noBuilder={builds === false} actions={<>
+          {!p.github && p.role !== "viewer" && (
+            <button type="button" disabled={action.busy || builds === false} aria-describedby={builds === false ? "no-builder" : undefined} onClick={() => action.run(async () =>
+              go(`/runs/${(await api<{ id: number }>(`/projects/${id}/runs`, {})).id}`))}>
+              <Icon name="play" />Run now
+            </button>
+          )}
+          {(p.role === "admin" || (p.role === "maintainer" && !p.github)) && <Link to={`/projects/${id}/edit`} className="btn"><Icon name="pencil" />Edit</Link>}
+          {p.forge && p.role === "admin" && (
+            <button type="button" disabled={action.busy} onClick={() => setDisconnecting(true)}><Icon name="plug" />Disconnect</button>
+          )}
+          {!p.forge && p.role === "admin" && (
+            <button type="button" disabled={action.busy} onClick={() => { setSaid(""); setConnecting(true); }}><Icon name="plug" />Connect repository</button>
+          )}
+        </>} />
+        <Alert>{(!disconnecting && action.error) || error}</Alert>
+        {said && <p className="notice" role="status">{said}</p>}
+        <ConfirmDialog open={disconnecting} onClose={() => setDisconnecting(false)} title="Stop following this repository?" tone="danger" confirm="Disconnect" busy={action.busy} error={action.error}
+          onConfirm={() => action.run(async () => {
+            const { note } = await api<{ note: string }>(`/projects/${id}/disconnect`, {});
+            setSaid(note);
+            setDisconnecting(false);
+          })}>
+          <p>Its runs stay, and its webhook is removed.{p.former_pipeline && " The steps it had before it was connected come back."}</p>
+        </ConfirmDialog>
+        <ConnectDialog projects={connecting ? [{ id: p.id, name: p.name, repo_url: p.repo_url, steps: p.check?.steps.length }] : null} onClose={() => setConnecting(false)} onDone={reload} />
+        {p.github && !p.baselined && <p className="notice">Waiting for the first poll. What exists now will not be built.</p>}
+        {p.paused && <p className="notice">{p.paused}</p>}
+        {p.poll_error && <p className="alert">Last poll failed: {p.poll_error}</p>}
+        {p.clone_warning && <p className="notice">{p.clone_warning}</p>}
+        {p.forge && p.hook === "none" && p.hook_error && <p className="notice">No webhook: {p.hook_error}</p>}
+        {activity ?? (at === "pipeline" ? <ProjectPipeline p={p} /> : at === "secrets" ? <ProjectSecrets id={id} url={!p.github} /> : at === "security" ? <SecurityTab p={p} /> : runs)}
+        {at === "runs" && keeps && <ProjectNotifications id={id} />}
+      </>
+    );
+  };
+  return me.admin && !p.github && p.role !== "viewer" ? <Builders>{page}</Builders> : page();
 }
 
 /**
