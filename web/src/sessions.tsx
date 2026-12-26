@@ -39,6 +39,7 @@ export function deviceName(ua: string): string {
 function Device({ row }: { row: SessionInfo }) {
   const { browser, os } = parseAgent(row.user_agent);
   const system = SYSTEMS[os.replace(/ .*/, "")];
+  const name = deviceName(row.user_agent);
   return (
     <div className="sess-device">
       <span className="sess-tile" aria-hidden="true">
@@ -46,9 +47,9 @@ function Device({ row }: { row: SessionInfo }) {
         {system && <Glyph className="sess-system" d={system} />}
       </span>
       <div className="sess-what">
-        <p className="sess-name"><strong>{deviceName(row.user_agent)}</strong>{row.current && <span className="badge">This device</span>}</p>
-        {/* The whole of it, as text: a tooltip would not work under a finger. <bdi> keeps its direction to itself. */}
-        <p className="sess-agent muted">{row.user_agent ? <bdi>{row.user_agent}</bdi> : "No user agent sent"}</p>
+        <p className="sess-name"><strong>{name}</strong>{row.current && <span className="badge">This device</span>}</p>
+        {/* Only when the words above do not say what it is. <bdi> keeps its direction to itself. */}
+        {name.startsWith("Unknown") && <p className="sess-agent muted">{row.user_agent ? <bdi>{row.user_agent}</bdi> : "No user agent sent"}</p>}
       </div>
     </div>
   );

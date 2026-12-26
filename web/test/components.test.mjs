@@ -183,13 +183,13 @@ test("a label keeps one colour, one of eight", () => {
   assert.ok(new Set(names.map(labelClass)).size > 3, "names spread over the colours");
 });
 
-test("SessionList: the device in words and the whole user agent, how it was signed in, and an end for each", () => {
+test("SessionList: the device in words, the whole user agent only when unknown, how it was signed in, and an end for each", () => {
   const agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0 Safari/537.36";
   const row = { id: "a", current: true, user_agent: agent, address: "203.0.113.7", provider: null, created_at: 1, last_seen_at: 1, expires_at: 2 };
   const rows = [row, { ...row, id: "b", current: false, user_agent: "<img src=x>", address: "", provider: "Okta" }];
   const html = draw(h(components.SessionList, { rows, verb: "Revoke", busy: false, question: () => "", onEnd: async () => {} }));
   assert.match(html, /<strong>Chrome 148 on Windows<\/strong><span class="badge">This device<\/span>/);
-  assert.ok(html.includes(`<bdi>${agent}</bdi>`), "the whole user agent is on the page");
+  assert.ok(!html.includes(agent), "a known browser is named, not spelled out");
   assert.ok(html.includes("&lt;img src=x&gt;") && !html.includes("<img"), "and only ever as text");
   assert.match(html, /203\.0\.113\.7/);
   assert.match(html, />Password<\/td>/);
