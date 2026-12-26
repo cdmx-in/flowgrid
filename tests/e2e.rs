@@ -654,7 +654,7 @@ async fn labels_capacity_pause_cancel_and_revoke() -> anyhow::Result<()> {
     ensure!(
         h.note(&first)
             .await?
-            .contains("no online runner has every label: linux,x")
+            .contains("no online runner has every label: linux, x")
     );
 
     let mut special = h.start_runner("special")?;

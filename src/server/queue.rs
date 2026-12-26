@@ -613,7 +613,11 @@ pub fn why_waiting(runners: &[Waiter], pool: &str, labels: &str, cutoff: i64) ->
     } else if online.is_empty() {
         format!("no {runner} is online")
     } else if matching.is_empty() {
-        format!("no online {runner} has every label: {labels}")
+        // Stored as "a,b": read as words, and so that it can wrap.
+        format!(
+            "no online {runner} has every label: {}",
+            labels.replace(',', ", ")
+        )
     } else if matching.iter().all(|r| r.paused) {
         format!("every matching {runner} is paused")
     } else {
@@ -713,7 +717,7 @@ mod tests {
         // Online, but without a label: the project's labels are listed as they are given.
         assert_eq!(
             why(&[waiter("linux")], "arm64,linux"),
-            "no online runner has every label: arm64,linux"
+            "no online runner has every label: arm64, linux"
         );
         // A label is a whole word: `linux2` is not `linux`.
         assert_eq!(
@@ -921,7 +925,7 @@ mod tests {
             .await?;
         assert_eq!(
             note().await?,
-            "Waiting: no online runner has every label: arm64,linux."
+            "Waiting: no online runner has every label: arm64, linux."
         );
         fixtures::runner_labels(&app.db, runner, "arm64").await?;
         assert_eq!(note().await?, "Waiting: every matching runner is busy.");
