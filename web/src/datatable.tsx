@@ -309,19 +309,20 @@ export function DataTable<T>(p: DataTableProps<T>) {
         <div className="dt-none"><Empty title={`No ${noun[1]} match`}><button type="button" onClick={clear}>Clear filters</button></Empty></div>
       )}
 
-      {rows && matching.length > 0 && (
+      {/* Every row fits even the smallest page: there is nothing to turn and no size to choose. */}
+      {rows && matching.length > PAGE_SIZES[0] && (
         <nav className="dt-pages" aria-label="Pages">
           <p className="muted">Showing {page.from} to {page.to} of {page.total}</p>
           <span className="inline-label">Rows per page
             <Select size="sm" variant="chip" plain aria-label="Rows per page" value={String(view.size)} options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))} onChange={(n) => setView({ ...view, size: Number(n), page: 1 })} />
           </span>
-          <div className="dt-pager">
+          {page.pages > 1 && <div className="dt-pager">
             <button type="button" disabled={page.page <= 1} onClick={() => setView({ ...view, page: 1 })}>First</button>
             <button type="button" disabled={page.page <= 1} onClick={() => setView({ ...view, page: page.page - 1 })}>Previous</button>
             <span aria-current="page"><span className="dt-word">Page </span>{page.page} of {page.pages}</span>
             <button type="button" disabled={page.page >= page.pages} onClick={() => setView({ ...view, page: page.page + 1 })}>Next</button>
             <button type="button" disabled={page.page >= page.pages} onClick={() => setView({ ...view, page: page.pages })}>Last</button>
-          </div>
+          </div>}
         </nav>
       )}
     </section>

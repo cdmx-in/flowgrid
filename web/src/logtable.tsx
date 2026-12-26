@@ -365,7 +365,7 @@ function Pager({ f, set, data, numbered, capped }: { f: Filters; set: (f: Filter
       <AuditSelect compact label="Rows per page" value={String(f.size)} options={SIZE_OPTIONS}
         onChange={(v) => set({ ...f, size: Number(v), page: 1, cursor: "", dir: "next" })} />
       <p className="al-showing">{text}{!numbered && !f.cursor && capped ? ". Use Previous and Next beyond that." : ""}</p>
-      <div className="al-pages">
+      {(hasPrev || hasNext) && <div className="al-pages">
         <button type="button" disabled={!hasPrev} onClick={() => (numbered ? go(data.page - 1) : seek(data.prev!, "prev"))}>
           <Icon name="chevron_left" />Previous
         </button>
@@ -384,7 +384,7 @@ function Pager({ f, set, data, numbered, capped }: { f: Filters; set: (f: Filter
         <button type="button" disabled={!hasNext} onClick={() => (numbered ? go(data.page + 1) : seek(data.next!, "next"))}>
           Next<Icon name="chevron_right" />
         </button>
-      </div>
+      </div>}
       <p className="sr" role="status" aria-live="polite">{announce}</p>
     </nav>
   );
