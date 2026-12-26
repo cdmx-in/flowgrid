@@ -117,6 +117,8 @@ test("filtering a list of tokens", () => {
   assert.deepEqual(filterTokens(list, NOW, { shown: "expiring" }).map((t) => t.name), ["deploy"]);
   assert.deepEqual(filterTokens(list, NOW, { text: " CI " }).map((t) => t.name), ["ci"]);
   assert.deepEqual(filterTokens(list, NOW, { text: "cccc" }).map((t) => t.name), ["old"]);
+  // The admin page shows the owner by name: what is on the card can be searched for.
+  assert.deepEqual(filterTokens([{ ...list[0], owner_name: "Ann Author" }], NOW, { text: "author" }).map((t) => t.name), ["ci"]);
 });
 
 // The API help page is drawn from the document the server serves.

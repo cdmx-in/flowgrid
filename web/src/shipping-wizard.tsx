@@ -108,7 +108,8 @@ function Wizard({ me, first }: { me: Me; first: View }) {
         {step === 6 && <Done c={ctx} />}
         <div className="actions wiz-nav">
           {step > 0 && <button type="button" onClick={() => go(step - 1)}>Back</button>}
-          {step < STEPS.length - 1 && step !== 5 && <button type="button" className="primary" onClick={() => go(step + 1)}>Continue</button>}
+          {/* Past Connect every step reads the cluster: with no saved address each one could only fail. */}
+          {step < STEPS.length - 1 && step !== 5 && <button type="button" className="primary" disabled={step === 1 && !view.settings.url} onClick={() => go(step + 1)}>Continue</button>}
         </div>
       </section>
     </>

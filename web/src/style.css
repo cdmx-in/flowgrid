@@ -256,7 +256,7 @@ main { display: block; min-width: 0; max-width: 92rem; margin-inline: auto; padd
 .meta > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .meta a { display: inline-flex; align-items: center; min-height: var(--tap); }
 .meta .ent-rel { margin-left: var(--space-2); }
-.message { font-size: var(--text-lg); max-width: 70ch; overflow-wrap: anywhere; }
+.message { font-size: var(--text-lg); max-width: 70ch; overflow-wrap: anywhere; white-space: pre-wrap; }
 /* Messages: a tinted box with its mark at the side. The mark is drawn, not fetched, and takes no part in the box's own layout. */
 .notice, .alert { position: relative; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-7); border-radius: var(--radius-md); background: var(--raised); border: 1px solid var(--line); line-height: 1.5; overflow-wrap: anywhere; }
 .notice::before, .alert::before {
@@ -1192,7 +1192,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .h-banner li.sev-bad strong { color: var(--bad); }
 
 /* Numbers. One column on a phone, up to four on a wide screen. */
-.h-tiles { display: grid; gap: var(--space-4); grid-template-columns: 1fr; }
+.h-tiles { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .h-tile { display: grid; align-content: start; gap: var(--space-1); min-width: 0; padding: var(--space-4) var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-1); animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 .h-tile:nth-child(2) { animation-delay: 40ms; } .h-tile:nth-child(3) { animation-delay: 80ms; } .h-tile:nth-child(4) { animation-delay: 120ms; }
 .h-tile:nth-child(5) { animation-delay: 160ms; } .h-tile:nth-child(6) { animation-delay: 200ms; } .h-tile:nth-child(7) { animation-delay: 240ms; } .h-tile:nth-child(8) { animation-delay: 280ms; }
@@ -1259,6 +1259,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .h-tag { display: inline-block; margin: var(--space-0) var(--space-1) var(--space-0) 0; padding: 0 var(--space-2); font-size: var(--text-sm); font-weight: 500; color: var(--ink); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 .h-tag.lbl { color: color-mix(in srgb, var(--lbl) 80%, var(--bright)); border-color: color-mix(in srgb, var(--lbl) 45%, transparent); background: color-mix(in srgb, var(--lbl) 12%, transparent); }
 .h-runners th .h-tag { margin-left: var(--space-2); }
+.h-runners td[data-label="Last seen"] { white-space: nowrap; }
 .h-meter { appearance: none; -webkit-appearance: none; display: block; width: 100%; height: 0.55rem; overflow: hidden; background: var(--raised); border-radius: var(--radius-pill); border: 1px solid var(--line-strong); color: var(--h-tone, var(--ok)); }
 .h-meter::-webkit-progress-bar { background: var(--raised); }
 .h-meter::-webkit-progress-value { background: var(--h-tone, var(--ok)); }
@@ -1278,7 +1279,6 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .h-runners td > .h-meter { display: none; }
 }
 
-@media (min-width: 36rem) { .h-tiles { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 56rem) { .h-cards.two, .h-cards.three { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 72rem) { .h-tiles { grid-template-columns: repeat(4, 1fr); } }
 @media (min-width: 80rem) { .h-cards.three { grid-template-columns: repeat(3, 1fr); } }
@@ -1363,7 +1363,7 @@ a.row:hover::after, a.row:focus-visible::after, .pcard:hover::after, .pcard:focu
 .finding-where { display: inline-block; min-width: 18ch; overflow-wrap: anywhere; }
 .dt td .finding-chips .ent-chip { white-space: nowrap; }
 /* The note of an exception sits under its chips, small: who, until when and the start of why; all of it on hover. */
-.dt td .finding-excepted { flex-basis: 100%; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; font-size: var(--text-sm); color: var(--muted); }
+.dt td .finding-excepted { flex-basis: 100%; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; font-size: var(--text-sm); color: var(--muted); }
 /* In the table, the finding keeps room for itself, and a long reason does not widen its column. */
 @media (min-width: 45.01rem) { .finding { min-width: 24ch; } .dt td .finding-excepted { min-width: 16ch; max-width: 26ch; } }
 .finding-excepted { overflow-wrap: anywhere; color: var(--muted); }

@@ -10,7 +10,8 @@ export type Tone = "neutral" | "warning" | "danger";
 
 export interface ProjectRef { id: number; name: string }
 export interface TokenRow {
-  id: number; user_id: number; owner: string; public_id: string; prefix: string; name: string;
+  /** `owner` is the address; `owner_name` is added by the admin page, which has the accounts. */
+  id: number; user_id: number; owner: string; owner_name?: string; public_id: string; prefix: string; name: string;
   scope: Scope; all_projects: boolean; projects: ProjectRef[]; created_at: number;
   last_used_at: number | null; last_used_address: string | null; last_used_location?: string | null;
   expires_at: number | null; revoked_at: number | null; status: "active" | "expired" | "revoked";
@@ -144,5 +145,5 @@ export function filterTokens(tokens: TokenRow[], now: number, by: { owner?: stri
   return tokens.filter((t) =>
     (!by.owner || t.owner === by.owner)
     && (!by.shown || shown(t, now) === by.shown)
-    && (!text || [t.name, t.owner, t.public_id].some((x) => x.toLowerCase().includes(text))));
+    && (!text || [t.name, t.owner, t.owner_name ?? "", t.public_id].some((x) => x.toLowerCase().includes(text))));
 }

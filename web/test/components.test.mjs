@@ -41,7 +41,7 @@ test("Dialog: the title, the footer, the error, and what busy does", () => {
   assert.match(html, /<dialog[^>]*aria-labelledby=/);
   assert.match(html, /<h2[^>]*>Add user<\/h2>/);
   assert.match(html, /aria-label="Close"/);
-  assert.match(html, /class="alert dialog-error" role="alert">that name is taken/);
+  assert.match(html, /class="alert dialog-error" role="alert">That name is taken/);
   assert.match(html, /<footer class="dialog-foot"><button type="button">Save<\/button><\/footer>/);
   assert.match(html, /closedby="any"/);
   html = draw(h(Dialog, { open: true, onClose() {}, title: "Working", busy: true }, "x"));
@@ -362,4 +362,5 @@ test("Sentence: beside an Actor or a Project column it does not say that name ag
   // Kept in the markup, hidden: a phone has no Project column.
   assert.match(draw(h(components.Sentence, { row, me: 1, plain: true, beside: { actor: true, project: true } })), /Started run .*<span class="al-dup"> of .*api/);
   assert.equal(said({ actor: true, project: false }, [{ type: "text", text: "Runner a was paused by " }, who]), "Runner a was paused");
+  assert.equal(said({ actor: true, project: "page" }), "Started run #2");
 });

@@ -31,6 +31,8 @@
 
 /* ---- The page */
 .al-lead { margin: calc(-1 * var(--space-2)) 0 var(--space-4); max-width: 70ch; }
+/* A link in a sentence: a row-tall target would push its line away from the others. */
+.al-lead a { display: inline; min-height: 0; }
 .al-aside { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-md); min-height: 2.25rem; }
 .al-aside .ico { width: 0.9rem; height: 0.9rem; }
 .al { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; container: al / inline-size; }

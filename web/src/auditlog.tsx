@@ -24,15 +24,22 @@ function Banner({ integ, reload, again }: { integ: Integrity; reload: () => Prom
   const action = useAction();
   const [said, setSaid] = useState("");
   const behind = integ.head_id - integ.verified_id;
-  const tone = integ.status === "ok" ? "success" : integ.status === "broken" ? "danger" : "neutral";
+  // A check of an empty log vouches for nothing: "checked up to entry 0" reads as a fault.
+  const status = integ.status === "ok" && integ.verified_id === 0 ? "unverified" : integ.status;
+  const tone = status === "ok" ? "success" : status === "broken" ? "danger" : "neutral";
+  const at = integ.verified_at ? formatDateTime(integ.verified_at) : "";
+  const fullAt = integ.full_verified_at ? formatDateTime(integ.full_verified_at) : "";
+  const upTo = `entry ${integ.verified_id.toLocaleString("en-US")}${at ? `, ${at}` : ""}`;
   return (
     <section className={`al-banner tone-${tone}`} aria-label="Integrity of the log">
-      <Icon name={integ.status === "ok" ? "shield_check" : integ.status === "broken" ? "shield_alert" : "shield"} />
+      <Icon name={status === "ok" ? "shield_check" : status === "broken" ? "shield_alert" : "shield"} />
       <div className="al-banner-text">
-        {integ.status === "ok" && (
+        {status === "ok" && (
           <p>
-            <strong>No break was found.</strong> Checked up to entry {integ.verified_id.toLocaleString("en-US")}{integ.verified_at ? `, ${formatDateTime(integ.verified_at)}` : ""}.
-            {" "}{integ.full_verified_at ? `The whole chain was last checked ${formatDateTime(integ.full_verified_at)}.` : "The whole chain has not been checked yet: use Verify integrity."}
+            <strong>No break was found.</strong>{" "}
+            {/* One check did both: its time is said once. */}
+            {fullAt && fullAt === at ? `The whole chain was checked, up to ${upTo}.`
+              : `Checked up to ${upTo}. ${fullAt ? `The whole chain was last checked ${fullAt}.` : "The whole chain has not been checked yet: use Verify integrity."}`}
           </p>
         )}
         {integ.status === "broken" && (
@@ -41,7 +48,7 @@ function Banner({ integ, reload, again }: { integ: Integrity; reload: () => Prom
             Entries before it were verified up to {integ.verified_id.toLocaleString("en-US")}. {integ.broken_id !== null && <button type="button" className="al-link" onClick={() => moveTo(`/mgmt/audit/${integ.broken_id}`)}>Open that entry</button>}
           </p>
         )}
-        {integ.status === "unverified" && <p><strong>The chain has not been checked yet.</strong> It is checked every ten minutes, and on demand.</p>}
+        {status === "unverified" && <p><strong>The chain has not been checked yet.</strong> It is checked every ten minutes, and on demand.</p>}
         <p className="muted">
           {behind > 0 && integ.status !== "broken" ? `${behind.toLocaleString("en-US")} newer ${behind === 1 ? "entry is" : "entries are"} not checked yet. ` : ""}
           {integ.anchor_id > 0 ? `Entries up to ${integ.anchor_id.toLocaleString("en-US")} were pruned after an export; the chain starts from their last hash.` : ""}

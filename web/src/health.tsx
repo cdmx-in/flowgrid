@@ -311,14 +311,13 @@ export function Health() {
       </div>
 
       <Card title="Runners" wide aside={<Link to="/mgmt/runners">Manage runners</Link>}>
-        {runners.listed.length === 0
-          ? <p className="h-empty">No runner is registered. Runners call this server, so they can sit behind a firewall. Create a registration token on the Runners page to add one.</p>
-          : <RunnerTable rows={runners.listed} />}
-        <p className="h-sub">
+        {/* With none, the hint below says it and what to do about it. */}
+        {runners.listed.length > 0 && <RunnerTable rows={runners.listed} />}
+        {(registered > 0 || runners.revoked > 0) && <p className="h-sub">
           {registered === 0 ? "" : `Online ${runners.online}, paused ${runners.paused}, offline ${runners.offline}, outdated ${runners.outdated}`}
           {runners.revoked > 0 && `${registered === 0 ? "Revoked" : ", revoked"} ${runners.revoked}`}
           {registered > 0 && `. Slots: ${runners.in_use} in use of ${runners.capacity} on runners that can take work.`}
-        </p>
+        </p>}
         {runners.listed.length >= 100 && <p className="h-sub">Showing the first 100.</p>}
         <Hint reasons={about("runners")} />
         <Hint reasons={about("queue")} />

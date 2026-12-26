@@ -37,7 +37,7 @@ export function ProjectsAdmin() {
     checkColumn,
     { id: "labels", header: "Runner labels", accessor: (p) => p.labels.split(",").filter(Boolean), searchable: true, priority: 2,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
-      render: (p) => (p.labels ? <span className="chips">{p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span>) },
+      render: (p) => (p.labels ? <span className="chips">{p.labels.split(",").filter(Boolean).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : null) },
     // A column of zeros says nothing: it is there once a project has a member.
     ...(members.size ? [{ id: "members", header: "Members", accessor: (p: ProjectRow) => members.get(p.id) ?? 0, sortable: true, align: "end" as const, priority: 2 as const }] : []),
   ], [members, labelSet]);

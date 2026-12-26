@@ -22,6 +22,8 @@ export interface Facets {
 export interface Features {
   facets: boolean; actor: boolean; via: boolean; errorKind: boolean; action: boolean;
   project: boolean; outcome: boolean; from: boolean; views: boolean;
+  /** The page is one project's: its name is not in every line. */
+  here?: boolean;
 }
 
 export const actorKey = (a: { kind: string; id: number | null }) => (a.id === null ? a.kind : `${a.kind}:${a.id}`);

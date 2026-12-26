@@ -108,7 +108,7 @@ export function Runners() {
       render: (r) => POOL[r.pool] },
     { id: "labels", header: "Labels", card: "line", accessor: labels, searchable: true, priority: 2, grow: true,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
-      render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span> },
+      render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : null },
     { id: "capacity", header: "In use", accessor: (r) => r.in_use, sortable: true, align: "end", priority: 2, render: (r) => `${r.in_use} of ${r.capacity}` },
     { id: "protocol", header: "Protocol", accessor: (r) => r.protocol, sortable: true, align: "end", priority: 3, defaultHidden: true },
     { id: "seen", header: "Last seen", accessor: (r) => r.last_seen, sortable: true, priority: 3, render: (r) => (r.last_seen ? <Time at={r.last_seen} relative /> : <span className="muted">Never</span>) },
@@ -133,11 +133,10 @@ export function Runners() {
         <h3 id="add-runner">Add a runner</h3>
         <RunnerInstall server={location.origin} />
       </section>
-      <DataTable tableKey="runners" rows={list} rowId={(r) => String(r.id)} rowLabel={(r) => r.name} columns={columns} noun={["runner", "runners"]} csvName="flowgrid-runners"
+      {/* With no runner the panel above is the whole page: a second "add one" under it says nothing new. */}
+      {list.length > 0 && <DataTable tableKey="runners" rows={list} rowId={(r) => String(r.id)} rowLabel={(r) => r.name} columns={columns} noun={["runner", "runners"]} csvName="flowgrid-runners"
         error={runners.error && !runners.data ? runners.error : undefined} onRetry={runners.reload} rowActions={actions} rowHref={(r) => `/mgmt/runners/${r.id}`}
-        defaultSort={[{ id: "name", dir: "asc" }]}
-        emptyText="Create a registration token, then run the command it shows on a machine that should build. Runners call this server; nothing connects to them."
-        emptyAction={<button type="button" onClick={() => setToken(true)}>Create a registration token</button>} />
+        defaultSort={[{ id: "name", dir: "asc" }]} />}
       <TokenDialog open={token} onClose={() => setToken(false)} />
       <ScopeDialog runner={scope} projects={all} onClose={() => setScope(null)} onSaved={runners.reload} />
       <RevokeDialog runner={revoke} busy={action.busy} error={action.error} onClose={() => setRevoke(null)}
@@ -197,16 +196,12 @@ export function RunnerPage({ id }: { id: string }) {
             <Usage used={runner.in_use} of={runner.capacity} label="Slots in use" tone="warn" />
             <div className="ent-bar-text"><span>In use</span><span>{runner.in_use} of {runner.capacity}</span></div>
           </div>
-          <FactList>
-            <Fact label="Capacity">{`${runner.capacity} ${runner.capacity === 1 ? "slot" : "slots"}`}</Fact>
-            <Fact label="Free" none="All slots are in use">{runner.capacity > runner.in_use ? `${runner.capacity - runner.in_use} ${runner.capacity - runner.in_use === 1 ? "slot" : "slots"}` : null}</Fact>
-          </FactList>
         </FactCard>}
         <FactCard icon="folder" tone="accent" title="Scope">
           <FactList>
             <Fact label="Takes">{POOL[runner.pool]}</Fact>
             <Fact label="Projects" none="None: it takes no runs">{!runner.restricted ? "Every project" : runner.projects.length === 0 ? null : named.length ? <ul className="ent-list">{named.map((p) => <li key={p.id}><EntityLink type="project" id={p.id}>{p.name}</EntityLink></li>)}</ul> : `${runner.projects.length} ${runner.projects.length === 1 ? "project" : "projects"}`}</Fact>
-            <Fact label="Labels" none="Takes runs with any label">{runner.labels ? labels(runner).map((l) => <Chip key={l} icon="tag" className={labelClass(l)}>{l}</Chip>) : null}</Fact>
+            {runner.labels && <Fact label="Labels">{labels(runner).map((l) => <Chip key={l} icon="tag" className={labelClass(l)}>{l}</Chip>)}</Fact>}
           </FactList>
         </FactCard>
       </FactGrid>

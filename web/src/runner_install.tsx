@@ -8,7 +8,7 @@ import { api, type Runner } from "./api";
 import {
   type Arch, checkOptions, fileFor, formatSize, installSteps, isOnline, type Kind, type Manifest, newRunner,
   NO_OPTIONS, type Options, POLL_MS, programFor, quickInstall, quickInstallOldSudo, ready, registerCommand, registerSteps, removeSteps,
-  type Safety, scriptCommand, serverAddress, serviceSteps, type Step, type Tab, tabsFor, TOKEN_HERE, upgradeSteps,
+  type Safety, scriptCommand, serverAddress, serviceSteps, type Step, type Tab, tabsFor, upgradeSteps,
   WATCH_MS,
 } from "./runner_commands";
 import "./runner_install.css";
@@ -305,12 +305,6 @@ function Flow({ manifest, server, token, say }: { manifest: Manifest; server?: s
         </Part>
         <Part title="Register this host" dim={!go || !token}>
           {quick && token && <p className="muted">The quick install did this. These commands are for an install by hand.</p>}
-          {!token && (
-            <div className="ri-notice is-warn">
-              <h4>Create a registration token first</h4>
-              <p>Choose <em>New registration token</em> above. The command below then has the token in it. The token works once and is shown once.</p>
-            </div>
-          )}
           <Blocks steps={registerSteps(url, token, options, program)} say={say} prefix="Register" />
         </Part>
         <Part title="Run it as a service" dim={!go}>
@@ -354,7 +348,6 @@ function Bare({ loaded, server, token, say }: { loaded: Exclude<Loaded, { state:
       <Warning safety={safety} url={url} id={id} />
       <div className={ready(safety) ? undefined : "ri-dim"}>
         <Code code={registerCommand(url, token, NO_OPTIONS, "flowgrid")} label="the register command" say={say} />
-        {!token && <p className="muted">Create a registration token first: the placeholder <code>{TOKEN_HERE}</code> is where it goes.</p>}
       </div>
     </>
   );

@@ -12,6 +12,7 @@ import {
   type AdminListing, type ProjectRef, scopeText, type Scope, shown, type Shown, SOON_DAYS, tokenPrefix, type TokenRow, validate,
 } from "./tokens";
 import { Alert, Empty, Link, Loading, Title, useAction, useData } from "./ui";
+import { displayName } from "./user";
 import "./tokens.css";
 
 const glyphs = {
@@ -124,7 +125,7 @@ function TokenCard({ t, now, admin, busy, onRevoke }: { t: TokenRow; now: number
         )}
       </div>
       <FactList cols>
-        {admin && <Fact label="Owner" icon="user">{t.owner}</Fact>}
+        {admin && <Fact label="Owner" icon="user"><span title={t.owner}>{t.owner_name || t.owner}</span></Fact>}
         <Fact label="Projects" icon="folder">
           {t.all_projects ? (admin ? "Every project the owner can reach" : "All your projects") : t.projects.length === 0 ? (
             <span className="tk-tone-danger">None left. This token reaches nothing.</span>
@@ -351,7 +352,9 @@ function AllTokens({ owner, status, text, users }: { owner: string; status: stri
   if (!first.data) return <Loading error={first.error} />;
   const next = after === undefined ? first.data.next_cursor : after;
   const now = nowSeconds();
-  const all = filterTokens([...first.data.tokens, ...more], now, { shown: status === "expiring" ? "expiring" : undefined, text });
+  const names = new Map(users.map((u) => [u.id, u.name]));
+  const rows = [...first.data.tokens, ...more].map((t) => ({ ...t, owner_name: names.get(t.user_id) }));
+  const all = filterTokens(rows, now, { shown: status === "expiring" ? "expiring" : undefined, text });
   return (
     <>
       <Alert>{action.error}</Alert>
@@ -416,11 +419,12 @@ export function AdminTokens({ me }: { me: Me }) {
           <p>Give every token without an end 30 days left?</p>
         </ConfirmDialog>
       </section>
-      <form className="tk-filters" role="search" aria-label="Filter tokens" onSubmit={(e) => e.preventDefault()}>
-        <FilterSelect label="Owner" allLabel="Everyone" value={owner} onChange={setOwner} options={users.data.map((u) => ({ value: u.email, label: u.email }))} />
+      {/* Nothing to narrow until somebody has made a token. */}
+      {setting.data.tokens.length > 0 && <form className="tk-filters" role="search" aria-label="Filter tokens" onSubmit={(e) => e.preventDefault()}>
+        <FilterSelect label="Owner" allLabel="Everyone" value={owner} onChange={setOwner} options={users.data.map((u) => ({ value: u.email, label: displayName(u) }))} />
         <FilterSelect label="Status" allLabel="Any status" value={status} onChange={setStatus} options={statuses.filter(([value]) => value).map(([value, label]) => ({ value, label }))} />
         <input type="search" aria-label="Search tokens" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search name, owner or id" />
-      </form>
+      </form>}
       <AllTokens key={`${owner}|${status}`} owner={owner} status={status} text={text} users={users.data} />
     </>
   );

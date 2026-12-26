@@ -364,11 +364,11 @@ pub fn clone_warning(with: CloneWith) -> &'static str {
         CloneWith::CloneToken => "",
         CloneWith::AdminToken => {
             "Runners receive the workspace token, which can change repositories and webhooks. \
-             Paste a read-only clone token under Settings, Bitbucket."
+             An admin can set a read-only clone token under Integrations, Bitbucket."
         }
         CloneWith::Nothing => {
-            "No clone token: runs of this project wait. Paste a read-only clone token under \
-             Settings, Bitbucket."
+            "No clone token: Bitbucket runs wait until an admin sets a read-only one under \
+             Integrations, Bitbucket."
         }
     }
 }

@@ -17,8 +17,6 @@ type Card = HomeData["projects"][number];
 /** Says that a row is the server's security check, not a build. */
 const CheckChip = () => <Chip tone="teal" icon="shield_check">Security check</Chip>;
 
-const FORGES = { github: "GitHub", bitbucket: "Bitbucket" };
-
 function ProjectCard({ p, now, admin, builds }: { p: Card; now: number; admin: boolean; builds: boolean | undefined }) {
   const action = useAction();
   const marks = stripMarks(p.strip, now);
@@ -31,7 +29,7 @@ function ProjectCard({ p, now, admin, builds }: { p: Card; now: number; admin: b
         {/* An admin is an admin of every project: the badge would say so on every card. */}
         {!admin && <span className="badge">{roleName[asRole(p.role)]}</span>}
       </div>
-      {p.source && <p className="muted cut-start" title={p.source}><bdi dir="ltr">{p.forge ? `${FORGES[p.forge]} · ` : ""}{shortSource(p.source)}</bdi></p>}
+      {p.source && <p className="muted cut-start" title={p.source}><bdi dir="ltr">{shortSource(p.source)}</bdi></p>}
       {!idle && (
         <div className="pcard-state">
           <p className="pcard-last">
@@ -82,7 +80,7 @@ function Tiles({ data }: { data: HomeData }) {
         <div className="tile"><dt>Median duration</dt><dd>{formatDuration(t.median_secs)}</dd>
           <small>{t.median_secs == null ? "No finished build to measure" : "of builds that succeeded, failed or timed out"}</small></div>
         <div className={"tile" + (t.failed > 0 ? " tile-bad" : "")}><dt>Failures</dt><dd>{t.failed}</dd>
-          <small>{t.failed === 0 ? "None" : "failed, timed out or lost"}</small></div>
+          <small>failed, timed out or lost</small></div>
       </dl>
     </Section>
   );
@@ -102,7 +100,8 @@ function Attention({ data, builds }: { data: HomeData; builds: boolean | undefin
               <span className="wrap">
                 <strong><Link to={`/projects/${a.project_id}`}>{a.project}</Link></strong>{" "}
                 {a.check && <><CheckChip />{" "}</>}
-                {a.kind === "failed" ? (a.check ? "failed" : "latest build failed") : "has a run that is not starting"}
+                {/* The pill beside it says "Failed". */}
+                {a.kind === "failed" ? (a.check ? "" : "latest build") : "has a run that is not starting"}
                 {a.reason && <span className="muted"> · {a.kind === "stuck" ? sentence(a.reason) : a.reason}</span>}
               </span>
               <span className="muted urow-end"><Link to={`/runs/${a.run_id}`}>Run {a.number}</Link> · <Time at={a.at} relative /></span>
