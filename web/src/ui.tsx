@@ -1,7 +1,7 @@
 // Routing, data loading and the few shared pieces.
 import { type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { EmptyIcon, Spinner } from "./art";
+import { EmptyIcon, sentence, Spinner } from "./art";
 import { api, ApiError } from "./api";
 import { buildQuery, entityPath, match, needsFullLoad, parseQuery, split } from "./routes";
 
@@ -186,7 +186,8 @@ export const fields = (e: FormEvent<HTMLFormElement>) => {
 export function Alert({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => { if (children) ref.current?.scrollIntoView({ block: "nearest" }); }, [children]);
-  return children ? <p ref={ref} className="alert" role="alert">{children}</p> : null;
+  // The server writes its refusals in lower case: on the screen each one starts a sentence.
+  return children ? <p ref={ref} className="alert" role="alert">{typeof children === "string" ? sentence(children) : children}</p> : null;
 }
 
 /** A label has one colour wherever it is shown: picked by its name from the eight of style.css (.lbl-0 to .lbl-7). */
@@ -211,7 +212,7 @@ export function Loading({ error, status }: { error: string; status?: number }) {
   if (status === 403 || status === 404) return <NoAccess />;
   return error
     ? <Empty title="Could not load this page" action={<button type="button" onClick={() => location.reload()}>Try again</button>}>
-      <span role="alert">{error}</span>. <Link to="/projects">Back to your projects</Link></Empty>
+      <span role="alert">{sentence(error)}</span></Empty>
     : <Spinner />;
 }
 

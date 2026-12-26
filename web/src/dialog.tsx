@@ -1,6 +1,7 @@
 // A dialog on the browser's own <dialog>: showModal() gives the focus trap, Esc, and an inert page behind it.
 // The same code is a drawer (a panel on the right, the whole width on a small screen) with `drawer`.
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { sentence } from "./art";
 
 export interface DialogProps {
   open: boolean;
@@ -66,11 +67,11 @@ export function Dialog({ open, onClose, title, size = "md", drawer, children, fo
             </button>
           </header>
           <div className="dialog-body">{children}</div>
-          {error && <p className="alert dialog-error" role="alert">{error}</p>}
+          {error && <p className="alert dialog-error" role="alert">{sentence(error)}</p>}
           {footer && <footer className="dialog-foot">{footer}</footer>}
           {asking && (
             <ConfirmDialog open onClose={() => setAsking(false)} title="Discard your changes?" tone="danger" confirm="Discard" onConfirm={() => { setAsking(false); onClose(); }}>
-              <p>What you entered is not saved. If you close this now it is lost.</p>
+              <p>What is in this window is not saved. If you close it now, it is lost.</p>
             </ConfirmDialog>
           )}
         </div>

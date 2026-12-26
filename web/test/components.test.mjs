@@ -41,7 +41,7 @@ test("Dialog: the title, the footer, the error, and what busy does", () => {
   assert.match(html, /<dialog[^>]*aria-labelledby=/);
   assert.match(html, /<h2[^>]*>Add user<\/h2>/);
   assert.match(html, /aria-label="Close"/);
-  assert.match(html, /class="alert dialog-error" role="alert">that name is taken/);
+  assert.match(html, /class="alert dialog-error" role="alert">That name is taken/);
   assert.match(html, /<footer class="dialog-foot"><button type="button">Save<\/button><\/footer>/);
   assert.match(html, /closedby="any"/);
   html = draw(h(Dialog, { open: true, onClose() {}, title: "Working", busy: true }, "x"));

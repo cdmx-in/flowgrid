@@ -1,5 +1,6 @@
 // Small pieces shared by the user pages (home, account, help).
 import { type ReactNode, useEffect, useState } from "react";
+import { sentence } from "./art";
 import { stateView } from "./jobs-logic";
 import { ConfirmDialog } from "./dialog";
 import type { Runner } from "./api";
@@ -41,7 +42,7 @@ export function Failed({ what, message, retry }: { what: string; message: string
   return (
     <div className="u-failed" role="alert">
       <h2>Could not load {what}</h2>
-      <p className="wrap">{message}</p>
+      <p className="wrap">{sentence(message)}</p>
       <button type="button" className="primary" onClick={retry}>Try again</button>
     </div>
   );
