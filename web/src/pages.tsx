@@ -113,7 +113,8 @@ export function ProjectPage({ me, id, activity }: { me: Me; id: string; activity
               <li key={r.id} style={nth(i)}>
                 <Link to={`/runs/${r.id}`} className="row run">
                   <strong>Run {r.number}</strong>
-                  <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message || sentence(r.trigger)}<span className="muted">
+                  {/* A commit's subject line: its body is on the run's page. */}
+                  <span className="sub">{r.gate && <Chip tone="teal" icon="shield_check">Security check</Chip>} {r.message.split("\n", 1)[0] || sentence(r.trigger)}<span className="muted">
                     {r.message && ` · ${r.trigger}`} · <Time at={began(r)} relative />
                     {r.started_at !== null && r.finished_at !== null && ` · Took ${formatDuration(r.finished_at - r.started_at)}`}
                   </span></span>
@@ -321,18 +322,21 @@ export function BitbucketPage({ me }: { me: Me }) {
             <button type="submit" className="primary" disabled={action.busy}>{data.clone_with === "token" ? "Replace clone token" : "Set clone token"}</button>
           </form>
           {data.clone_with !== "token" && (
-            <p>
-              <button type="button" disabled={action.busy} onClick={() => {
-                if (data.clone_with !== "admin") setAccepting(true);
-                else action.run(async () => { await api("/bitbucket/clone-fallback", { accept: false }); await reload(); });
-              }}>
-                {data.clone_with === "admin" ? "Stop giving runners the access token" : "Let runners use the access token for now"}
-              </button>
+            <>
+              <p>
+                <button type="button" disabled={action.busy} onClick={() => {
+                  if (data.clone_with !== "admin") setAccepting(true);
+                  else action.run(async () => { await api("/bitbucket/clone-fallback", { accept: false }); await reload(); });
+                }}>
+                  {data.clone_with === "admin" ? "Stop giving runners the access token" : "Let runners use the access token for now"}
+                </button>
+              </p>
+              {/* Outside the paragraph: a dialog may not sit in one. */}
               <ConfirmDialog open={accepting} onClose={() => setAccepting(false)} title="Give runners the access token?" tone="danger" confirm="Accept" busy={action.busy} error={action.error}
                 onConfirm={() => action.run(async () => { await api("/bitbucket/clone-fallback", { accept: true }); await reload(); setAccepting(false); })}>
                 <p>Runners will receive a token that can change repositories and webhooks. Accept that?</p>
               </ConfirmDialog>
-            </p>
+            </>
           )}
           <h2>Repositories</h2>
           {data.repos.length === 0 ? (

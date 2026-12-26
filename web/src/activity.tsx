@@ -59,7 +59,7 @@ export function ProjectHeader({ p, at, actions, noBuilder }: { p: Project; at: P
       </>}
       summary={<>
         <Meta icon="link"><span className="wrap">{p.repo_url ? breakable(p.repo_url) : "No repository"}</span></Meta>
-        <Meta icon="history">{last ? <>Last run <Pill state={last} /></> : "No runs yet"}</Meta>
+        {last && <Meta icon="history">Last run <Pill state={last} /></Meta>}
         {noBuilder && <li id="no-builder" className="ent-warn"><Icon name="alert_triangle" /><Link to={`${ADMIN_PORTAL}/runners`}>No runner can build</Link></li>}
         {p.github && <Meta icon="file_code">Steps from <code>.flowgrid.yml</code></Meta>}
         {p.forge && <Meta icon="plug">Webhook: {p.hook === "active" ? "working" : p.hook === "waiting" ? "registered, nothing received yet" : "none, polling"}</Meta>}

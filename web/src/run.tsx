@@ -186,6 +186,7 @@ function Files({ run, done }: { run: Run; done: () => void }) {
   const kept = asked.filter((s) => s.artifact);
   // Ended, and nothing to show for what it was to keep.
   const none = asked.filter((s) => !s.artifact && !["pending", "queued", "running", "skipped"].includes(s.state));
+  if (!kept.length && !none.length) return null;
   const may = run.role === "admin" || run.role === "maintainer";
   return (
     <Section icon="download" title="Files">
@@ -213,7 +214,6 @@ function Files({ run, done }: { run: Run; done: () => void }) {
           ))}
         </ul>
       )}
-      {kept.length === 0 && none.length === 0 && <p className="muted">A step's files are here once it ends.</p>}
       {none.length > 0 && (
         <p className="muted">
           Nothing is kept for {none.map((s) => s.name).join(", ")}: no file matched, keeping them failed (the step's log says so), or they were removed.
@@ -234,9 +234,9 @@ function Files({ run, done }: { run: Run; done: () => void }) {
 
 export function RunPage({ id }: { id: string }) {
   const { run, logs, cut, error, status, refresh } = useRun(id);
-  // The title and the breadcrumbs say "Run #7 of api-server", not 3.
+  // The title and the breadcrumbs say "Run 7" of api-server, as the pages do, not the id 3.
   useRemember("project", run?.project_id, run?.project);
-  useRemember("run", id, run && `Run #${run.number}`, run && { type: "project", id: run.project_id });
+  useRemember("run", id, run && `Run ${run.number}`, run && { type: "project", id: run.project_id });
   const timing = useData<Timing>(`/runs/${id}/timing`, run?.live ? 5000 : 0);
   if (!run) return <Loading error={error} status={status} />;
   const headings = stageHeadings(run.steps.map((s) => s.stage));
@@ -274,8 +274,8 @@ export function RunPage({ id }: { id: string }) {
         <Explain key={run.id} runId={run.id} about="failure" label="Why did it fail?" />
       )}
       <Files run={run} done={refresh} />
-      {/* Over with every step skipped: nothing ran, so there is nothing to time. */}
-      {(run.live || run.steps.some((s) => s.state !== "skipped")) && <TimingPanel run={run} data={timing.data} error={timing.error} />}
+      {/* Not started, or over with every step skipped: nothing ran, so there is nothing to time. */}
+      {run.started_at !== null && (run.live || run.steps.some((s) => s.state !== "skipped")) && <TimingPanel run={run} data={timing.data} error={timing.error} />}
       {run.steps.map((s, i) => (
         <Fragment key={s.idx}>
           {headings[i] && <h2>{headings[i]}</h2>}
