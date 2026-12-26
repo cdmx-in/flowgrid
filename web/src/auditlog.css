@@ -184,7 +184,7 @@
 .al-who-text { display: grid; min-width: 0; line-height: 1.25; }
 .al-who-name { font-weight: 600; color: var(--bright); }
 .al-who-sub, .al-who-token { font-size: var(--text-xs); }
-.al-action { display: flex; align-items: flex-start; gap: var(--space-3); }
+.al-action { display: flex; align-items: center; gap: var(--space-3); }
 .al-action-text { display: grid; gap: var(--space-0); min-width: 0; line-height: 1.4; }
 .al-sentence { overflow-wrap: anywhere; }
 .al-hint { font-size: var(--text-xs); }
