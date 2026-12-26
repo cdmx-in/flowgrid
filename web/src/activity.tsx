@@ -18,6 +18,7 @@ const ADMIN = { facets: true, actor: true, via: false, errorKind: false, action:
 // A member filters by what the route gives them: search, category and time. Nothing that names
 // a person or another project.
 const MEMBER = { facets: false, actor: false, via: false, errorKind: false, action: false, project: false, outcome: false, from: false, views: false };
+const HERE = { ...MEMBER, here: true };
 
 export function Activity({ me, id }: { me: Me; id?: number }) {
   return (
@@ -74,7 +75,7 @@ export function ProjectActivity({ me, id, eventId }: { me: Me; id: string; event
     <ProjectPage me={me} id={id} activity={<>
       <p className="meta al-lead">What happened in this project: runs created, started and finished, and polling.</p>
       <LogTable kind="events" noun="Activity" path={`/projects/${id}/events`} base={`/projects/${id}/activity`}
-        detail={(n) => `/projects/${id}/events/${n}`} me={me} openId={eventId} features={MEMBER} />
+        detail={(n) => `/projects/${id}/events/${n}`} me={me} openId={eventId} features={HERE} />
     </>} />
   );
 }

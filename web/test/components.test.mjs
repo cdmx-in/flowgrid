@@ -362,4 +362,5 @@ test("Sentence: beside an Actor or a Project column it does not say that name ag
   // Kept in the markup, hidden: a phone has no Project column.
   assert.match(draw(h(components.Sentence, { row, me: 1, plain: true, beside: { actor: true, project: true } })), /Started run .*<span class="al-dup"> of .*api/);
   assert.equal(said({ actor: true, project: false }, [{ type: "text", text: "Runner a was paused by " }, who]), "Runner a was paused");
+  assert.equal(said({ actor: true, project: "page" }), "Started run #2");
 });

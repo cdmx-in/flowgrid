@@ -120,8 +120,8 @@ export interface SentenceProps {
   onPick?: (key: "actor" | "target" | "project", value: string) => void;
   /** Names as plain text, with no links: for a heading. */
   plain?: boolean;
-  /** Columns beside the sentence: what one of them says is not said again. */
-  beside?: { actor: boolean; project: boolean };
+  /** Columns beside the sentence: what one of them says is not said again. "page": the project's own page, which names it. */
+  beside?: { actor: boolean; project: boolean | "page" };
 }
 
 export function Sentence({ row, me, onPick, plain, beside }: SentenceProps) {
@@ -145,7 +145,7 @@ export function Sentence({ row, me, onPick, plain, beside }: SentenceProps) {
       {parts.map((p, i) => {
         if (i < first || i >= last || i === of) return null;
         if (i !== of - 1 || p.type !== "text") return part(p, i);
-        return <Fragment key={i}>{p.text.slice(0, -4)}<span className="al-dup"> of {part(parts[of]!, of)}</span></Fragment>;
+        return <Fragment key={i}>{p.text.slice(0, -4)}{beside?.project !== "page" && <span className="al-dup"> of {part(parts[of]!, of)}</span>}</Fragment>;
       })}
     </span>
   );

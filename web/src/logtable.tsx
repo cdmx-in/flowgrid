@@ -227,7 +227,7 @@ export function LogTable(props: LogTableProps) {
           )}
           <tbody>
             {rows.map((r) => (
-              <Row key={r.id} row={r} cols={columns} labels={labels} me={me.id} now={now} selected={r.id === openId}
+              <Row here={features.here} key={r.id} row={r} cols={columns} labels={labels} me={me.id} now={now} selected={r.id === openId}
                 onOpen={() => open(r.id)} onPick={features.views && !embed ? pick : undefined} noun={noun} />
             ))}
           </tbody>
@@ -259,9 +259,9 @@ export function LogTable(props: LogTableProps) {
   );
 }
 
-function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
+function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun, here }: {
   row: LogRow; cols: Col[]; labels: Record<Col, string>; me: number; now: number; selected: boolean; onOpen: () => void;
-  onPick?: (key: "actor" | "target" | "project", value: string) => void; noun: string;
+  onPick?: (key: "actor" | "target" | "project", value: string) => void; noun: string; here?: boolean;
 }) {
   const cell = (c: Col): ReactNode => {
     switch (c) {
@@ -271,7 +271,7 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
         <span className="al-action">
           <Badge tone={row.tone} icon={row.icon} />
           <span className="al-action-text">
-            <Sentence row={row} me={me} onPick={onPick} beside={{ actor: cols.includes("actor"), project: cols.includes("project") }} />
+            <Sentence row={row} me={me} onPick={onPick} beside={{ actor: cols.includes("actor"), project: here ? "page" : cols.includes("project") }} />
             {!row.known && <span className="muted al-hint">Unrecognised action</span>}
             {row.changes_omitted ? <span className="muted al-hint">{row.changes_omitted} more changes not recorded</span> : null}
           </span>
