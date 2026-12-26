@@ -55,8 +55,8 @@ function rangeOf(f: Filters): { from?: number; to?: number } {
 
 function useColumns(kind: string, features: Features) {
   const all: Col[] = useMemo(() => ["time", "actor", "action", "target", ...(features.outcome ? (["outcome"] as Col[]) : []), ...(features.project ? (["project"] as Col[]) : []), ...(features.from ? (["from"] as Col[]) : [])], [features]);
-  // On a screen too narrow for every column, the project and the address start hidden.
-  const [hidden, setHidden] = useState<Col[]>(() => store.read<Col[]>(`fg-log-hidden-${kind}`, innerWidth < 1500 ? ["project", "from"] : []));
+  // The sentence names the target, so that column starts hidden; on a narrow screen the project and the address too.
+  const [hidden, setHidden] = useState<Col[]>(() => store.read<Col[]>(`fg-log-hidden-${kind}`, innerWidth < 1500 ? ["target", "project", "from"] : ["target"]));
   const shown = all.filter((c) => !hidden.includes(c));
   const toggle = (c: Col) => {
     const next = hidden.includes(c) ? hidden.filter((h) => h !== c) : [...hidden, c];
@@ -270,7 +270,7 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
         <span className="al-action">
           <Badge tone={row.tone} icon={row.icon} />
           <span className="al-action-text">
-            <Sentence row={row} me={me} onPick={onPick} />
+            <Sentence row={row} me={me} onPick={onPick} beside={{ actor: cols.includes("actor"), project: cols.includes("project") }} />
             {!row.known && <span className="muted al-hint">Unrecognised action</span>}
             {row.changes_omitted ? <span className="muted al-hint">{row.changes_omitted} more changes not recorded</span> : null}
           </span>

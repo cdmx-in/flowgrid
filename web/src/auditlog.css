@@ -176,6 +176,7 @@
 .al-table { table-layout: fixed; }
 .c-time { width: 11.2rem; } .c-actor { width: 13.5rem; } .c-target { width: 11rem; } .c-outcome { width: 6.5rem; } .c-project { width: 14rem; } .c-from { width: 9.5rem; }
 .al-quiet { color: var(--muted); font-size: var(--text-sm); }
+.al-dup { display: none; }
 .al-when { display: grid; gap: var(--space-0); }
 .al-when-abs { color: var(--ink); font-variant-numeric: tabular-nums; }
 .al-when-rel { font-size: var(--text-sm); }
@@ -361,6 +362,7 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-table .al-row td, .al-table .al-row td:first-child { display: flex; align-items: center; min-width: 0; padding: 0; border: 0; width: auto; }
   .al-table .al-row td::before, .al-row td.c-target, .al-row td.c-project, .al-row td.c-from { display: none; }
   .al-row td.c-action { order: -1; flex-basis: 100%; }
+  .al-row .al-dup { display: inline; }
   .al-table .al-row td > * { min-width: 0; max-width: 100%; }
   .al-row .al-when-abs, .al-row .al-who-sub { display: none; }
   .al-compact .al-row td.c-time .al-when-rel, .al-row .al-when-rel { display: inline; }

@@ -333,3 +333,15 @@ test("the audit toolbar keeps the rare filters behind More filters until one is 
   assert.match(bar({ via: "sso" }), /Signed in by/);
   assert.match(bar({ via: "sso" }), /Filters \(1\)/);
 });
+
+test("Sentence: beside an Actor or a Project column it does not say that name again", () => {
+  const who = { type: "entity", kind: "user", id: 2, label: "ann@example.com", exists: true };
+  const project = { type: "entity", kind: "project", id: 7, label: "api", exists: true };
+  const row = { actor: { kind: "user", id: 2, name: who.label }, project: { id: 7 }, message_parts: [who, { type: "text", text: " started run " }, { type: "entity", kind: "run", id: 9, label: "#2", exists: true }, { type: "text", text: " of " }, project] };
+  const said = (beside, parts = row.message_parts) => draw(h(components.Sentence, { row: { ...row, message_parts: parts }, me: 1, plain: true, beside })).replace(/<[^>]+>/g, "");
+  assert.equal(said(undefined), "ann@example.com started run #2 of api");
+  assert.equal(said({ actor: true, project: false }), "Started run #2 of api");
+  // Kept in the markup, hidden: a phone has no Project column.
+  assert.match(draw(h(components.Sentence, { row, me: 1, plain: true, beside: { actor: true, project: true } })), /Started run .*<span class="al-dup"> of .*api/);
+  assert.equal(said({ actor: true, project: false }, [{ type: "text", text: "Runner a was paused by " }, who]), "Runner a was paused");
+});

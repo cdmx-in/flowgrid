@@ -120,13 +120,33 @@ export interface SentenceProps {
   onPick?: (key: "actor" | "target" | "project", value: string) => void;
   /** Names as plain text, with no links: for a heading. */
   plain?: boolean;
+  /** Columns beside the sentence: what one of them says is not said again. */
+  beside?: { actor: boolean; project: boolean };
 }
 
-export function Sentence({ row, me, onPick, plain }: SentenceProps) {
+export function Sentence({ row, me, onPick, plain, beside }: SentenceProps) {
   const actorEntity = row.message_parts.findIndex((p) => p.type === "entity" && p.kind === row.actor.kind && p.id === row.actor.id && (p.id !== null || p.kind !== "user"));
+  const part = (p: MessagePart, i: number) => <Part key={i} part={p} row={row} me={me} isActor={i === actorEntity} onPick={onPick} plain={plain} />;
+  let parts = row.message_parts, first = 0, last = parts.length;
+  if (beside?.actor) {
+    // "Ann signed in" is "Signed in"; "… was paused by Ann" ends before "by".
+    const before = parts[actorEntity - 1];
+    if (actorEntity === 0) first = 1;
+    else if (actorEntity === last - 1 && before?.type === "text" && before.text.endsWith(" by ")) { last -= 1; parts = parts.map((p, i) => (i === actorEntity - 1 ? { type: "text", text: before.text.slice(0, -4) } : p)); }
+  }
+  const lead = parts[first];
+  if (first && lead?.type === "text") parts = parts.map((p, i) => (i === first ? { type: "text", text: sentenceCase(lead.text.trimStart()) } : p));
+  // "… of <project>" stays in the markup: a phone has no Project column and shows it (auditlog.css).
+  const of = beside?.project && row.target?.kind !== "project"
+    ? parts.findIndex((p, i) => { const q = parts[i - 1]; return p.type === "entity" && p.kind === "project" && p.id === row.project?.id && q?.type === "text" && q.text.endsWith(" of "); })
+    : -1;
   return (
     <span className="al-sentence">
-      {row.message_parts.map((p, i) => <Part key={i} part={p} row={row} me={me} isActor={i === actorEntity} onPick={onPick} plain={plain} />)}
+      {parts.map((p, i) => {
+        if (i < first || i >= last || i === of) return null;
+        if (i !== of - 1 || p.type !== "text") return part(p, i);
+        return <Fragment key={i}>{p.text.slice(0, -4)}<span className="al-dup"> of {part(parts[of]!, of)}</span></Fragment>;
+      })}
     </span>
   );
 }
