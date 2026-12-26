@@ -20,7 +20,8 @@ const labelsOf = (p: Row) => p.labels.split(",").filter(Boolean);
 export const checkColumn: DataColumn<ProjectRow> = {
   id: "check", header: "Security check", accessor: (p) => p.check_state ?? "none", sortable: true,
   filter: { type: "select", label: "Security check", options: ["running", "queued", "success", "failure", "timed_out", "lost", "none"].map((s) => ({ value: s, label: s === "none" ? "None" : stateName(s), dot: stateTone(s as State) })) },
-  render: (p) => (p.check_state ? <Pill state={p.check_state} /> : <span className="muted">None</span>),
+  // Empty, not "None" on most rows: the filter still has the word.
+  render: (p) => (p.check_state ? <Pill state={p.check_state} /> : null),
 };
 
 /** `labels`: every runner label in use, for its filter. An instance admin is an admin in every project: no role column for one. */
@@ -37,7 +38,7 @@ export function projectColumns(labels: string[], admin = false): DataColumn<Row>
       render: (p) => (p.last_at != null ? <span className="muted">Run {p.last_number} · <Time at={p.last_at} relative /></span> : null) },
     { id: "labels", header: "Runner labels", accessor: labelsOf, searchable: true, priority: 2,
       filter: { type: "multi", label: "Label", options: labels.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
-      render: (p) => (p.labels ? <span className="chips">{labelsOf(p).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span>) },
+      render: (p) => (p.labels ? <span className="chips">{labelsOf(p).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : null) },
     { id: "steps", header: "Steps", accessor: (p) => p.steps ?? 0, sortable: true, align: "end", priority: 3, render: (p) => p.steps },
     { id: "role", header: "Your role", accessor: (p) => roleName[asRole(p.role)], sortable: true, priority: 3,
       render: (p) => { const role = asRole(p.role); return <Chip tone={ROLE_TONE[role]} icon={ROLE_ICON[role]}>{roleName[role]}</Chip>; } },

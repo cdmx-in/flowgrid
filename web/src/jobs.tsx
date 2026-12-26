@@ -179,14 +179,14 @@ function Row({ job, now, done }: { job: Job; now: number; done: () => Promise<un
         <span className="jb-trigger" title={t.title}><Glyph d={ICONS[t.icon]} /><span className="wrap">{t.text}</span></span>
         {job.sha && <code className="jb-sha" title={job.sha}>{shortSha(job.sha)}</code>}
         {job.message && <span className="jb-msg" title={job.message}>{job.message}</span>}
-        {job.author && <span className="jb-author">{job.author}</span>}
+        {job.author && <span className="jb-author" title={job.author}>{job.author}</span>}
       </div>
       {note && <p className={`jb-note t-${note.tone}`} title={note.text}>{note.text}</p>}
       <div className="jb-runner">
         <span className="sr">Runner: </span>
         {job.runner && job.runner_id !== null
           ? <Link to={`/jobs?runner=${job.runner_id}`} className="jb-runner-link"><span title={`Show the runs of ${job.runner}`}>{job.runner}</span></Link>
-          : <span className="muted">No runner yet</span>}
+          : <span className="muted">{job.state === "queued" ? "No runner yet" : "No runner"}</span>}
       </div>
       <span className="jb-when">
         <span className="sr">{job.started_at === null ? "Created: " : "Started: "}</span><When at={at} />
