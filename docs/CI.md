@@ -1,13 +1,13 @@
 # CI
 
-What runs on a pull request and on `main`, how Copilot review is set up, and how to update what is
+What runs on a pull request and on a schedule, how Copilot review is set up, and how to update what is
 pinned. The workflows are in `.github/workflows/`. A workflow change is checked by `zizmor` (in `ci.yml`).
 
 ## The workflows
 
 | File | When | What it does |
 |---|---|---|
-| `ci.yml` | pull request, push to `main`, nightly | `test` (fmt, clippy, tests, the 600,000-row audit test alone), `web` (type check, UI rules, build, `npm audit`), `scan` (cargo-deny, gitleaks, osv-scanner, Semgrep, Trivy, Hadolint, zizmor), `canary` (each scanner must fail on a planted problem), `image` (static binary, non-root), `packages` (runner `.deb` and `.rpm`, install script in five distributions), `fuzz` (nightly only) |
+| `ci.yml` | pull request, manual; nightly `scan` and `canary`, plus `fuzz` on Sunday | `test` (fmt, clippy, tests, the 600,000-row audit test alone), `web` (type check, UI rules, build, `npm audit`), `scan` (cargo-deny, gitleaks, osv-scanner, Semgrep, Trivy, Hadolint, zizmor), `canary` (each scanner must fail on a planted problem), `packages` (static binary, non-root image, runner `.deb` and `.rpm`, install script in five distributions), `fuzz` (Sunday only) |
 | `gitleaks.yml` | pull request, push to `main` | gitleaks on the whole history and on the files as they are, with the release binary (no licence, no third-party action), and a canary |
 | `copilot-review.yml` | pull request opened, reopened, ready for review; manual | Asks Copilot for a code review. Advice only: a refusal is a warning, never a red check |
 
