@@ -197,7 +197,7 @@ function Files({ run, done }: { run: Run; done: () => void }) {
               <div>
                 <strong>{s.name}</strong>
                 <span>
-                  .tar.gz, {bytes(s.artifact!.size)}
+                  tar.gz archive, {bytes(s.artifact!.size)}
                   {s.artifact!.expires_at !== null && <>, kept until <When at={s.artifact!.expires_at} /></>}
                 </span>
                 <span>SHA-256 <code>{s.artifact!.sha256}</code></span>
