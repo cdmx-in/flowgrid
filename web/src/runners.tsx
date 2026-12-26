@@ -133,11 +133,10 @@ export function Runners() {
         <h3 id="add-runner">Add a runner</h3>
         <RunnerInstall server={location.origin} />
       </section>
-      <DataTable tableKey="runners" rows={list} rowId={(r) => String(r.id)} rowLabel={(r) => r.name} columns={columns} noun={["runner", "runners"]} csvName="flowgrid-runners"
+      {/* With no runner the panel above is the whole page: a second "add one" under it says nothing new. */}
+      {list.length > 0 && <DataTable tableKey="runners" rows={list} rowId={(r) => String(r.id)} rowLabel={(r) => r.name} columns={columns} noun={["runner", "runners"]} csvName="flowgrid-runners"
         error={runners.error && !runners.data ? runners.error : undefined} onRetry={runners.reload} rowActions={actions} rowHref={(r) => `/mgmt/runners/${r.id}`}
-        defaultSort={[{ id: "name", dir: "asc" }]}
-        emptyText="Create a registration token, then run the command it shows on a machine that should build. Runners call this server; nothing connects to them."
-        emptyAction={<button type="button" onClick={() => setToken(true)}>Create a registration token</button>} />
+        defaultSort={[{ id: "name", dir: "asc" }]} />}
       <TokenDialog open={token} onClose={() => setToken(false)} />
       <ScopeDialog runner={scope} projects={all} onClose={() => setScope(null)} onSaved={runners.reload} />
       <RevokeDialog runner={revoke} busy={action.busy} error={action.error} onClose={() => setRevoke(null)}
