@@ -97,6 +97,7 @@
 .jenkins label.stored { margin-bottom: var(--space-4); }
 .jenkins .notice.caution { border-color: var(--accent); border-left-width: 4px; background: color-mix(in srgb, var(--accent) 8%, var(--raised)); margin-bottom: var(--space-4); border-radius: var(--radius-sm); }
 .jenkins .notice.caution p { margin: 0 0 var(--space-2); }
+.jenkins .stats + .notice.caution { margin-top: var(--space-3); }
 .jenkins .notice, .jenkins .alert { border-radius: var(--radius-sm); }
 .jenkins .test { margin: 0 0 var(--space-4); padding: var(--space-4) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--raised); }
 .jenkins .test h3 { margin-top: 0; }
@@ -127,7 +128,8 @@
 .jenkins .jtable td.found { min-width: 13rem; }
 .jenkins .jtable td.found .chips { max-width: 18rem; }
 .jenkins .jtable td.kind { color: var(--muted); }
-.jenkins .jtable tbody button.link { min-height: 1.75rem; display: inline-flex; align-items: center; }
+/* A button keeps to one line by default: a job's path is as long as its folders, and pushed the table off the page. */
+.jenkins .jtable tbody button.link { min-height: 1.75rem; display: inline-flex; align-items: center; white-space: normal; }
 .jenkins .jtable .why { display: block; font-size: var(--text-sm); font-weight: 400; }
 .jenkins .jtable .pickcol { width: 2.6rem; }
 .jenkins .jtable thead th.pickcol { vertical-align: middle; }

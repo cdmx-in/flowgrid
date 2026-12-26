@@ -4,6 +4,7 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./jenkins.css";
 import { api, type Me } from "./api";
+import { sentence } from "./art";
 import {
   type Action, acknowledgeList, actionLabel, actionTone, ariaSort, canApply, classHint, classLabel, classTone, clampPage, codeOptions, countBy,
   type Filters, filtered, filterJobs, findingCount, findingLabel, type Finding, flagLabel, importable, invertVisible, type JenkinsConnection,
@@ -198,7 +199,8 @@ function JobsTable({ jobs, filters, setFilters, open, pick }: TableProps) {
                     <span className="wrap">{j.path}</span>
                   </button>
                   {j.disabled && <span className="muted"> disabled in Jenkins</span>}
-                  {pick && !importable(j) && <span className="muted why">{whyNot(j)}</span>}
+                  {/* The Status column says the other two itself. */}
+                  {pick && !importable(j) && j.status !== "imported" && j.status !== "needs_manual_work" && <span className="muted why">{whyNot(j)}</span>}
                   {j.labels.length > 0 && <span className="muted why wrap">Labels: {j.labels.join(", ")}</span>}
                 </th>
                 <td className="kind">{kindLabel[j.kind] ?? j.kind}</td>
@@ -695,7 +697,7 @@ function Select({ data, sel, setSel, saved, next, back }: {
       {focus !== null && <JobDrawer key={focus} id={focus} close={() => setFocus(null)} saved={saved} />}
       <div className="actions">
         <button type="button" onClick={back}>Back</button>
-        <button type="button" className="primary" disabled={sel.size === 0} onClick={next}>Preview the import of {sel.size}</button>
+        <button type="button" className="primary" disabled={sel.size === 0} onClick={next}>{sel.size > 0 ? `Preview the import of ${sel.size}` : "Preview the import"}</button>
       </div>
     </>
   );
@@ -807,7 +809,8 @@ function Import({ conn, data, sel, ack, setAck, preview, setPreview, back, done 
       <Alert>{action.error}</Alert>
       <h2>Import {plural(ids.length, "job")}</h2>
       <p className="muted">First a preview of exactly what would be created. Nothing is written until you apply. Importing the same jobs again changes nothing and says "already imported".</p>
-      {chosen.withSecrets > 0 && (
+      {/* The preview says it again, with the way to agree. */}
+      {chosen.withSecrets > 0 && !preview && (
         <p className="notice caution">{plural(chosen.withSecrets, "selected job")} may hold a secret in a script. {chosen.withSecrets === 1 ? "It is" : "They are"} not created unless you agree to it after the preview.</p>
       )}
       <div className="actions start">
@@ -837,12 +840,13 @@ function Import({ conn, data, sel, ack, setAck, preview, setPreview, back, done 
               <li key={i.job_id}>
                 <p className="head"><Tag tone={actionTone[i.action]} glyph={actionGlyph[i.action]}>{actionLabel[i.action]}</Tag>
                   <strong className="wrap">{i.project_name || i.path}</strong></p>
-                <p className="wrap muted">From {i.path}</p>
+                {i.project_name && i.project_name !== i.path && <p className="wrap muted">From {i.path}</p>}
                 <p className="wrap">{i.repo_url && <><code>{i.repo_url}</code> · </>}
-                  {i.action === "create" ? plural(i.steps, "step") : "nothing is created"}
+                  {i.action === "create" ? plural(i.steps, "step") : i.repo_url ? "nothing is created" : "Nothing is created"}
                   {i.labels.length > 0 && <> · labels <code>{i.labels.join(", ")}</code></>}</p>
                 {i.flags.length > 0 && <p className="flags">{i.flags.map((f) => <span key={f} className="chip">{flagLabel[f]}</span>)}</p>}
-                {i.reason && <p className="muted wrap">{i.reason}</p>}
+                {/* Waiting for your word: the flag above and the box below say why. */}
+                {i.reason && i.action !== "needs_acknowledgement" && <p className="muted wrap">{sentence(i.reason)}</p>}
                 {i.action === "needs_acknowledgement" && (
                   <label className="check ack"><input type="checkbox" checked={ack.has(i.job_id)} onChange={() => tick(i.job_id)} />
                     <span>Import it with the secret text removed from the pipeline<span className="sr"> ({i.path})</span></span></label>
