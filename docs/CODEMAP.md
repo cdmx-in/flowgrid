@@ -207,7 +207,7 @@ flowgrid/
 │                                 jenkins_golden/: sample `config.xml` files and their expected results. Planned: deploy flow
 │   ├── install/                ✓ run.sh: the install script in Ubuntu, Debian, Rocky, Alma and Alpine containers against a real server
 │   └── mail/                   ✓ run.sh: the mail sender against a throwaway Postfix. systemd.sh, beside install/run.sh, needs a throwaway host
-├── .github/workflows/          ✓ ci (scans, canary, runner packages, images; nightly also fuzz). Planned: release
+├── .github/workflows/          ✓ ci (scans, canary, runner packages and image; fuzz on Sunday). Planned: release
 └── docs/                       ✓ these documents (listed below)
 ```
 

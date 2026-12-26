@@ -962,7 +962,7 @@ deterministically and the skill runs at the gates.
 | When | What | Gate |
 |---|---|---|
 | Every PR, in CI | gitleaks over full history (`fetch-depth: 0`), Semgrep, `cargo deny` plus osv-scanner on `Cargo.lock`, Trivy config and Hadolint on the Dockerfile, zizmor on workflows | Greenfield repo, so no baseline: every gate blocks from the first commit |
-| Nightly, in CI | Canary run (planted fake key and vulnerable pin must be caught), dependency re-scan, fuzz targets | A silent scanner is a failure |
+| Nightly, in CI | Canary run (planted fake key and vulnerable pin must be caught), dependency re-scan; on Sunday also the fuzz targets | A silent scanner is a failure |
 | Before merging a change to auth, secrets, polling, artifacts, either executor or the pipeline parser | `/security-audit --diff`, with `--authz` when routes change | No confirmed High or Critical |
 | End of every phase | Full `/security-audit`, with `--authz` from Phase 3 on | No confirmed High or Critical open. Secrets, SAST and dependencies all reported as assessed, none "not assessed" |
 | Before every milestone tag | `/security-audit --deep --authz`, then `/security-audit-dast` against a disposable local instance | Same, plus no High from the dynamic scan |

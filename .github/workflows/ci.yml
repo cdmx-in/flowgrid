@@ -2,10 +2,12 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # Not on push to main: the pull request already tested the merge result, and a second run doubled the minutes.
+  workflow_dispatch:
+  # scan and canary only: new advisories appear without a commit, and the canary must still fire. Sunday adds fuzz.
   schedule:
-    - cron: "17 2 * * *" # nightly: new advisories appear without a commit, and the canary must still fire
+    - cron: "17 2 * * 1-6"
+    - cron: "47 2 * * 0"
 
 permissions:
   contents: read
@@ -38,6 +40,7 @@ env:
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +60,7 @@ jobs:
   # The end-to-end tests with every step and clone container under gVisor. Kata Containers is not
   # here: its guest cannot reach Docker's DNS on a run's network, so every clone fails.
   sandbox:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     env:
       FLOWGRID_RUNTIME: runsc
@@ -83,6 +87,7 @@ jobs:
       - run: cargo test --locked --test e2e
 
   web:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,9 +173,9 @@ jobs:
           echo "$out"
           grep -q 'RUSTSEC-2021-0003' <<<"$out"
 
-  # Parsers of outside input. Nightly only: it needs a nightly toolchain and time.
+  # Parsers of outside input. Weekly only: it needs a nightly toolchain and an hour.
   fuzz:
-    if: github.event_name == 'schedule'
+    if: github.event.schedule == '47 2 * * 0'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,36 +191,11 @@ jobs:
               -max_total_time=600 -max_len=70000 -timeout=10
           done
 
-  image:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: amd64, os: ubuntu-26.04 }
-          - { arch: arm64, os: ubuntu-26.04-arm }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build -t flowgrid:ci .
-      - name: Binary is static, image runs as non-root, sizes
-        run: |
-          docker run --rm flowgrid:ci --version
-          test "$(docker image inspect -f '{{.Config.User}}' flowgrid:ci)" = 65532:65532
-          id=$(docker create flowgrid:ci)
-          docker cp "$id:/usr/local/bin/flowgrid" ./flowgrid
-          docker rm "$id"
-          headers=$(readelf -l flowgrid)
-          # `! cmd` does not stop the step under `set -e`, so the check is spelled out.
-          if grep -q INTERP <<<"$headers"; then echo "the binary asks for a dynamic loader"; exit 1; fi
-          echo "binary bytes: $(stat -c %s flowgrid), gzip: $(gzip -9c flowgrid | wc -c)"
-          echo "image tar gzip bytes: $(docker save flowgrid:ci | gzip -9 | wc -c)"
-
   # The runner packages that the server serves, per architecture: made inside the image, checked,
   # installed in containers of four distributions by the install script, and kept as artifacts.
   # Nothing is signed or published here (docs/SECURITY.md, "Runner install files and packages").
   packages:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
@@ -239,6 +219,15 @@ jobs:
           docker rm "$id"
           ls -l packages
           (cd packages && sha256sum -c SHA256SUMS)
+      - name: Binary is static, image runs as non-root, sizes
+        run: |
+          docker run --rm flowgrid:ci --version
+          test "$(docker image inspect -f '{{.Config.User}}' flowgrid:ci)" = 65532:65532
+          headers=$(readelf -l flowgrid)
+          # `! cmd` does not stop the step under `set -e`, so the check is spelled out.
+          if grep -q INTERP <<<"$headers"; then echo "the binary asks for a dynamic loader"; exit 1; fi
+          echo "binary bytes: $(stat -c %s flowgrid), gzip: $(gzip -9c flowgrid | wc -c)"
+          echo "image tar gzip bytes: $(docker save flowgrid:ci | gzip -9 | wc -c)"
       - name: The same binary gives the same bytes
         run: |
           docker run --rm --entrypoint sh -v "$PWD:/src:ro" -v "$PWD/flowgrid:/in/flowgrid:ro" -v "$PWD/again:/out" \

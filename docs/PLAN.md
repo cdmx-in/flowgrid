@@ -184,7 +184,7 @@ Every phase from 1 on is tested with **all inbound traffic from the internet blo
 - [x] Steps see the documented built-in variables (`CI`, commit, branch, PR number, run number,
       run URL). A test dumps and compares them.
 - [x] A step `timeout:` is enforced and cannot exceed the server's maximum.
-- [ ] Fuzz targets for the pipeline parser and the forge-response parsers run nightly, no panic.
+- [ ] Fuzz targets for the pipeline parser and the forge-response parsers run weekly, no panic.
 
 ### Phase 3: secrets, roles, fork trust (L). Completes M2.
 
