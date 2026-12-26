@@ -5,6 +5,7 @@ import { type SessionInfo } from "./api";
 import { ConfirmDialog } from "./dialog";
 import { parseAgent } from "./format";
 import { Time } from "./timeview";
+import { Where } from "./ui";
 import "./userpage.css";
 
 // Stroke glyphs for the browser of `parseAgent`'s names; anything else is a globe, a tool a prompt.
@@ -77,7 +78,7 @@ export function SessionList({ rows, verb, busy, question, onEnd }: {
           {rows.map((r) => (
             <tr key={r.id}>
               <td className="sess-c-device"><Device row={r} /></td>
-              <td data-label="IP address">{r.address ? <code>{r.address}</code> : <span className="muted">Unknown</span>}</td>
+              <td data-label="IP address">{r.address ? <><code>{r.address}</code><Where at={r.location} /></> : <span className="muted">Unknown</span>}</td>
               <td data-label="Signed in with">{r.provider ?? "Password"}</td>
               <td data-label="Signed in"><Time at={r.created_at} relative /></td>
               <td data-label="Last seen"><Time at={r.last_seen_at} relative /></td>

@@ -230,6 +230,9 @@ export function Empty({ title, children, action }: { title: string; children?: R
   );
 }
 
+/** Under an IP address, where it is. Nothing when that is not known. */
+export const Where = ({ at }: { at?: string | null }) => (at ? <small className="ip-where muted">{at}</small> : null);
+
 /** Position in a list, for the staggered entrance. */
 export const nth = (i: number) => ({ "--i": Math.min(i, 12) }) as CSSProperties;
 

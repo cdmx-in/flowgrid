@@ -97,6 +97,7 @@ function TokenCard({ t, now, admin, busy, onRevoke }: { t: TokenRow; now: number
   const state = shown(t, now);
   const dead = state === "revoked" || state === "expired";
   const tone = expiryTone(t.expires_at, now);
+  const from = t.last_used_address ? `from ${t.last_used_address}${t.last_used_location ? ` (${t.last_used_location})` : ""}` : "";
   const [asking, setAsking] = useState(false);
   return (
     <li className={`tk-card ent-t-${states[state].tile}`} data-dead={dead || undefined}>
@@ -133,9 +134,9 @@ function TokenCard({ t, now, admin, busy, onRevoke }: { t: TokenRow; now: number
         </Fact>
         <Fact label="Created" icon="calendar">{date(t.created_at)}</Fact>
         <Fact label="Last used" icon="clock">
-          <span title={t.last_used_address ? `from ${t.last_used_address}` : undefined}>
+          <span title={from || undefined}>
             {lastUsed(t.last_used_at, now)}
-            {t.last_used_address && <span className="sr"> from {t.last_used_address}</span>}
+            {from && <span className="sr"> {from}</span>}
           </span>
         </Fact>
         <Fact label="Expiry" icon="history">

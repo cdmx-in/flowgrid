@@ -548,6 +548,8 @@ pub struct ActorFacet {
     pub kind: String,
     pub id: Option<i64>,
     pub name: String,
+    /// The name the account has given itself, if it has one. A user's only.
+    pub display: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromQueryResult)]
@@ -565,12 +567,16 @@ pub async fn actor_facets(c: &impl Conn, access: &Access, events: bool) -> Resul
     // the other column from the row that has it.
     let q = if events {
         Sql::new(
-            "SELECT actor_kind AS kind, actor_id AS id, actor_name AS name, MAX(id)
+            "SELECT actor_kind AS kind, actor_id AS id, actor_name AS name, MAX(id),
+           (SELECT NULLIF(u.name, '') FROM users u
+            WHERE u.id = actor_id AND actor_kind = 'user') AS display
          FROM events GROUP BY actor_kind, actor_id ORDER BY 4 DESC LIMIT ",
         )
     } else {
         Sql::new(
-            "SELECT actor_kind AS kind, actor_id AS id, actor_name AS name, MAX(id)
+            "SELECT actor_kind AS kind, actor_id AS id, actor_name AS name, MAX(id),
+           (SELECT NULLIF(u.name, '') FROM users u
+            WHERE u.id = actor_id AND actor_kind = 'user') AS display
          FROM audit_entries GROUP BY actor_kind, actor_id ORDER BY 4 DESC LIMIT ",
         )
     };

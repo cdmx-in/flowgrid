@@ -5,6 +5,9 @@
 *.db-*
 /web/node_modules
 /web/dist
+# A GeoIP database is the operator's own download, under MaxMind's licence: never committed.
+/geoip/
+*.mmdb
 
 # Claude Code's local folder: agent worktrees and personal settings.
 /.claude/

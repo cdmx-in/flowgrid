@@ -14,6 +14,7 @@ use crate::server::auth::{Caller, ProjectAccess};
 use crate::server::db::audit::read::{self, Filter, Scope};
 use crate::server::db::audit::{Chain, EventRow, Settings, maintain as repo, names};
 use crate::server::db::{self, Access};
+use crate::server::geoip::GeoIp;
 use crate::server::{App, Fail, now};
 use axum::Extension;
 use axum::body::{Body, Bytes};
@@ -195,6 +196,8 @@ pub struct PartyView {
     name: String,
     exists: bool,
     current: Option<String>,
+    /// The name the account has given itself. `name` stays the address the log recorded.
+    display: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -224,6 +227,8 @@ pub struct AuditView {
     target: Option<PartyView>,
     project: Option<PartyView>,
     client_address: Option<String>,
+    /// Where `client_address` is, looked up now: not part of the entry.
+    location: Option<String>,
     user_agent: String,
     request_id: String,
     note: String,
@@ -253,6 +258,7 @@ pub struct EventView {
     value: String,
     duration_secs: Option<i64>,
     client_address: Option<String>,
+    location: Option<String>,
     request_id: String,
     message_parts: Vec<Part>,
     message: String,
@@ -298,9 +304,13 @@ pub struct Page<T> {
     new_count: Option<i64>,
 }
 
-/// The current names of what a page points at.
+/// What is looked up as a page is read and never stored: the current names of what it points
+/// at, and where its addresses are.
 #[derive(Default)]
-struct Names(HashMap<(&'static str, i64), String>);
+struct Names {
+    found: HashMap<(&'static str, i64), String>,
+    geoip: GeoIp,
+}
 
 impl Names {
     async fn load(app: &App, access: &Access, wanted: &[(&'static str, i64)]) -> db::Result<Names> {
@@ -316,8 +326,18 @@ impl Names {
             for (id, name) in names::current_names(&app.store, access, kind, &ids).await? {
                 out.insert((kind, id), name);
             }
+            if kind == "user" {
+                for (id, name) in
+                    names::current_names(&app.store, access, "user_name", &ids).await?
+                {
+                    out.insert(("user_name", id), name);
+                }
+            }
         }
-        Ok(Names(out))
+        Ok(Names {
+            found: out,
+            geoip: app.geoip.clone(),
+        })
     }
 
     fn party(&self, kind: &str, id: Option<i64>, name: &str) -> Party {
@@ -325,9 +345,12 @@ impl Names {
         if let Some(id) = id
             && matches!(p.kind, "user" | "project" | "runner" | "run")
         {
-            let now = self.0.get(&(p.kind, id));
+            let now = self.found.get(&(p.kind, id));
             p.exists = now.is_some();
             p.current = now.filter(|n| n.as_str() != name).cloned();
+            if p.kind == "user" {
+                p.display = self.found.get(&("user_name", id)).cloned();
+            }
         }
         p
     }
@@ -340,6 +363,7 @@ fn view_of(p: &Party) -> PartyView {
         name: p.name.clone(),
         exists: p.exists,
         current: p.current.clone(),
+        display: p.display.clone(),
     }
 }
 
@@ -508,6 +532,10 @@ fn audit_view(row: &Stored, brief: &[StoredChange], names: &Names, admin: bool) 
         target: facts.target.as_ref().map(view_of),
         project: facts.project.as_ref().map(view_of),
         client_address: row.client_address.clone(),
+        location: row
+            .client_address
+            .as_deref()
+            .and_then(|a| names.geoip.location(a)),
         user_agent: row.user_agent.clone(),
         request_id: row.request_id.clone(),
         note: row.note.clone(),
@@ -581,6 +609,10 @@ fn event_view(row: &EventRow, names: &Names, admin: bool) -> EventView {
         value: row.value.clone(),
         duration_secs: row.duration_secs,
         client_address: facts.address.clone(),
+        location: facts
+            .address
+            .as_deref()
+            .and_then(|a| names.geoip.location(a)),
         request_id: if admin {
             row.request_id.clone()
         } else {

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   EMPTY, ICON_NAMES, actorLabel, auditNav, browserOf, chainState, chips, diffWithWords, fold,
   humanBytes, humanDuration, iconOf, isNumbered, lineDiff, listDiff, logRoute, outcomeTone, pageCount,
-  pageItems, parseFilters, resultCount, rowsOf, selfTarget, showing, spelled, toApiQuery, toSearch, toneOf, typedValue, without, words, wordDiff,
+  pageItems, parseFilters, partyName, partyTitle, resultCount, rowsOf, selfTarget, showing, spelled, toApiQuery, toSearch, toneOf, typedValue, without, words, wordDiff,
 } from "../src/auditlib.ts";
 
 const text = (spans) => spans.map((s) => s.text).join("");
@@ -193,6 +193,14 @@ test("who is shown as what", () => {
   assert.equal(actorLabel({ kind: "anonymous", id: null, name: "" }, 1), "Someone");
   assert.equal(actorLabel({ kind: "runner", id: 1, name: "build-01" }, 1), "Runner build-01");
   assert.equal(actorLabel({ kind: "runner", id: 1, name: "build-01" }, null), "Runner build-01");
+  // An account's own name stands for the address the log recorded; "You" stays "You".
+  const priya = { kind: "user", id: 2, name: "priya@example.com", display: "Priya Rao" };
+  assert.equal(actorLabel(priya, 1), "Priya Rao");
+  assert.equal(actorLabel(priya, 2), "You");
+  assert.equal(partyName(priya), "Priya Rao");
+  assert.equal(partyTitle(priya), "Priya Rao (priya@example.com)");
+  assert.equal(partyName({ name: "raj@example.com", display: null }), "raj@example.com");
+  assert.equal(partyTitle({ name: "raj@example.com", display: null }), "raj@example.com");
   assert.equal(browserOf("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36"), "Chrome 159 on Linux");
   assert.equal(browserOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"), "Safari 17 on macOS");
   assert.equal(browserOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0"), "Edge 120 on Windows");

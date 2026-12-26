@@ -67,12 +67,12 @@ export function Pill({ outcome }: { outcome: string }) {
   return <span className={`al-pill tone-${tone}`}><Icon name={icon} />{sentenceCase(outcome)}</span>;
 }
 
-export function Avatar({ name, kind }: { name: string; kind: string }) {
+export function Avatar({ name, kind, display }: { name: string; kind: string; display?: string | null }) {
   if (kind === "system") return <span className="al-avatar av-sys" aria-hidden="true"><Icon name="settings" /></span>;
   if (kind === "runner") return <span className="al-avatar av-run" aria-hidden="true"><Icon name="server" /></span>;
   if (kind === "anonymous") return <span className="al-avatar av-anon" aria-hidden="true"><Icon name="user" /></span>;
   // A person looks the same here as everywhere: the shared avatar. An entry holds no picture, only the address.
-  return <UserAvatar user={{ email: name }} />;
+  return <UserAvatar user={{ email: name, name: display ?? "" }} />;
 }
 
 /** An address or a name too long for its space breaks after an "@", a "/" or a "_", not in the middle of a word. */
@@ -89,9 +89,9 @@ export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null
   const detail = sentenceCase([a.kind === "user" ? a.role : "", token ? "" : via].filter(Boolean).join(" · "));
   return (
     <span className="al-who">
-      <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
+      <Avatar name={a.name || label} display={a.display} kind={a.kind} />
       <span className="al-who-text">
-        <span className="wrap al-who-name" title={label}>{breakable(label)}</span>
+        <span className="wrap al-who-name" title={a.display ? `${label} (${a.name})` : label}>{breakable(label)}</span>
         {detail && <span className="muted al-who-sub">{detail}</span>}
         {token && <span className="muted al-who-token">{sentenceCase(via)}</span>}
       </span>
@@ -158,7 +158,7 @@ function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; ro
     return <span className={`al-val al-val-${part.kind}`}>{part.text}</span>;
   }
   const you = isActor && row.actor.kind === "user" && row.actor.id === me && me !== null;
-  const label = you ? "You" : part.label;
+  const label = you ? "You" : part.display || part.label;
   let key: "actor" | "target" | "project" | null = null;
   let value = "";
   if (isActor && part.id !== null && (part.kind === "user" || part.kind === "runner")) { key = "actor"; value = `${part.kind}:${part.id}`; }
@@ -166,7 +166,9 @@ function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; ro
   else if (part.id !== null && part.kind === "project" && row.target?.kind !== "project" && row.project?.id === part.id) { key = "project"; value = String(part.id); }
   else if (part.id !== null && part.kind !== "system" && part.kind !== "anonymous") { key = "target"; value = `${part.kind}:${part.id}`; }
   const gone = !part.exists;
-  const title = gone ? `${label} no longer exists` : part.current && part.current !== part.label ? `Now called ${part.current}` : undefined;
+  // The address stays in reach where a name stands in for it.
+  const renamed = part.current && part.current !== part.label ? `Now called ${part.current}` : "";
+  const title = gone ? `${label} no longer exists` : [part.display ? part.label : "", renamed].filter(Boolean).join(". ") || undefined;
   if (onPick && key) {
     return (
       <button type="button" className={`al-ent${gone ? " al-gone" : ""}`} title={title}

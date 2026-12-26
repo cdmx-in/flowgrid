@@ -28,7 +28,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the server
-    Server(server::Options),
+    Server(Box<server::Options>),
     /// Manage a runner on this host
     #[command(subcommand)]
     Runner(runner::Command),
@@ -63,7 +63,7 @@ async fn main() -> ExitCode {
                 }
             };
         }
-        Command::Server(options) => server::run(options).await,
+        Command::Server(options) => server::run(*options).await,
         Command::Runner(command) => runner::run(command).await,
         Command::Healthcheck(options) => healthcheck::run(options).await,
         Command::Lint {

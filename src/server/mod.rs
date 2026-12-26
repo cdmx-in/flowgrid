@@ -28,6 +28,7 @@ mod fixtures;
 mod gate;
 #[cfg(test)]
 mod gate_tests;
+mod geoip;
 mod github_ui;
 mod health;
 #[cfg(test)]
@@ -137,6 +138,10 @@ pub struct Options {
     /// logins lock out everyone
     #[arg(long, env = "FLOWGRID_TRUSTED_PROXY", value_delimiter = ',')]
     trusted_proxy: Vec<edge::Cidr>,
+    /// A MaxMind GeoLite2-City database (`.mmdb`) you downloaded: the pages then say where an IP
+    /// address is. Read from disk only. Unset or missing: addresses are shown alone
+    #[arg(long, env = "FLOWGRID_GEOIP_DB")]
+    geoip_db: Option<String>,
     /// Bearer token that `/metrics` asks for, at least 32 characters. Without one `/metrics`
     /// answers 404. Prefer the environment or a file: a flag shows in the process list
     #[arg(long, env = "FLOWGRID_METRICS_TOKEN", hide_env_values = true)]
@@ -250,6 +255,8 @@ pub struct Inner {
     log_lock: tokio::sync::Mutex<()>,
     /// The reverse proxies whose `X-Forwarded-For` is believed.
     trusted_proxies: Vec<edge::Cidr>,
+    /// Where an IP address is, if the operator gave a database.
+    geoip: geoip::GeoIp,
     /// How long a request body may take, and how many requests and streams are served at once.
     limits: edge::Limits,
     /// Tell browsers to use https only (`Strict-Transport-Security`): this server serves TLS
@@ -1115,6 +1122,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         ai: Default::default(),
         log_lock: tokio::sync::Mutex::new(()),
         trusted_proxies: options.trusted_proxy,
+        geoip: geoip::GeoIp::open(options.geoip_db.as_deref()),
         limits: edge::Limits::default(),
         hsts,
     });
@@ -1361,6 +1369,7 @@ mod tests {
             ai: Default::default(),
             log_lock: tokio::sync::Mutex::new(()),
             trusted_proxies: Vec::new(),
+            geoip: Default::default(),
             limits: edge::Limits::default(),
             hsts: false,
         }))

@@ -196,6 +196,24 @@ test("SessionList: the device in words, the whole user agent only when unknown, 
   assert.match(html, />Okta<\/td>/);
   assert.match(html, /aria-label="Revoke this device"/);
   assert.match(html, /aria-label="Revoke Unknown browser, unknown address"/);
+  // Where an address is, under it; no line when that is not known.
+  assert.doesNotMatch(html, /ip-where/);
+  const placed = draw(h(components.SessionList, { rows: [{ ...row, location: "Mumbai, India" }], verb: "Revoke", busy: false, question: () => "", onEnd: async () => {} }));
+  assert.match(placed, /<code>203\.0\.113\.7<\/code><small class="ip-where muted">Mumbai, India<\/small>/);
+});
+
+test("an account with a name is called by it, with the address in reach", () => {
+  const actor = { kind: "user", id: 2, name: "priya@example.com", display: "Priya Rao", role: "admin", via: "session" };
+  const who = draw(h(components.Who, { row: { actor }, me: 1 }));
+  assert.match(who, /title="Priya Rao \(priya@example\.com\)">Priya Rao</);
+  assert.match(who, />PR</);
+  assert.match(draw(h(components.Who, { row: { actor }, me: 2 })), />You</);
+  // In a sentence: the actor and a user it was done to.
+  const part = (id, label, display) => ({ type: "entity", kind: "user", id, label, display, exists: true, current: null, link: null });
+  const row = { actor, message_parts: [part(2, "priya@example.com", "Priya Rao"), { type: "text", text: " added " }, part(3, "raj@example.com", "Raj Shah")] };
+  const said = draw(h(components.Sentence, { row, me: 1, plain: true }));
+  assert.equal(said.replace(/<[^>]+>/g, ""), "Priya Rao added Raj Shah");
+  assert.match(said, /title="raj@example\.com"/);
 });
 
 test("SecretDialog: who may read it is chosen, never assumed, and the value is never filled in", () => {

@@ -170,6 +170,9 @@ workspace of many crates, feature flags, a config file.
   enough for a few messages a minute. `tokio-rustls` is also a dev-dependency (already in the tree), for the
   TLS mail server of the tests.
 - **`flate2`** (log shipping): MIT or Apache-2.0, with `default-features = false, features = ["rust_backend"]`: it adds `miniz_oxide`, `adler2`, `crc32fast` and `simd-adler32`, all pure Rust. Needed because `reqwest`'s `gzip` feature only decompresses answers. It was already planned for artifacts. `cargo deny check` passes with it.
+- **`maxminddb`** (IP locations, 2026-12-26): ISC. 0.34.1, without features, so no `unsafe` of
+  ours and no memory mapping: the database is read whole. It adds `ipnetwork` (MIT or
+  Apache-2.0). The GeoLite2 data is the operator's own download, never shipped.
 - **`axum-server`** serves HTTP and, with `tls-rustls`, TLS. Rejected: our own accept loop.
 - **`bollard`, `futures-util`, `tower` (tests) and `rcgen` (tests)** are the other additions of
   Phase 1. `rcgen` makes the private CA the runner test needs.

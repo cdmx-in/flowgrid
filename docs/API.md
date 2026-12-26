@@ -268,7 +268,7 @@ Admins only, with a session, **not a token**.
 
 | Route | Does |
 |---|---|
-| `GET /api/v1/users/{id}/sessions` | The user's open sessions: `id` (public, not the cookie), `current`, `provider` (null for a password), `user_agent`, `address`, `created_at`, `last_seen_at`, `expires_at` |
+| `GET /api/v1/users/{id}/sessions` | The user's open sessions: `id` (public, not the cookie), `current`, `provider` (null for a password), `user_agent`, `address`, `location` (null when [not known](GETTING_STARTED.md#locations-of-ip-addresses)), `created_at`, `last_seen_at`, `expires_at` |
 | `POST /api/v1/users/{id}/sessions/{session}/revoke` | Ends one. 404 if it is not that user's |
 | `POST /api/v1/users/{id}/sessions/revoke_all` | Ends all of them: `{revoked}` |
 

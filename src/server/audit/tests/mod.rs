@@ -9,6 +9,7 @@ mod paging;
 mod preview;
 mod registry;
 mod secrets;
+mod shown;
 
 use crate::server::tests::{form, page, test_app};
 use crate::server::{App, auth, now, router};

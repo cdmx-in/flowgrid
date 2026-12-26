@@ -37,7 +37,8 @@ pub async fn name_of(c: &impl Conn, access: &Access, kind: TargetKind, id: i64) 
 }
 
 /// The names that users, projects, runners and runs have now, by id. Absent: gone, or not
-/// visible to the access.
+/// visible to the access. A user is called by the address; `user_name` is the name the account
+/// has given itself, absent where it has none.
 pub async fn current_names(
     c: &impl Conn,
     access: &Access,
@@ -46,6 +47,7 @@ pub async fn current_names(
 ) -> Result<HashMap<i64, String>> {
     let q = match kind {
         "user" => Sql::new("SELECT id, email AS name FROM users WHERE id IN "),
+        "user_name" => Sql::new("SELECT id, name FROM users WHERE name <> '' AND id IN "),
         "project" => Sql::new("SELECT id, name FROM projects WHERE id IN "),
         "runner" => Sql::new("SELECT id, name FROM runners WHERE id IN "),
         "run" => Sql::new("SELECT id, '#' || number AS name FROM runs WHERE id IN "),

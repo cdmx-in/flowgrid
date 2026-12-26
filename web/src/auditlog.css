@@ -335,7 +335,7 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-row:hover td, .al-row.is-open td { background: none; }
   .al-row:hover, .al-row.is-open { background: var(--raised); }
   .al-pages { margin-left: 0; width: 100%; }
-  .al-row td > .al-pill, .al-row td > .al-chipbtn, .al-row td > .al-addr { justify-self: start; }
+  .al-row td > .al-pill, .al-row td > .al-chipbtn, .al-row td > .al-from { justify-self: start; }
   /* A card has the height: names are read whole. */
   .al-table .al-who-name, .al-table .al-name { -webkit-line-clamp: none; }
   .al-chip-name { white-space: normal; }

@@ -73,6 +73,8 @@ pub struct SessionRow {
     current: bool,
     user_agent: String,
     address: String,
+    /// Where `address` is, looked up now.
+    location: Option<String>,
     /// The single sign-on provider it was made through. `null`: a password.
     provider: Option<String>,
     created_at: i64,
@@ -80,9 +82,10 @@ pub struct SessionRow {
     expires_at: i64,
 }
 
-impl From<db::sessions::Listed> for SessionRow {
-    fn from(r: db::sessions::Listed) -> Self {
+impl SessionRow {
+    fn new(app: &App, r: db::sessions::Listed) -> Self {
         SessionRow {
+            location: app.geoip.location(&r.address),
             id: r.id,
             current: r.current,
             user_agent: r.user_agent,
@@ -109,7 +112,9 @@ pub async fn list(
         MAX_LISTED,
     )
     .await?;
-    Ok(Json(rows.into_iter().map(SessionRow::from).collect()))
+    Ok(Json(
+        rows.into_iter().map(|r| SessionRow::new(&app, r)).collect(),
+    ))
 }
 
 /// The sessions of one user that have not ended, for an admin. Their own is marked.
@@ -131,7 +136,9 @@ pub async fn list_of(
         MAX_LISTED,
     )
     .await?;
-    Ok(Json(rows.into_iter().map(SessionRow::from).collect()))
+    Ok(Json(
+        rows.into_iter().map(|r| SessionRow::new(&app, r)).collect(),
+    ))
 }
 
 #[derive(Serialize)]
