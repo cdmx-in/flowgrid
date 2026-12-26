@@ -6,18 +6,22 @@
 export type Tone = "success" | "info" | "warning" | "danger" | "neutral";
 export const TONES: readonly Tone[] = ["success", "info", "warning", "danger", "neutral"];
 
-export interface Party { kind: string; id: number | null; name: string; exists: boolean; current: string | null }
+export interface Party {
+  kind: string; id: number | null; name: string; exists: boolean; current: string | null;
+  /** The name an account has given itself; `name` stays the address the log recorded. A user's only. */
+  display?: string | null;
+}
 export interface Actor extends Party { role: string; is_admin: boolean; via: string; credential_id: number | null }
 export type MessagePart =
   | { type: "text"; text: string }
-  | { type: "entity"; kind: string; id: number | null; label: string; link: string | null; exists: boolean; current: string | null }
+  | { type: "entity"; kind: string; id: number | null; label: string; link: string | null; exists: boolean; current: string | null; display?: string | null }
   | { type: "value"; kind: string; text: string };
 
 /** A row of the audit log or of the event log. The audit-only fields are absent from events. */
 export interface LogRow {
   id: number; at: number; at_iso: string; action: string; known: boolean; category: string;
   tone: string; icon: string; actor: Actor; target: Party | null; project: Party | null;
-  client_address: string | null; request_id: string; message: string; message_parts: MessagePart[];
+  client_address: string | null; location?: string | null; request_id: string; message: string; message_parts: MessagePart[];
   outcome?: string; error_kind?: string; user_agent?: string; note?: string; change_count?: number;
   changes_omitted?: number; fields?: string[];
   count?: number; last_at?: number; value?: string; duration_secs?: number | null;
@@ -63,13 +67,18 @@ export const actionTitle = (action: string) => { const [first = "", ...rest] = a
 
 // ---- Who, in words.
 
+/** What a party is called: an account's own name if it has one, else what the log recorded. */
+export const partyName = (p: Pick<Party, "name" | "display">) => p.display || p.name;
+/** For a tooltip: the name and the address, where they are two things. */
+export const partyTitle = (p: Pick<Party, "name" | "display">) => (p.display ? `${p.display} (${p.name})` : p.name);
+
 /** "You" for the reader, a name for another, "System" and "Runner build-01". */
-export function actorLabel(a: Pick<Actor, "kind" | "id" | "name">, me?: number | null): string {
+export function actorLabel(a: Pick<Actor, "kind" | "id" | "name" | "display">, me?: number | null): string {
   if (a.kind === "user" && a.id !== null && a.id === me) return "You";
   if (a.kind === "system") return "System";
   if (a.kind === "anonymous") return "Someone";
   if (a.kind === "runner") return a.name ? `Runner ${a.name}` : "A runner";
-  return a.name || "A user";
+  return partyName(a) || "A user";
 }
 
 /** "Chrome 159 on Linux" from a user agent. */

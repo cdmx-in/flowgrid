@@ -6,11 +6,12 @@ import { api, type Me } from "./api";
 import { AuditSelect } from "./auditselect";
 import { Icon } from "./icons";
 import {
-  EMPTY, SIZES, anyFilter, isNumbered, pageCount, pageItems, parseFilters, selfTarget, showing, toApiQuery, toSearch, words,
+  EMPTY, SIZES, anyFilter, isNumbered, pageCount, pageItems, parseFilters, partyName, partyTitle, selfTarget, showing, toApiQuery, toSearch, words,
   type Filters, type LogRow, type Paged,
 } from "./auditlib";
 import { presetRange } from "./auditTime";
 import { Badge, Menu, Pill, Sentence, When, Who, Avatar, breakable, moveTo, useNow, useSearch } from "./logbits";
+import { Where } from "./ui";
 import { Toolbar, actorKey, type Facets, type Features } from "./logfilters";
 import { EntryDialog, type Chain } from "./entrydialog";
 
@@ -55,8 +56,8 @@ function rangeOf(f: Filters): { from?: number; to?: number } {
 
 function useColumns(kind: string, features: Features) {
   const all: Col[] = useMemo(() => ["time", "actor", "action", "target", ...(features.outcome ? (["outcome"] as Col[]) : []), ...(features.project ? (["project"] as Col[]) : []), ...(features.from ? (["from"] as Col[]) : [])], [features]);
-  // On a screen too narrow for every column, the project and the address start hidden.
-  const [hidden, setHidden] = useState<Col[]>(() => store.read<Col[]>(`fg-log-hidden-${kind}`, innerWidth < 1500 ? ["project", "from"] : []));
+  // The sentence names the target, so that column starts hidden; on a narrow screen the project and the address too.
+  const [hidden, setHidden] = useState<Col[]>(() => store.read<Col[]>(`fg-log-hidden-${kind}`, innerWidth < 1500 ? ["target", "project", "from"] : ["target"]));
   const shown = all.filter((c) => !hidden.includes(c));
   const toggle = (c: Col) => {
     const next = hidden.includes(c) ? hidden.filter((h) => h !== c) : [...hidden, c];
@@ -270,17 +271,17 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
         <span className="al-action">
           <Badge tone={row.tone} icon={row.icon} />
           <span className="al-action-text">
-            <Sentence row={row} me={me} onPick={onPick} />
+            <Sentence row={row} me={me} onPick={onPick} beside={{ actor: cols.includes("actor"), project: cols.includes("project") }} />
             {!row.known && <span className="muted al-hint">Unrecognised action</span>}
             {row.changes_omitted ? <span className="muted al-hint">{row.changes_omitted} more changes not recorded</span> : null}
           </span>
         </span>
       );
-      case "target": return selfTarget(row) ? <span className="al-quiet" title={row.target!.name}>Own account</span> : row.target ? (
+      case "target": return selfTarget(row) ? <span className="al-quiet" title={partyTitle(row.target!)}>Own account</span> : row.target ? (
         <span className="al-target">
           {onPick && row.target.id !== null
-            ? <button type="button" className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={row.target.name} onClick={(e) => { e.stopPropagation(); onPick("target", `${row.target!.kind}:${row.target!.id}`); }}><span className="al-name">{breakable(row.target.name || `#${row.target.id}`)}</span></button>
-            : <span className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={row.target.name}><span className="al-name">{breakable(row.target.name || `#${row.target.id ?? "?"}`)}</span></span>}
+            ? <button type="button" className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={partyTitle(row.target)} onClick={(e) => { e.stopPropagation(); onPick("target", `${row.target!.kind}:${row.target!.id}`); }}><span className="al-name">{breakable(partyName(row.target) || `#${row.target.id}`)}</span></button>
+            : <span className={`al-ent${row.target.exists ? "" : " al-gone"}`} title={partyTitle(row.target)}><span className="al-name">{breakable(partyName(row.target) || `#${row.target.id ?? "?"}`)}</span></span>}
           <span className="muted al-hint">{words(row.target.kind)}{row.target.exists ? "" : ", deleted"}</span>
         </span>
       ) : <span className="muted">—</span>;
@@ -292,7 +293,7 @@ function Row({ row, cols, labels, me, now, selected, onOpen, onPick, noun }: {
           ? <button type="button" className="al-chipbtn" title={row.project.name} onClick={(e) => { e.stopPropagation(); onPick("project", String(row.project!.id)); }}><Icon name="folder" /><span className="al-chip-name">{row.project.name}</span></button>
           : <span className="al-chipbtn" title={row.project.name}><Icon name="folder" /><span className="al-chip-name">{row.project.name}</span></span>
       ) : <span className="muted">—</span>;
-      case "from": return row.client_address ? <code className="al-addr">{row.client_address}</code> : <span className="muted">—</span>;
+      case "from": return row.client_address ? <span className="al-from"><code className="al-addr">{row.client_address}</code><Where at={row.location} /></span> : <span className="muted">—</span>;
     }
   };
   return (
@@ -320,18 +321,20 @@ const prevRow = (el: HTMLElement) => { const l = rowsIn(el); return l[l.indexOf(
 
 /** "Everything Priya did" or "The history of project api-server", with the way back. */
 function ViewCard({ f, set, rows, facets, total, noun, me }: { f: Filters; set: (f: Filters) => void; rows: LogRow[]; facets: Facets | null; total: number | null; noun: string; me: number }) {
-  let title = "", sub = "", avatar: ReactNode = null;
+  let title = "", sub = "", avatar: ReactNode = null, email: string | undefined;
   if (f.actor) {
     const a = facets?.actors.find((x) => actorKey(x) === f.actor) ?? rows.find((r) => actorKey(r.actor) === f.actor)?.actor;
-    const name = a ? (a.kind === "system" ? "System" : a.kind === "anonymous" ? "Someone who was not signed in" : a.kind === "runner" ? `Runner ${a.name}` : a.name) : f.actor;
+    const name = a ? (a.kind === "system" ? "System" : a.kind === "anonymous" ? "Someone who was not signed in" : a.kind === "runner" ? `Runner ${a.name}` : partyName(a)) : f.actor;
     const you = a && "id" in a && a.kind === "user" && a.id === me;
     title = you ? "Everything you did" : `Everything ${name} did`;
     sub = `The actor view: every entry where ${you ? "you are" : "they are"} the one who acted.`;
-    avatar = <Avatar name={a?.name ?? name} kind={a?.kind ?? "user"} />;
+    avatar = <Avatar name={a?.name ?? name} display={a?.display} kind={a?.kind ?? "user"} />;
+    email = a?.display ? a.name : undefined;
   } else if (f.target) {
     const [kind] = f.target.split(":");
     const t = rows.find((r) => r.target && `${r.target.kind}:${r.target.id}` === f.target)?.target;
-    title = `The history of ${words(kind ?? "").toLowerCase()} ${t ? t.current ?? t.name : f.target}`;
+    title = `The history of ${words(kind ?? "").toLowerCase()} ${t ? t.display || (t.current ?? t.name) : f.target}`;
+    email = t?.display ? t.current ?? t.name : undefined;
     sub = `The target view: every entry where this ${(kind ?? "").replaceAll("_", " ")} is what was acted on.${t && !t.exists ? " It no longer exists." : ""}`;
     avatar = <span className="al-avatar av-run" aria-hidden="true"><Icon name="history" /></span>;
   }
@@ -339,7 +342,7 @@ function ViewCard({ f, set, rows, facets, total, noun, me }: { f: Filters; set: 
     <div className="al-view">
       {avatar}
       <div className="al-view-text">
-        <h2>{title}</h2>
+        <h2 title={email}>{title}</h2>
         <p className="muted">{sub} {total !== null ? `${total.toLocaleString("en-US")} ${total === 1 ? "entry" : "entries"} with the other filters applied.` : ""}</p>
       </div>
       <button type="button" onClick={() => set({ ...f, actor: "", target: "", page: 1, cursor: "", dir: "next" })}>Back to the full {noun.toLowerCase()} log</button>

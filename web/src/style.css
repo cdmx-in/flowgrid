@@ -80,6 +80,7 @@ small { font-size: var(--text-xs); }
 small code { font-size: inherit; }
 .muted { color: var(--muted); }
 .wrap { overflow-wrap: anywhere; }
+.ip-where { display: block; }
 .end { margin-left: auto; text-align: right; }
 .sr, .skip:not(:focus), .jb-bar .select-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip:focus { position: fixed; top: 0.5rem; left: 0.5rem; z-index: 9; background: var(--surface); border-radius: var(--radius-md); padding: var(--space-2) var(--space-4); }

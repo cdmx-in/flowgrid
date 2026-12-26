@@ -196,6 +196,24 @@ test("SessionList: the device in words, the whole user agent only when unknown, 
   assert.match(html, />Okta<\/td>/);
   assert.match(html, /aria-label="Revoke this device"/);
   assert.match(html, /aria-label="Revoke Unknown browser, unknown address"/);
+  // Where an address is, under it; no line when that is not known.
+  assert.doesNotMatch(html, /ip-where/);
+  const placed = draw(h(components.SessionList, { rows: [{ ...row, location: "Mumbai, India" }], verb: "Revoke", busy: false, question: () => "", onEnd: async () => {} }));
+  assert.match(placed, /<code>203\.0\.113\.7<\/code><small class="ip-where muted">Mumbai, India<\/small>/);
+});
+
+test("an account with a name is called by it, with the address in reach", () => {
+  const actor = { kind: "user", id: 2, name: "priya@example.com", display: "Priya Rao", role: "admin", via: "session" };
+  const who = draw(h(components.Who, { row: { actor }, me: 1 }));
+  assert.match(who, /title="Priya Rao \(priya@example\.com\)">Priya Rao</);
+  assert.match(who, />PR</);
+  assert.match(draw(h(components.Who, { row: { actor }, me: 2 })), />You</);
+  // In a sentence: the actor and a user it was done to.
+  const part = (id, label, display) => ({ type: "entity", kind: "user", id, label, display, exists: true, current: null, link: null });
+  const row = { actor, message_parts: [part(2, "priya@example.com", "Priya Rao"), { type: "text", text: " added " }, part(3, "raj@example.com", "Raj Shah")] };
+  const said = draw(h(components.Sentence, { row, me: 1, plain: true }));
+  assert.equal(said.replace(/<[^>]+>/g, ""), "Priya Rao added Raj Shah");
+  assert.match(said, /title="raj@example\.com"/);
 });
 
 test("SecretDialog: who may read it is chosen, never assumed, and the value is never filled in", () => {
@@ -332,4 +350,16 @@ test("the audit toolbar keeps the rare filters behind More filters until one is 
   assert.doesNotMatch(bar({}), /Signed in by|>Error/);
   assert.match(bar({ via: "sso" }), /Signed in by/);
   assert.match(bar({ via: "sso" }), /Filters \(1\)/);
+});
+
+test("Sentence: beside an Actor or a Project column it does not say that name again", () => {
+  const who = { type: "entity", kind: "user", id: 2, label: "ann@example.com", exists: true };
+  const project = { type: "entity", kind: "project", id: 7, label: "api", exists: true };
+  const row = { actor: { kind: "user", id: 2, name: who.label }, project: { id: 7 }, message_parts: [who, { type: "text", text: " started run " }, { type: "entity", kind: "run", id: 9, label: "#2", exists: true }, { type: "text", text: " of " }, project] };
+  const said = (beside, parts = row.message_parts) => draw(h(components.Sentence, { row: { ...row, message_parts: parts }, me: 1, plain: true, beside })).replace(/<[^>]+>/g, "");
+  assert.equal(said(undefined), "ann@example.com started run #2 of api");
+  assert.equal(said({ actor: true, project: false }), "Started run #2 of api");
+  // Kept in the markup, hidden: a phone has no Project column.
+  assert.match(draw(h(components.Sentence, { row, me: 1, plain: true, beside: { actor: true, project: true } })), /Started run .*<span class="al-dup"> of .*api/);
+  assert.equal(said({ actor: true, project: false }, [{ type: "text", text: "Runner a was paused by " }, who]), "Runner a was paused");
 });

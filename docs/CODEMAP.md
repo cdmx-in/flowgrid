@@ -127,6 +127,7 @@ flowgrid/
 │   │   ├── testdata/           ✓ reports of the pinned scanner images, read by the tests of sarif.rs
 │   │   ├── mcp.rs           ★  ✓ `POST /mcp`: the protocol and the seven tools, with the permissions of the API token
 │   │   ├── ai_tests.rs, mcp_tests.rs, fake_openai.rs  ✓ against a fake model server: off means nothing sent, planted secrets, injection; the protocol and the tools' permissions
+│   │   ├── geoip.rs            ✓ where an IP address is, from the operator's own GeoLite2-City database: read when a page is, never stored
 │   │   ├── edge.rs          ★  ✓ the client address behind a trusted proxy (`--trusted-proxy`), the deadline of a body, the room for requests and streams
 │   │   ├── shipper/            ✓ log shipping to OpenSearch
 │   │   │   ├── mod.rs             ✓ settings of timing, counters, the handle the server holds

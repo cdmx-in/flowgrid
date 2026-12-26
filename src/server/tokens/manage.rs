@@ -11,6 +11,7 @@ use crate::server::auth;
 use crate::server::auth::Caller;
 use crate::server::db::tokens::{Inserted, New, Row};
 use crate::server::db::{self, Access};
+use crate::server::geoip::GeoIp;
 use crate::server::{App, Fail, audit, now, page};
 use axum::Extension;
 use axum::extract::{ConnectInfo, Json, Path, Query, State};
@@ -68,6 +69,8 @@ pub struct View {
     created_at: i64,
     last_used_at: Option<i64>,
     last_used_address: Option<String>,
+    /// Where `last_used_address` is, looked up now.
+    last_used_location: Option<String>,
     expires_at: Option<i64>,
     revoked_at: Option<i64>,
     status: &'static str,
@@ -83,8 +86,12 @@ fn status(revoked_at: Option<i64>, expires_at: Option<i64>, now: i64) -> &'stati
     }
 }
 
-fn view(row: Row, now: i64) -> View {
+fn view(row: Row, now: i64, geoip: &GeoIp) -> View {
     View {
+        last_used_location: row
+            .last_used_address
+            .as_deref()
+            .and_then(|a| geoip.location(a)),
         status: status(row.revoked_at, row.expires_at, now),
         prefix: format!("{PREFIX}{}", row.public_id),
         scope: Scope::parse(&row.scope).map_or("read", Scope::name),
@@ -176,7 +183,10 @@ pub async fn list(
         })
         .collect();
     Ok(Json(Listing {
-        tokens: rows.into_iter().map(|r| view(r, time)).collect(),
+        tokens: rows
+            .into_iter()
+            .map(|r| view(r, time, &app.geoip))
+            .collect(),
         active,
         limits: Limits {
             max_active: MAX_ACTIVE,
@@ -436,6 +446,7 @@ pub async fn create(
             created_at: time,
             last_used_at: None,
             last_used_address: None,
+            last_used_location: None,
             expires_at,
             revoked_at: None,
             status: "active",
@@ -567,7 +578,10 @@ pub async fn admin_list(
     Ok((
         headers,
         Json(AdminListing {
-            tokens: rows.into_iter().map(|r| view(r, time)).collect(),
+            tokens: rows
+                .into_iter()
+                .map(|r| view(r, time, &app.geoip))
+                .collect(),
             allow_no_expiry: db::tokens::allow_no_expiry(&app.store).await?,
             next_cursor,
         }),

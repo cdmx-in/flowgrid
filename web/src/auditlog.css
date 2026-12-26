@@ -176,6 +176,7 @@
 .al-table { table-layout: fixed; }
 .c-time { width: 11.2rem; } .c-actor { width: 13.5rem; } .c-target { width: 11rem; } .c-outcome { width: 6.5rem; } .c-project { width: 14rem; } .c-from { width: 9.5rem; }
 .al-quiet { color: var(--muted); font-size: var(--text-sm); }
+.al-dup { display: none; }
 .al-when { display: grid; gap: var(--space-0); }
 .al-when-abs { color: var(--ink); font-variant-numeric: tabular-nums; }
 .al-when-rel { font-size: var(--text-sm); }
@@ -183,7 +184,7 @@
 .al-who-text { display: grid; min-width: 0; line-height: 1.25; }
 .al-who-name { font-weight: 600; color: var(--bright); }
 .al-who-sub, .al-who-token { font-size: var(--text-xs); }
-.al-action { display: flex; align-items: flex-start; gap: var(--space-3); }
+.al-action { display: flex; align-items: center; gap: var(--space-3); }
 .al-action-text { display: grid; gap: var(--space-0); min-width: 0; line-height: 1.4; }
 .al-sentence { overflow-wrap: anywhere; }
 .al-hint { font-size: var(--text-xs); }
@@ -334,7 +335,7 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-row:hover td, .al-row.is-open td { background: none; }
   .al-row:hover, .al-row.is-open { background: var(--raised); }
   .al-pages { margin-left: 0; width: 100%; }
-  .al-row td > .al-pill, .al-row td > .al-chipbtn, .al-row td > .al-addr { justify-self: start; }
+  .al-row td > .al-pill, .al-row td > .al-chipbtn, .al-row td > .al-from { justify-self: start; }
   /* A card has the height: names are read whole. */
   .al-table .al-who-name, .al-table .al-name { -webkit-line-clamp: none; }
   .al-chip-name { white-space: normal; }
@@ -361,6 +362,7 @@ a.al-ent { color: var(--accent); text-decoration: none; border-bottom: 1px solid
   .al-table .al-row td, .al-table .al-row td:first-child { display: flex; align-items: center; min-width: 0; padding: 0; border: 0; width: auto; }
   .al-table .al-row td::before, .al-row td.c-target, .al-row td.c-project, .al-row td.c-from { display: none; }
   .al-row td.c-action { order: -1; flex-basis: 100%; }
+  .al-row .al-dup { display: inline; }
   .al-table .al-row td > * { min-width: 0; max-width: 100%; }
   .al-row .al-when-abs, .al-row .al-who-sub { display: none; }
   .al-compact .al-row td.c-time .al-when-rel, .al-row .al-when-rel { display: inline; }

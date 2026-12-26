@@ -6,7 +6,7 @@ import { AuditSelect, type SelectOption } from "./auditselect";
 import { DateTimeInput, joinValue, splitValue } from "./fields";
 import { Icon } from "./icons";
 import {
-  CATEGORIES, ERROR_KINDS, VIAS, anyFilter, chips, resultCount, sentenceCase, words,
+  CATEGORIES, ERROR_KINDS, VIAS, anyFilter, chips, partyName, resultCount, sentenceCase, words,
   type FilterKey, type Filters, without,
 } from "./auditlib";
 import { MAX_SPAN, PRESETS, composeLocal, formatRange, splitLocal, validateRange, type Fields } from "./auditTime";
@@ -14,7 +14,7 @@ import { MAX_SPAN, PRESETS, composeLocal, formatRange, splitLocal, validateRange
 export interface Facets {
   actions: { id: string; category: string; tone: string; icon: string; label: string }[];
   categories: string[]; outcomes: string[]; vias: string[]; error_kinds: string[];
-  actors: { kind: string; id: number | null; name: string }[];
+  actors: { kind: string; id: number | null; name: string; display?: string | null }[];
   projects: { id: number; name: string }[];
 }
 
@@ -25,8 +25,8 @@ export interface Features {
 }
 
 export const actorKey = (a: { kind: string; id: number | null }) => (a.id === null ? a.kind : `${a.kind}:${a.id}`);
-const actorText = (a: { kind: string; id: number | null; name: string }) =>
-  a.kind === "system" ? "System" : a.kind === "anonymous" ? "Someone not signed in" : `${a.name || "(no name)"} (${a.kind})`;
+const actorText = (a: Facets["actors"][number]) =>
+  a.kind === "system" ? "System" : a.kind === "anonymous" ? "Someone not signed in" : `${partyName(a) || "(no name)"} (${a.kind})`;
 
 /** What a filter's value is called, for a chip. */
 export function sayFilter(facets: Facets | null, f: Filters) {
@@ -114,7 +114,8 @@ export function Toolbar({ f, set, facets, features, total, capped, extra }: Tool
       category: [only("", "All categories"), ...(facets?.categories ?? CATEGORIES).map((c) => only(c, sentenceCase(c)))],
       action: known([only("", "All actions"), ...(facets?.actions ?? []).map((a) => ({ value: a.id, label: a.label, group: sentenceCase(a.category) }))], f.action, f.action),
       outcome: [only("", "Any outcome"), ...(facets?.outcomes ?? ["success", "denied", "failed"]).map((o) => only(o, sentenceCase(o)))],
-      actor: known([only("", "Anyone"), ...(facets?.actors ?? []).map((a) => only(actorKey(a), actorText(a)))], f.actor, f.actor),
+      // Under a name, the address: it is shown, and the search of the list finds it.
+      actor: known([only("", "Anyone"), ...(facets?.actors ?? []).map((a) => ({ value: actorKey(a), label: actorText(a), description: a.display ? a.name : undefined }))], f.actor, f.actor),
       project: known([only("", "All projects"), ...(facets?.projects ?? []).map((p) => only(String(p.id), p.name))], f.project, `#${f.project}`),
       via: [only("", "Any way"), ...(facets?.vias ?? VIAS).filter((v) => v !== "none").map((v) => only(v, v === "sso" ? "SSO" : words(v)))],
       error: [only("", "Any error"), ...(facets?.error_kinds ?? ERROR_KINDS).map((v) => only(v, words(v)))],

@@ -12,6 +12,7 @@ real OpenSearch 2.19.9, and the Jenkins importer once, read-only, against a real
 section below says "has not been tried", that is still true. Details: [STATUS.md](STATUS.md).
 
 - [Run it](#run-it)
+- [Locations of IP addresses](#locations-of-ip-addresses)
 - [Install a runner](#install-a-runner)
 - [Connect GitHub](#connect-github)
 - [Connect Bitbucket Cloud](#connect-bitbucket-cloud)
@@ -143,6 +144,31 @@ Tests: `cargo test` (needs Docker and access to github.com). `cargo test --bin f
 unit and server tests alone, against fakes of the GitHub and Bitbucket APIs, with no network. Nothing needs a
 database to build. After changing the schema, regenerate the entities:
 `UPDATE_ENTITIES=1 cargo test --bin flowgrid entity_tests` (see [DATABASE.md](DATABASE.md)).
+
+## Locations of IP addresses
+
+Optional. With a MaxMind **GeoLite2-City** database, the audit log, the Activity pages, the session
+lists and a token's last use say where an address is ("Mumbai, India"), under the address. Without
+one, addresses are shown alone.
+
+1. Download `GeoLite2-City.mmdb` yourself with a free MaxMind account, under MaxMind's licence.
+   Flowgrid does not ship it, and it must not be committed to a repository.
+2. Give the server its path: `--geoip-db <file>` or `FLOWGRID_GEOIP_DB`. With `compose.yaml`, put
+   the file in a `geoip` folder next to it (or set `FLOWGRID_GEOIP_DIR` to the folder that has
+   it): the folder is mounted read-only. With `docker run`, add
+   `-v /path/to/folder:/geoip:ro -e FLOWGRID_GEOIP_DB=/geoip/GeoLite2-City.mmdb`. The server runs
+   as uid 65532, so the file must be readable by it (`chmod 644`).
+3. Restart the server. It reads the file once, at start: after a newer download, restart again.
+
+The lookup reads the local file only; no address is sent anywhere. It is made when a page is read:
+nothing is added to the database, the audit log's entries, their hash chain or its exports, so an
+older entry shows what today's database says. A private, loopback or unknown address has no
+location, and neither has any address if the file is missing or cannot be read (the log says so
+once). The whole file is held in memory, about 60 MB: if the server is close to its memory limit,
+raise `FLOWGRID_MEMORY`.
+
+This product includes GeoLite2 data created by MaxMind, available from
+<https://www.maxmind.com>.
 
 ## Install a runner
 
@@ -834,6 +860,8 @@ create the first admin. Change anything with the shell or a `.env` file next to 
 | `FLOWGRID_EXTERNAL_URL` | unset | the https address people open. Set it behind a proxy: the origin check, the runner install script and the Runners page use it |
 | `FLOWGRID_TRUSTED_PROXY` | unset | the address or network of your reverse proxy, **as the server sees it**, comma separated. Without it every session and audit entry records the proxy's address. A proxy on the same host that reaches the published port is usually seen as the Docker bridge's gateway, not `127.0.0.1`: sign in once and use the address shown. See [Run it](#run-it) |
 | `FLOWGRID_METRICS_TOKEN` | unset | a 32-character bearer token that turns `/metrics` on |
+| `FLOWGRID_GEOIP_DIR` | `./geoip` | the folder with your `GeoLite2-City.mmdb`, mounted read-only at `/geoip`. See [Locations of IP addresses](#locations-of-ip-addresses) |
+| `FLOWGRID_GEOIP_DB` | `/geoip/GeoLite2-City.mmdb` | the database inside the container. No file there: no locations, and one warning at start |
 | `FLOWGRID_FORCE_PASSWORD_LOGIN` | unset | `true` offers password sign-in although an admin turned it off: [the way back in](#turning-password-sign-in-off) |
 | `FLOWGRID_ARTIFACT_MAX_MB`, `FLOWGRID_ARTIFACT_PROJECT_MB`, `FLOWGRID_ARTIFACT_STORE_MB`, `FLOWGRID_ARTIFACT_DAYS` | `100`, `2048`, `5120`, `30` | [kept files](#keeping-files) |
 | `FLOWGRID_IMAGE` | `flowgrid:local` | the image to run |

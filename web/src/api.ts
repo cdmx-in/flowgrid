@@ -32,6 +32,8 @@ export interface ProjectRow {
 /** A session, as `/account/sessions` lists your own and `/users/{id}/sessions` a user's. `id` is its public id. */
 export interface SessionInfo {
   id: string; current: boolean; user_agent: string; address: string;
+  /** Where the address is, if the server has a GeoIP database that knows it. */
+  location?: string | null;
   /** The single sign-on provider it was made through; `null` for a password. */
   provider: string | null;
   created_at: number; last_seen_at: number; expires_at: number;

@@ -5,11 +5,12 @@ import { api } from "./api";
 import { Dialog, Drawer } from "./dialog";
 import { Icon } from "./icons";
 import {
-  actionTitle, browserOf, chainState, listDiff, parseStoredDiff, sentenceCase, typedValue, words,
+  actionTitle, browserOf, chainState, listDiff, parseStoredDiff, partyName, sentenceCase, typedValue, words,
   type Change, type LogRow,
 } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
 import { Badge, Pill, Sentence, Who, copyText, moveTo } from "./logbits";
+import { Where } from "./ui";
 
 export interface Chain { status: string; verified_id: number; broken_id: number | null }
 
@@ -164,12 +165,13 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
         <SecTitle id="al-s-who" icon="user">Who</SecTitle>
         <div className={kind === "audit" ? "al-who-big only-name" : "al-who-big"}><Who row={row} me={me} /></div>
         <dl className="al-facts">
+          {a.kind === "user" && a.display && <Fact label="Email"><span className="wrap">{a.name}</span></Fact>}
           {(a.kind === "user" || a.kind === "runner") && (!a.exists || (a.current && a.current !== a.name)) && a.id !== null && (
             <Fact label="Account now">{a.exists ? <>called {a.current}</> : <span className="al-deleted">deleted</span>}</Fact>
           )}
           {kind === "audit" && a.kind === "user" && <Fact label="Role at the time">{a.is_admin ? <span className="al-role">Instance admin</span> : a.role ? <span className="al-role">{sentenceCase(a.role)}</span> : <span className="muted">Not recorded</span>}</Fact>}
           {kind === "audit" && <Fact label="Signed in by">{a.via && a.via !== "none" ? words(a.via) : <span className="muted">Not signed in</span>}{a.credential_id !== null ? <span className="muted"> · credential {a.credential_id}</span> : null}</Fact>}
-          {row.client_address && <Fact label="Address"><code>{row.client_address}</code></Fact>}
+          {row.client_address && <Fact label="Address"><code>{row.client_address}</code><Where at={row.location} /></Fact>}
           {kind === "audit" && row.client_address && <Fact label="Browser">{agent || row.user_agent ? <span className="wrap">{agent || row.user_agent}</span> : <span className="muted">Not sent</span>}</Fact>}
           {a.kind === "user" && a.id !== null && see(`actor=user:${a.id}`) && <Fact label="Everything they did">{see(`actor=user:${a.id}`)}</Fact>}
         </dl>
@@ -192,7 +194,8 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
         <SecTitle id="al-s-to" icon="folder">To what</SecTitle>
         {target || row.project ? (
           <dl className="al-facts">
-            {target && <Fact label="Target">{words(target.kind)} <strong className="wrap">{target.name || `#${target.id ?? "?"}`}</strong>
+            {target && <Fact label="Target">{words(target.kind)} <strong className="wrap">{partyName(target) || `#${target.id ?? "?"}`}</strong>
+              {target.display ? <span className="muted wrap"> {target.name}</span> : null}
               {target.current && target.current !== target.name ? <span className="muted"> now called {target.current}</span> : null}
               {!target.exists ? <span className="al-deleted">deleted</span> : null}
               {targetLink?.type === "entity" && targetLink.link ? <> <a href={targetLink.link}>Open <Icon name="external" /></a></> : null}

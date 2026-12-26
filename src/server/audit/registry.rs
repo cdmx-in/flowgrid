@@ -1823,6 +1823,8 @@ pub struct Party {
     pub exists: bool,
     /// What it is called now, if that is not what it was called then.
     pub current: Option<String>,
+    /// The name the account has given itself, if it has one. A user's only.
+    pub display: Option<String>,
 }
 
 impl Party {
@@ -1836,6 +1838,7 @@ impl Party {
             name: name.to_owned(),
             exists: true,
             current: None,
+            display: None,
         }
     }
 }
@@ -1869,6 +1872,8 @@ pub enum Part {
         link: Option<String>,
         exists: bool,
         current: Option<String>,
+        /// What is shown in place of `label`, which stays the address the log recorded.
+        display: Option<String>,
     },
     Value {
         kind: &'static str,
@@ -1912,6 +1917,7 @@ fn entity(p: &Party, admin: bool, fallback: &str) -> Part {
         link: link(p.kind, p.id, p.exists, admin),
         exists: p.exists,
         current: p.current.clone(),
+        display: p.display.clone(),
     }
 }
 
@@ -2001,6 +2007,7 @@ fn actor_part(actor: Option<&Party>, admin: bool) -> Part {
             link: None,
             exists: true,
             current: None,
+            display: None,
         },
         "anonymous" => Part::Entity {
             kind: "anonymous",
@@ -2009,6 +2016,7 @@ fn actor_part(actor: Option<&Party>, admin: bool) -> Part {
             link: None,
             exists: true,
             current: None,
+            display: None,
         },
         // A runner does things in a sentence, so it says what it is.
         "runner" => match entity(a, admin, "A runner") {
@@ -2019,6 +2027,7 @@ fn actor_part(actor: Option<&Party>, admin: bool) -> Part {
                 link: link(a.kind, a.id, a.exists, admin),
                 exists: a.exists,
                 current: a.current.clone(),
+                display: None,
             },
             other => other,
         },
@@ -2110,7 +2119,7 @@ pub fn plain(parts: &[Part]) -> String {
         .iter()
         .map(|p| match p {
             Part::Text { text } | Part::Value { text, .. } => text.as_str(),
-            Part::Entity { label, .. } => label.as_str(),
+            Part::Entity { label, display, .. } => display.as_ref().unwrap_or(label).as_str(),
         })
         .collect()
 }

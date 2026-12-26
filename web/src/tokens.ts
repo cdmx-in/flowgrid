@@ -12,7 +12,7 @@ export interface ProjectRef { id: number; name: string }
 export interface TokenRow {
   id: number; user_id: number; owner: string; public_id: string; prefix: string; name: string;
   scope: Scope; all_projects: boolean; projects: ProjectRef[]; created_at: number;
-  last_used_at: number | null; last_used_address: string | null;
+  last_used_at: number | null; last_used_address: string | null; last_used_location?: string | null;
   expires_at: number | null; revoked_at: number | null; status: "active" | "expired" | "revoked";
 }
 export interface Limits {

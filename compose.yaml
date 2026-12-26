@@ -32,10 +32,15 @@ services:
       FLOWGRID_ARTIFACT_PROJECT_MB:
       FLOWGRID_ARTIFACT_STORE_MB:
       FLOWGRID_ARTIFACT_DAYS:
+      # Where IP addresses are, shown under them: your own GeoLite2-City.mmdb, never part of this
+      # repository (docs/GETTING_STARTED.md). No file: no locations.
+      FLOWGRID_GEOIP_DB: ${FLOWGRID_GEOIP_DB:-/geoip/GeoLite2-City.mmdb}
     volumes:
       # Database, logs and master.key. Back up the whole volume: without master.key the stored
       # secrets cannot be read.
       - flowgrid-data:/data
+      # A folder, not the file: a missing file would otherwise be made as a folder of its name.
+      - ${FLOWGRID_GEOIP_DIR:-./geoip}:/geoip:ro
 
     # Limits. Argon2 login hashing is the largest user of memory (about 20 MiB each, 4 at once).
     cpus: ${FLOWGRID_CPUS:-1.0}
