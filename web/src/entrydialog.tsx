@@ -99,19 +99,17 @@ export function EntryDialog(p: DialogProps) {
           {row && (
             <>
               <Facts row={row} me={p.me} base={p.base} views={p.views} now={now} kind={p.kind} />
-              {p.kind === "audit" && (
+              {audit && (audit.changes.length > 0 || row.changes_omitted) ? (
                 <section className="al-wide sec-changes" aria-labelledby="al-s-changes">
                   <SecTitle id="al-s-changes" icon="file_code">What changed</SecTitle>
-                  {!audit ? <span className="al-bar" /> : audit.changes.length === 0 ? (
-                    <p className="muted">No field changes were recorded for this action.{row.changes_omitted ? "" : ""}</p>
-                  ) : <ChangesTable changes={audit.changes} />}
+                  {audit.changes.length > 0 && <ChangesTable changes={audit.changes} />}
                   {row.changes_omitted ? <p className="muted">{row.changes_omitted} more {row.changes_omitted === 1 ? "change was" : "changes were"} not recorded: an entry keeps at most 32.</p> : null}
                 </section>
-              )}
+              ) : null}
               {p.kind === "audit" && audit && (
                 <section className="al-wide sec-integrity" aria-labelledby="al-s-integrity">
                   <SecTitle id="al-s-integrity" icon="shield_check">Integrity</SecTitle>
-                  <Integrity row={row} audit={audit} chain={p.chain} copy={copy} />
+                  <Integrity row={row} audit={audit} chain={p.chain} />
                 </section>
               )}
               <section className="al-wide sec-request" aria-labelledby="al-s-request">
@@ -164,15 +162,15 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
     <>
       <section className="sec-who" aria-labelledby="al-s-who">
         <SecTitle id="al-s-who" icon="user">Who</SecTitle>
-        <div className="al-who-big"><Who row={row} me={me} /></div>
+        <div className={kind === "audit" ? "al-who-big only-name" : "al-who-big"}><Who row={row} me={me} /></div>
         <dl className="al-facts">
           {(a.kind === "user" || a.kind === "runner") && (!a.exists || (a.current && a.current !== a.name)) && a.id !== null && (
             <Fact label="Account now">{a.exists ? <>called {a.current}</> : <span className="al-deleted">deleted</span>}</Fact>
           )}
-          {kind === "audit" && a.kind === "user" && <Fact label="Role at the time">{a.role ? <span className="al-role">{sentenceCase(a.role)}</span> : <span className="muted">Not recorded</span>}{a.is_admin ? <span className="muted"> · instance admin</span> : null}</Fact>}
+          {kind === "audit" && a.kind === "user" && <Fact label="Role at the time">{a.is_admin ? <span className="al-role">Instance admin</span> : a.role ? <span className="al-role">{sentenceCase(a.role)}</span> : <span className="muted">Not recorded</span>}</Fact>}
           {kind === "audit" && <Fact label="Signed in by">{a.via && a.via !== "none" ? words(a.via) : <span className="muted">Not signed in</span>}{a.credential_id !== null ? <span className="muted"> · credential {a.credential_id}</span> : null}</Fact>}
-          <Fact label="Address">{row.client_address ? <code>{row.client_address}</code> : <span className="muted">Kept only for sign-ins and refusals</span>}</Fact>
-          {kind === "audit" && row.client_address && <Fact label="Browser">{agent ? <span className="al-moment"><strong>{agent}</strong><span className="muted wrap">{row.user_agent}</span></span> : <span className="muted">Not sent</span>}</Fact>}
+          {row.client_address && <Fact label="Address"><code>{row.client_address}</code></Fact>}
+          {kind === "audit" && row.client_address && <Fact label="Browser">{agent || row.user_agent ? <span className="wrap">{agent || row.user_agent}</span> : <span className="muted">Not sent</span>}</Fact>}
           {a.kind === "user" && a.id !== null && see(`actor=user:${a.id}`) && <Fact label="Everything they did">{see(`actor=user:${a.id}`)}</Fact>}
         </dl>
       </section>
@@ -182,7 +180,7 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
         <dl className="al-facts">
           <Fact label="Action"><strong>{actionTitle(row.action)}</strong> <code>{row.action}</code>{!row.known && <span className="muted"> · not in this version's list of actions</span>}</Fact>
           <Fact label="Category">{sentenceCase(row.category)}</Fact>
-          {row.outcome && <Fact label="Outcome"><Pill outcome={row.outcome} />{row.error_kind ? <span className="muted"> · {words(row.error_kind)}</span> : null}</Fact>}
+          {row.error_kind && <Fact label="Error">{words(row.error_kind)}</Fact>}
           {row.note && <Fact label="Note"><span className="wrap">{row.note}</span></Fact>}
           {row.value && kind === "events" && <Fact label="Detail"><span className="wrap">{row.value}</span></Fact>}
           {row.duration_secs !== undefined && row.duration_secs !== null && <Fact label="Took">{typedValue("duration", String(row.duration_secs)).text}</Fact>}
@@ -220,7 +218,7 @@ function Facts({ row, me, base, views, now, kind }: { row: LogRow; me: number; b
   );
 }
 
-function Integrity({ row, audit, chain, copy }: { row: LogRow; audit: AuditDetail; chain: Chain | null; copy: (text: string, what: string) => void }) {
+function Integrity({ row, audit, chain }: { row: LogRow; audit: AuditDetail; chain: Chain | null }) {
   const s = chainState(row, chain);
   const icon = s.state === "verified" ? "shield_check" : s.state === "broken" ? "shield_alert" : "shield";
   const tone = s.state === "verified" ? "success" : s.state === "broken" ? "danger" : "neutral";
@@ -230,7 +228,6 @@ function Integrity({ row, audit, chain, copy }: { row: LogRow; audit: AuditDetai
       <dl className="al-facts">
         <Fact label="Entry hash">{audit.entry_hash ? <code className="al-hash">{audit.entry_hash}</code> : <span className="muted">None</span>}</Fact>
         <Fact label="Previous hash">{audit.prev_hash ? <code className="al-hash">{audit.prev_hash}</code> : <span className="muted">None: this is where the chain starts</span>}</Fact>
-        <Fact label="Entry number">{row.id.toLocaleString("en-US")} <button type="button" className="al-link" onClick={() => copy(String(row.id), "Entry id")}>Copy id</button></Fact>
       </dl>
     </>
   );
