@@ -9,7 +9,6 @@ import { useRemember } from "./entities";
 import { Chip, EntityHeader, Fact, FactCard, FactGrid, FactList, Meta, ROLE_ICON, ROLE_TONE, When } from "./entity-ui";
 import { Icon } from "./icons";
 import type { MenuEntry } from "./menu";
-import { asRole, summary } from "./roles";
 import { buildQuery, parseQuery } from "./routes";
 import { Select } from "./select";
 import { Avatar } from "./shell";
@@ -399,7 +398,6 @@ export function UserPage({ me, id }: { me: Me; id: string }) {
                 {user.access.map((a) => (
                   <FactCard key={a.project_id} icon="folder" tone={ROLE_TONE[a.role]} title={<EntityLink type="project" id={a.project_id}>{a.project}</EntityLink>}>
                     <FactList><Fact label="Role"><Chip tone={ROLE_TONE[a.role]} icon={ROLE_ICON[a.role]}>{sentence(a.role)}</Chip></Fact></FactList>
-                    <p className="ent-note">{summary[asRole(a.role)]}</p>
                   </FactCard>
                 ))}
               </FactGrid>

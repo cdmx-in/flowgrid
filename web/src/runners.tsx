@@ -196,16 +196,12 @@ export function RunnerPage({ id }: { id: string }) {
             <Usage used={runner.in_use} of={runner.capacity} label="Slots in use" tone="warn" />
             <div className="ent-bar-text"><span>In use</span><span>{runner.in_use} of {runner.capacity}</span></div>
           </div>
-          <FactList>
-            <Fact label="Capacity">{`${runner.capacity} ${runner.capacity === 1 ? "slot" : "slots"}`}</Fact>
-            <Fact label="Free" none="All slots are in use">{runner.capacity > runner.in_use ? `${runner.capacity - runner.in_use} ${runner.capacity - runner.in_use === 1 ? "slot" : "slots"}` : null}</Fact>
-          </FactList>
         </FactCard>}
         <FactCard icon="folder" tone="accent" title="Scope">
           <FactList>
             <Fact label="Takes">{POOL[runner.pool]}</Fact>
             <Fact label="Projects" none="None: it takes no runs">{!runner.restricted ? "Every project" : runner.projects.length === 0 ? null : named.length ? <ul className="ent-list">{named.map((p) => <li key={p.id}><EntityLink type="project" id={p.id}>{p.name}</EntityLink></li>)}</ul> : `${runner.projects.length} ${runner.projects.length === 1 ? "project" : "projects"}`}</Fact>
-            <Fact label="Labels" none="Takes runs with any label">{runner.labels ? labels(runner).map((l) => <Chip key={l} icon="tag" className={labelClass(l)}>{l}</Chip>) : null}</Fact>
+            {runner.labels && <Fact label="Labels">{labels(runner).map((l) => <Chip key={l} icon="tag" className={labelClass(l)}>{l}</Chip>)}</Fact>}
           </FactList>
         </FactCard>
       </FactGrid>

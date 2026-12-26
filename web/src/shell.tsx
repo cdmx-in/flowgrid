@@ -137,7 +137,7 @@ function UserMenu({ me, portal, onLogout }: { me: Me; portal: Portal; onLogout: 
         title={fullName(me)} aria-label={`${displayName(me)} ${roleLabel(me)} account menu`} aria-controls={open ? "user-menu-list" : undefined} onKeyDown={onButton}
         onClick={() => { start.current = "first"; setOpen(!open); }}>
         <Avatar user={me} />
-        <span className="user-name">{displayName(me)}</span>
+        <span className="user-name" title={displayName(me)}>{displayName(me)}</span>
         <span className="badge">{roleLabel(me)}</span>
       </button>
       {open && (
