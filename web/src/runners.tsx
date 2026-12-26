@@ -108,7 +108,7 @@ export function Runners() {
       render: (r) => POOL[r.pool] },
     { id: "labels", header: "Labels", card: "line", accessor: labels, searchable: true, priority: 2, grow: true,
       filter: { type: "multi", label: "Label", options: labelSet.map((l) => ({ value: l, label: l, dot: labelClass(l) })) },
-      render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : <span className="muted">Any</span> },
+      render: (r) => r.labels ? <span className="chips">{labels(r).map((l) => <span key={l} className={`tag ${labelClass(l)}`}>{l}</span>)}</span> : null },
     { id: "capacity", header: "In use", accessor: (r) => r.in_use, sortable: true, align: "end", priority: 2, render: (r) => `${r.in_use} of ${r.capacity}` },
     { id: "protocol", header: "Protocol", accessor: (r) => r.protocol, sortable: true, align: "end", priority: 3, defaultHidden: true },
     { id: "seen", header: "Last seen", accessor: (r) => r.last_seen, sortable: true, priority: 3, render: (r) => (r.last_seen ? <Time at={r.last_seen} relative /> : <span className="muted">Never</span>) },
