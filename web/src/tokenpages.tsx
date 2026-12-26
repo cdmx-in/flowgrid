@@ -354,7 +354,9 @@ function AllTokens({ owner, status, text, users }: { owner: string; status: stri
   return (
     <>
       <Alert>{action.error}</Alert>
-      {all.length === 0 ? <Empty title="No tokens match">Change the filters, or nobody has made a token yet.</Empty> : (
+      {all.length === 0 ? (owner || status || text
+        ? <Empty title="No tokens match">Change the filters.</Empty>
+        : <Empty title="No tokens yet">Nobody has made one.</Empty>) : (
         <ul className="tk-list">
           {all.map((t) => (
             <TokenCard key={t.id} t={t} now={now} admin busy={action.busy} onRevoke={() => action.run(async () => {
@@ -416,9 +418,7 @@ export function AdminTokens({ me }: { me: Me }) {
       <form className="tk-filters" role="search" aria-label="Filter tokens" onSubmit={(e) => e.preventDefault()}>
         <FilterSelect label="Owner" allLabel="Everyone" value={owner} onChange={setOwner} options={users.data.map((u) => ({ value: u.email, label: u.email }))} />
         <FilterSelect label="Status" allLabel="Any status" value={status} onChange={setStatus} options={statuses.filter(([value]) => value).map(([value, label]) => ({ value, label }))} />
-        <label>Search
-          <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Name, owner or id" />
-        </label>
+        <input type="search" aria-label="Search tokens" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search name, owner or id" />
       </form>
       <AllTokens key={`${owner}|${status}`} owner={owner} status={status} text={text} users={users.data} />
     </>

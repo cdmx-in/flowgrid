@@ -59,7 +59,8 @@ test("ConfirmDialog: a danger button, and a name to type", () => {
   assert.match(html, /Cancel/);
   assert.doesNotMatch(html, /<input/);
   html = draw(h(ConfirmDialog, { open: true, onClose() {}, onConfirm() {}, title: "Revoke", requireText: "builder-1", confirm: "Revoke", tone: "danger" }, "x"));
-  assert.match(html, /Type <strong>builder-1<\/strong> to confirm/);
+  // One span: a label is a grid, so loose words and the name would each get a line.
+  assert.match(html, /<span>Type <strong>builder-1<\/strong> to confirm<\/span>/);
   assert.match(html, /<input data-autofocus/);
   // Nothing typed yet: the button waits.
   assert.match(html, /class="danger solid" disabled=""/);
@@ -312,4 +313,23 @@ test("ScopeDialog: says who shares what, and a limited runner that would serve m
   assert.ok(!widens(runner, true, [2]));
   assert.ok(!widens(runner, true, []));
   assert.ok(!widens({ restricted: false, projects: [] }, true, [2]));
+});
+
+test("on a phone the filters are behind one button, which counts what is set", () => {
+  shim("?f.role=admin");
+  const html = draw(table()).replace(/<!-- -->/g, "");
+  assert.match(html, /class="dt-toggle" aria-expanded="false">.*?Filters \(1\)<\/button><div class="dt-controls shut">/);
+  // A table with nothing to filter keeps its tools in sight.
+  shim("");
+  assert.doesNotMatch(draw(table({ columns: [columns[0]] })), /dt-toggle|shut/);
+});
+
+test("the audit toolbar keeps the rare filters behind More filters until one is set", () => {
+  const { Toolbar, EMPTY } = components;
+  const features = { facets: true, actor: true, via: true, errorKind: true, action: true, project: true, outcome: true, from: true, views: true };
+  const bar = (f) => draw(h(Toolbar, { f: { ...EMPTY, ...f }, set() {}, facets: null, features, total: 3, capped: false })).replace(/<!-- -->/g, "");
+  assert.match(bar({}), /class="al-more" aria-expanded="false"/);
+  assert.doesNotMatch(bar({}), /Signed in by|>Error/);
+  assert.match(bar({ via: "sso" }), /Signed in by/);
+  assert.match(bar({ via: "sso" }), /Filters \(1\)/);
 });

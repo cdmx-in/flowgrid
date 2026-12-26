@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { insertion, lineRange, takers } from "../src/editor.ts";
 
@@ -21,4 +22,11 @@ test("takers", () => {
   assert.equal(takers(all, "", 0), 1);
   assert.equal(takers(all, "GPU", 3), 2);
   assert.equal(takers(all, "arm", 3), 0);
+});
+
+// The wizard's effects need a browser, so its source is read: a check that fails must end the spinner.
+test("a pipeline check that fails is said", () => {
+  const wizard = readFileSync(new URL("../src/wizard.tsx", import.meta.url), "utf8");
+  assert.match(wizard, /\(e: Error\) => \{ if \(!stale\) setUnread\(e\.message\)/);
+  assert.match(wizard, /The pipeline could not be checked: \{unread\}/);
 });

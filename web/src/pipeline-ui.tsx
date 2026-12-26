@@ -3,6 +3,7 @@
 import { type FormEvent, Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "./api";
+import { sentence } from "./art";
 import { failureChip, type Input, ON_FAILURE, type Stage, STAGES, type StepType, TYPES, typeOf } from "./catalog";
 import { CodeBlock, CodeEditor, type Marks } from "./code";
 import { ConfirmDialog, Dialog } from "./dialog";
@@ -28,6 +29,9 @@ export function StepMark({ name, uses }: { name: string; uses: string }) {
   const type = typeOf(uses);
   return <span className={`ent-ico ent-t-${type ? STAGE_TONES[type.stage] : "accent"}`} aria-hidden="true"><Icon name={type?.icon ?? stepIcon(name)} /></span>;
 }
+
+/** A message of the server, starting with a capital. One that starts with a name from the file or a script keeps it: case matters there. */
+const prose = (message: string) => (/^[a-z]+ (?!is (read|set) )/.test(message) ? sentence(message) : message);
 
 /** What is wrong with a field, under it. Drawn only once the browser holds the field to be wrong (pipeline.css). */
 export const Wrong = ({ children }: { children: string }) => <small className="pw-wrong" aria-hidden="true"><Icon name="x_circle" />{children}</small>;
@@ -73,7 +77,7 @@ const FormerSteps = ({ text }: { text: string }) => (
 export const fileMarks = (issues: Issue[]): Marks => {
   const marks: Marks = new Map();
   // Errors come first in the list, so the first mark of a line is the one that stays.
-  for (const i of issues) if (i.line && !marks.has(i.line)) marks.set(i.line, { kind: i.kind, text: i.message });
+  for (const i of issues) if (i.line && !marks.has(i.line)) marks.set(i.line, { kind: i.kind, text: prose(i.message) });
   return marks;
 };
 
@@ -86,36 +90,40 @@ function Note({ issue, id }: { issue: Issue; id?: string }) {
   return (
     <p className={`pl-note ${issue.kind}`} id={id}>
       <Icon name={issue.kind === "error" ? "x_circle" : "alert_triangle"} />
-      <span><b className="sr">{issue.kind}: </b>{issue.message}</span>
+      <span><b className="sr">{issue.kind}: </b>{prose(issue.message)}</span>
     </p>
   );
 }
 
-/** The problems of the whole pipeline: the count, and each one, which goes to its step and field. */
-export function Problems({ steps, issues, onPick }: { steps: number; issues: Issue[]; onPick: (issue: Issue) => void }) {
+/**
+ * The problems of the whole pipeline: the count, and each one, which goes to its step and field. `below`: the steps are
+ * drawn under it, each with its own, so only those that belong to no drawn step are listed.
+ */
+export function Problems({ steps, issues, onPick, below }: { steps: number; issues: Issue[]; onPick: (issue: Issue) => void; below?: boolean }) {
   const [all, setAll] = useState(false);
-  const few = issues.length <= 6;
+  const listed = below ? issues.filter((i) => i.step === null || i.step >= steps) : issues;
+  const few = listed.length <= 6;
   return (
     <div className={issues.length ? "pl-problems" : "pl-problems fine"}>
       <p className="pl-count" role="status" aria-live="polite">
         <Icon name={issues.some((i) => i.kind === "error") ? "x_circle" : issues.length ? "alert_triangle" : "check_circle"} />{summary(steps, issues)}
       </p>
-      {issues.length > 0 && (
+      {listed.length > 0 && (
         <ul>
-          {(all || few ? issues : issues.slice(0, 5)).map((issue, n) => (
+          {(all || few ? listed : listed.slice(0, 5)).map((issue, n) => (
             <li key={n}>
               <button type="button" className={`pl-problem ${issue.kind}`} onClick={() => onPick(issue)}>
                 <Icon name={issue.kind === "error" ? "x_circle" : "alert_triangle"} />
                 <span>
                   <b>{issue.step !== null ? `Step ${issue.step + 1}` : issue.line ? `Line ${issue.line}` : "Pipeline"}<span className="sr">, {issue.kind}</span></b>{" "}
-                  {issue.message}
+                  {prose(issue.message)}
                 </span>
               </button>
             </li>
           ))}
         </ul>
       )}
-      {!few && <button type="button" className="pl-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${issues.length - 5} more`}</button>}
+      {!few && <button type="button" className="pl-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${listed.length - 5} more`}</button>}
     </div>
   );
 }
@@ -234,7 +242,7 @@ export function ProjectPipeline({ p }: { p: Project }) {
         {steppable && <ViewSwitch view={view} onView={setView} />}
         {may && <Link to={`/projects/${p.id}/edit?step=1`} className="btn"><Icon name="pencil" />Edit pipeline</Link>}
       </div>
-      {check && <Problems steps={steps.length} issues={issues} onPick={(issue) => {
+      {check && <Problems steps={steps.length} issues={issues} below={shown === "steps"} onPick={(issue) => {
         if (issue.step === null || !steppable) return setView("yaml");
         setView("steps");
         fold(issue.step, false);

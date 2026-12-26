@@ -56,6 +56,8 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
   const [checked, setChecked] = useState<{ source: string; result: Checked }>();
   const [form, setForm] = useState<Form | null>(null);
   const [view, setView] = useState<"steps" | "yaml">("steps");
+  /** Why the server did not check the pipeline, when it did not. */
+  const [unread, setUnread] = useState("");
   const [target, setTarget] = useState<Target | undefined>(wanted ? { step: wanted - 1, field: null, n: 1 } : undefined);
   /** The last form that the server read as it was meant: what "Undo" goes back to. */
   const good = useRef<Form | null>(null);
@@ -85,7 +87,8 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
     if (!canScript) return;
     let stale = false;
     const source = now.pipeline;
-    const timer = setTimeout(() => check(source).then((result) => { if (!stale) read(source, result); }, () => {}), 300);
+    setUnread("");
+    const timer = setTimeout(() => check(source).then((result) => { if (!stale) read(source, result); }, (e: Error) => { if (!stale) setUnread(e.message); }), 300);
     return () => { stale = true; clearTimeout(timer); };
   }, [now.pipeline]);
   useEffect(() => guardLeaving(dirty), [dirty]);
@@ -235,6 +238,12 @@ function Steps({ me, p }: { me: Me; p?: Project }) {
                   <Icon name="alert_triangle" />
                   <span>These steps cannot be shown as forms: {fresh.problem?.message ?? "they are written in a form that only the YAML view changes"}. Use the YAML view.</span>
                   <button type="button" onClick={() => setView("yaml")}>Open the YAML view</button>
+                </div>
+              ) : unread ? (
+                <div className="pw-say warn" role="alert">
+                  <Icon name="alert_triangle" />
+                  <span>The pipeline could not be checked: {unread}. The YAML view still shows it.</span>
+                  <button type="button" disabled={action.busy} onClick={() => action.run(verify)}>Try again</button>
                 </div>
               ) : <Loading error="" />}
             </div>

@@ -159,7 +159,6 @@ legend { padding: 0 var(--space-2); font-weight: 600; }
 .brand { flex: 1; min-width: 0; overflow: hidden; min-height: var(--tap); color: var(--bright); text-decoration: none; white-space: nowrap; }
 .brand small { display: block; font-size: var(--text-xs); font-weight: 400; color: var(--muted); }
 .logo { border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
-.portal-chip { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); font: 600 var(--text-xs)/1.6 var(--sans); }
 .side nav { display: grid; gap: var(--space-0); min-width: 0; }
 .side nav.switch { display: flex; gap: var(--space-1); padding: var(--space-1); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-md); }
 .side nav.switch a { flex: 1; justify-content: center; min-height: 2rem; padding: 0 var(--space-2); font-size: var(--text-sm); }
@@ -255,6 +254,7 @@ main { display: block; min-width: 0; max-width: 92rem; margin-inline: auto; padd
 .meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); align-items: center; color: var(--muted); font-size: var(--text-md); line-height: 1.4; }
 .meta > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .meta a { display: inline-flex; align-items: center; min-height: var(--tap); }
+.meta .ent-rel { margin-left: var(--space-2); }
 .message { font-size: var(--text-lg); max-width: 70ch; overflow-wrap: anywhere; }
 /* Messages: a tinted box with its mark at the side. The mark is drawn, not fetched, and takes no part in the box's own layout. */
 .notice, .alert { position: relative; padding: var(--space-3) var(--space-4) var(--space-3) var(--space-7); border-radius: var(--radius-md); background: var(--raised); border: 1px solid var(--line); line-height: 1.5; overflow-wrap: anywhere; }
@@ -280,6 +280,9 @@ main { display: block; min-width: 0; max-width: 92rem; margin-inline: auto; padd
   color: var(--ink); text-decoration: none; position: relative; overflow: hidden; overflow-wrap: anywhere; font-size: var(--text-md); line-height: 1.45;
 }
 .row > * { min-width: 0; }
+/* "Run 12" is short: no room for a name's column beside it. */
+.row.run { grid-template-columns: 5.5rem minmax(0, 1fr) auto; }
+.row.run .ent-chip { vertical-align: middle; margin-right: var(--space-1); }
 .row strong { font-weight: 600; color: var(--bright); }
 a.row { transition: border-color var(--ease), background-color var(--ease), box-shadow var(--ease); }
 a.row:hover, a.row:focus-visible { border-color: var(--line-strong); background: var(--raised); box-shadow: var(--shadow-2); }
@@ -458,8 +461,8 @@ summary::-webkit-details-marker { display: none; }
   .crumbs li { display: none; }
   .crumbs li:nth-last-child(-n + 2) { display: flex; }
   .crumbs li:nth-last-child(2)::before { display: none; }
-  .crumbs li > * { max-width: 8rem; }
-  .row, .runner, .repo { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
+  .crumbs li > * { max-width: 100%; }
+  .row, .row.run, .runner, .repo { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
   .row > .sub, .row > .clip { grid-column: 1 / -1; grid-row: 2; }
   .runner .actions { grid-column: 1 / -1; justify-content: start; }
   .repo input { grid-column: 1 / -1; grid-row: 2; }
@@ -667,7 +670,7 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt-none, .dt-wrap > .skeleton { padding: var(--space-3); }
 .dt-search { border-color: transparent; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .dt-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.dt-tools button, .dt-pager button { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; }
+.dt-tools button, .dt-pager button, .dt-toggle { --bg: color-mix(in srgb, var(--ink) 7%, transparent); --bd: transparent; --bd-hover: transparent; }
 .dt-tools button[aria-pressed="true"] { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
 .dt-pages .select[data-active] .select-trigger, .dt-pages .select .select-trigger { --fg: var(--ink); }
 .dt-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
@@ -679,6 +682,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 .dt-tools { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: auto; align-items: center; }
 .dt-sortbar { display: none; align-items: center; gap: var(--space-2); width: 100%; }
 .dt-controls { display: contents; }
+.dt-toggle { display: none; }
+.dt-toggle[aria-expanded="true"] { --bg: color-mix(in srgb, var(--accent) 16%, transparent); --fg: var(--accent); }
 .dt-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 1.5rem; }
 .dt-meta p { margin: 0; }
 .dt-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius-md); }
@@ -756,6 +761,11 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
 @media (max-width: 45rem) {
   /* The search, then everything else, wrapping: nothing is off the side of a phone. */
   .dt-search { flex-basis: 100%; max-width: none; }
+  /* The search and "Filters" on one line; the filters, sorting and the rest when asked for. */
+  .dt-search:has(+ .dt-toggle) { flex: 1 1 0; min-width: 0; }
+  .dt-toggle { display: inline-flex; }
+  .dt-controls.shut { display: none; }
+  .dt-filters { flex-basis: 100%; }
   .dt-sortbar { display: flex; width: auto; }
   .dt-tools { margin-left: 0; }
   .dt, .dt tbody, .dt tr, .dt td { display: block; }
@@ -776,6 +786,8 @@ fieldset.datetime legend { flex: 1 0 100%; padding: 0; margin-bottom: var(--spac
   .dt td.card-line { order: 2; flex-basis: 100%; flex-wrap: nowrap; }
   /* Contained, so that a long address is cut at the card's edge instead of widening the card. */
   .dt td.card-line .one-line { contain: inline-size; width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* A tag and an address: the pair takes the line, or the contained address is left with no width at all. */
+  .dt td.card-line .source { flex: 1; }
   .dt td.card-lead::before, .dt td.card-badge::before, .dt td.card-line::before, .dt td.card-bare::before { display: none; }
   .dt td.end, .dt td.center { margin-left: 0; text-align: left; }
   /* What is first to go from a narrow table is not on a card (the row's own page has it), unless it has a line there. */
@@ -880,7 +892,7 @@ section:has(> .tiles) { container-type: inline-size; }
 .tile-bad dd { color: var(--bad); }
 
 /* A project's card and its history strip */
-.pcard { display: grid; gap: var(--space-2); align-content: start; }
+.pcard { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); align-content: start; }
 .pcard p { margin: 0; }
 .pcard h3 { margin: 0; min-width: 0; }
 .pcard h3 a { color: var(--bright); text-decoration-color: var(--line-strong); }
@@ -890,6 +902,8 @@ section:has(> .tiles) { container-type: inline-size; }
 .urow .ent-chip { vertical-align: middle; }
 .pcard-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); }
 .pcard-foot .alert { margin: 0; }
+/* Never run: "No runs yet" at the start of the line, Run now at its end. */
+.pcard-idle { justify-content: space-between; }
 .strip { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-1); margin: var(--space-0) 0 0; padding: 0; }
 .mark {
   display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: var(--radius-sm);
@@ -897,7 +911,6 @@ section:has(> .tiles) { container-type: inline-size; }
   border: 1px solid color-mix(in srgb, var(--state, var(--muted)) 55%, transparent);
 }
 .mark svg { width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-.strip-none { font-size: var(--text-md); }
 .u-phone { display: none; }
 /* On a phone a project's card is three or four short lines, with Run now beside them, and there are only so many:
    the list page has them all. */
@@ -907,7 +920,7 @@ section:has(> .tiles) { container-type: inline-size; }
   .pcard > .pcard-state { grid-column: 1; grid-row: 3; }
   .pcard > .strip { grid-column: 1; grid-row: 4; }
   .pcard > .pcard-foot { grid-column: 2; grid-row: 3 / 5; align-self: center; margin: 0; }
-  .pcard > .strip-none { display: none; }
+  .pcard > .pcard-idle { grid-column: 1 / -1; grid-row: auto; }
   .cards { gap: var(--space-2); }
   .cards > :nth-child(n + 9) { display: none; }
   .u-phone { display: block; }
@@ -1013,7 +1026,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-fresh { min-height: 0; }
 .jb-new { margin: 0 0 var(--space-3); border-radius: var(--radius-md); box-shadow: var(--shadow-1); }
 
-/* The list: one panel for a day, a line between runs. */
+/* The list: one panel, a line between runs. */
 .jb-h { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0 var(--space-2); font-size: var(--text-md); }
 .jb-n { color: var(--muted); border: 1px solid var(--edge); border-radius: var(--radius-sm); padding: 0 var(--space-2); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .jb-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); overflow: clip; }
@@ -1035,6 +1048,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 .jb-note.t-bad { color: var(--bad); }
 .jb-runner { grid-area: runner; overflow-wrap: anywhere; }
 .jb-when { grid-area: when; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jb-when .ent-rel { display: block; }
 .jb-dur { grid-area: dur; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .jb-dur-label { color: var(--muted); }
 .jb-act { grid-area: act; display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; align-items: center; }
@@ -1073,7 +1087,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 /* Narrow: a short block for each run. The widths are the page's, not the screen's: the menu may take room. */
 .jb-row { grid-template-columns: minmax(0, 1fr) auto auto; row-gap: var(--space-1);
   grid-template-areas: "state when when" "run run run" "what what what" "note note note" "runner dur act"; }
-.jb-when { justify-self: end; }
+.jb-when { justify-self: end; text-align: end; }
 .jb-dur { justify-self: end; }
 .jb-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-1); }
 .jb-bar > * { grid-column: span 3; }
@@ -1087,11 +1101,11 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
   .jb-bar > *, .jb-bar > .select { grid-column: auto; }
   .jb-bar .select-trigger { padding-inline: var(--space-3); gap: var(--space-2); }
   .jb-sel-pop { right: auto; min-width: 100%; width: max-content; max-width: min(24rem, calc(100cqw - 1rem)); }
-  .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 7rem 9rem; row-gap: 0; padding-block: var(--space-1); min-height: 3.25rem;
+  .jb-row { grid-template-columns: 7rem minmax(0, 1fr) 10rem 7rem; row-gap: 0; padding-block: var(--space-1); min-height: 3.25rem;
     grid-template-areas: "state run when dur" "state what runner act" ". note note note"; }
   /* The state has its own column here: what it says about the run stacks under it. */
   .jb-state { flex-direction: column; align-items: flex-start; }
-  .jb-when, .jb-dur { justify-self: start; }
+  .jb-when, .jb-dur { justify-self: start; text-align: start; }
   .jb-run { line-height: 1.25rem; }
   .jb-runner { overflow: hidden; }
   /* A name is told apart by the whole of it: a runner's has two lines, as the message beside it does. */
@@ -1111,7 +1125,7 @@ kbd { font-family: var(--mono); font-size: var(--text-md); padding: 0 var(--spac
 
 /* Wide: one line each, under a header of column names. Every row has the same tracks as the header, so they line up. */
 @container jb (min-width: 56rem) {
-  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 7fr) minmax(0, 8fr) minmax(6.5rem, 3fr) 6.5rem 5.5rem var(--act, 0px); column-gap: var(--space-2); }
+  .jb-head, .jb-row { grid-template-columns: 7rem minmax(0, 7fr) minmax(0, 8fr) minmax(6.5rem, 3fr) 10rem 5.5rem var(--act, 0px); column-gap: var(--space-2); }
   /* The state says what kind of time it is, and the column says that it is one: the word is for screen readers. */
   .jb-dur-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   /* 4px at the left: the panel's border and the row's coloured edge. */

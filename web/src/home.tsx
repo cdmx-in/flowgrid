@@ -4,12 +4,13 @@ import { useMemo } from "react";
 import { api, type HomeData, type Me } from "./api";
 import { Pill, sentence } from "./art";
 import { Chip } from "./entity-ui";
-import { clockFrom, elapsed, percent, serverNow, shortSource, stripMarks, stripSummary, weekLabel } from "./format";
+import { clockFrom, elapsed, percent, serverNow, shortSource, stripMarks, stripSummary, successLine, weekLabel } from "./format";
+import { breakable } from "./logbits";
 import { asRole, ROLES, roleName, summary } from "./roles";
 import { Empty, go, Link, Title, useAction, useData } from "./ui";
 import { formatDuration } from "./time";
 import { Time, useTimePrefs } from "./timeview";
-import { ADMIN_PORTAL, BuilderCheck, Failed, Mark, Section, Skel, useTick } from "./userui";
+import { ADMIN_PORTAL, Builders, Failed, Mark, NoBuilderWarning, Section, Skel, useTick } from "./userui";
 
 type Card = HomeData["projects"][number];
 
@@ -18,42 +19,47 @@ const CheckChip = () => <Chip tone="teal" icon="shield_check">Security check</Ch
 
 const FORGES = { github: "GitHub", bitbucket: "Bitbucket" };
 
-function ProjectCard({ p, now }: { p: Card; now: number }) {
+function ProjectCard({ p, now, admin, builds }: { p: Card; now: number; admin: boolean; builds: boolean | undefined }) {
   const action = useAction();
   const marks = stripMarks(p.strip, now);
+  // A project that has never run has one line that says so, beside its button.
+  const idle = !p.last && !p.check;
   return (
     <li className="ucard pcard">
       <div className="pcard-top">
-        <h3 className="wrap"><Link to={`/projects/${p.id}`}>{p.name}</Link></h3>
-        <span className="badge">{roleName[asRole(p.role)]}</span>
+        <h3 className="wrap"><Link to={`/projects/${p.id}`}>{breakable(p.name)}</Link></h3>
+        {/* An admin is an admin of every project: the badge would say so on every card. */}
+        {!admin && <span className="badge">{roleName[asRole(p.role)]}</span>}
       </div>
-      <p className="muted clip" title={p.source}>{p.forge ? `${FORGES[p.forge]} · ` : ""}{shortSource(p.source)}</p>
-      <div className="pcard-state">
-        <p className="pcard-last">
-          {p.last ? (
-            <>
-              <Pill state={p.last.state} />
-              <Link to={`/runs/${p.last.run_id}`}>Run {p.last.number}</Link>
-              <span className="muted"><Time at={p.last.at} relative /></span>
-            </>
-          ) : <span className="muted">{p.check ? "No builds yet" : "No runs yet"}</span>}
-        </p>
-        {p.check && (
+      {p.source && <p className="muted cut-start" title={p.source}><bdi dir="ltr">{p.forge ? `${FORGES[p.forge]} · ` : ""}{shortSource(p.source)}</bdi></p>}
+      {!idle && (
+        <div className="pcard-state">
           <p className="pcard-last">
-            <CheckChip />
-            <Pill state={p.check.state} />
-            <Link to={`/runs/${p.check.run_id}`}>Run {p.check.number}</Link>
-            <span className="muted"><Time at={p.check.at} relative /></span>
+            {p.last ? (
+              <>
+                <Pill state={p.last.state} />
+                <Link to={`/runs/${p.last.run_id}`}>Run {p.last.number}</Link>
+                <span className="muted"><Time at={p.last.at} relative /></span>
+              </>
+            ) : <span className="muted">No builds yet</span>}
           </p>
-        )}
-      </div>
-      {marks.length > 0
-        ? <ol className="strip" aria-label={stripSummary(p.strip) + ", oldest first"}>{marks.map((m) => <Mark key={m.key} state={m.state} label={m.label} />)}</ol>
-        : <p className="muted strip-none">History appears after the first build.</p>}
-      <div className="pcard-foot">
+          {p.check && (
+            <p className="pcard-last">
+              <CheckChip />
+              <Pill state={p.check.state} />
+              <Link to={`/runs/${p.check.run_id}`}>Run {p.check.number}</Link>
+              <span className="muted"><Time at={p.check.at} relative /></span>
+            </p>
+          )}
+        </div>
+      )}
+      {marks.length > 0 && <ol className="strip" aria-label={stripSummary(p.strip) + ", oldest first"}>{marks.map((m) => <Mark key={m.key} state={m.state} label={m.label} />)}</ol>}
+      <div className={idle ? "pcard-foot pcard-idle" : "pcard-foot"}>
+        {idle && <span className="muted">No runs yet</span>}
         {p.can_run && (
-          <button type="button" className="primary" disabled={action.busy} onClick={() => action.run(async () =>
-            go(`/runs/${(await api<{ id: number }>(`/projects/${p.id}/runs`, {})).id}`))}>
+          <button type="button" disabled={action.busy || builds === false} aria-describedby={builds === false ? "no-builder" : undefined}
+            title={builds === false ? "No runner can build" : undefined} onClick={() => action.run(async () =>
+              go(`/runs/${(await api<{ id: number }>(`/projects/${p.id}/runs`, {})).id}`))}>
             {action.busy ? "Starting…" : "Run now"}
           </button>
         )}
@@ -69,11 +75,12 @@ function Tiles({ data }: { data: HomeData }) {
   return (
     <Section id="week" title="This week" aside={<span className="muted">The last 7 days, {weekLabel(data.now)}{zone === "utc" ? " (UTC)" : ""}</span>}>
       <dl className="tiles">
-        <div className="tile"><dt>Runs</dt><dd>{t.runs}</dd><small>{t.runs === 0 ? "None yet this week" : "started, not counting skipped"}</small></div>
+        {/* The server counts builds only in all four: the words say so. */}
+        <div className="tile"><dt>Builds</dt><dd>{t.runs}</dd><small>{t.runs === 0 ? "None yet this week" : "not counting skipped ones or security checks"}</small></div>
         <div className="tile"><dt>Success rate</dt><dd>{percent(t.success_rate)}</dd>
-          <small>{t.finished === 0 ? "Nothing has finished" : `${t.succeeded} of ${t.finished} finished`}</small></div>
+          <small>{successLine(t.succeeded, t.finished)}</small></div>
         <div className="tile"><dt>Median duration</dt><dd>{formatDuration(t.median_secs)}</dd>
-          <small>{t.median_secs == null ? "No finished run to measure" : "of runs that passed, failed or timed out"}</small></div>
+          <small>{t.median_secs == null ? "No finished build to measure" : "of builds that succeeded, failed or timed out"}</small></div>
         <div className={"tile" + (t.failed > 0 ? " tile-bad" : "")}><dt>Failures</dt><dd>{t.failed}</dd>
           <small>{t.failed === 0 ? "None" : "failed, timed out or lost"}</small></div>
       </dl>
@@ -81,12 +88,12 @@ function Tiles({ data }: { data: HomeData }) {
   );
 }
 
-function Attention({ data, now, admin }: { data: HomeData; now: number; admin: boolean }) {
+function Attention({ data, builds }: { data: HomeData; builds: boolean | undefined }) {
   const items = data.attention;
   const clear = items.length === 0 && <p className="u-ok"><svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.500" /></svg>Nothing needs your attention.</p>;
   return (
-    <Section id="attention" title="Needs attention" aside={data.attention_total > 0 && <span className="badge bad" aria-label={`${data.attention_total} in all`}>{data.attention_total}</span>}>
-      {admin ? <BuilderCheck clear={clear} /> : clear}
+    <Section id="attention" title="Needs attention">
+      {builds === false ? <NoBuilderWarning /> : builds && clear}
       {items.length > 0 && (
         <ul className="ulist">
           {items.map((a) => (
@@ -192,6 +199,22 @@ export function Home({ me }: { me: Me }) {
   void tick;
   const clock = useMemo(() => clockFrom(data?.now ?? 0, Date.now()), [data]);
   const now = serverNow(clock, Date.now());
+  /** `builds`: whether a runner can build, or `undefined` until the server has said. */
+  const dashboard = (data: HomeData, builds: boolean | undefined) => (
+    <>
+      <Tiles data={data} />
+      <Attention data={data} builds={builds} />
+      <Active data={data} now={now} />
+      <Section id="projects" title={me.admin ? "All projects" : "My projects"}
+        aside={<Link to="/projects">All projects as a list</Link>}>
+        <ul className="cards">{data.projects.map((p) => <ProjectCard key={p.id} p={p} now={now} admin={me.admin} builds={builds} />)}</ul>
+        {data.projects_total > data.projects.length && (
+          <p className="muted">Showing the first {data.projects.length} of {data.projects_total}, by name. <Link to="/projects">See them all</Link>.</p>
+        )}
+        {data.projects.length > 8 && <p className="muted u-phone">Showing 8 of {data.projects_total}. <Link to="/projects">See them all</Link>.</p>}
+      </Section>
+    </>
+  );
   return (
     <div className="up">
       <Title>Hello, {me.name || me.email}</Title>
@@ -210,21 +233,7 @@ export function Home({ me }: { me: Me }) {
               <NoProjects admin={me.admin} />
               {!me.admin && <WhatRolesCanDo />}
             </>
-          ) : (
-            <>
-              <Tiles data={data} />
-              <Attention data={data} now={now} admin={me.admin} />
-              <Active data={data} now={now} />
-              <Section id="projects" title={me.admin ? "All projects" : "My projects"}
-                aside={<Link to="/projects">All projects as a list</Link>}>
-                <ul className="cards">{data.projects.map((p) => <ProjectCard key={p.id} p={p} now={now} />)}</ul>
-                {data.projects_total > data.projects.length && (
-                  <p className="muted">Showing the first {data.projects.length} of {data.projects_total}, by name. <Link to="/projects">See them all</Link>.</p>
-                )}
-                {data.projects.length > 8 && <p className="muted u-phone">Showing 8 of {data.projects_total}. <Link to="/projects">See them all</Link>.</p>}
-              </Section>
-            </>
-          )}
+          ) : me.admin ? <Builders>{(builds) => dashboard(data, builds)}</Builders> : dashboard(data, true)}
         </>
       )}
     </div>

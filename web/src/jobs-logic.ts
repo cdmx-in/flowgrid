@@ -212,38 +212,6 @@ export function trigger(j: Pick<Job, "kind" | "ref_name" | "branch">): { icon: T
 
 export const shortSha = (sha: string) => sha.slice(0, 7);
 
-/** The day a time falls on, `2026-12-22`, for a clock `offsetMin` minutes east of UTC. */
-export function dayKey(ts: number, offsetMin: number): string {
-  return new Date((ts + offsetMin * 60) * 1000).toISOString().slice(0, 10);
-}
-
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-export function dayLabel(key: string, today: string): string {
-  if (key === today) return "Today";
-  const at = Date.parse(key + "T00:00:00Z");
-  if (at === Date.parse(today + "T00:00:00Z") - 86400000) return "Yesterday";
-  const d = new Date(at);
-  const year = key.slice(0, 4) === today.slice(0, 4) ? "" : ` ${d.getUTCFullYear()}`;
-  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year}`;
-}
-
-export interface Day { key: string; label: string; items: Job[] }
-
-/** Runs under the day they were made, newest day first, in the order they came. */
-export function groupByDay(items: Job[], now: number, offsetMin: number): Day[] {
-  const today = dayKey(now, offsetMin);
-  const days: Day[] = [];
-  for (const job of items) {
-    const key = dayKey(job.created_at, offsetMin);
-    const last = days[days.length - 1];
-    if (last?.key === key) last.items.push(job);
-    else days.push({ key, label: dayLabel(key, today), items: [job] });
-  }
-  return days;
-}
-
 /** The loaded runs, each replaced by its newer self where the fresh page has it. Nothing moves. */
 export function patch(items: Job[], fresh: Job[]): Job[] {
   const by = new Map(fresh.map((j) => [j.id, j]));

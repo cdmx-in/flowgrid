@@ -5,13 +5,13 @@ import { type Me, type Project } from "./api";
 import { Pill, sentence } from "./art";
 import { AuditLog } from "./auditlog";
 import { type LogRoute } from "./auditlib";
-import { useRemember } from "./entities";
 import { Chip, EntityHeader, Meta, ROLE_ICON, ROLE_TONE, stateTone } from "./entity-ui";
 import { Icon } from "./icons";
 import { breakable } from "./logbits";
 import { LogTable } from "./logtable";
+import { ProjectPage } from "./pages";
 import { TabLabel } from "./tabs";
-import { Empty, labelClass, Link, Loading, Title, go, useData } from "./ui";
+import { Empty, labelClass, Link, Title, go } from "./ui";
 
 const ADMIN = { facets: true, actor: true, via: false, errorKind: false, action: true, project: true, outcome: false, from: true, views: true };
 // A member filters by what the route gives them: search, category and time. Nothing that names
@@ -53,7 +53,7 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
     <EntityHeader tone={tone === "muted" ? "accent" : tone} tile={<Icon name="folder" />} title={p.name}
       chips={<>
         <Chip tone={ROLE_TONE[p.role]} icon={ROLE_ICON[p.role]}>{sentence(p.role)}</Chip>
-        {p.forge && <Chip icon={p.forge === "github" ? "github" : "link"}>{sentence(p.forge)}</Chip>}
+        {p.forge && <Chip icon={p.forge === "github" ? "github" : "link"}>{p.forge === "github" ? "GitHub" : "Bitbucket"}</Chip>}
       </>}
       summary={<>
         <Meta icon="link"><span className="wrap">{p.repo_url ? breakable(p.repo_url) : "No repository"}</span></Meta>
@@ -67,16 +67,12 @@ export function ProjectHeader({ p, at, actions }: { p: Project; at: ProjectAt; a
 }
 
 export function ProjectActivity({ me, id, eventId }: { me: Me; id: string; eventId?: number }) {
-  const { data: p, error } = useData<Project>(`/projects/${id}`);
-  useRemember("project", id, p?.name);
-  if (!p) return <Loading error={error} />;
   return (
-    <>
-      <ProjectHeader p={p} at="activity" />
+    <ProjectPage me={me} id={id} activity={<>
       <p className="meta al-lead">What happened in this project: runs created, started and finished, and polling.</p>
       <LogTable kind="events" noun="Activity" path={`/projects/${id}/events`} base={`/projects/${id}/activity`}
         detail={(n) => `/projects/${id}/events/${n}`} me={me} openId={eventId} features={MEMBER} />
-    </>
+    </>} />
   );
 }
 

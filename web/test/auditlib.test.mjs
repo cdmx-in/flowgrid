@@ -4,10 +4,15 @@ import { test } from "node:test";
 import {
   EMPTY, ICON_NAMES, actorLabel, auditNav, browserOf, chainState, chips, diffWithWords, fold,
   humanBytes, humanDuration, iconOf, isNumbered, lineDiff, listDiff, logRoute, outcomeTone, pageCount,
-  pageItems, parseFilters, resultCount, rowsOf, showing, toApiQuery, toSearch, toneOf, typedValue, without, wordDiff,
+  pageItems, parseFilters, resultCount, rowsOf, selfTarget, showing, spelled, toApiQuery, toSearch, toneOf, typedValue, without, words, wordDiff,
 } from "../src/auditlib.ts";
 
 const text = (spans) => spans.map((s) => s.text).join("");
+
+test("names from the server keep their own capitals", () => {
+  assert.deepEqual(["session", "sso", "api_token"].map(spelled), ["session", "SSO", "API token"]);
+  assert.equal(words("api_token"), "API token");
+});
 
 test("values are shown by their type", () => {
   assert.deepEqual(typedValue("bool", "true"), { kind: "bool", text: "On" });
@@ -292,4 +297,12 @@ test("a stored diff that is cut, empty or not a diff does no harm", async () => 
   assert.equal(cut.rows[3].text, "c, cut mid-wo");
   // A line made of markup is only text.
   assert.equal(parseStoredDiff("@@ -1,0 +1,1 @@\n+<script>alert(1)</script>\n").rows[1].text, "<script>alert(1)</script>");
+});
+
+test("a target that is the actor's own account", () => {
+  const actor = { kind: "user", id: 3 };
+  const target = { kind: "user", id: 3, exists: true };
+  assert.equal(selfTarget({ actor, target }), true);
+  for (const other of [null, { ...target, id: 4 }, { ...target, kind: "runner" }, { ...target, exists: false }]) assert.ok(!selfTarget({ actor, target: other }), JSON.stringify(other));
+  assert.ok(!selfTarget({ actor: { kind: "system", id: null }, target }));
 });

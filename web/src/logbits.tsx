@@ -3,7 +3,7 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { usePlaced } from "./menu";
-import { actorLabel, outcomeTone, sentenceCase, toneOf, words, type LogRow, type MessagePart } from "./auditlib";
+import { actorLabel, outcomeTone, sentenceCase, spelled, toneOf, type LogRow, type MessagePart } from "./auditlib";
 import { formatDateTime, formatRelative } from "./auditTime";
 import { Avatar as UserAvatar } from "./shell";
 
@@ -75,25 +75,25 @@ export function Avatar({ name, kind }: { name: string; kind: string }) {
   return <UserAvatar user={{ email: name }} />;
 }
 
-/** An address too long for its column breaks after an "@" or a "/", not in the middle of a word. */
+/** An address or a name too long for its space breaks after an "@", a "/" or a "_", not in the middle of a word. */
 export function breakable(name: string): ReactNode {
-  return name.split(/(?<=[@/])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
+  return name.split(/(?<=[@/_])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>);
 }
 
 export function Who({ row, me }: { row: Pick<LogRow, "actor">; me: number | null }) {
   const a = row.actor;
   const label = actorLabel(a, me);
-  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${words(a.via).toLowerCase()}` : "";
+  const via = a.via && a.via !== "none" && a.via !== "system" ? `via ${spelled(a.via)}` : "";
   // That a token did it, not the person at a keyboard, is never folded away: the compact table hides the rest.
   const token = a.via === "api_token";
-  const detail = [a.kind === "user" ? (a.role === "admin" ? "admin" : a.role) : "", token ? "" : via].filter(Boolean).join(" · ");
+  const detail = sentenceCase([a.kind === "user" ? a.role : "", token ? "" : via].filter(Boolean).join(" · "));
   return (
     <span className="al-who">
       <Avatar name={label === "You" ? a.name : label} kind={a.kind} />
       <span className="al-who-text">
         <span className="wrap al-who-name" title={label}>{breakable(label)}</span>
         {detail && <span className="muted al-who-sub">{detail}</span>}
-        {token && <span className="muted al-who-token">{via}</span>}
+        {token && <span className="muted al-who-token">{sentenceCase(via)}</span>}
       </span>
     </span>
   );
@@ -134,7 +134,7 @@ export function Sentence({ row, me, onPick, plain }: SentenceProps) {
 function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; row: LogRow; me: number | null; isActor: boolean; onPick?: SentenceProps["onPick"]; plain?: boolean }) {
   if (part.type === "text") return <>{part.text}</>;
   if (part.type === "value") {
-    if (part.kind === "role") return <span className="al-role">{part.text}</span>;
+    if (part.kind === "role") return <span className="al-role">{sentenceCase(part.text)}</span>;
     return <span className={`al-val al-val-${part.kind}`}>{part.text}</span>;
   }
   const you = isActor && row.actor.kind === "user" && row.actor.id === me && me !== null;
@@ -151,13 +151,13 @@ function Part({ part, row, me, isActor, onPick, plain }: { part: MessagePart; ro
     return (
       <button type="button" className={`al-ent${gone ? " al-gone" : ""}`} title={title}
         onClick={(e) => { e.stopPropagation(); onPick(key!, value); }}>
-        {label}
+        {breakable(label)}
       </button>
     );
   }
   return part.link && !plain
-    ? <a className="al-ent" href={part.link} title={title} onClick={(e) => e.stopPropagation()}>{label}</a>
-    : <span className={`al-ent${gone ? " al-gone" : ""}`} title={title}>{label}</span>;
+    ? <a className="al-ent" href={part.link} title={title} onClick={(e) => e.stopPropagation()}>{breakable(label)}</a>
+    : <span className={`al-ent${gone ? " al-gone" : ""}`} title={title}>{breakable(label)}</span>;
 }
 
 /** A button with a small panel under it, closed by a click outside or Escape. */
@@ -176,7 +176,7 @@ export function Menu({ icon, label, children }: { icon: string; label: string; c
   }, []);
   return (
     <details className={`al-menu al-${label.toLowerCase()}`} ref={ref} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary ref={button}><Icon name={icon} />{label}</summary>
+      <summary ref={button} title={label}><Icon name={icon} /><span className="al-menu-label">{label}</span></summary>
       <div ref={panel} className="al-menu-pop menu-drop">{children}</div>
     </details>
   );
