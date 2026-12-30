@@ -501,7 +501,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_upload_follows_the_same_rules() -> anyhow::Result<()> {
-        let file = std::env::current_exe()?;
+        // Any file will do.
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let size = std::fs::metadata(&file)?.len();
         // Turned away once by something in front of the server, then taken.
         for path in ["429/once/proxy", "404/once/proxy"] {
