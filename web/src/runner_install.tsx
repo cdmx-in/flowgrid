@@ -6,12 +6,12 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { api, type Runner } from "./api";
 import {
-  type Arch, checkOptions, fileFor, formatSize, installSteps, isOnline, type Kind, type Manifest, newRunner,
+  addLabels, type Arch, checkOptions, fileFor, formatSize, installSteps, isOnline, type Kind, type Manifest, newRunner,
   NO_OPTIONS, type Options, POLL_MS, programFor, quickInstall, ready, registerCommand, registerSteps, removeSteps,
   type Safety, scriptCommand, serverAddress, serviceSteps, type Step, type Tab, tabsFor, TOKEN_HERE, upgradeSteps,
-  WATCH_MS,
+  validLabel, WATCH_MS,
 } from "./runner_commands";
-import { Alert } from "./ui";
+import { Alert, labelClass } from "./ui";
 import "./runner_install.css";
 
 type Loaded =
@@ -99,6 +99,8 @@ type Say = (message: string) => void;
 
 /** What Copy puts on the clipboard for a command: the command itself, or the same with a token made for it. */
 const Fill = createContext<(code: string) => string | Promise<string>>((code) => code);
+/** True while an option is wrong: the command would leave it out, so it is not to be copied. */
+const Invalid = createContext(false);
 /** A token lives an hour. An older one than this is not copied again. */
 const STALE_MS = 50 * 60 * 1000;
 
@@ -107,6 +109,7 @@ function Code({ code, label, say }: { code: string; label: string; say: Say }) {
   const [copied, setCopied] = useState(false);
   const block = useRef<HTMLElement>(null);
   const fill = useContext(Fill);
+  const invalid = useContext(Invalid);
   const copy = async () => {
     // Only wait when there is something to wait for: a browser may refuse a copy that comes late.
     const filled = fill(code);
@@ -125,7 +128,7 @@ function Code({ code, label, say }: { code: string; label: string; say: Say }) {
   return (
     <div className="ri-code">
       <pre><code ref={block}>{code}</code></pre>
-      <button type="button" onClick={copy} aria-label={`Copy ${label}`}>{copied ? "Copied" : "Copy"}</button>
+      <button type="button" onClick={copy} disabled={invalid} aria-label={`Copy ${label}`}>{copied ? "Copied" : "Copy"}</button>
     </div>
   );
 }
@@ -168,13 +171,42 @@ function Warning({ safety, url, id }: { safety: Safety; url: string; id: string 
   );
 }
 
-function Field({ label, hint, error, children }: { label: string; hint: string; error?: string; children: React.ReactNode }) {
+/** `id` is for a field with buttons of its own: inside a <label>, a click on the name would press the first. */
+function Field({ label, hint, error, id, children }: { label: string; hint: string; error?: string; id?: string; children: React.ReactNode }) {
+  const Box = id ? "div" : "label";
   return (
-    <label className="ri-field">
-      <span>{label}</span>
+    <Box className="ri-field">
+      {id ? <label htmlFor={id}>{label}</label> : <span>{label}</span>}
       {children}
-      <small className={error ? "is-bad" : undefined}>{error ?? hint}</small>
-    </label>
+      <small id={id && `${id}-hint`} className={error ? "is-bad" : undefined}>{error ?? hint}</small>
+    </Box>
+  );
+}
+
+/** Labels as coloured tags: Enter, a comma or a space adds one, Backspace in an empty box takes the last. `value` is the tags joined by commas. */
+function Tags({ id, value, onChange, invalid }: { id: string; value: string; onChange: (value: string) => void; invalid: boolean }) {
+  const [draft, setDraft] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const tags = value ? value.split(",") : [];
+  const add = (text: string) => { onChange(addLabels(value, text)); setDraft(""); };
+  const remove = (tag: string) => { onChange(tags.filter((t) => t !== tag).join(",")); input.current?.focus(); };
+  return (
+    <div className={invalid ? "ri-tags is-bad" : "ri-tags"} onClick={(e) => { if (e.target === e.currentTarget) input.current?.focus(); }}>
+      {tags.map((tag) => (
+        <span key={tag} className={`tag ${validLabel(tag) ? labelClass(tag) : "bad"}`}>
+          {tag}
+          <button type="button" aria-label={`Remove label ${tag}`} onClick={() => remove(tag)}>×</button>
+        </span>
+      ))}
+      <input id={id} ref={input} value={draft} autoComplete="off" autoCapitalize="none" spellCheck={false}
+        aria-invalid={invalid || undefined} aria-describedby={`${id}-hint`}
+        onChange={(e) => { if (/[\s,]/.test(e.target.value)) add(e.target.value); else setDraft(e.target.value); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") { e.preventDefault(); add(draft); }
+          else if (e.key === "Backspace" && !draft && tags.length) { e.preventDefault(); remove(tags[tags.length - 1]); }
+        }}
+        onBlur={() => { if (draft) add(draft); }} />
+    </div>
   );
 }
 
@@ -239,6 +271,7 @@ function Flow({ manifest, server, token, say, status }: { manifest: Manifest; se
   const [arch, setArch] = useState<Arch>("amd64");
   const [typed, setTyped] = useState<Options>(NO_OPTIONS);
   const { options, problems } = checkOptions(typed);
+  const invalid = Object.keys(problems).length > 0;
   const { url, safety } = serverAddress(manifest, server ?? location.origin);
   const go = ready(safety);
   const current: Tab | undefined = tabs.find((t) => t.id === tab);
@@ -267,17 +300,20 @@ function Flow({ manifest, server, token, say, status }: { manifest: Manifest; se
         <Field label="Name" hint="Shown in the list. Default: the host's name" error={problems.name}>
           <input {...bind("name")} maxLength={80} autoComplete="off" />
         </Field>
-        <Field label="Labels" hint="Comma separated, such as linux,gpu" error={problems.labels}>
-          <input {...bind("labels")} autoComplete="off" spellCheck={false} />
+        <Field label="Labels" hint="Press Enter or comma after each" error={problems.labels} id={`${ids}-labels`}>
+          <Tags id={`${ids}-labels`} value={typed.labels} onChange={(labels) => setTyped((t) => ({ ...t, labels }))} invalid={Boolean(problems.labels)} />
         </Field>
         <Field label="Capacity" hint="Runs at once, 1 to 64. Default 1" error={problems.capacity}>
-          <input {...bind("capacity")} inputMode="numeric" autoComplete="off" />
+          <input {...bind("capacity")} type="number" min={1} max={64} step={1} inputMode="numeric" placeholder="1" autoComplete="off"
+            onKeyDown={(e) => { if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault(); }} />
         </Field>
         <Field label="CA file on the host" hint="Only for a private CA: an absolute path" error={problems.caFile}>
           <input {...bind("caFile")} autoComplete="off" spellCheck={false} placeholder="/etc/ssl/flowgrid-ca.pem" />
         </Field>
       </fieldset>
       {!go && <p className="ri-notready"><strong>Not ready to run.</strong> Fix the address above first: the commands below are shown dimmed.</p>}
+      {invalid && <p className="ri-notready" role="status">Fix the marked field to copy the commands.</p>}
+      <Invalid.Provider value={invalid}>
       <ol className="ri-flow">
         <Part title={quick ? "Install, register and start" : "Install the runner"} dim={!go}>
           <Tabs tabs={[{ id: "quick", label: "Quick install" }, ...tabs]} tab={tab} setTab={setTab} panel={panel} />
@@ -318,6 +354,7 @@ function Flow({ manifest, server, token, say, status }: { manifest: Manifest; se
           </>
         )}
       </ol>
+      </Invalid.Provider>
       {status}
       <details className="ri-more">
         <summary>Upgrade a runner</summary>

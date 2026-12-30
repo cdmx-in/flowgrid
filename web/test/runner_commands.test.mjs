@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import {
-  checkOptions, classifyUrl, compareVersions, fileFor, formatSize, installSteps, isOnline, newRunner, NO_OPTIONS, programFor, quickInstall,
+  addLabels, checkOptions, classifyUrl, compareVersions, fileFor, formatSize, installSteps, isOnline, newRunner, NO_OPTIONS, programFor, quickInstall,
   ready, registerCommand, registerSteps, removeSteps, scriptCommand, serverAddress, serviceSteps, shellQuote, tabsFor,
   upgradeSteps,
 } from "../src/runner_commands.ts";
@@ -122,6 +122,11 @@ test("checkOptions keeps what is fit and says what is not", () => {
   assert.ok(checkOptions(all({ caFile: "/etc/ca\n.pem" })).problems.caFile);
   // Quotes are fine in a name: the quoting deals with them.
   assert.equal(checkOptions(all({ name: "it's me" })).options.name, "it's me");
+});
+
+test("labels typed or pasted are added once, in lower case", () => {
+  assert.equal(addLabels("linux", "GPU, linux  arm64,"), "linux,gpu,arm64");
+  assert.equal(addLabels("", " , "), "");
 });
 
 test("the quick install command, as shown", () => {
