@@ -187,14 +187,13 @@ const fetchScript = (server: string, o: Options, safety: Safety) =>
 const SUDO = "sudo --preserve-env=FLOWGRID_TOKEN";
 
 /**
- * `curl … /install/runner.sh | FLOWGRID_TOKEN=… sudo --preserve-env=FLOWGRID_TOKEN sh`. With a token
- * it installs, registers and starts the service. The token is in the environment of sudo, and not
- * in its arguments, which every user of the host can read with `ps`. Without one it only installs.
+ * `curl … /install/runner.sh | FLOWGRID_TOKEN=… sudo --preserve-env=FLOWGRID_TOKEN sh`: one line that
+ * installs, registers and starts the service. The token is in the environment of sudo, and not in its
+ * arguments, which every user of the host can read with `ps`.
  */
 export function quickInstall(server: string, token: string | undefined, o: Options, safety: Safety): string {
-  const args = [...(token ? [] : ["--no-register"]), ...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
-  const env = token ? `FLOWGRID_TOKEN=${shellQuote(token)} ${SUDO}` : "sudo";
-  return `${fetchScript(server, o, safety)} | ${env} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
+  const args = [...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
+  return `${fetchScript(server, o, safety)} | FLOWGRID_TOKEN=${tokenWord(token)} ${SUDO} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
 }
 
 /**
@@ -202,9 +201,9 @@ export function quickInstall(server: string, token: string | undefined, o: Optio
  * the arguments of sudo, where `ps` shows it for as long as the install runs. Not -E: that gives a
  * root process the person's whole environment.
  */
-export function quickInstallOldSudo(server: string, token: string, o: Options, safety: Safety): string {
+export function quickInstallOldSudo(server: string, token: string | undefined, o: Options, safety: Safety): string {
   const args = [...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
-  return `${fetchScript(server, o, safety)} | sudo env FLOWGRID_TOKEN=${shellQuote(token)} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
+  return `${fetchScript(server, o, safety)} | sudo env FLOWGRID_TOKEN=${tokenWord(token)} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
 }
 
 /** The same script again, without a token: to upgrade (the credential stays) or to remove. */

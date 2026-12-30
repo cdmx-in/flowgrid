@@ -1,16 +1,17 @@
-// How to get Flowgrid onto a host that does not have it, as three steps with the commands filled
-// in: install, register, run as a service. One component for two places: the dialog that shows a
-// new registration token (`token` given), and the panel that is always on the Runners page (no
-// token yet, so the commands say where it goes). The commands come from runner_commands.ts,
-// which has the tests.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+// How to get Flowgrid onto a host that does not have it: one line that does it all, or by hand as
+// three steps (install, register, run as a service). One component for two places: the dialog that
+// shows a new registration token (`token` given), and the panel that is always on the Runners page
+// (no token yet: Copy on a command that needs one makes it). The commands come from
+// runner_commands.ts, which has the tests.
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { api, type Runner } from "./api";
 import {
   type Arch, checkOptions, fileFor, formatSize, installSteps, isOnline, type Kind, type Manifest, newRunner,
   NO_OPTIONS, type Options, POLL_MS, programFor, quickInstall, quickInstallOldSudo, ready, registerCommand, registerSteps, removeSteps,
-  type Safety, scriptCommand, serverAddress, serviceSteps, type Step, type Tab, tabsFor, upgradeSteps,
+  type Safety, scriptCommand, serverAddress, serviceSteps, type Step, type Tab, tabsFor, TOKEN_HERE, upgradeSteps,
   WATCH_MS,
 } from "./runner_commands";
+import { Alert } from "./ui";
 import "./runner_install.css";
 
 type Loaded =
@@ -43,11 +44,13 @@ function useManifest(): Loaded {
  * visible, for 10 minutes. The first look is the baseline, taken as the token appears, so that
  * only a runner that registers afterwards counts.
  */
-function useNewRunner(watching: boolean) {
+function useNewRunner(token: string | undefined) {
   const [runner, setRunner] = useState<Runner>();
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
-    if (!watching) return;
+    if (!token) return;
+    setRunner(undefined);
+    setGaveUp(false);
     const started = Date.now();
     let known: number[] | undefined;
     let following: number | undefined;
@@ -69,7 +72,7 @@ function useNewRunner(watching: boolean) {
     look();
     timer = setInterval(look, POLL_MS);
     return stop;
-  }, [watching]);
+  }, [token]);
   return { runner, gaveUp };
 }
 
@@ -94,12 +97,22 @@ async function copyText(text: string): Promise<boolean> {
 
 type Say = (message: string) => void;
 
+/** What Copy puts on the clipboard for a command: the command itself, or the same with a token made for it. */
+const Fill = createContext<(code: string) => string | Promise<string>>((code) => code);
+/** A token lives an hour. An older one than this is not copied again. */
+const STALE_MS = 50 * 60 * 1000;
+
 /** A command, wrapped to the width of the block, with its own copy button. `label` is what the button and the announcement name. */
 function Code({ code, label, say }: { code: string; label: string; say: Say }) {
   const [copied, setCopied] = useState(false);
   const block = useRef<HTMLElement>(null);
+  const fill = useContext(Fill);
   const copy = async () => {
-    if (await copyText(code)) {
+    // Only wait when there is something to wait for: a browser may refuse a copy that comes late.
+    const filled = fill(code);
+    const text = typeof filled === "string" ? filled : await filled.catch(() => undefined);
+    if (text === undefined) return; // the panel says why
+    if (await copyText(text)) {
       setCopied(true);
       say(`Copied ${label}`);
       setTimeout(() => setCopied(false), 2000);
@@ -219,7 +232,7 @@ function Part({ title, children, dim }: { title: string; children: React.ReactNo
   );
 }
 
-function Flow({ manifest, server, token, say }: { manifest: Manifest; server?: string; token?: string; say: Say }) {
+function Flow({ manifest, server, token, say, status }: { manifest: Manifest; server?: string; token?: string; say: Say; status?: React.ReactNode }) {
   const ids = useId();
   const tabs = tabsFor(manifest.files);
   const [tab, setTab] = useState<TabId>("quick");
@@ -266,25 +279,21 @@ function Flow({ manifest, server, token, say }: { manifest: Manifest; server?: s
       </fieldset>
       {!go && <p className="ri-notready"><strong>Not ready to run.</strong> Fix the address above first: the commands below are shown dimmed.</p>}
       <ol className="ri-flow">
-        <Part title="Install the runner" dim={!go}>
+        <Part title={quick ? "Install, register and start" : "Install the runner"} dim={!go}>
           <Tabs tabs={[{ id: "quick", label: "Quick install" }, ...tabs]} tab={tab} setTab={setTab} panel={panel} />
           <div className="ri-tabpanel" role="tabpanel" id={panel} aria-describedby={go ? undefined : `${ids}-warning`}>
             {quick ? (
               <>
                 <Code code={quickInstall(url, token, options, safety)} label="the quick install command" say={say} />
                 <p className="muted">
-                  {token
-                    ? "It downloads the package from this server, checks its SHA-256 against the server's list, installs it, registers the host with the token and starts the service, so steps 2 and 3 are done for you. "
-                    : "It downloads the package from this server, checks its SHA-256 against the server's list and installs it, without registering. "}
+                  It downloads the package from this server, checks its SHA-256 against the server's list, installs it, registers the host with the token and starts the service.
                   It checks for Docker and warns if it is missing, and never installs it. Piping a script into a shell means trusting this server and the connection to it: <a href="/install/runner.sh">read the script</a> first, or use the other tabs.
                 </p>
-                {token && (
-                  <details className="ri-more">
-                    <summary>Sudo older than 1.8.21</summary>
-                    <p className="muted">That sudo cannot pass one variable on, and the command above fails with it. This one works, and shows the token to <code>ps</code> on the host while it runs. <code>sudo -E</code> would hand a root process your whole environment, <code>TMPDIR</code> and <code>CURL_HOME</code> among it, which is why it is not used.</p>
-                    <Code code={quickInstallOldSudo(url, token, options, safety)} label="the quick install command for an old sudo" say={say} />
-                  </details>
-                )}
+                <details className="ri-more">
+                  <summary>Sudo older than 1.8.21</summary>
+                  <p className="muted">That sudo cannot pass one variable on, and the command above fails with it. This one works, and shows the token to <code>ps</code> on the host while it runs. <code>sudo -E</code> would hand a root process your whole environment, <code>TMPDIR</code> and <code>CURL_HOME</code> among it, which is why it is not used.</p>
+                  <Code code={quickInstallOldSudo(url, token, options, safety)} label="the quick install command for an old sudo" say={say} />
+                </details>
               </>
             ) : current && file && (
               <>
@@ -303,15 +312,18 @@ function Flow({ manifest, server, token, say }: { manifest: Manifest; server?: s
             )}
           </div>
         </Part>
-        <Part title="Register this host" dim={!go || !token}>
-          {quick && token && <p className="muted">The quick install did this. These commands are for an install by hand.</p>}
-          <Blocks steps={registerSteps(url, token, options, program)} say={say} prefix="Register" />
-        </Part>
-        <Part title="Run it as a service" dim={!go}>
-          {quick && token && <p className="muted">The quick install started it when systemd is running on the host.</p>}
-          <Blocks steps={serviceSteps()} say={say} prefix="Service" />
-        </Part>
+        {!quick && (
+          <>
+            <Part title="Register this host" dim={!go}>
+              <Blocks steps={registerSteps(url, token, options, program)} say={say} prefix="Register" />
+            </Part>
+            <Part title="Run it as a service" dim={!go}>
+              <Blocks steps={serviceSteps()} say={say} prefix="Service" />
+            </Part>
+          </>
+        )}
       </ol>
+      {status}
       <details className="ri-more">
         <summary>Upgrade a runner</summary>
         <p className="muted">Install the new version over the old one. The credential in <code>/var/lib/flowgrid-runner</code> stays, and a running service restarts when its current runs have finished. Upgrade the server first: it accepts the current and the previous runner version only.</p>
@@ -356,30 +368,62 @@ function Bare({ loaded, server, token, say }: { loaded: Exclude<Loaded, { state:
 /**
  * The whole way to a working runner. `server` is the address to use when the server has not been
  * told its own (FLOWGRID_EXTERNAL_URL): the browser's, by default. A configured address always
- * wins, and an unset one is said to be a problem. `token` is the one-time registration token, once
- * there is one: it appears only in the commands that are meant to be copied.
+ * wins, and an unset one is said to be a problem. `token` is the one-time registration token, if
+ * the caller made one. Without it, Copy makes one for a shared build runner. Either way it appears
+ * only in the commands that are meant to be copied.
  */
-export function RunnerInstall({ server, token, dedicated }: { server?: string; token?: string; dedicated?: boolean }) {
+export function RunnerInstall({ server, token: given, dedicated }: { server?: string; token?: string; dedicated?: boolean }) {
   const loaded = useManifest();
-  const { runner, gaveUp } = useNewRunner(Boolean(token));
+  const [made, setMade] = useState<{ token: string; at: number }>();
+  const [failed, setFailed] = useState("");
+  const making = useRef<Promise<string>>(undefined);
+  const token = given ?? made?.token;
+  const { runner, gaveUp } = useNewRunner(token);
+  const make = async () => {
+    setFailed("");
+    try {
+      const { token } = await api<{ token: string }>("/runners/token", { restricted: false, pool: "build" });
+      setMade({ token, at: Date.now() });
+      return token;
+    } catch (error) {
+      setFailed((error as Error).message);
+      throw error;
+    } finally {
+      making.current = undefined;
+    }
+  };
+  const fill = (code: string) => {
+    const mark = `FLOWGRID_TOKEN=${made?.token ?? TOKEN_HERE}`;
+    // A token is spent once its runner is there.
+    const good = made && !runner && Date.now() - made.at < STALE_MS;
+    const manifest = loaded.state === "ready" ? loaded.manifest : undefined;
+    if (given || good || !code.includes(mark) || !ready(serverAddress(manifest, server ?? location.origin).safety)) return code;
+    return (making.current ??= make()).then((fresh) => code.replace(mark, `FLOWGRID_TOKEN=${fresh}`));
+  };
   const [said, setSaid] = useState("");
   const say = useCallback((message: string) => {
     setSaid(message);
     setTimeout(() => setSaid(""), 3000);
   }, []);
+  const status = token && <Status runner={runner} gaveUp={gaveUp} />;
+  // A token made by Copy: its status goes under the steps, so that the button does not move away.
+  const below = given ? undefined : status;
   return (
     <section className="ri" aria-label="Install and register a runner">
       <p>
-        {token
+        {given
           ? "Single use, valid for one hour, shown once."
-          : "A registration token is single use and valid for one hour. Create one with New registration token, and the commands below are filled in."}
+          : "Copy makes a registration token and puts it in the command: single use, valid for one hour. It is for a build runner that takes every project. For security checks or a dedicated runner, use New registration token."}
         {dedicated && " This runner is dedicated: it takes no project until you pick its projects in the list of runners."}
       </p>
-      {token && <Status runner={runner} gaveUp={gaveUp} />}
+      {given && status}
       <p className="sr" role="status" aria-live="polite">{said}</p>
+      {failed && <Alert>Could not make a token: {failed}</Alert>}
+      <Fill.Provider value={fill}>
       {loaded.state === "loading" ? <p className="muted">Looking for the runner packages…</p>
-        : loaded.state === "ready" ? <Flow manifest={loaded.manifest} server={server} token={token} say={say} />
-          : <Bare loaded={loaded} server={server} token={token} say={say} />}
+          : loaded.state === "ready" ? <Flow manifest={loaded.manifest} server={server} token={token} say={say} status={below} />
+          : <><Bare loaded={loaded} server={server} token={token} say={say} />{below}</>}
+      </Fill.Provider>
     </section>
   );
 }

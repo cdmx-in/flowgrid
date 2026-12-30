@@ -146,11 +146,11 @@ test("an old sudo gets a command that works, and the reason it is not the first 
   }
 });
 
-test("without a token the quick install only installs, and says how", () => {
+test("without a token the commands show where it goes", () => {
   assert.equal(quickInstall(SERVER, undefined, NO_OPTIONS, "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo sh -s -- --no-register");
+    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN sh");
   assert.equal(quickInstall(SERVER, "", all({ labels: "gpu" }), "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo sh -s -- --no-register --labels gpu");
+    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN sh -s -- --labels gpu");
   assert.equal(registerCommand(SERVER, undefined, NO_OPTIONS, "flowgrid"),
     "FLOWGRID_TOKEN=<token> sudo --preserve-env=FLOWGRID_TOKEN flowgrid runner register --server https://ci.example");
 });
