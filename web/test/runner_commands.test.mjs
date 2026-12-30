@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import {
   checkOptions, classifyUrl, compareVersions, fileFor, formatSize, installSteps, isOnline, newRunner, NO_OPTIONS, programFor, quickInstall,
-  quickInstallOldSudo, ready, registerCommand, registerSteps, removeSteps, scriptCommand, serverAddress, serviceSteps, shellQuote, tabsFor,
+  ready, registerCommand, registerSteps, removeSteps, scriptCommand, serverAddress, serviceSteps, shellQuote, tabsFor,
   upgradeSteps,
 } from "../src/runner_commands.ts";
 
@@ -137,10 +137,7 @@ test("the quick install command, as shown", () => {
     "curl -q -fsSL http://localhost:5184/install/runner.sh | FLOWGRID_TOKEN=fgreg_0123456789abcdef sudo --preserve-env=FLOWGRID_TOKEN sh");
 });
 
-test("an old sudo gets a command that works, and the reason it is not the first one", () => {
-  assert.equal(quickInstallOldSudo(SERVER, TOKEN, all({ name: "x" }), "https"),
-    "curl -q -fsSL --proto '=https' --tlsv1.2 https://ci.example/install/runner.sh | sudo env FLOWGRID_TOKEN=fgreg_0123456789abcdef sh -s -- --name x");
-  // -E is not offered anywhere.
+test("sudo -E is not offered anywhere", () => {
   for (const command of [quickInstall(SERVER, TOKEN, NO_OPTIONS, "https"), registerCommand(SERVER, TOKEN, NO_OPTIONS, "flowgrid")]) {
     assert.ok(!/sudo -E/.test(command), command);
   }

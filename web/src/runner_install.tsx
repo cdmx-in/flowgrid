@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { api, type Runner } from "./api";
 import {
   type Arch, checkOptions, fileFor, formatSize, installSteps, isOnline, type Kind, type Manifest, newRunner,
-  NO_OPTIONS, type Options, POLL_MS, programFor, quickInstall, quickInstallOldSudo, ready, registerCommand, registerSteps, removeSteps,
+  NO_OPTIONS, type Options, POLL_MS, programFor, quickInstall, ready, registerCommand, registerSteps, removeSteps,
   type Safety, scriptCommand, serverAddress, serviceSteps, type Step, type Tab, tabsFor, TOKEN_HERE, upgradeSteps,
   WATCH_MS,
 } from "./runner_commands";
@@ -289,11 +289,6 @@ function Flow({ manifest, server, token, say, status }: { manifest: Manifest; se
                   It downloads the package from this server, checks its SHA-256 against the server's list, installs it, registers the host with the token and starts the service.
                   It checks for Docker and warns if it is missing, and never installs it. Piping a script into a shell means trusting this server and the connection to it: <a href="/install/runner.sh">read the script</a> first, or use the other tabs.
                 </p>
-                <details className="ri-more">
-                  <summary>Sudo older than 1.8.21</summary>
-                  <p className="muted">That sudo cannot pass one variable on, and the command above fails with it. This one works, and shows the token to <code>ps</code> on the host while it runs. <code>sudo -E</code> would hand a root process your whole environment, <code>TMPDIR</code> and <code>CURL_HOME</code> among it, which is why it is not used.</p>
-                  <Code code={quickInstallOldSudo(url, token, options, safety)} label="the quick install command for an old sudo" say={say} />
-                </details>
               </>
             ) : current && file && (
               <>

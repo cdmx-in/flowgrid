@@ -196,16 +196,6 @@ export function quickInstall(server: string, token: string | undefined, o: Optio
   return `${fetchScript(server, o, safety)} | FLOWGRID_TOKEN=${tokenWord(token)} ${SUDO} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
 }
 
-/**
- * For a sudo older than 1.8.21, which has no --preserve-env=LIST: `env` hands the token over in
- * the arguments of sudo, where `ps` shows it for as long as the install runs. Not -E: that gives a
- * root process the person's whole environment.
- */
-export function quickInstallOldSudo(server: string, token: string | undefined, o: Options, safety: Safety): string {
-  const args = [...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
-  return `${fetchScript(server, o, safety)} | sudo env FLOWGRID_TOKEN=${tokenWord(token)} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
-}
-
 /** The same script again, without a token: to upgrade (the credential stays) or to remove. */
 export function scriptCommand(server: string, o: Options, safety: Safety, args: string[] = []): string {
   return `${fetchScript(server, o, safety)} | sudo sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
