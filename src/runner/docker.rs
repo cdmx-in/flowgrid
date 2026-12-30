@@ -114,15 +114,40 @@ impl Log<'_> {
 const NOT_KEPT: &str = "Files this run was to keep were not: the server had no room for them. The \
                         log of the step says why.";
 
-/// Sends until the server has it, however long the server is away.
+/// Sends until the server has it, however long the server is away, unless the run is to stop.
 async fn deliver(
     server: &Server,
+    cancel: &mut watch::Receiver<bool>,
     request: impl Fn() -> reqwest::RequestBuilder,
 ) -> Result<(), Refused> {
-    while server.send(request()).await?.is_none() {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+    unless_stopped(cancel, async {
+        while server.send(request()).await?.is_none() {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// How long what is unsent may still take once the run is to stop. Then it is dropped.
+const LAST_WORDS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+/// `send` to its end, but for no longer than [`LAST_WORDS`] once the run is to stop: a server
+/// that cannot take it would otherwise hold the run, and the runner, for ever.
+async fn unless_stopped(
+    cancel: &mut watch::Receiver<bool>,
+    send: impl Future<Output = Result<(), Refused>>,
+) -> Result<(), Refused> {
+    tokio::select! {
+        sent = send => sent,
+        () = async {
+            cancelled(cancel).await;
+            tokio::time::sleep(LAST_WORDS).await;
+        } => {
+            tracing::warn!("the run is to stop and the server does not take what it has: dropped");
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// Resolves when the run has to stop. The watch guard is not held across the caller's awaits.
@@ -329,7 +354,7 @@ impl Executor {
             finish.error = format!("{NOT_KEPT} {}", finish.error).trim_end().to_owned();
         }
         let path = format!("runs/{run_id}/finish");
-        if deliver(server, || server.post(&path).json(&finish))
+        if deliver(server, &mut cancel, || server.post(&path).json(&finish))
             .await
             .is_err()
         {
@@ -531,7 +556,7 @@ impl Executor {
             let path = format!("runs/{}/steps/{idx}", job.run_id);
             let report = |state, exit_code| StepReport { state, exit_code };
             let running = report(State::Running, None);
-            deliver(server, || server.post(&path).json(&running))
+            deliver(server, cancel, || server.post(&path).json(&running))
                 .await
                 .map_err(|_| Gone)?;
 
@@ -621,11 +646,16 @@ impl Executor {
             }
             log.end();
             // The whole log arrives before the step is reported done.
-            while !log.flush(server).await.map_err(|_| Gone)? {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
+            unless_stopped(cancel, async {
+                while !log.flush(server).await? {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|_| Gone)?;
             let done = report(state, exit_code);
-            deliver(server, || server.post(&path).json(&done))
+            deliver(server, cancel, || server.post(&path).json(&done))
                 .await
                 .map_err(|_| Gone)?;
             if let Some(end) = after(state, &on_failure, &mut failed) {
@@ -831,16 +861,31 @@ impl Executor {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut stopping: Option<State> = None;
         let mut stopper = tokio::task::JoinSet::new();
+        // When the log stream ended. It can end while the step runs, as when the daemon
+        // rotates its file, so only the container says that the step is over.
+        let mut log_ended = None;
+        let mut said_short = false;
         loop {
             let reason = tokio::select! {
-                chunk = output.next() => match chunk {
-                    Some(chunk) => {
-                        route(chunk?, log);
-                        continue;
+                chunk = output.next(), if log_ended.is_none() => {
+                    match chunk {
+                        Some(chunk) => route(chunk?, log),
+                        None => log_ended = Some(Instant::now()),
                     }
-                    None => break,
-                },
+                    continue;
+                }
                 _ = tick.tick() => {
+                    if let Some(at) = log_ended {
+                        let seen = self.docker.inspect_container(name, None).await?.state;
+                        // A step told to stop is not waited for: its container goes anyway.
+                        if stopping.is_some() || seen.and_then(|s| s.running) != Some(true) {
+                            break;
+                        }
+                        if !said_short && at.elapsed() >= Duration::from_secs(2) {
+                            said_short = true;
+                            log.push(b"flowgrid: the log ended before the step did: later output is missing\n");
+                        }
+                    }
                     if log.flush(server).await.is_err() {
                         bail!(Gone);
                     }
@@ -1236,13 +1281,122 @@ impl std::error::Error for NoRoom {}
 #[cfg(test)]
 mod tests {
     use super::{Container, Executor, Log, Scope, Server};
-    use super::{State, after, outer, run_subnets, step_caches};
+    use super::{State, after, deliver, outer, run_subnets, step_caches};
     use crate::mask::{self, Masker};
     use crate::protocol::{Job, JobStep, Secret};
     use axum::http::{Method, StatusCode, Uri};
     use bollard::Docker;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
+
+    /// A runner whose daemon and server are both `daemon`.
+    async fn stand_in(daemon: axum::Router) -> anyhow::Result<(Executor, Server)> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move { axum::serve(listener, daemon).await });
+        let executor = Executor {
+            docker: Docker::connect_with_http(&address, 5, bollard::API_DEFAULT_VERSION)?,
+            owner: String::new(),
+            stop_grace: 1,
+            step_timeout: Duration::from_secs(60),
+            allow_local_images: true,
+            runtime: None,
+            subnets: Vec::new(),
+            memory: 0,
+            nano_cpus: 0,
+            data_dir: std::path::PathBuf::new(),
+            in_use: Default::default(),
+        };
+        let server = Server {
+            client: super::super::client(&address, None)?,
+            base: address,
+            credential: String::new(),
+        };
+        Ok((executor, server))
+    }
+
+    fn container() -> Container<'static> {
+        Container {
+            login: None,
+            image: "image".to_owned(),
+            command: vec!["true".to_owned()],
+            env: Vec::new(),
+            caches: Vec::new(),
+            timeout: Duration::from_secs(60),
+            report: false,
+            offline: false,
+            from_above: false,
+        }
+    }
+
+    fn new_log(masker: &Masker) -> Log<'_> {
+        Log {
+            path: String::new(),
+            bytes: Vec::new(),
+            sent: 0,
+            report: None,
+            masker,
+            stream: mask::Stream::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_step_whose_log_ends_early_is_waited_for() -> anyhow::Result<()> {
+        let looks = Arc::new(AtomicUsize::new(0));
+        let daemon = axum::Router::new().fallback(move |uri: Uri| {
+            let looks = looks.clone();
+            async move {
+                let path = uri.path();
+                if path.ends_with("/create") {
+                    (StatusCode::CREATED, r#"{"Id":"one","Warnings":[]}"#)
+                } else if !path.ends_with("/json") {
+                    // The log, too: it ends at once.
+                    (StatusCode::OK, "")
+                } else if looks.fetch_add(1, Ordering::SeqCst) < 10 {
+                    // Still running, where the daemon says 0 for the exit code.
+                    (StatusCode::OK, r#"{"State":{"Running":true,"ExitCode":0}}"#)
+                } else {
+                    (
+                        StatusCode::OK,
+                        r#"{"State":{"Running":false,"ExitCode":1}}"#,
+                    )
+                }
+            }
+        });
+        let (executor, server) = stand_in(daemon).await?;
+        let scope = Scope {
+            name: String::new(),
+            labels: std::collections::HashMap::new(),
+        };
+        let masker = Masker::default();
+        let mut log = new_log(&masker);
+        let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+        let ended = executor
+            .step(&server, "step", &scope, container(), &mut log, &mut cancel)
+            .await?;
+        assert_eq!(ended, (State::Failure, Some(1)));
+        let said = String::from_utf8_lossy(&log.bytes);
+        assert!(said.contains("later output is missing"), "{said}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_run_told_to_stop_gives_up_on_what_it_cannot_send() -> anyhow::Result<()> {
+        // A server that takes nothing.
+        let broken = axum::Router::new().fallback(|| async { StatusCode::INTERNAL_SERVER_ERROR });
+        let (_executor, server) = stand_in(broken).await?;
+        let (stop, mut cancel) = tokio::sync::watch::channel(false);
+        let request = || server.post("runs/1/finish");
+        let wanted = deliver(&server, &mut cancel, request);
+        let waited = tokio::time::timeout(Duration::from_secs(2), wanted).await;
+        assert!(waited.is_err(), "gave up on a run that is still wanted");
+        stop.send_replace(true);
+        let dropped = deliver(&server, &mut cancel, request);
+        let waited = tokio::time::timeout(Duration::from_secs(5), dropped).await;
+        assert!(matches!(waited, Ok(Ok(()))), "{waited:?}");
+        Ok(())
+    }
 
     /// The daemon here is a stand-in that fails one call about a step's container, and notes
     /// what it is asked to remove.
@@ -1271,55 +1425,16 @@ mod tests {
                     }
                 }
             });
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-            let address = format!("http://{}", listener.local_addr()?);
-            tokio::spawn(async move { axum::serve(listener, daemon).await });
-            let executor = Executor {
-                docker: Docker::connect_with_http(&address, 5, bollard::API_DEFAULT_VERSION)?,
-                owner: String::new(),
-                stop_grace: 1,
-                step_timeout: Duration::from_secs(60),
-                allow_local_images: true,
-                runtime: None,
-                subnets: Vec::new(),
-                memory: 0,
-                nano_cpus: 0,
-                data_dir: std::path::PathBuf::new(),
-                in_use: Default::default(),
-            };
-            // Never asked anything: there is no log to send.
-            let server = Server {
-                client: super::super::client(&address, None)?,
-                base: address,
-                credential: String::new(),
-            };
+            let (executor, server) = stand_in(daemon).await?;
             let scope = Scope {
                 name: String::new(),
                 labels: std::collections::HashMap::new(),
             };
-            let container = Container {
-                login: None,
-                image: "image".to_owned(),
-                command: vec!["true".to_owned()],
-                env: Vec::new(),
-                caches: Vec::new(),
-                timeout: Duration::from_secs(60),
-                report: false,
-                offline: false,
-                from_above: false,
-            };
             let masker = Masker::default();
-            let mut log = Log {
-                path: String::new(),
-                bytes: Vec::new(),
-                sent: 0,
-                report: None,
-                masker: &masker,
-                stream: mask::Stream::default(),
-            };
+            let mut log = new_log(&masker);
             let (_sender, mut cancel) = tokio::sync::watch::channel(false);
             let result = executor
-                .step(&server, "step", &scope, container, &mut log, &mut cancel)
+                .step(&server, "step", &scope, container(), &mut log, &mut cancel)
                 .await;
             assert_eq!(
                 result.is_ok(),

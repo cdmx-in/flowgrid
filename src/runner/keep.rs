@@ -205,24 +205,23 @@ pub async fn upload(
             .body(tokio::fs::File::open(file).await?);
         match request.send().await {
             Ok(r) if r.status().is_success() => return Ok(Sent::Kept),
-            Ok(r) => match r.status() {
-                StatusCode::UNAUTHORIZED | StatusCode::UPGRADE_REQUIRED | StatusCode::CONFLICT => {
-                    return Ok(Sent::Gone);
+            Ok(r) => {
+                let status = r.status();
+                let said = super::said(r).await;
+                let why = || said.clone().unwrap_or_else(|| status.to_string());
+                if status == StatusCode::INSUFFICIENT_STORAGE {
+                    return Ok(Sent::Full(why()));
                 }
-                status
-                    if status.is_client_error() || status == StatusCode::INSUFFICIENT_STORAGE =>
-                {
-                    let why = r.json::<serde_json::Value>().await.ok();
-                    let why = why.and_then(|v| v["error"]["message"].as_str().map(str::to_owned));
-                    let why = why.unwrap_or_else(|| status.to_string());
-                    return Ok(if status == StatusCode::INSUFFICIENT_STORAGE {
-                        Sent::Full(why)
-                    } else {
-                        Sent::Not(why)
+                if !super::may_pass(status, said.is_some()) {
+                    return Ok(match status {
+                        StatusCode::UNAUTHORIZED
+                        | StatusCode::UPGRADE_REQUIRED
+                        | StatusCode::CONFLICT => Sent::Gone,
+                        _ => Sent::Not(why()),
                     });
                 }
-                status => tracing::warn!(%status, "server error, will retry the upload"),
-            },
+                tracing::warn!(%status, "the upload did not go through, will retry");
+            }
             Err(error) => tracing::warn!(%error, "upload failed, will retry"),
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -502,8 +501,9 @@ mod tests {
             (StatusCode::INSUFFICIENT_STORAGE, true),
             (StatusCode::UNPROCESSABLE_ENTITY, false),
         ] {
-            let app = axum::Router::new()
-                .fallback(move || async move { (code, r#"{"error":{"message":"why"}}"#) });
+            let app = axum::Router::new().fallback(move || async move {
+                (code, r#"{"error":{"code":"error","message":"why"}}"#)
+            });
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
             let base = format!("http://{}", listener.local_addr()?);
             tokio::spawn(async move { axum::serve(listener, app).await });

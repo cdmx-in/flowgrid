@@ -221,6 +221,27 @@ pub enum Refused {
     Runner,
 }
 
+/// The message of the server's own error body, if the reply has one.
+async fn said(response: reqwest::Response) -> Option<String> {
+    let body = response.json::<serde_json::Value>().await.ok()?;
+    body["error"]["code"].as_str()?;
+    body["error"]["message"].as_str().map(str::to_owned)
+}
+
+/// Whether the same request may be taken later. What stands in front of the server answers in
+/// its name, such as with a proxy's 404 while the server restarts, or its rate limit. So a 401,
+/// 404, 409 or 426 counts only with the server's own error body (`ours`).
+fn may_pass(status: StatusCode, ours: bool) -> bool {
+    match status {
+        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS => true,
+        StatusCode::UNAUTHORIZED
+        | StatusCode::NOT_FOUND
+        | StatusCode::CONFLICT
+        | StatusCode::UPGRADE_REQUIRED => !ours,
+        status => !status.is_client_error(),
+    }
+}
+
 pub struct Server {
     client: Client,
     base: String,
@@ -241,24 +262,27 @@ impl Server {
     ) -> Result<Option<reqwest::Response>, Refused> {
         match request.send().await {
             Ok(r) if r.status().is_success() => Ok(Some(r)),
-            Ok(r) => match r.status() {
-                StatusCode::UNAUTHORIZED => Err(Refused::Runner),
-                StatusCode::UPGRADE_REQUIRED => {
-                    tracing::error!(
-                        "the server refuses this protocol version: upgrade the server first, then the runner"
-                    );
-                    Err(Refused::Runner)
+            Ok(r) => {
+                let status = r.status();
+                if may_pass(status, said(r).await.is_some()) {
+                    tracing::warn!(%status, "the request did not go through, will retry");
+                    return Ok(None);
                 }
-                StatusCode::NOT_FOUND | StatusCode::CONFLICT => Err(Refused::Run),
-                status if status.is_client_error() => {
-                    tracing::error!(%status, "the server rejects this request");
-                    Err(Refused::Run)
+                match status {
+                    StatusCode::UNAUTHORIZED => Err(Refused::Runner),
+                    StatusCode::UPGRADE_REQUIRED => {
+                        tracing::error!(
+                            "the server refuses this protocol version: upgrade the server first, then the runner"
+                        );
+                        Err(Refused::Runner)
+                    }
+                    StatusCode::NOT_FOUND | StatusCode::CONFLICT => Err(Refused::Run),
+                    status => {
+                        tracing::error!(%status, "the server rejects this request");
+                        Err(Refused::Run)
+                    }
                 }
-                status => {
-                    tracing::warn!(%status, "server error, will retry");
-                    Ok(None)
-                }
-            },
+            }
             Err(error) => {
                 tracing::warn!(%error, "cannot reach the server, will retry");
                 Ok(None)
@@ -299,8 +323,9 @@ async fn heartbeat(server: Arc<Server>, active: Active, revoked: watch::Sender<b
                     interval = Duration::from_secs((reply.lease_secs / 3).clamp(1, 2));
                 }
             }
-            Ok(None) => {}
-            Err(_) => {
+            // One refused heartbeat says nothing about the runs: the next is sent as usual.
+            Ok(None) | Err(Refused::Run) => {}
+            Err(Refused::Runner) => {
                 stop(&active, None);
                 revoked.send_replace(true);
                 return;
@@ -406,6 +431,95 @@ async fn serve(options: RunOptions) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Refused, Server, keep};
+    use axum::extract::Request;
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Response};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A server that answers `…/<status>/ours` as Flowgrid refuses, and `…/<status>/proxy` as
+    /// something in front of it does. `…/<status>/once/…` does so once, then takes the request.
+    async fn stand_in() -> anyhow::Result<Server> {
+        let answered = Arc::new(AtomicBool::new(false));
+        let app = axum::Router::new().fallback(move |request: Request| {
+            let answered = answered.clone();
+            async move {
+                let path = request.uri().path().to_owned();
+                if path.contains("/once/") && answered.swap(true, Ordering::SeqCst) {
+                    return Response::default();
+                }
+                let status = path
+                    .split('/')
+                    .find_map(|part| part.parse().ok())
+                    .and_then(|code| StatusCode::from_u16(code).ok())
+                    .unwrap_or(StatusCode::OK);
+                if path.contains("/ours") {
+                    crate::server::error_response(status, "code", "why")
+                } else {
+                    (status, "404 page not found").into_response()
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Ok(Server {
+            client: super::client(&base, None)?,
+            base,
+            credential: String::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_is_not_the_server_s_own_ends_nothing() -> anyhow::Result<()> {
+        let server = stand_in().await?;
+        let cases = [
+            ("401/proxy", None),
+            ("404/proxy", None),
+            ("409/proxy", None),
+            ("426/proxy", None),
+            ("408/proxy", None),
+            ("408/ours", None),
+            ("429/proxy", None),
+            ("429/ours", None),
+            ("502/proxy", None),
+            ("500/ours", None),
+            ("401/ours", Some(Refused::Runner)),
+            ("426/ours", Some(Refused::Runner)),
+            ("404/ours", Some(Refused::Run)),
+            ("409/ours", Some(Refused::Run)),
+            ("413/proxy", Some(Refused::Run)),
+            ("400/ours", Some(Refused::Run)),
+        ];
+        for (path, refused) in cases {
+            let sent = server.send(server.post(path)).await;
+            assert_eq!(sent.map(|reply| reply.is_some()).err(), refused, "{path}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_upload_follows_the_same_rules() -> anyhow::Result<()> {
+        // Any file will do.
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let size = std::fs::metadata(&file)?.len();
+        // Turned away once by something in front of the server, then taken.
+        for path in ["429/once/proxy", "404/once/proxy"] {
+            let server = stand_in().await?;
+            let sent = keep::upload(&server, path, &file, size, "0").await?;
+            assert!(matches!(sent, keep::Sent::Kept), "{path}");
+        }
+        let server = stand_in().await?;
+        let sent = keep::upload(&server, "404/ours", &file, size, "0").await?;
+        assert!(matches!(sent, keep::Sent::Not(why) if why == "why"));
+        let sent = keep::upload(&server, "409/ours", &file, size, "0").await?;
+        assert!(matches!(sent, keep::Sent::Gone));
+        let sent = keep::upload(&server, "507/ours", &file, size, "0").await?;
+        assert!(matches!(sent, keep::Sent::Full(_)));
+        Ok(())
+    }
+
     #[test]
     fn credentials_never_go_over_plain_http() {
         assert!(super::check_server("https://ci.example").is_ok());
