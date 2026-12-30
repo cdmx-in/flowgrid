@@ -187,7 +187,7 @@ Flowgrid v0.1 is simpler and says so:
 
 | Event | v0.1 behaviour |
 |---|---|
-| Server restarts or is upgraded | Runs continue. The runner buffers output and results, and retries until the server is back. Leases are not expired for time the server was down. Polling resumes from the stored state, so nothing is built twice |
+| Server restarts or is upgraded | Runs continue. The runner buffers output and results, and retries until the server is back, also past what a proxy answers meanwhile: a 401, 404, 409 or 426 counts only with Flowgrid's own error body, and 408 and 429 are retried. A run told to stop drops what it still cannot send after 10 seconds. Leases are not expired for time the server was down. Polling resumes from the stored state, so nothing is built twice |
 | Runner is stopped with a grace period | It takes no new work and finishes its current runs (drain) |
 | Runner is killed or its host dies | The lease expires and the run is `lost`. Automatic re-queue is a v0.2 opt-in, because repeating a deploy is not always safe |
 | Runner starts | It removes any container, network, volume, workspace or job-user process left by a previous instance |
