@@ -126,6 +126,11 @@ export interface Options { name: string; labels: string; capacity: string; caFil
 export const NO_OPTIONS: Options = { name: "", labels: "", capacity: "", caFile: "" };
 export type Problems = Partial<Record<keyof Options, string>>;
 
+const splitLabels = (text: string) => text.toLowerCase().split(/[\s,]+/).filter(Boolean);
+export const validLabel = (label: string) => /^[a-z0-9._-]{1,32}$/.test(label);
+/** The labels so far with what was typed or pasted added: comma-joined, lower case, none twice. */
+export const addLabels = (value: string, text: string) => [...new Set([...splitLabels(value), ...splitLabels(text)])].join(",");
+
 /**
  * The options that are fit to use, and what is wrong with the rest. A value with a problem is
  * left out of the commands rather than put in wrong. The limits are the runner's and the server's.
@@ -138,9 +143,9 @@ export function checkOptions(input: Options): { options: Options; problems: Prob
     problems.name = "Up to 64 characters, with no control characters";
   } else options.name = name;
 
-  const labels = input.labels.split(/[\s,]+/).filter(Boolean).map((l) => l.toLowerCase());
-  if (labels.length > 16 || labels.some((l) => !/^[a-z0-9._-]+$/.test(l) || l.length > 32)) {
-    problems.labels = "At most 16 labels of a-z, 0-9, dot, hyphen and underscore";
+  const labels = splitLabels(input.labels);
+  if (labels.length > 16 || !labels.every(validLabel)) {
+    problems.labels = "At most 16 labels, each up to 32 of a-z, 0-9, dot, hyphen and underscore";
   } else options.labels = [...new Set(labels)].sort().join(",");
 
   const capacity = input.capacity.trim();
@@ -194,16 +199,6 @@ const SUDO = "sudo --preserve-env=FLOWGRID_TOKEN";
 export function quickInstall(server: string, token: string | undefined, o: Options, safety: Safety): string {
   const args = [...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
   return `${fetchScript(server, o, safety)} | FLOWGRID_TOKEN=${tokenWord(token)} ${SUDO} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
-}
-
-/**
- * For a sudo older than 1.8.21, which has no --preserve-env=LIST: `env` hands the token over in
- * the arguments of sudo, where `ps` shows it for as long as the install runs. Not -E: that gives a
- * root process the person's whole environment.
- */
-export function quickInstallOldSudo(server: string, token: string | undefined, o: Options, safety: Safety): string {
-  const args = [...optionFlags(o), ...(o.caFile ? ["--ca-file", shellQuote(o.caFile)] : [])];
-  return `${fetchScript(server, o, safety)} | sudo env FLOWGRID_TOKEN=${tokenWord(token)} sh${args.length ? ` -s -- ${args.join(" ")}` : ""}`;
 }
 
 /** The same script again, without a token: to upgrade (the credential stays) or to remove. */
